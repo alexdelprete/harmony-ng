@@ -22,9 +22,9 @@ Version 1.2 adds the firmware update fields and their push (9.9).
 | Section 9 additions | #104 (A4), #101 | merged |
 | Activity requests queued during a transition, `queued` in `activity_state` (follow-up) | #105 | merged |
 | Update fields in the hub object, `update_state` event, `update_status` action, capability `update_state` (9.9) | #326 | merged |
-| Same-version repair reports `restarting`, `update_run`, state file written with a rename (9.9) | #328 | open |
+| Same-version repair reports `restarting`, `update_run`, state file written with a rename (9.9) | #328 | merged |
 
-Everything above #328 is in upstream main (#326 merged 2026-11-29). #328 is open; 9.9 marks what it adds.
+Everything above is in upstream main (#326 and #328 merged 2026-11-29); 9.9 marks what #328 added.
 
 ## 0. How to use this document
 
