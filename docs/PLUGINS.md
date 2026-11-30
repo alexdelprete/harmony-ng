@@ -1,6 +1,6 @@
-# HarmonyNG Plugin Architecture & Developer Guide
+# Harmony-NG Plugin Architecture & Developer Guide
 
-HarmonyNG features a lightweight, decentralized **Plugin System & Community Marketplace**. This allows adding community-maintained device integrations (such as **Roku ECP**, **PlayStation 5 Bluetooth Wake**, and **Android TV / Google TV**).
+Harmony-NG features a lightweight, decentralized **Plugin System & Community Marketplace**. This allows adding community-maintained device integrations (such as **Roku ECP**, **PlayStation 5 Bluetooth Wake**, and **Android TV / Google TV**).
 
 Official plugin repository: [**https://github.com/iranl/harmony-ng-plugins**](https://github.com/iranl/harmony-ng-plugins)
 
@@ -33,7 +33,7 @@ Official plugin repository: [**https://github.com/iranl/harmony-ng-plugins**](ht
 ## Architecture & Design Principles
 
 ### 1. Minimal Flash Space & Low Overhead
-The Harmony Hub (Atheros AR9344 SoC, MIPS 24Kc) operates with limited flash and RAM. To prevent memory exhaustion and binary bloat:
+The Harmony Hub (Atheros AR9330 SoC, MIPS 24Kc) operates with limited flash and RAM. To prevent memory exhaustion and binary bloat:
 - Core `hub_daemon` remains a micro-daemon (< 650 KB).
 - Plugins run as independent, standalone processes (lightweight shell scripts, micro-daemons in C/C++, or small interpreters).
 - No statically linked runtimes (Python, Node.js, or heavy frameworks).
@@ -61,7 +61,7 @@ The Hub uses JFFS2 on SPI NOR flash, which is shared with the CC2544 RF transcei
 ## User Guide
 
 ### Accessing the Marketplace
-Open the HarmonyNG Web UI or Android Companion App:
+Open the Harmony-NG Web UI or Android Companion App:
 1. Tap the **Menu Drawer** in the upper left.
 2. Select **Plugins & Marketplace** (or tap the **Plugins & Marketplace** card on the Settings Overview screen).
 
@@ -166,6 +166,7 @@ The `manifest.json` file defines the plugin identity and how it appears in the W
 | `pairing` | `object` | *(Optional)* Pairing: `supported`, `type` (`pin_display`, the default, `confirm` or `listen`), `requires_host` (default true; false for `listen`), `timeout_s` (default 15, at most 60) and the dialog texts (`title`, `button_label`, `description`, `instructions`, `host_label`, `prompt`, `pin_length`). See [Pairing Protocol](#pairing-protocol). |
 | `device_definition` | `object` | *(Optional)* Schema for devices created using this plugin. `config_fields`, when present, is an array of objects, each with a string `key`. A `default_commands` entry may have `"range": [min, max]`: the integer values the command takes (see `value` below), and an infrared alternative, `irKeyCode` and `irWhen` (see [Infrared alternative of a command](#infrared-alternative-of-a-command-irkeycode-irwhen)). |
 | `requires_libs` | `array` | *(Optional)* File names of the Hub's shared libraries the binary links, e.g. `["libbearssl.so.0"]` (see "Using TLS: the shared BearSSL" below). |
+| `min_harmony_version` | `string` | *(Optional)* The oldest Harmony-NG the plugin runs on, e.g. `"4.0.0"` (a build for the Linux 6.18 system). An older Hub refuses to install or update it, and the marketplace shows "Needs Harmony-NG ..." instead of the install button (the entry gets `compatible: false`). Digits and dots only: any other value (`4`, `"four"`) is refused. Put it in the repository entry too, so the marketplace shows it before a download (the Hub decides on the manifest of the downloaded archive). |
 
 The Hub refuses an install whose manifest has no safe `id`, no `version`, no valid `entrypoint` (or one not in the archive), a malformed `config_fields`, a `default_commands` range that is not two integers with min <= max, a `default_commands` `irKeyCode` that is not a non-empty string or `irWhen` that is not a config key (letters, digits, `_` or `-`, at most 63), or a `requires_libs` entry that is not in `/data/harmony/lib` (a Hub on older firmware: update it first).
 
@@ -274,7 +275,7 @@ Some devices ignore some commands over their network API: Samsung TVs from 2018 
 | `irKeyCode` | `string` | An infrared code, anything an IR device's command `keyCode` may hold: a Harmony keycode (`G:<protocol>:(...)(...)():N`), a learned raw code (`F...P...S...`) or Pronto hex (`0000 ...`). |
 | `irWhen` | `string` | The `key` of a `"type": "boolean"` field of the plugin's `config_fields` (letters, digits, `_` or `-`, at most 63). |
 
-While the device's `config[irWhen]` is on (JSON `true`, a number other than 0, or the text `"true"` or `"1"`), `hub_daemon` sends the command as infrared, exactly as a command of an IR device: the same encoder, press / hold / release handling (a held key repeats until the release), `repeats` (3 when the command has none) and blaster ports (the command's own `port` 1-7, else all blasters). The plugin gets nothing for that command. When the field is off or missing, or the command has no `irKeyCode`, the command goes to the plugin as before. A command with an `irKeyCode` but no `irWhen` always goes to the plugin: the plugin decides which config field turns the infrared code on, and the user turns it on with the checkbox the device settings show for that field.
+While the device's `config[irWhen]` is on (JSON `true`, a number other than 0, or the text `"true"` or `"1"`), `hub_daemon` sends the command as infrared, exactly as a command of an IR device: the same encoder, press / hold / release handling (a held key repeats until the release), `repeats` (3 when the command has none) and blaster ports (the command's own `port` 1-7, else all blasters). The plugin gets nothing for that command. A command with a `range` needs no `value` while its infrared alternative is on: the infrared send takes none. When the field is off or missing, or the command has no `irKeyCode`, the command goes to the plugin as before. A command with an `irKeyCode` but no `irWhen` always goes to the plugin: the plugin decides which config field turns the infrared code on, and the user turns it on with the checkbox the device settings show for that field.
 
 ```json
 "config_fields": [
@@ -354,7 +355,7 @@ For a device that asks the user to accept the Hub on its own screen (a Samsung o
 
 ### Target Architecture & Cross-Compilation
 
-The Harmony Hub CPU is an **Atheros AR9344 (MIPS 24Kc, big-endian)** running **Linux 2.6.31**. Its stock C library is **uClibc 0.9.30**.
+The Harmony Hub CPU is an **Atheros AR9330 (MIPS 24Kc, big-endian)**. Harmony-NG runs on the **Linux 6.18** Hub system (`build/build_kernel6.sh`, `build/build_rootfs6.sh`), whose C library is the toolchain's shared **uClibc-ng 1.0.24**. The stock Linux 2.6.31 with uClibc 0.9.30 is no longer supported.
 
 #### Cross-Compiler Toolchain
 The MIPS Buildroot toolchain (`mips32--uclibc--stable`, uClibc-ng 1.0.24 / GCC 5.4.0) is found by `build/compile_all.sh` in `build/toolchains/`; it is not downloaded. Get it from the Buildroot toolchain archives (bootlin `mips32--uclibc--stable`).
@@ -363,16 +364,15 @@ The MIPS Buildroot toolchain (`mips32--uclibc--stable`, uClibc-ng 1.0.24 / GCC 5
 # Add MIPS toolchain to PATH
 export PATH="$(pwd)/build/toolchains/mips32--uclibc--stable/bin:$PATH"
 
-# Compile a dynamically linked executable against the Hub's uClibc
+# Compile a dynamically linked executable against the Hub's uClibc-ng
 mips-buildroot-linux-uclibc-gcc -Wall -Os -s -o my_daemon main.c -lm
 ```
 
 #### Binary Guidelines
-1. **Link dynamically** against the Hub's `libc.so.0` (and `libpthread.so.0` only if needed): a static binary is much larger, and `/data` has about 5 MB for everything. The Hub's own binaries in this repository are static because they must run before and without anything else; a plugin does not.
-2. **Symbols missing from the stock uClibc 0.9.30**: the toolchain's headers are uClibc-ng 1.0.24, so some calls link but are not on the Hub. `<ctype.h>` functions (`isdigit`, `tolower`, ...) import `__ctype_b_loc` / `__ctype_tolower_loc`, which the Hub lacks: the plugin starts and dies at the first call. Write these checks by hand; `build_plugins.sh` refuses a binary that imports `__ctype_`. Link statically only when a symbol you need is missing and cannot be avoided.
-3. **No futex on the Hub kernel**: a thread waiting on a condition variable, a semaphore, a contended mutex or `pthread_join` spins at 100 % CPU (#211). Use one thread and a `poll()` loop (socket, timers as poll timeouts); if a second thread is unavoidable, wake it through a pipe it `poll()`s.
-4. **Prefer POSIX shell scripts** using BusyBox applets (`sed`, `awk`, `wget`, `nc`) when network protocols allow (such as HTTP REST APIs). A script entrypoint must also stay in the foreground (`exec` the last command).
-5. **TLS: link the Hub's BearSSL**, do not bundle one (next section).
+1. **Link dynamically** against the Hub's `libc.so.0` (uClibc-ng merges libpthread and libm into it), as the Hub's own binaries do: a static binary is much larger, and `/data` has about 5 MB for everything. The headers and the library on the Hub are the same uClibc-ng 1.0.24, so whatever links runs (`<ctype.h>` included).
+2. **Threads**: the 6.18 kernel has futexes, so condition variables, semaphores and `pthread_join` block as they should. One thread with a `poll()` loop is still the smallest design.
+3. **Prefer POSIX shell scripts** using BusyBox applets (`sed`, `awk`, `wget`, `nc`) when network protocols allow (such as HTTP REST APIs). A script entrypoint must also stay in the foreground (`exec` the last command).
+4. **TLS: link the Hub's BearSSL**, do not bundle one (next section).
 
 #### Using TLS: the shared BearSSL
 The Hub firmware ships BearSSL once, as `/data/harmony/lib/libbearssl.so.0` (about 165 KB, needs
@@ -380,7 +380,8 @@ only `libc.so.0`). The firmware's own TLS client (`hub_fetch`, for updates and H
 it too. A plugin links it instead of a static copy of its own:
 
 ```bash
-# BearSSL sources at the pinned commit, then the firmware build makes payload/lib/libbearssl.so.0
+# BearSSL sources at the pinned commit (copied from build/vendor/bearssl, no download),
+# then the firmware build makes payload/lib/libbearssl.so.0
 sh build/fetch_bearssl.sh
 sh build/compile_all.sh bearssl
 
@@ -389,8 +390,7 @@ mips-buildroot-linux-uclibc-gcc -Wall -Os -s -I build/tmp/bearssl/inc -o bin/my_
 ```
 
 and lists it in the manifest: `"requires_libs": ["libbearssl.so.0"]`. The Hub starts every
-plugin with `LD_LIBRARY_PATH=/data/harmony/lib`: the stock `ld-uClibc` 0.9.30 ignores a
-binary's rpath (`-Wl,-rpath` does not help). A plugin binary started by hand needs the same
+plugin with `LD_LIBRARY_PATH=/data/harmony/lib`; a plugin binary started by hand needs the same
 variable. The `android-tv` plugin linked this way is 34 KB instead of 100 KB.
 
 - **The commit is part of the ABI.** BearSSL contexts (`br_ssl_client_context`, ...) are structs
@@ -440,7 +440,7 @@ variable. The `android-tv` plugin linked this way is 34 KB instead of 100 KB.
 There are two ways to publish your plugin:
 
 #### Option A: Submit a PR to Official `harmony-ng-plugins` (Recommended)
-To make your plugin visible to all HarmonyNG users out-of-the-box:
+To make your plugin visible to all Harmony-NG users out-of-the-box:
 1. Fork [**https://github.com/iranl/harmony-ng-plugins**](https://github.com/iranl/harmony-ng-plugins).
 2. Add your plugin folder `<plugin_id>/` at the repository root and its build to `build_plugins.sh`.
 3. Open a Pull Request: CI builds it for the Hub and runs the host tests. Once merged, the release workflow publishes `<plugin_id>-v<version>` and adds the plugin, with its SHA-256, to `repository.json`. Bump `version` in `manifest.json` to release a change.
@@ -484,6 +484,33 @@ To distribute your plugin independently, host a `repository.json` index on GitHu
 
 Users can simply paste your repository URL into the **Repositories** tab in their WebUI or Android App to install your plugin.
 
+**Releases for a newer Harmony-NG**: the top level of an entry is the release every Hub can run
+(Hubs on 3.0.0 and older read nothing else). A release that raises `min_harmony_version` goes
+into `next`, a release block or a list of them:
+
+```json
+"version": "1.2.0",
+"download_url": "https://github.com/username/my-plugin/releases/download/v1.2.0/my-plugin.tar.gz",
+"sha256": "<64 hex characters>",
+"next": [
+  {
+    "version": "1.3.0",
+    "min_harmony_version": "4.0.0",
+    "download_url": "https://github.com/username/my-plugin/releases/download/v1.3.0/my-plugin.tar.gz",
+    "sha256": "<64 hex characters>"
+  }
+]
+```
+
+A Hub takes the newest `next` release whose `min_harmony_version` it meets in place of the entry
+(its `version`, `download_url`, `sha256` and minimum) for the marketplace, installs and pulls by
+id, when it is newer than the top level, or when the Hub cannot run the top level (its own
+`min_harmony_version` is higher than the Hub's version): then even an older `next` release
+stands in. Any other Hub keeps the top level. `gen_repository.py`
+in `harmony-ng-plugins` keeps the last release without the new minimum at the top level and
+writes the newer ones into `next`. Both UIs offer an update only for a newer release, never for
+an older one than the installed plugin.
+
 ---
 
 ### Security
@@ -496,9 +523,7 @@ Users can simply paste your repository URL into the **Repositories** tab in thei
 
 ## Reference Plugins
 
-Official reference implementations are hosted in the **harmony-ng-plugins** repository:
+The plugins the marketplace offers are in the **harmony-ng-plugins** repository, with a `template/` to start from:
 👉 [**https://github.com/iranl/harmony-ng-plugins**](https://github.com/iranl/harmony-ng-plugins)
 
-- **`roku-ecp`**: Wi-Fi External Control Protocol for Roku streaming sticks and Roku TVs.
-- **`ps5-wake`**: DualSense/DualShock Bluetooth wake packets for PlayStation 4 and PlayStation 5 consoles.
-- **`android-tv`**: Local network key and media controls for Android TV and Google TV devices.
+Two to read first: **`roku-ecp`**, the smallest one (plain HTTP to a Roku), and **`android-tv`**, which pairs (`pin_display`) and talks TLS with the shared BearSSL. The repository's README lists the others (TVs, consoles, Wake-on-LAN, ...).

@@ -89,6 +89,12 @@ static void set_str(char *dst, size_t cap, const cJSON *j, const char *dflt) {
     else snprintf(dst, cap, "%s", dflt ? dflt : "");
 }
 
+/* Whether the Hub logs in to the broker with a user name and a password. Read on the main loop,
+ * where the configuration is (re)loaded and the commands are handled. */
+int hub_mqtt_broker_has_login(void) {
+    return g_mqtt_user[0] != '\0' && g_mqtt_pass[0] != '\0';
+}
+
 /* enabled, host, port, username, password, baseTopic, clientId, discoveryPrefix, haDiscovery.
  * Returns 1 when MQTT is enabled and has a host. */
 static int load_mqtt_config(void) {
@@ -674,6 +680,12 @@ int hub_mqtt_queue_commands(const char *dev, int is_id, const char cmd_list[32][
             printf("[-] MQTT send_command: command '%s' not found for device '%s'\n", cmd_list[i], dev);
             return -6;
         }
+        /* refused now, not acked and skipped with a log line when its turn comes */
+        if (hw_device_command_transport_off(dev, is_id ? 1 : 0, cmd_list[i])) {
+            printf("[-] MQTT send_command: command '%s' of device '%s': its transport is not on the device's list\n",
+                   cmd_list[i], dev);
+            return -7;
+        }
     }
     if (g_mqtt_q_count >= MQTT_SEQ_QUEUE_MAX) {
         printf("[-] MQTT send_command: sequence queue full (%d jobs), rejecting\n", g_mqtt_q_count);
@@ -1084,6 +1096,7 @@ static void mqtt_event_sink(const hub_event_t *ev, void *user) {
         case HUB_EV_RF_STATUS: pub_json("rf", ev->payload, 1, 1); break;
         case HUB_EV_IR_RECEIVED: pub_json("ir/received", ev->payload, 0, 0); break;
         case HUB_EV_IR_CAPTURE: publish_hub_object(); break;   /* the hub object carries ir_capture */
+        case HUB_EV_UPDATE_STATE: publish_hub_object(); break; /* and the update state */
         case HUB_EV_BUTTON: {
             const cJSON *slot = cJSON_GetObjectItemCaseSensitive(ev->payload, "slot");
             char suffix[48];

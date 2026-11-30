@@ -190,7 +190,7 @@ export class HarmonyAppActivitiesView extends HarmonyAppActivitiesState {
 
     try {
       const status = await this.client.request('/api/status').catch(() => null);
-      if (fwEl) fwEl.textContent = 'Linux 2.6.31 (4.15.600)';
+      if (fwEl) fwEl.textContent = (status && status.firmware) || '-';
       if (status && status.uptime_sec !== undefined) {
         const sec = Number(status.uptime_sec) || 0;
         const days = Math.floor(sec / 86400);
@@ -403,7 +403,7 @@ export class HarmonyAppActivitiesView extends HarmonyAppActivitiesState {
         this.openIconPicker(async (selectedIcon) => {
           act.icon = selectedIcon;
           try {
-            await this.client.updateActivity({ ...act, icon: selectedIcon });
+            await this.client.saveActivity({ ...act, icon: selectedIcon });
             showToast(tf('updated_icon_for', { name: act.name }, 'Updated icon for "{name}"'), 'success');
             await this.refreshData();
             await this.loadActivitiesView();

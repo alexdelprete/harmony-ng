@@ -6,7 +6,7 @@
   <meta name="viewport"
     content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#0c0f14">
-  <title data-i18n="app_title">HarmonyNG</title>
+  <title data-i18n="app_title">Harmony-NG</title>
   <link rel="icon" type="image/png" href="./favicon.png">
   <link rel="apple-touch-icon" href="./favicon.png">
   <link rel="stylesheet" href="./src/style.css">
@@ -139,6 +139,8 @@
     <div class="update-banner-actions">
       <button type="button" class="btn btn-sm btn-primary" id="btnHubUpdateBanner" style="font-weight: 700;"
         data-i18n="update_hub_btn">Update Hub</button>
+      <button type="button" class="btn btn-sm btn-secondary" id="btnHubUpdateDismiss" style="display: none;"
+        data-i18n="close">Close</button>
     </div>
   </div>
 
@@ -931,6 +933,9 @@
             Cancel</button>
         </div>
         <form id="profileDeviceForm" onsubmit="return false;">
+          <div style="display: flex; justify-content: flex-end; margin-bottom: 8px;">
+            <button type="button" id="btnNewDeviceFromTemplate" class="btn btn-xs btn-outline" data-i18n="tpl_from_template_btn">From template (Denon, Kodi, Sonos, ...)</button>
+          </div>
           <div class="row">
             <div>
               <label for="newDeviceName" data-i18n="device_name">Device Name</label>
@@ -945,7 +950,23 @@
                 <option value="MQTT" data-i18n="trans_mqtt">MQTT (Smart Home / Virtual)</option>
                 <option value="HTTP" data-i18n="trans_http">HTTP / HTTPS (Network)</option>
                 <option value="TCP" data-i18n="trans_tcp">TCP (Network)</option>
+                <option value="Combined" data-i18n="trans_combined">Combined (several transports)</option>
               </select>
+            </div>
+          </div>
+          <div id="newDeviceTransportsWrap" class="card" style="display: none; margin-top: 10px; padding: 10px;">
+            <div class="mini muted" style="margin-bottom: 6px;" data-i18n="combined_transports_lbl">Transports used by this device</div>
+            <div style="display: flex; flex-wrap: wrap; gap: 10px;">
+                <label class="mini" style="display: flex; gap: 4px; align-items: center; margin: 0;"><input type="checkbox" class="new-tr-chk" value="ir"> <span data-i18n="trans_ir">Infrared (IR)</span></label>
+                <label class="mini" style="display: flex; gap: 4px; align-items: center; margin: 0;"><input type="checkbox" class="new-tr-chk" value="bt"> <span data-i18n="trans_bt">Bluetooth (BT)</span></label>
+                <label class="mini" style="display: flex; gap: 4px; align-items: center; margin: 0;"><input type="checkbox" class="new-tr-chk" value="http"> <span data-i18n="trans_http">HTTP / HTTPS (Network)</span></label>
+                <label class="mini" style="display: flex; gap: 4px; align-items: center; margin: 0;"><input type="checkbox" class="new-tr-chk" value="tcp"> <span data-i18n="trans_tcp">TCP (Network)</span></label>
+                <label class="mini" style="display: flex; gap: 4px; align-items: center; margin: 0;"><input type="checkbox" class="new-tr-chk" value="mqtt"> <span data-i18n="trans_mqtt">MQTT (Smart Home / Virtual)</span></label>
+                <label class="mini" style="display: flex; gap: 4px; align-items: center; margin: 0;"><input type="checkbox" class="new-tr-chk" value="plugin"> <span data-i18n="combined_plugin_lbl">Plugin</span></label>
+            </div>
+            <div id="newDevicePluginPickWrap" style="display: none; margin-top: 8px;">
+              <label for="newDevicePluginPick" class="mini" data-i18n="combined_plugin_lbl">Plugin</label>
+              <select id="newDevicePluginPick" class="form-control form-control-sm"></select>
             </div>
           </div>
           <div class="row" style="margin-top: 10px;">
@@ -1080,6 +1101,7 @@
                     <option value="MQTT" data-i18n="trans_mqtt">MQTT (Smart Home / Virtual)</option>
                     <option value="HTTP" data-i18n="trans_http">HTTP / HTTPS (Network)</option>
                     <option value="TCP" data-i18n="trans_tcp">TCP (Network)</option>
+                    <option value="Combined" data-i18n="trans_combined">Combined (several transports)</option>
                   </select>
                 </div>
                 <div>
@@ -1091,6 +1113,25 @@
                   <label class="mini muted" for="editDevModel" data-i18n="model">Model</label>
                   <input type="text" id="editDevModel" class="form-control form-control-sm" placeholder="OLED65C2" data-i18n-placeholder="ph_dev_model">
                 </div>
+              </div>
+              <div id="devTransportsBox" style="margin-top: 6px; display: none;">
+                <div class="mini muted" style="margin-bottom: 4px;" data-i18n="combined_transports_lbl">Transports used by this device</div>
+                <div style="display: flex; flex-wrap: wrap; gap: 10px;">
+                <label class="mini" style="display: flex; gap: 4px; align-items: center; margin: 0;"><input type="checkbox" class="edit-tr-chk" value="ir"> <span data-i18n="trans_ir">Infrared (IR)</span></label>
+                <label class="mini" style="display: flex; gap: 4px; align-items: center; margin: 0;"><input type="checkbox" class="edit-tr-chk" value="bt"> <span data-i18n="trans_bt">Bluetooth (BT)</span></label>
+                <label class="mini" style="display: flex; gap: 4px; align-items: center; margin: 0;"><input type="checkbox" class="edit-tr-chk" value="http"> <span data-i18n="trans_http">HTTP / HTTPS (Network)</span></label>
+                <label class="mini" style="display: flex; gap: 4px; align-items: center; margin: 0;"><input type="checkbox" class="edit-tr-chk" value="tcp"> <span data-i18n="trans_tcp">TCP (Network)</span></label>
+                <label class="mini" style="display: flex; gap: 4px; align-items: center; margin: 0;"><input type="checkbox" class="edit-tr-chk" value="mqtt"> <span data-i18n="trans_mqtt">MQTT (Smart Home / Virtual)</span></label>
+                <label class="mini" style="display: flex; gap: 4px; align-items: center; margin: 0;"><input type="checkbox" class="edit-tr-chk" value="plugin"> <span data-i18n="combined_plugin_lbl">Plugin</span></label>
+                </div>
+                <div id="editDevPluginPickWrap" style="display: none; margin-top: 6px;">
+                  <label for="editDevPluginPick" class="mini muted" data-i18n="combined_plugin_lbl">Plugin</label>
+                  <select id="editDevPluginPick" class="form-control form-control-sm"></select>
+                </div>
+                <div id="devTransportsStatus" class="mini" style="margin-top: 4px;"></div>
+              </div>
+              <div id="devConvertCombinedBox" style="margin-top: 6px; display: none;">
+                <button type="button" id="btnDevConvertCombined" class="btn btn-xs btn-outline" data-i18n="combined_convert_btn">Convert to combined device</button>
               </div>
               <div style="margin-top: 6px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
@@ -1309,6 +1350,10 @@
               <!-- Pairing Actions Toolbar -->
               <div style="display: flex; flex-direction: column; gap: 6px;">
                 <div style="display: flex; gap: 6px; align-items: center;">
+                  <select id="curDevBtPairProfile" class="form-control" style="flex: 1; min-width: 0;" title="Pair as" data-i18n-title="bt_profile_label">
+                    <option value="keyboard" data-i18n="bt_profile_keyboard">Keyboard (Android TV, Fire TV, Apple TV, PC)</option>
+                    <option value="ps3" data-i18n="bt_profile_ps3">PlayStation 3 (BD Remote Control)</option>
+                  </select>
                   <button type="button" id="btnCurDevBtStartPair" class="btn btn-xs btn-primary" style="flex: 1;" data-i18n="pair_bt_device_btn">Pair
                     Bluetooth Device</button>
                 </div>
@@ -1365,6 +1410,11 @@
 
         <!-- Right Panel: Add Commands Studio -->
         <div id="irStudioColRight" class="card" style="display: flex; flex-direction: column; gap: 14px;">
+          <!-- Combined device: the transport the panels below add and edit commands for -->
+          <div id="combinedTransportRow" style="display: none; flex-wrap: wrap; gap: 6px; align-items: center;">
+            <span class="mini muted" data-i18n="combined_send_over">Commands sent over:</span>
+            <span id="combinedTransportBtns" style="display: flex; flex-wrap: wrap; gap: 6px;"></span>
+          </div>
           <!-- Tabs for IR Mode -->
           <div id="irAddTabsRow"
             style="display: flex; gap: 6px; border-bottom: 1px solid var(--border); padding-bottom: 8px;">
@@ -1866,6 +1916,10 @@
                   <label for="netCmdContentType" data-i18n="net_content_type_lbl">Content type (optional)</label>
                   <input id="netCmdContentType" class="form-control" spellcheck="false" data-i18n-placeholder="ph_net_content_type">
                 </div>
+                <div style="margin-top: 8px;">
+                  <label for="netCmdHeaders" data-i18n="net_cmd_headers_lbl">Headers of this command (optional, one Name: value per line)</label>
+                  <textarea id="netCmdHeaders" class="form-control" rows="2" spellcheck="false" translate="no"></textarea>
+                </div>
               </div>
               <div id="netCmdTcp">
                 <div class="row" style="margin-top: 8px;">
@@ -1941,6 +1995,40 @@
             </form>
           </div>
 
+        </div>
+
+        <!-- Device templates (harmony-ng-plugins/devices): pick one, then finish its setup -->
+        <div id="tplModal" class="modal-sheet-backdrop" style="display: none;">
+          <div class="modal-sheet-dialog">
+            <div class="sheet-drag-handle"></div>
+            <div class="modal-sheet-header">
+              <h3 style="font-size: 16px; margin: 0;" data-i18n="tpl_title">Add a device from a template</h3>
+              <button type="button" id="btnTplClose" class="btn btn-xs btn-ghost">✕</button>
+            </div>
+            <div class="modal-sheet-body">
+              <div id="tplPickPane">
+                <input type="search" id="tplSearch" class="form-control" data-i18n-placeholder="tpl_search_ph" placeholder="Search brand or device">
+                <div id="tplStatus" class="mini muted" style="margin-top: 6px;"></div>
+                <div id="tplList" style="display: flex; flex-direction: column; gap: 6px; margin-top: 8px; max-height: 50vh; overflow-y: auto;"></div>
+              </div>
+              <div id="tplSetupPane" style="display: none;">
+                <strong id="tplSetupName" style="font-size: 14px;"></strong>
+                <div id="tplSetupMessage" class="card mini" style="margin-top: 8px; padding: 10px;"></div>
+                <div style="margin-top: 10px;">
+                  <label for="tplDevName" class="mini" data-i18n="device_name">Device Name</label>
+                  <input id="tplDevName" class="form-control form-control-sm" type="text" maxlength="64">
+                </div>
+                <div class="mini muted" style="margin-top: 10px;" data-i18n="tpl_transports_lbl">Control the device over</div>
+                <div id="tplTransports" style="display: flex; flex-direction: column; gap: 4px; margin-top: 4px;"></div>
+                <div id="tplFields" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin-top: 10px;"></div>
+                <div id="tplSetupStatus" class="mini" style="margin-top: 8px;"></div>
+                <div class="actions" style="margin-top: 12px; display: flex; gap: 8px;">
+                  <button type="button" id="btnTplBack" class="btn btn-sm btn-ghost" data-i18n="tpl_back">Back</button>
+                  <button type="button" id="btnTplCreate" class="btn btn-sm btn-primary" data-i18n="tpl_create">Create device</button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- Command Edit Modal / Bottom Sheet -->
@@ -2147,6 +2235,10 @@
           <input id="btPairName" class="form-control" style="flex: 1; min-width: 130px;" value="Harmony Keyboard"
             maxlength="48" placeholder="Hub Name" data-i18n-placeholder="hub_name">
           <select id="btPairTargetDev" class="form-control" style="flex: 1; min-width: 130px;"></select>
+          <select id="btPairProfile" class="form-control" style="flex: 1; min-width: 130px;" title="Pair as" data-i18n-title="bt_profile_label">
+            <option value="keyboard" data-i18n="bt_profile_keyboard">Keyboard (Android TV, Fire TV, Apple TV, PC)</option>
+            <option value="ps3" data-i18n="bt_profile_ps3">PlayStation 3 (BD Remote Control)</option>
+          </select>
           <button id="btPairToggleBtn" type="button" class="btn btn-sm btn-primary" style="flex-shrink: 0;"
             data-i18n="start_pairing_mode">Start Pairing Mode</button>
           <button id="btDisconnBtn" type="button" class="btn btn-sm btn-danger" style="display: none; flex-shrink: 0;"
@@ -2154,6 +2246,15 @@
         </div>
         <div id="btPairHelp" class="help" style="margin-top: 6px;" data-i18n="bt_pair_target_hint">Select target device, click Start Pairing Mode, then
           open Bluetooth settings on your host device and choose Harmony.</div>
+        <div id="btPinBox" style="display: none; margin-top: 10px; padding: 10px; border: 1px solid var(--accent); border-radius: var(--radius-sm);">
+          <div id="btPinMsg" style="font-weight: 700; margin-bottom: 8px;"></div>
+          <div id="btPinRow" style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <input id="btPinInput" class="form-control" style="flex: 1; min-width: 120px; letter-spacing: 2px;" type="text"
+              inputmode="numeric" maxlength="16" autocomplete="off" placeholder="Code" data-i18n-placeholder="bt_pin_placeholder">
+            <button id="btPinSendBtn" type="button" class="btn btn-sm btn-primary" data-i18n="bt_pin_send">Send code</button>
+            <button id="btPinCancelBtn" type="button" class="btn btn-sm btn-secondary" data-i18n="cancel">Cancel</button>
+          </div>
+        </div>
 
         <div style="border-top: 1px solid var(--border); margin-top: 12px; padding-top: 10px;">
           <h4 style="font-size: 13px; margin-bottom: 6px;" data-i18n="paired_hosts">Paired Hosts & Connections</h4>
@@ -3912,6 +4013,14 @@ harmony_send_command:
             <span data-i18n="usb_wifi_setup_lbl">Wi-Fi setup over USB</span>
           </label>
           <div class="help" style="margin-top: 4px;" data-i18n="usb_wifi_setup_desc">A computer connected to the Hub's USB port can read the network name and set the Wi-Fi network (tools/set_wifi_usb.py). Turn this off if others can plug a cable into the Hub. Saved with the IP settings buttons below; it applies at once.</div>
+          <div id="usbWifiAdapterBlock" style="display: none; margin-top: 12px;">
+            <label style="display: flex; align-items: center; gap: 6px;">
+              <input type="checkbox" id="usbWifiAdapterToggle" name="usb_wifi_adapter" value="1">
+              <span data-i18n="usb_wifi_adapter_lbl">USB Wi-Fi adapter</span>
+            </label>
+            <div class="help" style="margin-top: 4px;" data-i18n="usb_wifi_adapter_desc">A USB Wi-Fi 5 adapter plugged in at boot becomes the Hub's Wi-Fi, with 5 GHz networks.</div>
+            <div id="usbWifiAdapterState" class="subtle" style="margin-top: 4px;"></div>
+          </div>
 
           <div class="actions" style="margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px;">
             <button type="button" class="btn btn-sm btn-primary btn-save-eth" data-apply="save"
@@ -3979,6 +4088,11 @@ harmony_send_command:
             <button type="button" class="btn btn-sm btn-secondary btn-save-wifi" data-apply="reboot"
               data-i18n="save_reboot">Save & Reboot</button>
             <span id="wifiSaveStatus" class="subtle" style="margin-left: 8px;"></span>
+          </div>
+          <div id="wifiPreviousKept" class="help" style="display: none; margin-top: 10px;" data-i18n="wifi_previous_kept_desc">A new network does not delete the previous one: it stays stored as a fallback, which the Hub joins when its network is not there. Forget removes it.</div>
+          <div id="wifiFallbacksBlock" style="display: none; margin-top: 8px;">
+            <strong data-i18n="wifi_fallbacks_lbl">Fallback networks</strong>
+            <div id="wifiFallbacksList" style="margin-top: 4px; display: flex; flex-direction: column; gap: 4px;"></div>
           </div>
         </form>
       </div>
@@ -4335,7 +4449,7 @@ harmony_send_command:
                 <strong style="font-size: 14px;" data-i18n="rf_receiver_service_lbl">RF Receiver Service (Harmony Elite / Ultimate / 950)</strong>
                 <span id="svcRfBadge" class="badge" data-i18n="checking">Checking...</span>
               </div>
-              <div class="muted mini" style="margin-top: 4px;"><span data-i18n="svc_rf_desc">Controls the RF daemon and the CC2544 transceiver. Note: the Atheros AR9344 shares its SPI bus with the flash memory.</span> (<code>hub_rf</code>)</div>
+              <div class="muted mini" style="margin-top: 4px;"><span data-i18n="svc_rf_desc">Controls the RF daemon and the CC2544 transceiver. Note: the Atheros AR9330 shares its SPI bus with the flash memory.</span> (<code>hub_rf</code>)</div>
             </div>
             <div style="display: flex; align-items: center; gap: 10px;">
               <button type="button" id="btnToggleRfSvc" class="btn btn-sm btn-secondary" data-i18n="toggle_rf">Toggle
@@ -4552,13 +4666,42 @@ harmony_send_command:
             <div>
               <label for="updateRepo" data-i18n="update_mirror_url">Update Mirror URL</label>
               <input id="updateRepo" class="form-control"
-                value="https://raw.githubusercontent.com/iranl/harmony-ng/ota/bin/mips/">
+                value="https://raw.githubusercontent.com/iranl/harmony-ng/ota4">
             </div>
             <div>
               <label for="updateToken" data-i18n="github_token">GitHub Token (Private repos only)</label>
               <input id="updateToken" type="password" class="form-control" placeholder="Optional token"
                 data-i18n-placeholder="placeholder_optional_token">
             </div>
+          </div>
+          <!-- shown from v4 on (checkBanners): v3 has no beta -->
+          <div id="updateChannelRow" class="row" style="margin-top: 8px; display: none;">
+            <div>
+              <label for="updateChannel" data-i18n="update_channel">Update channel</label>
+              <select id="updateChannel" class="form-control">
+                <option value="stable" data-i18n="update_channel_stable">Stable releases</option>
+                <option value="beta" data-i18n="update_channel_beta">Beta (pre-releases)</option>
+                <option value="nightly" data-i18n="update_channel_nightly" style="display: none;">Nightly build of main (development)</option>
+                <option value="dev" data-i18n="update_channel_dev" style="display: none;">Development build (pull request or branch)</option>
+              </select>
+            </div>
+          </div>
+          <!-- development builds (docs/DEV_BUILDS.md): the picker, why they are off, the installed build -->
+          <div id="updateDevRow" class="row" style="margin-top: 8px; display: none;">
+            <div>
+              <label for="updateDevBuild" data-i18n="update_dev_build">Development build</label>
+              <select id="updateDevBuild" class="form-control"></select>
+            </div>
+            <div class="actions" style="display: flex; gap: 8px; align-items: flex-end;">
+              <button id="updateDevChoose" type="button" class="btn btn-sm btn-primary" data-i18n="update_dev_choose">Choose this build</button>
+              <button id="updateDevRefresh" type="button" class="btn btn-sm btn-ghost" data-i18n="update_dev_refresh">Reload the list</button>
+            </div>
+          </div>
+          <div id="updateDevNotice" class="help" style="display: none; margin-top: 8px;"></div>
+          <div id="updateBuildInfo" class="help" style="display: none; margin-top: 8px;"></div>
+          <div id="updateBundleNotice" class="help" style="display: none; margin-top: 8px;">
+            <span id="updateBundleText"></span>
+            <a id="updateBundleLink" href="#" target="_blank" rel="noopener" data-i18n="update_open_release">Open the release page</a>
           </div>
           <div class="actions" style="margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px;">
             <button id="updateCheck" type="button" class="btn btn-sm btn-secondary" data-i18n="check_updates">Check for
@@ -4606,18 +4749,13 @@ harmony_send_command:
         </div>
       </div>
 
-      <!-- Stock Resources Storage Optimization -->
-      <div id="cardStockResources" class="card" style="margin-bottom: 14px;" hidden>
-        <h3 style="font-size: 15px; margin-bottom: 6px;" data-i18n="stock_resources_title">Stock Resources & Storage Optimization</h3>
-        <div class="help" data-i18n="stock_resources_desc">Logitech stock device and activity files in /data/resources, left over from the stock firmware. HarmonyNG does not use them after the stock import, but the stock firmware needs them: they can be removed only after a backup saved them (stock_resources_&lt;hub&gt;.tar, made by tools/backup_hub.py, which deploy_hub.py runs). tools/restore_stock.py puts them back.</div>
+      <!-- USB Storage: a USB stick for icons (non-essential files only) -->
+      <div id="cardUsbStorage" class="card" style="margin-bottom: 14px;">
+        <h3 style="font-size: 15px; margin-bottom: 6px;" data-i18n="usb_storage_title">USB Storage</h3>
+        <div class="help" data-i18n="usb_storage_desc">A USB stick (on a USB hub cable at the Hub's port) can hold all of the Hub's data and cache: settings, icons and plugins, with room to spare. The Hub then needs the stick: without it, it starts in rescue mode only (Wi-Fi and SSH, no remote control). The USB port stays in host mode, so the USB Wi-Fi setup from a PC is not available.</div>
         <div style="margin-top: 10px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
-          <div>
-            <span id="stockResourcesBadge" class="badge">...</span>
-            <span id="stockResourcesDetail" class="subtle mini" style="margin-left: 8px;"></span>
-          </div>
-          <div>
-            <button id="btnCleanStockResources" type="button" class="btn btn-sm btn-secondary" data-i18n="empty_stock_resources" disabled>Empty Stock Resources</button>
-          </div>
+          <span id="usbStorageStatus" class="subtle"></span>
+          <div id="usbStorageActions" style="display: flex; gap: 8px; flex-wrap: wrap;"></div>
         </div>
       </div>
 
@@ -4656,7 +4794,7 @@ harmony_send_command:
         <div class="modal-sheet-body">
           <div id="resetModalStep1">
             <p style="font-size: 13px; line-height: 1.5; color: var(--text); margin-top: 0;" data-i18n="uninstall_restore_factory_desc">
-              This will uninstall HarmonyNG software and restore official Logitech factory firmware and startup scripts.
+              This will uninstall Harmony-NG software and restore official Logitech factory firmware and startup scripts.
             </p>
             <div
               style="background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 6px; padding: 10px; margin: 12px 0;">

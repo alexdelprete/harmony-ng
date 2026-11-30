@@ -5,6 +5,7 @@
 #include "rf_ota.h"
 #include "timezone_db.h"
 #include "harmony_version.h"
+#include "ota_channel.h"
 #include "atomic_file.h"
 
 #include <stdio.h>
@@ -347,16 +348,8 @@ static void get_cached_tz_prefix(uint32_t now, char *out_prefix, uint8_t *out_le
     *out_len = s_cached_tz_len;
 }
 
-uint8_t rf_check_update_flags(uint8_t slot) {
-    uint8_t flags = 0;
-    int idx = (slot >= 1 && slot <= MAX_PAIRED_REMOTES) ? slot - 1 : 0;
-
-    /* 1. Config update check (pure in-memory): Hub config_version differs from remote */
-    if (g_config_version > 0 && g_config_version != g_remote_versions[idx].config_version) {
-        flags |= 0x01;
-    }
-
-    /* 2. OTA update check (cached from version metadata with 24h TTL; binary is fetched on-demand to /tmp) */
+/* The Hub's remote image version (remote_ui.version, else VERSION), cached for 24 h */
+static void ota_version_cache_refresh(void) {
     uint32_t now = (uint32_t)time(NULL);
     if (s_ota_cache_epoch == 0 || now < s_ota_cache_epoch || now - s_ota_cache_epoch >= OTA_CACHE_TTL_S) {
         const char *vdir = g_rf_version_dir ? g_rf_version_dir : "/data/harmony";
@@ -384,13 +377,35 @@ uint8_t rf_check_update_flags(uint8_t slot) {
         }
         s_ota_cache_epoch = now;
     }
+}
 
-    if (s_cached_ota_avail && s_cached_ota_ver[0]) {
-        if (harmony_version_compare(s_cached_ota_ver, g_remote_versions[idx].sw_version) > 0) {
-            flags |= 0x02;
-        }
+uint8_t rf_check_update_flags(uint8_t slot) {
+    uint8_t flags = 0;
+    int idx = (slot >= 1 && slot <= MAX_PAIRED_REMOTES) ? slot - 1 : 0;
+
+    /* 1. Config update check (pure in-memory): Hub config_version differs from remote */
+    if (g_config_version > 0 && g_config_version != g_remote_versions[idx].config_version) {
+        flags |= 0x01;
     }
+
+    /* 2. OTA update check (cached from version metadata with 24h TTL; binary is fetched on-demand to /tmp) */
+    if (rf_remote_ota_available(idx + 1)) flags |= 0x02;
     return flags;
+}
+
+/* The Hub's remote image (remote_ui.version) against the version the remote runs (its report,
+ * or the full version the last RF update sent while the report matches it). Newer, as for every
+ * release; "differs" when either side is a development build (four fields): a remote on 4.0.0.57
+ * under a Hub back on 4.0.0 is offered the release image, and the same development build on both
+ * sides is not offered again. The remote itself compares the Hub's three fields with its own
+ * version and shows no mark for a development build (RF carries three fields). */
+bool rf_remote_ota_available(uint8_t slot) {
+    ota_version_cache_refresh();
+    if (slot < 1 || slot > MAX_PAIRED_REMOTES || !s_cached_ota_avail || !s_cached_ota_ver[0]) return false;
+    const char *rv = rf_state_remote_version_full(slot);
+    int cmp = harmony_version_compare(s_cached_ota_ver, rv);
+    if (ota_version_is_dev(s_cached_ota_ver) || ota_version_is_dev(rv)) return cmp != 0;
+    return cmp > 0;
 }
 
 void rf_notify_update_available(uint8_t target_slot) {
@@ -614,24 +629,12 @@ static int icon_push_file_unlocked(int target_slot, const char *file_path, const
 }
 
 /* One icon transfer at a time: the remote keeps one icon receiver, and the config push and the
- * RF API both send icons. A transfer takes seconds, so the next one waits in 20 ms sleeps on this
- * flag (taken under a short lock): on the Hub, whose kernel has no futex, a thread blocked on a
- * held mutex spins. */
+ * RF API both send icons. A transfer takes seconds; the next one waits on the lock. */
 static pthread_mutex_t s_icon_tx_lock = PTHREAD_MUTEX_INITIALIZER;
-static bool s_icon_tx_busy;
 
 int rf_push_custom_icon_file(int target_slot, const char *file_path, const char *id_str) {
-    for (;;) {
-        pthread_mutex_lock(&s_icon_tx_lock);
-        bool mine = !s_icon_tx_busy;
-        if (mine) s_icon_tx_busy = true;
-        pthread_mutex_unlock(&s_icon_tx_lock);
-        if (mine) break;
-        usleep(20000);
-    }
-    int rc = icon_push_file_unlocked(target_slot, file_path, id_str);
     pthread_mutex_lock(&s_icon_tx_lock);
-    s_icon_tx_busy = false;
+    int rc = icon_push_file_unlocked(target_slot, file_path, id_str);
     pthread_mutex_unlock(&s_icon_tx_lock);
     return rc;
 }

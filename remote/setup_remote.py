@@ -87,7 +87,7 @@ DROPBEAR_PATH = find_candidate([
 ])
 DEFAULT_KEY_PATH = None
 
-# Backup of the rooted remote, before the HarmonyNG runtime is installed
+# Backup of the rooted remote, before the Harmony-NG runtime is installed
 BACKUP_DIR = REPO_DIR / "backups" / "remote"
 BACKUP_PATHS = ["data", "opt/luadraws", "etc"]
 # BusyBox binaries on the remote that may have a tar applet (stock /bin/busybox has none)
@@ -479,8 +479,10 @@ def step1_enable_usb_debug(pubkey_str: str, skip_fw_check: bool = False) -> bool
                 download_file,
                 parse_hfw2_bundle,
                 flash_firmware,
+                report_query_error,
             )
-            res = query_latest_firmware(target_skin, silent_on_empty=True)
+            query_errors: list = []
+            res = query_latest_firmware(target_skin, silent_on_empty=True, record_error=query_errors)
             fallback_skin = None
             if (not res or not res.get("Id")) and target_skin != DEFAULT_ELITE_SKIN:
                 # Some skins (e.g. 100, Harmony Ultimate 2013) have no entry of their own;
@@ -522,6 +524,10 @@ def step1_enable_usb_debug(pubkey_str: str, skip_fw_check: bool = False) -> bool
                                     sys.exit(1)
                 else:
                     print(f"[+] Remote is running the latest official firmware ({latest_fw}).")
+            elif query_errors and fallback_skin is None:
+                # The query above is silent (the fallback query prints its own error)
+                report_query_error(query_errors[-1])
+                print("[!] Firmware update check failed; continuing with the current firmware.")
 
         payload = build_payload(pubkey_str)
         print(f"[+] Self-extracting ARM Dropbear payload built: {len(payload):,} bytes")
@@ -870,7 +876,7 @@ def step2_install_permanent_ssh(pub_path: pathlib.Path, no_screen: bool = False,
             print(f"[-] SSH verification error: {e.stderr.strip()}")
         return False
 
-    # Back up the remote before the HarmonyNG runtime changes /data
+    # Back up the remote before the Harmony-NG runtime changes /data
     if not no_backup:
         backup_remote(pub_path.with_suffix(""))
 
@@ -1188,7 +1194,7 @@ def print_success(priv_path: pathlib.Path):
     print(" or simply:")
     print(f"    ssh root@{REMOTE_IP}")
     print()
-    print(" Next Step: Install HarmonyNG Custom Firmware & UI:")
+    print(" Next Step: Install Harmony-NG Custom Firmware & UI:")
     print(f"    python remote/deploy_remote.py --key {priv_path}")
     print("=" * 70 + "\n")
 

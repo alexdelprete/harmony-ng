@@ -1,16 +1,16 @@
-# HarmonyNG app design
+# Harmony-NG app design
 
-Design document, version 0.1 (2026-11-12). Status: proposal, not implemented. Lives in the
-alexdelprete fork only until agreed with upstream.
+Design document, version 0.2 (2026-11-30). Status: starting draft for roadmap phase 5 (discussion
+#314), open to revision and contributions. Not implemented.
 
-One design for every HarmonyNG client: the web app the Hub serves, the Android app, and a
-desktop app (macOS first). It covers identity, tokens, layout, every screen, components,
+One design for every Harmony-NG client: the web app the Hub serves, and the same app as an
+Android, iOS and desktop app. It covers identity, tokens, layout, every screen, components,
 behaviour and platform notes, so that a screen can be built from this document without asking
 what it should look like.
 
 The direction (a phone remote first, four tabs, Material 3, sheets that do one job) is inspired
 by the Melodious apps for the stock Harmony firmware. Only the ideas are taken: palette, values,
-wording, icons and code here are HarmonyNG's own.
+wording, icons and code here are Harmony-NG's own.
 
 ## 1. Principles
 
@@ -29,9 +29,9 @@ wording, icons and code here are HarmonyNG's own.
 
 ## 2. Identity
 
-- **Name:** HarmonyNG. "Harmony Hub", "Harmony Elite" and the other model names stay the names
+- **Name:** Harmony-NG. "Harmony Hub", "Harmony Elite" and the other model names stay the names
   of the hardware.
-- **Mark:** the existing HarmonyNG icon. One 64 px favicon and one 180 px home-screen icon,
+- **Mark:** the existing Harmony-NG icon. One 64 px favicon and one 180 px home-screen icon,
   inlined in the page.
 - **Feel:** calm, dark by default, large touch targets, little text. The remote looks like a
   keypad, not like a photo of a remote.
@@ -42,7 +42,7 @@ wording, icons and code here are HarmonyNG's own.
 ## 3. Colour
 
 Two themes, dark (default) and light, chosen by the system setting with a manual override in
-Settings. The values keep today's HarmonyNG look (deep navy, sky blue accent) and give every
+Settings. The values keep today's Harmony-NG look (deep navy, sky blue accent) and give every
 colour a role.
 
 ### 3.1 Tokens
@@ -268,7 +268,7 @@ A list of groups; each row has an icon tile, a title, one line of status and a c
 | Users and access | "Sign-in required" | users, roles, tokens, sign-in on or off |
 | Backup | "Last backup 3 days ago" | download, restore, rolling backups |
 | System | "Uptime 4 d · 2 MB free" | status, storage, services, logs, reboot |
-| Hubs | "Harmony Living" | known Hubs, discover, switch (wrapped apps and multi-Hub users) |
+| Hubs | "Living room" | known Hubs, discover, switch (wrapped apps and multi-Hub users) |
 | App | theme, language | theme (system, dark, light), language, haptics, about |
 
 ### 7.7 First run and sign-in
@@ -420,15 +420,23 @@ picker, drawn in the same tile.
 
 ## 15. Platforms
 
+One app, built once: a Svelte 5 web app. The Hub serves it to any browser, and Tauri 2 wraps the
+same build as the desktop app (Windows, macOS, Linux) and the phone apps (Android, iOS). Code that
+talks to devices outside the web page (Hub discovery, USB, SSH, firmware, backups, deploy,
+rooting) is one Rust library inside the Tauri app; the same library also builds a command-line
+tool. The desktop app needs no external scripts or tools.
+
 | Platform | Form | Adds |
 |---|---|---|
-| Web | served by the Hub, any browser | nothing to install; "Add to home screen" icon |
-| Android | today the web app in a native shell; the design allows a native app later without changing a screen | Hub discovery, haptics, hardware volume keys as VOL, and by priority: Quick Settings tile (Turn off), home-screen widget (activities), notification and lock-screen remote, deep links (`harmonyng://activity/<id>`) |
-| Desktop (macOS first, then Windows and Linux) | the same web app in a window | Hub discovery, menu-bar or tray item with the activities and Turn off, global media keys, deploy and update of the Hub from the app |
+| Web | served by the Hub, any browser | nothing to install; "Add to home screen" icon (also the way to use it on iOS without an app) |
+| Android | the app in Tauri | Hub discovery, haptics, hardware volume keys as VOL, and by priority: Quick Settings tile (Turn off), home-screen widget (activities), notification and lock-screen remote, deep links (`harmonyng://activity/<id>`); each extra is a small native plugin |
+| iOS | the app in Tauri | Hub discovery, haptics; built when the project has an Apple developer account |
+| Desktop (Windows, macOS, Linux) | the app in Tauri | Hub discovery, menu-bar or tray item with the activities and Turn off, global media keys, and the Hub and remote tools: rooting over USB, firmware, Wi-Fi over USB, backup and restore, deploy and update, the Linux 6.18 install, the stock config import |
 | Physical remotes | their own on-device interface (`REMOTE.md`) | shares names, icons, activity order and state words with the apps; not otherwise covered here |
 
 A feature exists in the web app first unless the platform makes it impossible there; a wrapped
-app never has a different way of doing the same thing.
+app never has a different way of doing the same thing. The device tools are the exception: they
+need USB or SSH and exist only in the desktop app.
 
 ## 16. Budget
 
@@ -441,8 +449,9 @@ app never has a different way of doing the same thing.
 
 ## 17. Moving from today's apps
 
-1. Tokens and base components (section 3 to 5, 8) in the new web UI, old token names aliased;
-   emoji replaced by icons.
+1. A new app (Svelte 5, Tauri 2), built by CI from the start and served by the Hub on request;
+   tokens and base components (section 3 to 5, 8); icons instead of emoji. `frontend/` gets no
+   more changes from here.
 2. Navigation: four tabs, routes, sub-page top bar; today's sections moved as in 6.3 without
    changing what they do.
 3. Remote tab (7.1 to 7.3) with the state strip, More keys, Switch activity, Fix it.
@@ -450,9 +459,12 @@ app never has a different way of doing the same thing.
 5. Devices tab: list with badges, device page, add device, device settings, tools.
 6. Settings pages, one by one, to the list and Save-bar pattern; Remotes first.
 7. Light theme, accessibility pass, language pass.
-8. Wrapped apps: connect screen, then the platform extras of section 15.
+8. Apps: connect screen, then the platform extras of section 15; the device tools move from the
+   Python scripts into the Rust library one at a time, each tested on a Hub and a remote before
+   its script is retired.
 
-The legacy web UI stays available until step 6 is complete, then is retired.
+The legacy web UI stays the default until the new app has every function it has, then it and
+`frontend/` are retired.
 
 ## 18. Do and don't
 
@@ -471,10 +483,9 @@ The legacy web UI stays available until step 6 is complete, then is retired.
 
 ## 19. Open questions
 
-- Native Android app or the wrapped web app with native extras: the tile, widget and
-  lock-screen remote need native code either way.
-- Desktop shell: Electron is the simple route and costs about 250 MB installed; a system
-  web-view shell is far smaller but differs per platform.
 - Icon set and its licence, to settle with upstream before step 1.
 - Whether the light theme is wanted in the first release or after step 6.
-- Which of today's two web UIs is the base. This document assumes the new one (`frontend/`).
+- Signing: Windows (SignPath Foundation offers free signing to open-source projects), macOS and
+  iOS (Apple developer account). Until then macOS builds are unsigned and documented.
+- Proposed in #314 (2026-11-30): a new app rather than `frontend/` or the legacy UI; Svelte 5;
+  Tauri 2 for desktop and phones; the device tools in a Rust library inside the app.

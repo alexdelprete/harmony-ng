@@ -1,6 +1,6 @@
 # Harmony Hub - USB Ethernet & Network Configuration Guide
 
-This guide covers setting up and configuring **high-speed USB Ethernet networking** on the **Logitech Harmony Hub** using **HarmonyNG**.
+This guide covers setting up and configuring **high-speed USB Ethernet networking** on the **Logitech Harmony Hub** using **Harmony-NG**.
 
 ---
 
@@ -8,7 +8,7 @@ This guide covers setting up and configuring **high-speed USB Ethernet networkin
 
 Stock Logitech firmware permanently restricts the Harmony Hub to 2.4 GHz Wi-Fi (`ath0`). The internal Micro-USB port was only configured for USB Device Gadget mode.
 
-**HarmonyNG** introduces a dynamic USB host subsystem and network watchdog:
+**Harmony-NG** introduces a dynamic USB host subsystem and network watchdog:
 - **Standard Harmony Hub (USB Host Mode)**:
   - Dynamically switches the USB controller to host mode (`start_usb_eth.sh` unloads the gadget drivers and loads `ehci-hcd`) and registers the dormant `ar7240-ehci.0` platform device with `register_ehci`, a `hub_util` applet, to provide true High-Speed (480 Mbps) USB 2.0 host functionality.
   - Requires an **OTG Micro-USB Ethernet Adapter with Power Cable** to provide both 5V DC power and a 10/100 Mbps RJ45 port.
@@ -20,7 +20,7 @@ Stock Logitech firmware permanently restricts the Harmony Hub to 2.4 GHz Wi-Fi (
   - **Ethernet Connected (Link Up)**: All traffic immediately migrates to Ethernet (`eth1` on Pro 2400; on a standard Hub the USB adapter's interface, usually `eth2`: `network_manager.sh` never takes `eth0` or `eth1` as a USB adapter). Subnet routes and default gateway are switched to the wired interface.
   - **Ethernet Disconnected (Cable Unplugged / Switch Off)**: Traffic automatically falls back to 2.4 GHz Wi-Fi (`ath0`) without dropping daemon services or activities: within a few seconds with a static address (the monitor notices the lost link at its next 3-second check), and after a new DHCP lease in DHCP mode (the monitor waits up to 10 more seconds for it).
 - **Unified Static IP Handover**: When configured with a static IP, the Hub maintains the **exact same IP address** across both Ethernet and Wi-Fi. Upon link handover, gratuitous ARP frames (`arping -U -A`) notify your home router and switches instantly, keeping all open Home Assistant, MQTT, WebSocket, and REST connections alive with zero reconnection delay.
-- **MIPS Big-Endian Offload Correction (`eth_fix`)**: The Hub's MIPS 24Kc big-endian architecture causes hardware TX checksum corruption in vendor USB Ethernet drivers (such as Realtek `r8152.ko`). HarmonyNG includes a dedicated userspace helper ([`eth_fix`](../payload/source/hub_util.c)) that automatically disables buggy hardware offloads via `SIOCETHTOOL` ioctl so that the Linux kernel computes 100% compliant TCP/UDP checksums in software.
+- **MIPS Big-Endian Offload Correction (`eth_fix`)**: The Hub's MIPS 24Kc big-endian architecture causes hardware TX checksum corruption in vendor USB Ethernet drivers (such as Realtek `r8152.ko`). Harmony-NG includes a dedicated userspace helper ([`eth_fix`](../payload/source/hub_util.c)) that automatically disables buggy hardware offloads via `SIOCETHTOOL` ioctl so that the Linux kernel computes 100% compliant TCP/UDP checksums in software.
 
 ---
 
@@ -53,16 +53,20 @@ Because the Hub requires power through its Micro-USB connector, you need an **OT
 ```
 
 ### Supported USB Ethernet Chipsets
-HarmonyNG bundles kernel drivers for these USB Ethernet chipsets in `/cache/modules/`. The IDs listed are the ones the shipped modules bind; an adapter with another ID of the same family (for example the ASIX AX88179 `0B95:1790`, AX88772B `0B95:772B`, SMSC LAN9505 `0424:9505` or Davicom DM9620 `0A46:9620`) is not supported by these module builds.
+The Linux 6.18 Hub system carries these drivers in its root file system (`build/kernel6/modules.list`): nothing is downloaded. With the Hub's USB port in host mode, `start_usb_eth.sh` reads the adapter's USB ID and loads its driver (`modprobe`, with the modules it needs). The kernel's drivers bind every ID of their family, so the list below is wider than the old stock-kernel builds.
 
-| Chipset Family | USB Vendor:Product IDs | Driver Modules | Notes |
+> [!WARNING]
+> **Use a high-speed (USB 2.0, 480 Mbps) adapter, hub or OTG cable.** On the stock kernel a network adapter at full or low speed (USB 1.1, or behind a USB 1.1 hub as in some OTG cables) froze the Hub as soon as its driver waited for received data. Until this is tested on Linux 6.18, `start_usb_eth.sh` loads no network driver while such a device is on the bus and logs `runs at full or low speed (USB 1.1)`. Check the speed with `cat /sys/bus/usb/devices/*/speed` (`480` is high speed, `12` full speed).
+
+| Chipset Family | Example USB IDs | Driver | Notes |
 | :--- | :--- | :--- | :--- |
-| **Realtek RTL8152 / RTL8153** | `0BDA:8152`, `0BDA:8153`, `2357:0601` | `r8152.ko` + `eth_fix` | **Tested & verified** (`0BDA:8152`, `0BDA:8153`). 10/100M Fast Ethernet. Automatic checksum fix applied on load. |
-| **ASIX AX88772 / AX88178** | `0B95:7720`, `0B95:772A`, `0B95:1720`, `0B95:1780`, `077B:2226`, `0846:1040` | `usbnet.ko`, `asix.ko` | Common in generic USB-to-LAN adapters. Standard software checksumming. |
-| **SMSC / Microchip LAN9500** | `0424:9500`, `0424:EC00` | `usbnet.ko`, `smsc95xx.ko` | Standard embedded Ethernet chipset. |
-| **Davicom DM9601** | `0A46:9601`, `0A46:0268`, `0A46:6688`, `0A46:8515` | `usbnet.ko`, `dm9601.ko` | Common low-cost 10/100 adapters. |
-| **USB CDC-Ethernet (Standard)** | Any USB device with Class `02` Subclass `06` | `usbnet.ko`, `cdc_ether.ko` | Standard Linux USB Communication Device Class. |
-| **Realtek RTL8150** | `0BDA:8150` | `rtl8150.ko` | Legacy 10/100M USB 1.1/2.0 adapter. |
+| **Realtek RTL8152 / RTL8153** | `0BDA:8152`, `0BDA:8153`, `2357:0601` | `r8152` | Tested on the stock kernel (`0BDA:8152`, `0BDA:8153`). Not yet tested on Linux 6.18. |
+| **ASIX AX88772 / AX88772B / AX88178** | `0B95:7720`, `0B95:772A`, `0B95:772B`, `0B95:1780`, `077B:2226`, `0846:1040` | `asix` | Not yet tested on Linux 6.18. |
+| **ASIX AX88179 / AX88178A** | `0B95:1790`, `0B95:178A` | `ax88179_178a` | Gigabit (the Hub's USB 2.0 port limits it). Not tested on a Hub. |
+| **SMSC / Microchip LAN95xx** | `0424:9500`, `0424:EC00`, `0424:9505` | `smsc95xx` | Not tested on a Hub. |
+| **Davicom DM96xx** | `0A46:9601`, `0A46:9620` | `dm9601` | Not tested on a Hub. |
+| **USB CDC-Ethernet / CDC-NCM** | Class `02` Subclass `06` / `0D` | `cdc_ether`, `cdc_ncm` | Phones, docks and generic adapters. Not tested on a Hub. |
+| **Realtek RTL8150** | `0BDA:8150` | `rtl8150` | A USB 1.1 (full speed) device: no driver is loaded for it while the guard above is in place. |
 
 ---
 

@@ -123,6 +123,28 @@ static void clear_activity_target(void) {
     unlink("/tmp/activity_target");
 }
 
+/* One more switch has begun: its number goes to /tmp/activity_switches, after the state file
+ * says "starting" or "stopping" and /tmp/activity_target names the activity. hub_rf keeps a
+ * remote's key layer (rf_keymap.h) only for the run of the activity it was turned on in, and
+ * the files above do not show it a switch that is over before it looks, or one that ends in the
+ * activity it began in. The count goes on from the file's, so it does not start again under a
+ * hub_rf that outlives this process. */
+static void note_activity_switch(void) {
+    static unsigned long s_switches;
+    static int s_loaded;
+    if (!s_loaded) {
+        FILE *f = fopen("/tmp/activity_switches", "r");
+        if (f) {
+            if (fscanf(f, "%lu", &s_switches) != 1) s_switches = 0;
+            fclose(f);
+        }
+        s_loaded = 1;
+    }
+    char line[24];
+    snprintf(line, sizeof(line), "%lu\n", ++s_switches);
+    (void)atomic_file_write_str("/tmp/activity_switches", line);
+}
+
 static void load_current_activity(void) {
     const char *path = PRIMARY_CURRENT_ACT_FILE;
     FILE *f = fopen(path, "r");
@@ -271,6 +293,18 @@ int orch_get_queued_activity(char *buf, size_t len) {
     return buf[0] != '\0';
 }
 
+void orch_get_status(orch_status_t *st) {
+    if (!st) return;
+    pthread_mutex_lock(&g_act_lock);
+    snprintf(st->activity, sizeof(st->activity), "%s", g_current_act);
+    st->busy = orch_is_busy();
+    if (st->busy) st->state = (strcmp(g_target_act, ORCH_POWEROFF_ID) == 0) ? ORCH_STATE_STOPPING : ORCH_STATE_STARTING;
+    else st->state = (strcmp(g_current_act, ORCH_POWEROFF_ID) == 0) ? ORCH_STATE_IDLE : ORCH_STATE_RUNNING;
+    st->sending = orch_is_sending();
+    snprintf(st->queued, sizeof(st->queued), "%s", g_queued_act);
+    pthread_mutex_unlock(&g_act_lock);
+}
+
 /* True when id names a configured activity (PowerOff's "-1" included) */
 static int activity_known(const char *id) {
     if (strcmp(id, ORCH_POWEROFF_ID) == 0) return 1;
@@ -311,23 +345,34 @@ static void orch_start_queued(void) {
     }
     strncpy(next, g_queued_act, sizeof(next) - 1);
     next[sizeof(next) - 1] = '\0';
-    g_queued_act[0] = '\0';
+    /* The queued id stays until the switch below is busy: switch_activity_locked() empties the
+     * queue in the same hold of g_act_lock that makes the state starting (or stopping). Emptied
+     * here, a reader between the two saw nothing running, nothing queued and nothing being sent,
+     * and an update was let through just before the queued switch began (CI, 2026-11-28). The
+     * queue cannot change meanwhile: requests take the queue lock, which the main loop holds. */
     char cur[sizeof(g_current_act)];
     snprintf(cur, sizeof(cur), "%s", g_current_act);
     pthread_mutex_unlock(&g_act_lock);
     if (strcmp(next, cur) == 0) {
         printf("[*] Orch: queued request %s is the activity reached, nothing to do\n", next);
         pthread_mutex_lock(&g_act_lock);
+        g_queued_act[0] = '\0';
         set_state(g_state); /* publishes the emptied queue */
         pthread_mutex_unlock(&g_act_lock);
         return;
     }
     printf("[*] Orch: starting the queued request %s\n", next);
     fflush(stdout);
+#ifdef TEST_HARNESS
+    /* widens the hand-off, so test_update_activity_guard.py sees a reader inside it */
+    const char *d = getenv("HARMONY_TEST_HANDOFF_DELAY_MS");
+    if (d && *d) usleep((useconds_t)strtoul(d, NULL, 10) * 1000);
+#endif
     if (orch_switch_activity(next, 0, NULL, 0) < 0) {
-        /* deleted since it was queued, or its transition cannot be built: nothing published the
-         * emptied queue yet */
+        /* deleted since it was queued (its id is still in the queue), or its transition cannot
+         * be built (the queue was emptied, not published yet) */
         pthread_mutex_lock(&g_act_lock);
+        g_queued_act[0] = '\0';
         set_state(g_state);
         pthread_mutex_unlock(&g_act_lock);
     }
@@ -775,6 +820,10 @@ static void orch_format_preview_json(const char *target_id,
         }
         if (steps[i].device_id[0]) cJSON_AddStringToObject(st, "deviceId", steps[i].device_id);
         if (steps[i].command_name[0]) cJSON_AddStringToObject(st, "command", steps[i].command_name);
+        /* a combined device's command whose transport is off its list: the run skips it */
+        if (steps[i].device_id[0] && steps[i].command_name[0] &&
+            hw_device_command_transport_off(steps[i].device_id, 0, steps[i].command_name))
+            cJSON_AddStringToObject(st, "notSent", "transport off");
         cJSON_AddNumberToObject(st, "delayMs", steps[i].delay_ms);
         cJSON_AddItemToArray(arr, st);
     }
@@ -787,6 +836,9 @@ static void orch_format_preview_json(const char *target_id,
         cJSON_AddNumberToObject(st, "type", (int)bg_steps[i].step.type);
         if (bg_steps[i].step.device_id[0]) cJSON_AddStringToObject(st, "deviceId", bg_steps[i].step.device_id);
         if (bg_steps[i].step.command_name[0]) cJSON_AddStringToObject(st, "command", bg_steps[i].step.command_name);
+        if (bg_steps[i].step.device_id[0] && bg_steps[i].step.command_name[0] &&
+            hw_device_command_transport_off(bg_steps[i].step.device_id, 0, bg_steps[i].step.command_name))
+            cJSON_AddStringToObject(st, "notSent", "transport off");
         cJSON_AddNumberToObject(st, "delayMs", bg_steps[i].step.delay_ms);
         cJSON_AddNumberToObject(st, "relativeOffsetMs", bg_steps[i].relative_offset_ms);
         cJSON_AddNumberToObject(st, "anchorStep", bg_steps[i].anchor_step);
@@ -857,6 +909,10 @@ static int switch_activity_locked(const char *target_activity_id, int dry_run,
          * idle): the Logitech shim answers a runactivity on them. */
         int off = (strcmp(target_activity_id, ORCH_POWEROFF_ID) == 0);
         set_state(off ? ORCH_STATE_STOPPING : ORCH_STATE_STARTING);
+        write_activity_target(target_activity_id); /* a switch, as below: no Help re-send */
+        /* not counted as a switch: nothing changes, so a remote's key layer stays on when a
+         * client asks again for the activity that runs (an automation, a second tap) */
+        clear_activity_target();
         set_state(off ? ORCH_STATE_IDLE : ORCH_STATE_RUNNING);
         pthread_mutex_unlock(&g_act_lock);
         printf("[*] Orch: %s is the current activity, nothing to do\n", target_activity_id);
@@ -889,11 +945,18 @@ static int switch_activity_locked(const char *target_activity_id, int dry_run,
         return 0;
     }
 
+    /* busy from here on; the event follows once the steps are queued. A request queued behind
+     * the transition that just ended is this one (orch_start_queued): it leaves the queue in the
+     * same hold of the lock, so no reader sees the Hub between the two with nothing to do. */
+    pthread_mutex_lock(&g_act_lock);
     strncpy(g_target_act, target_activity_id, sizeof(g_target_act) - 1);
-    /* busy from here on; the event follows once the steps are queued */
     set_state_ex((strcmp(target_activity_id, ORCH_POWEROFF_ID) == 0) ? ORCH_STATE_STOPPING : ORCH_STATE_STARTING, 0);
-
+    g_queued_act[0] = '\0';
+    pthread_mutex_unlock(&g_act_lock);
+    /* the target before the count: hub_rf that sees the new count and a starting state with no
+     * target takes it for a Help re-send, and lets a layer come on (rf_keymap.c) */
     write_activity_target(target_activity_id);
+    note_activity_switch();
     if (strcmp(target_activity_id, ORCH_POWEROFF_ID) == 0) {
         hub_send_btstack_cmd("stop_reconnect\n");
     }

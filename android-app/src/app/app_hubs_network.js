@@ -1,4 +1,6 @@
 import { HarmonyClient } from '../api.js';
+import { DEFAULT_OTA_URL, setOtaSource, otaSource } from '../update_source.js';
+import { devInvolved, noWayBackText } from '../dev_builds.js';
 import { getSavedHubs, saveHub, deleteHub, getActiveHub, setActiveHubId } from '../storage.js';
 import { createAppToken, revokeAppToken, hubBaseUrl, loginFields, withLoginCheck, finishReplace } from '../app_token.js';
 import { RemoteEngine } from '../remote-engine.js';
@@ -77,7 +79,10 @@ export class HarmonyAppHubsNetwork extends HarmonyAppAuthUsers {
 
       const localVer = stat.local_version || ('v' + (sys.version || APP_VERSION));
       const targetRemote = remoteVer || '';
-      const hasUpdate = Boolean(targetRemote && localVer && this.isVersionOlder(localVer, targetRemote));
+      // a development channel or build: the Hub's answer (dev_builds.js)
+      const hasUpdate = devInvolved(stat) ? Boolean(stat.update_available)
+        : Boolean(targetRemote && localVer && this.isVersionOlder(localVer, targetRemote));
+      const kernelState = this.kernelRetryState(stat);
 
       let remotesInfo = '';
       if (rfStat?.slots && Array.isArray(rfStat.slots)) {
@@ -89,7 +94,7 @@ export class HarmonyAppHubsNetwork extends HarmonyAppAuthUsers {
       }
 
       if (log) {
-        log.textContent = tf('ver_hub_firmware', { value: sys.firmware || stat.fw_version || '4.15.600' }) + '\n' +
+        log.textContent = tf('ver_hub_firmware', { value: sys.firmware || stat.fw_version || t('unknown_lc') }) + '\n' +
           tf('ver_hub_webui', { value: this.appVersion || APP_VERSION }) + '\n' +
           tf('ver_hub_daemon', { value: sys.version || stat.current_version || APP_VERSION }) + '\n' +
           tf('ver_commit', { value: stat.commit || sys.commit || 'dev' }) + '\n' +
@@ -97,10 +102,37 @@ export class HarmonyAppHubsNetwork extends HarmonyAppAuthUsers {
           remotesInfo +
           tf('ver_local_hub', { value: localVer }) + '\n' +
           tf('ver_online', { value: remoteVer || t('unknown_lc') }) + '\n' +
-          tf('ver_status', { value: hasUpdate ? `⚠️ ${t('update_available_short')}` : `✓ ${t('up_to_date')}` });
+          tf('ver_status', {
+            value: kernelState ? `⚠️ ${t(kernelState === 'incomplete' ? 'hub_kernel_incomplete_desc' : 'hub_kernel_retry_desc')}`
+              : hasUpdate ? `⚠️ ${t('update_available_short')}`
+              : noWayBackText(stat, tf) ? `⚠️ ${noWayBackText(stat, tf)}` : `✓ ${t('up_to_date')}`
+          });
       }
     } catch (err) {
       if (log) log.textContent = tf('version_info_failed', { error: err.message });
+    }
+  }
+
+  /* The repo argument of an update request: '' for the default source (the Hub picks its own
+     branch), the field's value for a mirror */
+  explicitRepo(value) {
+    const clean = (value || '').trim().replace(/\/+$/, '').replace(/\/bin\/mips$/, '').replace(/\/+$/, '');
+    return clean === DEFAULT_OTA_URL ? '' : clean;
+  }
+
+  /* The update source field is the Hub's update_repo setting: the default URL is stored as
+     empty, so the Hub follows the official source if it moves. */
+  async saveUpdateRepo(value) {
+    const clean = (value || '').trim().replace(/\/+$/, '').replace(/\/bin\/mips$/, '').replace(/\/+$/, '');
+    const stored = clean === DEFAULT_OTA_URL ? '' : clean;
+    // unchanged: no settings write (a flash write and the settings applied again) per click
+    if ((clean || DEFAULT_OTA_URL) === otaSource()) return;
+    try {
+      await this.client.saveSettings({ update_repo: stored });
+      setOtaSource(stored);
+    } catch (err) {
+      showToast(tf('error_msg', { error: err.message }), 'error');
+      throw err;
     }
   }
 
@@ -110,18 +142,36 @@ export class HarmonyAppHubsNetwork extends HarmonyAppAuthUsers {
     const tokenInput = document.getElementById('updateToken')?.value.trim() || '';
     try {
       if (log) log.textContent = t('checking_update_repo');
-      // A custom repo: the Hub reads its VERSION itself (the official one says nothing about it)
-      const remoteVer = repoInput ? '' : await this.fetchOnlineHubVersion(tokenInput);
+      // the field is the update_repo setting: save it, then read VERSION of that source
+      await this.saveUpdateRepo(repoInput);
+      const remoteVer = await this.fetchOnlineHubVersion(tokenInput);
 
-      const res = await this.client.checkUpdate(true, repoInput, tokenInput, remoteVer);
+      // the default source goes as none: the Hub's own (update.sh maps it per system: a v3 Hub
+      // keeps its v3 branch), never the v4 URL the field shows
+      const res = await this.client.checkUpdate(true, this.explicitRepo(repoInput), tokenInput, remoteVer);
       const stat = await this.client.getUpdateStatus().catch(() => ({}));
       if (log) {
         const displayRemote = remoteVer ? `v${remoteVer}` : (stat.remote_version || res.remote_version || t('unknown_lc'));
         const curVer = stat.current_version || APP_VERSION;
         const targetVer = remoteVer || (stat.remote_version ? stat.remote_version.replace(/^v/, '') : (res.remote_version ? res.remote_version.replace(/^v/, '') : ''));
-        const hasUpdate = Boolean(targetVer && curVer && this.isVersionOlder(curVer, targetVer));
+        const hasUpdate = devInvolved(stat) ? Boolean(stat.update_available)
+          : Boolean(targetVer && curVer && this.isVersionOlder(curVer, targetVer));
+        // up to date: the next major version (v4, VERSION_V4 on the v3 branch), release bundle only
+        const nextMajor = String(stat.next_major_version || res.next_major_version || this.onlineNextMajor || '').replace(/^v/, '');
+        const showNext = !hasUpdate && Boolean(nextMajor && curVer && nextMajor.split('.')[0] !== String(curVer).replace(/^v/, '').split('.')[0]
+          && this.isVersionOlder(curVer, nextMajor));
+        const noticeVer = showNext ? nextMajor : targetVer;
+        const bundleUrl = hasUpdate || showNext ? this.bundleOnlyUrl(curVer, noticeVer, { ...res, ...stat }) : '';
+        this.showBundleNotice(noticeVer, bundleUrl);
+        const kernelState = this.kernelRetryState(stat);
         log.textContent = tf('update_check_result', { local: curVer, remote: displayRemote }) + '\n' +
-          tf('ver_status', { value: hasUpdate ? `⚠️ ${tf('update_available_install', { version: displayRemote })}` : `✓ ${t('hub_is_up_to_date')}` });
+          tf('ver_status', {
+            value: kernelState ? `⚠️ ${t(kernelState === 'incomplete' ? 'hub_kernel_incomplete_desc' : 'hub_kernel_retry_desc')}`
+              : !hasUpdate && noWayBackText(stat, tf) ? `⚠️ ${noWayBackText(stat, tf)}`
+              : !hasUpdate ? `✓ ${t('hub_is_up_to_date')}` + (bundleUrl ? `\n⚠️ ${tf('update_bundle_only', { version: noticeVer })} ${bundleUrl}` : '')
+              : bundleUrl ? `⚠️ ${tf('update_bundle_only', { version: targetVer })} ${bundleUrl}`
+              : `⚠️ ${tf('update_available_install', { version: displayRemote })}`
+          });
       }
     } catch (err) {
       if (log) log.textContent = tf('update_check_failed_msg', { error: err.message });
@@ -132,12 +182,22 @@ export class HarmonyAppHubsNetwork extends HarmonyAppAuthUsers {
     const repo = document.getElementById('updateRepo')?.value.trim();
     const token = document.getElementById('updateToken')?.value.trim();
     const log = document.getElementById('updateLog');
+    // a release for the release bundle only: the page instead of an install the Hub would refuse.
+    // Not for a mirror: the banner is worked out from the official branch, the mirror may hold a
+    // release of this major version (the Hub refuses what it has to, update_error says why).
+    const official = !repo || /^https:\/\/raw\.githubusercontent\.com\/iranl\/harmony-ng\/ota(4|-beta)?(\/bin\/mips)?\/?$/.test(repo);
+    if (this.bannerReleaseUrl && official) {
+      if (log) log.textContent = `${t('update_open_release')}: ${this.bannerReleaseUrl}`;
+      window.open(this.bannerReleaseUrl, '_blank', 'noopener');
+      return;
+    }
     if (!await showConfirm(t('update_confirm', 'Download and apply update? Hub services will restart.'), { title: t('software_update'), okText: t('update_btn') })) return;
     const before = await this.client.getUpdateStatus().catch(() => ({}));
     try {
+      await this.saveUpdateRepo(repo);
       this.showUpdatingOverlay(t('hub_downloading_update'));
       if (log) log.textContent = t('update_applying', 'Applying software update...');
-      await this.client.applyUpdate(token, repo);
+      await this.client.applyUpdate(token, this.explicitRepo(repo));
     } catch (err) {
       // "busy": an update started elsewhere (another tab) runs already: follow that one
       if (err.status !== 409 || err.data?.status !== 'busy') {
@@ -245,7 +305,11 @@ export class HarmonyAppHubsNetwork extends HarmonyAppAuthUsers {
         finish(tf('hub_update_failed_msg', { error: st.update_error || t('unknown_lc') }), 'error');
         return;
       }
-      if (cur && ((base && this.isVersionOlder(base, cur)) || (target && !this.isVersionOlder(cur, target)))) {
+      // done: another version than before (back from a development build is a lower one), or
+      // the target reached
+      const sameVer = (a, b) => !this.isVersionOlder(a, b) && !this.isVersionOlder(b, a);
+      if (cur && ((base && !sameVer(base, cur)) || (target && sameVer(cur, target)) ||
+                  (target && !devInvolved(st) && !this.isVersionOlder(cur, target)))) {
         finish(tf('hub_update_complete_ver', { version: cur }), 'success');
         await this.refreshData();
         return;
@@ -288,60 +352,6 @@ export class HarmonyAppHubsNetwork extends HarmonyAppAuthUsers {
       alert(t('reboot_sent', 'Reboot command sent to hub. Reconnecting in 30 seconds...'));
     } catch (err) {
       alert(t('reboot_failed', 'Reboot failed: ') + err.message);
-    }
-  }
-
-  async cleanStockResources() {
-    const disk = await this.client.getSystemDisk().catch(() => null);
-    const kb = disk?.stock_resources_kb ?? 0;
-    const msg = tf('clean_stock_resources_confirm', { kb });
-    if (!await showConfirm(msg, {
-      title: t('clean_stock_resources_title', 'Empty Stock Resources'),
-      okText: t('empty_resources', 'Empty Resources'),
-      danger: true
-    })) return;
-
-    try {
-      const res = await this.client.cleanStockResources();
-      showToast(tf('freed_stock_resources_toast', { kb: res?.freed_kb ?? kb }), 'success');
-      await this.refreshStockResources();
-      if (typeof this.refreshDiskSpace === 'function') await this.refreshDiskSpace();
-    } catch (err) {
-      showToast(t('clean_resources_failed', 'Failed to empty stock resources: ') + err.message, 'error');
-    }
-  }
-
-  async refreshStockResources() {
-    const card = document.getElementById('cardStockResources');
-    const badge = document.getElementById('stockResourcesBadge');
-    const detail = document.getElementById('stockResourcesDetail');
-    const btn = document.getElementById('btnCleanStockResources');
-    if (!card) return;
-    if (btn) btn.disabled = true;
-
-    try {
-      const disk = await this.client.getSystemDisk();
-      const kb = disk?.stock_resources_kb;
-      // Firmware without the stock resources delete: no card
-      card.hidden = typeof kb !== 'number';
-      if (card.hidden) return;
-      const canEmpty = disk.can_empty_stock_resources === true;
-      if (badge) {
-        badge.textContent = `${kb} kB`;
-        badge.className = `badge ${kb > 0 ? 'warn' : 'ok'}`;
-      }
-      if (detail) {
-        detail.textContent = kb === 0 ? t('stock_resources_empty')
-          : canEmpty ? tf('stock_resources_used', { kb })
-          : !disk.stock_resources_saved ? t('stock_resources_not_saved') : t('stock_resources_not_imported');
-      }
-      if (btn) {
-        // style, not the hidden attribute: .btn sets display, which wins over [hidden]
-        btn.style.display = kb === 0 ? 'none' : '';
-        btn.disabled = !canEmpty;
-      }
-    } catch {
-      if (badge) badge.textContent = t('unknown');
     }
   }
 

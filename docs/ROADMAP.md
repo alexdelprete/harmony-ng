@@ -1,6 +1,6 @@
-# HarmonyNG roadmap
+# Harmony-NG roadmap
 
-Version 0.3 (2026-11-24). Status: proposal for review. It collects the items of issue #17, the
+Version 0.4 (2026-11-24). Status: proposal for review. It collects the items of issue #17, the
 work in progress on branches and the open design questions into phases with tasks, priorities
 and a status for each task.
 
@@ -122,6 +122,7 @@ toggle fires once from every input.
 | 2.11 | Favourite channels on the touch remotes | P2 | M | open |
 | 2.12 | Screenless remotes (Companion, Smart Control): long press on the activity keys, same editor as the touch remotes | P2 | M | open (unpair of screenless remotes, #263; long press open) |
 | 2.13 | Acknowledged key delivery over RF, if the loss counter of #209 shows losses in real use | P2 | M | open |
+| 2.14 | Key layers: a set of key bindings per remote slot that comes before the running activity's own while it is on, turned on and off by a key or over the API (map format, RF key handling, API; the editors are open) | P2 | M | in progress (`feat/key-layers`) |
 
 ## Phase 3. Activity engine
 
@@ -205,7 +206,7 @@ version.
 |---|---|---|---|---|
 | 6.1 | Deploy and update with a preflight (space, versions, reachability), staged files, verified switch-over and automatic roll back, on Hub and remote | P1 | L | in progress (signed updates, verify then install #197, atomic remote install #198, deploy dry run, real update state and service restart #249, Ed25519 checks #254, #276; automatic roll back open) |
 | 6.2 | One guided installer for the first install (root, back up, install, migrate stock configuration) with a dry run | P1 | L | open |
-| 6.3 | Setting up a factory-fresh Hub without a Logitech account: research, then document or automate | P2 | M | done (set on the board) |
+| 6.3 | Setting up a factory-fresh Hub without a Logitech account: research, then document or automate | P2 | M | not needed: Harmony-NG installs on a factory-fresh Hub with no Logitech account the same way as on a set-up Hub |
 | 6.4 | Infrared encoder coverage: list of protocols seen in the stock database against the encoder, add the missing common ones | P1 | M | in progress (Samsung, Toshiba, Saitek, Sky 28 Bit encoders #279; stock polarity #282; START played once #283; press frames as stock #288 in review; no coverage list yet) |
 | 6.5 | Code import from more formats (Pronto, Flipper, LIRC, pasted lists) with a preview that explains what was skipped | P1 | M | open |
 | 6.6 | Backup and restore: one bundle, checked before restore, secrets left out unless asked | P1 | M | in progress (`backup_hub.py`; import checked before it is applied #195; slot table restore #277; USB storage restore in #250) |
@@ -216,7 +217,7 @@ version.
 | 6.11 | Recovery when the Hub is on no network: Wi-Fi set over USB from a computer, as the stock firmware did | P1 | M | done (#234, #236); emergency boot path and an Ethernet adapter on the port not yet tested on hardware |
 | 6.12 | Free flash on the Hub: one copy of the SSH server, stock resources that can be emptied | P1 | S | done (#239, #246, #254, #258, #264) |
 | 6.13 | RF protocol version exchanged between Hub and remote, so mixed versions are detected | P2 | M | open (deferred in #220) |
-| 6.14 | Allow OTA using dev/beta builds, OTA from PRs: an update channel besides the releases, so a Hub and its remotes can take a development or beta build, or the build of a pull request, for testing | P2 | M | open (a configurable update source is in #250, in review) |
+| 6.14 | Allow OTA using dev/beta builds, OTA from PRs: an update channel besides the releases, so a Hub and its remotes can take a development or beta build, or the build of a pull request, for testing | P2 | M | implemented (nightly, pull request and branch builds signed with a development key, channels nightly, pr:N, branch:NAME on v4 Hubs; docs/DEV_BUILDS.md); in use once the development key and the Environment ota-dev are set up and VERSION on main is 4.x |
 
 ## Items of issue #17
 
@@ -256,7 +257,7 @@ once; phase 5 delivered screen by screen along the way.
 
 ## Not planned
 
-- Running the stock Logitech engine next to HarmonyNG, or patching stock binaries.
+- Running the stock Logitech engine next to Harmony-NG, or patching stock binaries.
 - Cloud services, accounts or telemetry of any kind.
 - Absolute values on keys (a volume level, a brightness percentage): remote keys are steps.
 - Support for Hub firmware other than the versions the install guide names, until someone can
@@ -284,3 +285,4 @@ this repository) holds the state.
 | 0.1 | 2026-11-13 | First proposal (not published) |
 | 0.2 | 2026-11-18 | Status of every task after v2.4.2 and the work merged since; items of #17 with their status; tasks 0.13, 2.13, 4.9, 5.15, 6.11, 6.12, 6.13 added; tracking on the project board with draft items instead of one issue per task |
 | 0.3 | 2026-11-24 | Task 3.7 says that `device_command` covers commands from every source (web UI and API sends give no event today); tasks 4.10 and 6.14 added from the board |
+| 0.4 | 2026-11-24 | Task 2.14 (key layers) added with its pull request |

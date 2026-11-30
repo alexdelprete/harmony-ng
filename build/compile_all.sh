@@ -7,6 +7,15 @@ REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 SRC="$REPO_ROOT/payload/source"
 BIN="$REPO_ROOT/payload/bin"
 OUT="$SCRIPT_DIR/output"
+# The binaries link the toolchain's shared uClibc-ng 1.0.24, the C library of the Linux 6.18 Hub
+# root file system (build/build_rootfs6.sh); the stock kernel and its uClibc 0.9.30 are not
+# supported. LINK=static only for the rescue hub_util (target util): tools/install_kernel6.py
+# runs it on the stock system and tools/rollback_kernel6.py while it overwrites the root file
+# system, where no uClibc-ng is usable. It goes to build/output/kernel6/static.
+if [ "${LINK:-dynamic}" = static ]; then
+    BIN="$SCRIPT_DIR/output/kernel6/static"
+    OUT="$SCRIPT_DIR/output/kernel6/static/out"
+fi
 for t in "$SCRIPT_DIR/toolchains"/mips32--uclibc--stable*; do
     if [ -d "$t/bin" ]; then
         export PATH="$t/bin:$PATH"
@@ -47,7 +56,8 @@ if [ -n "$PYTHON" ] && [ -f "$REPO_ROOT/scripts/bump_version.py" ]; then
 fi
 
 # Section GC: each function and object in its own section, the unreferenced ones dropped at link
-CFLAGS="-Wall -Os -flto -static -s -DNDEBUG -ffunction-sections -fdata-sections -Wl,--gc-sections"
+CFLAGS="-Wall -Os -flto -s -DNDEBUG -ffunction-sections -fdata-sections -Wl,--gc-sections"
+[ "${LINK:-dynamic}" = static ] && CFLAGS="$CFLAGS -static"
 # The commit the Hub reports (/api/status and the OTA status said "dev" for every release)
 GIT_COMMIT=$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo dev)
 CFLAGS="$CFLAGS -DHARMONY_COMMIT=\"$GIT_COMMIT\""
@@ -55,17 +65,34 @@ CFLAGS="$CFLAGS -DHARMONY_COMMIT=\"$GIT_COMMIT\""
 BUILD_STAMP="$OUT/.build_stamp"
 : > "$BUILD_STAMP"
 # Extra OTA release key for test builds only, e.g. OTA_KEY_CFLAGS=-DOTA_EXTRA_PUBKEY=0x12,0x34,... (32 bytes)
+# (also -DOTA_EXTRA_DEV_PUBKEY=...: a development key; hub_daemon gets it too, so its answer to
+# "is there a development channel" is the one of hub_util and hub_rf)
 OTA_KEY_CFLAGS="${OTA_KEY_CFLAGS:-}"
+# What kind of build this is, for GET /api/update-status "build" (harmony_version.h): set by the
+# development build workflow (build/ci_build_all.sh), release otherwise. HARMONY_BUILD_KIND:
+# release, nightly, pr or branch; HARMONY_BUILD_REF: the pull request number or the branch folder
+# name. Anything else is not used (they end up in the binaries as strings).
+case "${HARMONY_BUILD_KIND:-release}" in
+    nightly|pr|branch)
+        case "${HARMONY_BUILD_REF:-}" in
+            *[!A-Za-z0-9._-]*) echo "[-] HARMONY_BUILD_REF not usable: ${HARMONY_BUILD_REF}" >&2; exit 1 ;;
+        esac
+        CFLAGS="$CFLAGS -DHARMONY_BUILD_KIND=\"$HARMONY_BUILD_KIND\" -DHARMONY_BUILD_REF=\"${HARMONY_BUILD_REF:-}\""
+        ;;
+    release) ;;
+    *) echo "[-] HARMONY_BUILD_KIND not usable: ${HARMONY_BUILD_KIND}" >&2; exit 1 ;;
+esac
 COMPAT_SRC=""
 # Build date in UTC (YYYYMMDD) for the time sync in hub_ntp.c: a clock before it is not set yet
 CFLAGS="$CFLAGS -DHUB_BUILD_DATE_UTC=$(date -u +%Y%m%d)"
 
 TARGET="${1:-all}"
 
-# BearSSL (build/fetch_bearssl.sh pins the commit) is on the Hub once: payload/lib/libbearssl.so.0,
+# BearSSL (build/fetch_bearssl.sh pins the commit; sources in build/vendor/bearssl, no download)
+# is on the Hub once: payload/lib/libbearssl.so.0,
 # trimmed to the functions in build/bearssl_exports.txt. hub_fetch (the Hub's only TLS client) and
-# the plugins link it (-l:libbearssl.so.0, started with LD_LIBRARY_PATH=/data/harmony/lib: the
-# stock ld-uClibc ignores rpath). The static core binaries carry no TLS (hub_daemon runs hub_fetch).
+# the plugins link it (-l:libbearssl.so.0, found through LD_LIBRARY_PATH=/data/harmony/lib). The
+# core binaries carry no TLS (hub_daemon runs hub_fetch).
 BEARSSL_DIR="${BEARSSL_DIR:-$SCRIPT_DIR/tmp/bearssl}"
 BEARSSL_OUT="$SCRIPT_DIR/tmp/bearssl_mips"
 BEARSSL_SONAME="libbearssl.so.0"
@@ -73,12 +100,8 @@ BEARSSL_EXPORTS="$SCRIPT_DIR/bearssl_exports.txt"
 LIB="$REPO_ROOT/payload/lib"
 READELF="${CC%gcc}readelf"
 
-# fails when a dynamic binary or library imports what the Hub's stock uClibc 0.9.30 lacks
-check_stock_libc() {
-    if "$READELF" --dyn-syms -W "$1" | grep -q '__ctype_'; then
-        echo "[!] $1 imports __ctype_* symbols the Hub's uClibc lacks" >&2
-        exit 1
-    fi
+# fails when a binary or library needs other libraries than the listed ones
+check_needed() {
     needed=$("$READELF" -d "$1" | grep NEEDED | sed 's/.*\[\(.*\)\]/\1/' | tr '\n' ' ')
     if [ "$needed" != "$2" ]; then
         echo "[!] $1 needs '$needed', not '$2'" >&2
@@ -88,30 +111,31 @@ check_stock_libc() {
 
 build_bearssl() {
     BEARSSL_DIR="$BEARSSL_DIR" sh "$SCRIPT_DIR/fetch_bearssl.sh"
-    stamp="$(git -C "$BEARSSL_DIR" rev-parse HEAD) $CC $BEARSSL_SONAME $(md5sum < "$BEARSSL_EXPORTS" | cut -c1-32) 2"
+    bearssl_commit=$(cat "$BEARSSL_DIR/.bearssl_commit")
+    stamp="$bearssl_commit $CC $BEARSSL_SONAME $(md5sum < "$BEARSSL_EXPORTS" | cut -c1-32) 2"
     if [ -f "$LIB/$BEARSSL_SONAME" ] && [ "$(cat "$BEARSSL_OUT/stamp" 2>/dev/null)" = "$stamp" ]; then
         return 0
     fi
     echo "[-] Building BearSSL..."
     mkdir -p "$BEARSSL_OUT/pic" "$LIB"
     # the objects only depend on the commit and compiler (one gcc call: far faster than one per file)
-    if [ "$(cat "$BEARSSL_OUT/pic/stamp" 2>/dev/null)" != "$(git -C "$BEARSSL_DIR" rev-parse HEAD) $CC" ]; then
+    if [ "$(cat "$BEARSSL_OUT/pic/stamp" 2>/dev/null)" != "$bearssl_commit $CC" ]; then
         rm -f "$BEARSSL_OUT"/pic/*
         C_FILES=$(cd "$BEARSSL_DIR" && find src -name '*.c' ! -name 'brssl.c' ! -name 'test_*.c' | sort | sed "s|^|$BEARSSL_DIR/|")
         (cd "$BEARSSL_OUT/pic" && "$CC" -Os -Wall -fPIC -ffunction-sections -fdata-sections \
             -I"$BEARSSL_DIR/inc" -I"$BEARSSL_DIR/src" -c $C_FILES)
-        echo "$(git -C "$BEARSSL_DIR" rev-parse HEAD) $CC" > "$BEARSSL_OUT/pic/stamp"
+        echo "$bearssl_commit $CC" > "$BEARSSL_OUT/pic/stamp"
     fi
     # only the listed names are exported; what they do not reach is dropped
     { echo "{ global:"; grep -v '^#' "$BEARSSL_EXPORTS" | sed '/^$/d; s/$/;/'; echo "local: *; };"; } > "$BEARSSL_OUT/exports.map"
     "$CC" -shared -s -Wl,--gc-sections -Wl,--version-script="$BEARSSL_OUT/exports.map" \
         -Wl,-soname,"$BEARSSL_SONAME" -o "$LIB/$BEARSSL_SONAME" "$BEARSSL_OUT"/pic/*.o
-    check_stock_libc "$LIB/$BEARSSL_SONAME" "libc.so.0 "
+    check_needed "$LIB/$BEARSSL_SONAME" "libc.so.0 "
     echo "$stamp" > "$BEARSSL_OUT/stamp"
     echo "[+] $BEARSSL_SONAME: $(wc -c < "$LIB/$BEARSSL_SONAME") bytes"
 }
 
-# hub_fetch: dynamic (stock libc + libbearssl.so.0), not -static like the core binaries
+# hub_fetch: libc + libbearssl.so.0
 build_fetch() {
     build_bearssl
     echo "[-] Building hub_fetch..."
@@ -119,13 +143,13 @@ build_fetch() {
         -Wl,--gc-sections -Ipayload/source -I"$BEARSSL_DIR/inc" -o "$BIN/hub_fetch" \
         payload/source/hub_fetch.c payload/source/tls_client.c payload/source/http_client.c \
         -L"$LIB" -l:"$BEARSSL_SONAME"
-    check_stock_libc "$BIN/hub_fetch" "$BEARSSL_SONAME libc.so.0 "
+    check_needed "$BIN/hub_fetch" "$BEARSSL_SONAME libc.so.0 "
 }
 
 build_util() {
     echo "[-] Building hub_util..."
     # unused functions are left out (the Wi-Fi code shares http_util.c with hub_daemon)
-    "$CC" $CFLAGS $OTA_KEY_CFLAGS -Ipayload/source -o "$BIN/hub_util" payload/source/hub_util.c payload/source/hub_ntp.c payload/source/ota_verify.c payload/source/tweetnacl.c payload/source/sha256.c payload/source/cJSON.c payload/source/usb_wifi.c payload/source/wifi_config.c payload/source/http_util.c $COMPAT_SRC -lm
+    "$CC" $CFLAGS $OTA_KEY_CFLAGS -Ipayload/source -o "$BIN/hub_util" payload/source/hub_util.c payload/source/flash_image.c payload/source/mfg_id.c payload/source/usb_hid_relay.c payload/source/hub_ntp.c payload/source/ota_verify.c payload/source/tweetnacl.c payload/source/sha256.c payload/source/cJSON.c payload/source/usb_wifi.c payload/source/wifi_config.c payload/source/http_util.c $COMPAT_SRC -lm
     for app in hub_sync sync mknod register_ehci eth_fix hub_sntp hub_usbwifi; do
         ln -sf hub_util "$BIN/$app"
     done
@@ -138,7 +162,7 @@ build_sntp() {
 build_daemon() {
     echo "[-] Building hub_daemon..."
     # -DNET_NO_TLS: plain HTTP/TCP in process, TLS through hub_fetch (no BearSSL in here)
-    "$CC" $CFLAGS -DNET_NO_TLS -Ipayload/source -o "$BIN/hub_daemon" \
+    "$CC" $CFLAGS $OTA_KEY_CFLAGS -DNET_NO_TLS -Ipayload/source -o "$BIN/hub_daemon" \
         payload/source/hub_daemon.c \
         payload/source/http_server.c \
         payload/source/http_util.c \
@@ -256,8 +280,9 @@ build_remote() {
     # would otherwise keep its old copy next to the new remote_ui, with no error anywhere)
     cp -f "$REPO_ROOT/remote/rcS.local" "$REPO_ROOT/remote/init.sh" "$REPO_ROOT/remote/remote_watchdog.sh" "$REPO_ROOT/remote/factory_reset.sh" "$REPO_ROOT/remote/safe_reboot.sh" "$REPO_ROOT/build/tmp/remote_ota_pkg/"
     sed -i 's/\r$//' "$REPO_ROOT/build/tmp/remote_ota_pkg"/*.sh "$REPO_ROOT/build/tmp/remote_ota_pkg"/rcS.local
-    # Theme packages. Building them needs a host C compiler and the pinned downloads; without
-    # them, themes built earlier into build/tmp/remote-themes are used on a developer machine.
+    # Theme packages. Building them needs a host C compiler and the fonts and icons kept in
+    # build/vendor/theme-sources (no download); without them, themes built earlier into
+    # build/tmp/remote-themes are used on a developer machine.
     # In CI (CI=true) or with REQUIRE_THEMES=1 a failed theme build stops the build.
     echo "[-] Building remote themes..."
     if ! python3 "$REPO_ROOT/tools/remote_render/build_theme.py" >/dev/null; then
@@ -352,16 +377,12 @@ case "$TARGET" in
 esac
 
 echo "Copying binaries to build/output..."
-# copied when it differs: a tree built before kept shipping its older server
-if [ -f "$REPO_ROOT/tools/bin/dropbearmulti_mips" ] && ! cmp -s "$REPO_ROOT/tools/bin/dropbearmulti_mips" "$BIN/dropbearmulti"; then
-    cp -f "$REPO_ROOT/tools/bin/dropbearmulti_mips" "$BIN/dropbearmulti"
-fi
-# Only what this run built (plus the dropbear blob, which is never built here): a binary that
-# an earlier build left in payload/bin is not copied, and its old copy in build/output goes,
+# Only what this run built (dropbear and BusyBox are the Linux 6.18 root file system's): a binary
+# that an earlier build left in payload/bin is not copied, and its old copy in build/output goes,
 # so build/output and MANIFEST.txt describe one build
 BUILT=""
-for f in hub_util hub_fetch hub_btstack hub_daemon hub_sntp hub_rf hub_sync sync register_ehci eth_fix mknod hub_usbwifi dropbearmulti; do
-    if [ -e "$BIN/$f" ] && { [ "$f" = dropbearmulti ] || [ "$BIN/$f" -nt "$BUILD_STAMP" ] || \
+for f in hub_util hub_fetch hub_btstack hub_daemon hub_sntp hub_rf hub_sync sync register_ehci eth_fix mknod hub_usbwifi; do
+    if [ -e "$BIN/$f" ] && { [ "$BIN/$f" -nt "$BUILD_STAMP" ] || \
             { [ -L "$BIN/$f" ] && [ "$BIN/$(readlink "$BIN/$f")" -nt "$BUILD_STAMP" ]; }; }; then
         cp -a "$BIN/$f" "$OUT/" 2>/dev/null || cp -f "$BIN/$f" "$OUT/"
         BUILT="$BUILT $f"

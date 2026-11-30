@@ -321,6 +321,12 @@ static cJSON *ack_with(const cJSON *req, const char *action, int code, const cJS
 /* update_check: the check, then the GET /api/update-status fields (spec 5.3) */
 static cJSON *update_check_reply(const cJSON *req) {
     cJSON *chk = ota_update_check(req);
+    if (chk && ota_reply_code(chk, 200, 200) == 403) {
+        /* a development channel while authentication is off */
+        cJSON *r = ack_with(req, "update_check", 403, chk);
+        cJSON_Delete(chk);
+        return r;
+    }
     cJSON *st = ota_update_status();
     if (st && chk) {
         const cJSON *msg = cJSON_GetObjectItemCaseSensitive(chk, "message");
@@ -408,9 +414,13 @@ cJSON *hub_cmd_execute_from(const cJSON *req, int role, int origin) {
         else if (strcmp(action, "sync") == 0) rest_path = "/api/sync";
         else if (strcmp(action, "update_check") == 0) rest_path = "/api/update-check";
         else if (strcmp(action, "update_apply") == 0) rest_path = "/api/update-apply";
+        else if (strcmp(action, "update_channel") == 0) rest_path = "/api/update-channel";
         else if (strcmp(action, "activity_help") == 0) rest_path = "/api/activity/help";
         else if (strcmp(action, "activity_help_answer") == 0) rest_path = "/api/activity/help/answer";
         if (rest_path && !http_auth_is_user_role_permitted("POST", rest_path)) {
+            return ack(req, action, 0, 403, "Forbidden: Admin access required");
+        }
+        if (strcmp(action, "update_status") == 0 && !http_auth_is_user_role_permitted("GET", "/api/update-status")) {
             return ack(req, action, 0, 403, "Forbidden: Admin access required");
         }
     }
@@ -423,15 +433,16 @@ cJSON *hub_cmd_execute_from(const cJSON *req, int role, int origin) {
     }
     if (strcmp(action, "get_state") == 0) {
         cJSON *r = reply_base(req, "activity_state", NULL);
-        orch_state_t st = orch_get_state();
-        cJSON_AddStringToObject(r, "activity", orch_get_current_activity());
+        orch_status_t os; /* one reading (orchestrator.h) */
+        orch_get_status(&os);
+        orch_state_t st = os.state;
+        cJSON_AddStringToObject(r, "activity", os.activity);
         cJSON_AddNumberToObject(r, "state", (int)st);
         cJSON_AddStringToObject(r, "stateName", st == ORCH_STATE_STARTING ? "starting" : st == ORCH_STATE_RUNNING ? "running" :
                                                 st == ORCH_STATE_STOPPING ? "stopping" : "idle");
-        cJSON_AddBoolToObject(r, "busy", orch_is_busy() ? 1 : 0);
-        cJSON_AddBoolToObject(r, "sending", orch_is_sending() ? 1 : 0);
-        char queued[32];
-        if (orch_get_queued_activity(queued, sizeof(queued))) cJSON_AddStringToObject(r, "queued", queued);
+        cJSON_AddBoolToObject(r, "busy", os.busy ? 1 : 0);
+        cJSON_AddBoolToObject(r, "sending", os.sending ? 1 : 0);
+        if (os.queued[0]) cJSON_AddStringToObject(r, "queued", os.queued);
         else cJSON_AddNullToObject(r, "queued");
         return r;
     }
@@ -503,6 +514,7 @@ cJSON *hub_cmd_execute_from(const cJSON *req, int role, int origin) {
             if (rc == HW_ERR_VALUE_RANGE) return ack(req, action, 0, 400, "value out of range");
             if (rc == HW_ERR_VALUE_MISSING) return ack(req, action, 0, 400, "value required (the command has a range)");
             if (rc == HW_ERR_QUEUE_FULL) return ack(req, action, 0, 503, "send queue full");
+            if (rc == HW_ERR_TRANSPORT_OFF) return ack(req, action, 0, 409, "the command's transport is not on the device's list");
             return (rc == 0) ? ack(req, action, 1, 200, NULL) : ack(req, action, 0, 500, "IR transmit failed");
         }
         /* queued commands carry no value: a ranged plugin command among them is refused now,
@@ -515,6 +527,7 @@ cJSON *hub_cmd_execute_from(const cJSON *req, int role, int origin) {
         int rc = hub_mqtt_queue_commands(dev_buf, 0, cmd_list, cmd_count, num_repeats, btn_action, delay_secs, hold_secs);
         if (rc == -5) return ack(req, action, 0, 404, "Device not found");
         if (rc == -6) return ack(req, action, 0, 404, "Command not found");
+        if (rc == -7) return ack(req, action, 0, 409, "the command's transport is not on the device's list");
         if (rc == -2) return ack(req, action, 0, 409, "Command queue full");
         if (rc == -3) return ack(req, action, 0, 400, "Command sequence too long (more than 300 s)");
         if (rc != 0) return ack(req, action, 0, 500, "Failed to queue command sequence");
@@ -702,6 +715,13 @@ cJSON *hub_cmd_execute_from(const cJSON *req, int role, int origin) {
         }
         return NULL; /* hub_cmd_poll delivers the reply */
     }
+    if (strcmp(action, "update_status") == 0) {
+        /* GET /api/update-status: reads the state, runs nothing */
+        cJSON *st = ota_update_status();
+        cJSON *r = ack_with(req, action, st ? 200 : 500, st);
+        cJSON_Delete(st);
+        return r;
+    }
     if (strcmp(action, "update_apply") == 0) {
         cJSON *blocked = ota_update_apply_blocked();
         if (blocked) {
@@ -717,7 +737,22 @@ cJSON *hub_cmd_execute_from(const cJSON *req, int role, int origin) {
         }
 
         cJSON *rest = ota_update_apply(req);
-        int code = !rest ? 500 : cJSON_IsTrue(cJSON_GetObjectItem(rest, "ok")) ? 200 : 409;
+        int code = ota_reply_code(rest, 200, 409);
+        cJSON *r = ack_with(req, action, code, rest);
+        cJSON_Delete(rest);
+        return r;
+    }
+    if (strcmp(action, "update_channel") == 0) {
+        /* POST /api/update-channel: the same code (admin; development channels refused while
+         * authentication is off). Over MQTT the Hub's accounts do not count (the broker is
+         * trusted): a broker without accounts is a LAN without accounts, so a development channel
+         * also needs the Hub to log in to the broker. Back to stable or beta always works. */
+        int code = 200;
+        const char *mqtt_refusal = NULL;
+        if (origin == HUB_CMD_ORIGIN_MQTT && !hub_mqtt_broker_has_login())
+            mqtt_refusal = "A development build channel is chosen over MQTT only when the Hub logs in to the broker with a user name and "
+                           "password (MQTT settings): with an open broker every device on the network could choose one";
+        cJSON *rest = ota_update_channel_set_unless(req, &code, mqtt_refusal);
         cJSON *r = ack_with(req, action, code, rest);
         cJSON_Delete(rest);
         return r;
