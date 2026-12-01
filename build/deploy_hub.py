@@ -83,6 +83,14 @@ def get_file_md5(path: pathlib.Path) -> str:
     return h.hexdigest().lower()
 
 
+def get_file_sha256(path: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
 def parse_space_reply(reply: str) -> tuple[int | None, int]:
     """Parse the "<avail> <total> <old>" reply of the free space check.
 
@@ -155,6 +163,7 @@ class HubDeployer:
         no_backup: bool = False,
         stage_remote_ota: bool = False,
         dev_btstack: bool = False,
+        skip_kernel_check: bool = False,
     ):
         self.hub_host = hub_host
         self.hub_user = hub_user
@@ -166,8 +175,11 @@ class HubDeployer:
         self.no_backup = no_backup
         self.stage_remote_ota = stage_remote_ota
         self.dev_btstack = dev_btstack
+        self.skip_kernel_check = skip_kernel_check
 
         self.deploy_failures: list[str] = []
+        # the last wait_for_services() ended with polls that found no SSH connection
+        self.hub_unreachable = False
         self.remote_hashes: dict[str, str] = {}
         self.staged_ram_bb = False
         # Set once the Hub's services were stopped, cleared when the last step started them again
@@ -212,12 +224,45 @@ class HubDeployer:
                     wrong.append(f.name)
         return wrong
 
+    def find_kernel_images(self) -> tuple[pathlib.Path | None, pathlib.Path | None]:
+        """The local kernel (harmony-hub-flash.uImage) and root file system (harmony-hub-rootfs.sqfs),
+        both from one folder: kernel6/ of a release bundle, build/output/kernel6 of a checkout."""
+        folder = self.script_dir / "kernel6" if self.bundle_layout else self.repo_root / "build" / "output" / "kernel6"
+        flash_img, rootfs_img = folder / "harmony-hub-flash.uImage", folder / "harmony-hub-rootfs.sqfs"
+        return (flash_img, rootfs_img) if flash_img.is_file() and rootfs_img.is_file() else (None, None)
+
+    def find_install_kernel_tool(self) -> pathlib.Path | None:
+        """tools/install_kernel6.py of the bundle or of the checkout"""
+        tool = (self.script_dir if self.bundle_layout else self.repo_root) / "tools" / "install_kernel6.py"
+        return tool if tool.is_file() else None
+
+    def hub_system_differs(self, flash_img: pathlib.Path, rootfs_img: pathlib.Path) -> list[str] | None:
+        """What of the Hub's 6.18 system differs from the local images, read from the flash
+        partitions (install_kernel6.hub_images_cmd); None when it could not be read."""
+        import install_kernel6  # tools/ is on sys.path (ssh_hostkeys)
+        out = self.run_ssh(install_kernel6.hub_images_cmd(flash_img.stat().st_size, rootfs_img.stat().st_size)).stdout
+        marked, hub_k, hub_r = install_kernel6.parse_hub_images(out)
+        if not hub_k or not hub_r:
+            return None
+        local_k, local_r = get_file_sha256(flash_img), get_file_sha256(rootfs_img)
+        differs = []
+        if marked:
+            differs.append("a kernel write mark is set (a write did not finish, or one is to be retried)")
+        if hub_k != local_k:
+            differs.append(f"kernel: local {local_k[:12]}, Hub {hub_k[:12]}")
+        if hub_r != local_r:
+            differs.append(f"root file system: local {local_r[:12]}, Hub {hub_r[:12]}")
+        return differs
+
     def get_ssh_cmd(self, cmd_str: str) -> list[str]:
         cmd = [
             "ssh",
             "-o", "BatchMode=yes",
             *ssh_hostkeys.ssh_options(self.hub_host),
             "-o", "ConnectTimeout=5",
+            # ConnectTimeout covers the connection and the banner only: a Hub that freezes in the
+            # middle of a call ends it after 10 s (exit 255) instead of leaving ssh waiting
+            "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
         ]
         if self.ssh_key and os.path.isfile(self.ssh_key):
             cmd.extend(["-i", self.ssh_key])
@@ -293,6 +338,69 @@ class HubDeployer:
         tools)."""
         base = self.script_dir if self.bundle_layout else self.repo_root
         return next((p for p in (self.bin_dir / "busybox", base / "tools" / "bin" / "busybox") if p.is_file()), None)
+
+    def purge_obsolete_assets(self) -> None:
+        """Remove the Hub's web UI assets that the build being deployed no longer has."""
+        remote_assets_res = self.run_ssh("for f in /cache/www/assets/*; do [ -f \"$f\" ] && echo \"${f##*/}\"; done; true")
+        for r_file in remote_assets_res.stdout.splitlines():
+            r_file = r_file.strip()
+            if r_file and not (self.www_dir / "assets" / r_file).is_file():
+                if self.dry_run:
+                    print(f"    -> Would purge obsolete asset: {r_file}")
+                else:
+                    print(f"    [-] Purging obsolete asset: {r_file}")
+                    self.run_ssh(f"rm -f '/cache/www/assets/{r_file}' 2>/dev/null || true")
+
+    def deploy_webui_files(self) -> bool:
+        """Upload the web UI: the assets, then the page itself (index.html*), then the purge of the
+        old assets. With --webui-only the services keep running, and a page loaded during the
+        upload still finds the bundle its index.html names.
+
+        The page goes up only once every asset is there, and the old assets go only once the page
+        is there: a failed upload leaves the Hub with its whole old web UI. An asset refused for
+        room on /cache purges the old assets first and is tried once more (the room the old bundle
+        held, as before this order); after that the old page has no bundle until a deploy gets
+        through, and the output says so."""
+        files = sorted(
+            (pathlib.Path(root) / f for root, _, names in os.walk(self.www_dir) for f in names),
+            key=lambda w: w.relative_to(self.www_dir).as_posix())
+        is_page = lambda w: w.parent == self.www_dir and w.name.startswith("index.html")
+        purged = False
+        for wfile in [w for w in files if not is_page(w)]:
+            dst = f"/cache/www/{wfile.relative_to(self.www_dir).as_posix()}"
+            failures = len(self.deploy_failures)
+            if self.deploy_file_if_changed(wfile, dst, "644"):
+                continue
+            if purged or self.deploy_failures[failures:] != [f"{dst} (no space)"]:
+                continue
+            print("       Purging the old web UI assets to make room, then trying again.")
+            self.purge_obsolete_assets()
+            purged = True
+            del self.deploy_failures[failures:]
+            self.deploy_file_if_changed(wfile, dst, "644")
+
+        www_failed = any(f.startswith("/cache/www/") for f in self.deploy_failures)
+        if www_failed:
+            if purged:
+                print("    [-] Web UI: the old assets were purged for room and the new ones are not all there: "
+                      "the web UI does not load until a deploy gets through. Free space on /cache and deploy again.",
+                      file=sys.stderr)
+            else:
+                print("    [-] Web UI: an asset was not deployed, so the page and the old assets were left alone: "
+                      "the Hub keeps its whole old web UI.", file=sys.stderr)
+            return False
+
+        for wfile in [w for w in files if is_page(w)]:
+            self.deploy_file_if_changed(wfile, f"/cache/www/{wfile.name}", "644")
+        if any(f.startswith("/cache/www/") for f in self.deploy_failures):
+            print("    [-] Web UI: the page was not deployed"
+                  + (" after the old assets were purged for room: the web UI does not load until a deploy "
+                     "gets through. Free space on /cache and deploy again." if purged else
+                     ", so the old assets were left alone: the Hub keeps its old web UI."), file=sys.stderr)
+            return False
+        if not purged:
+            self.purge_obsolete_assets()
+        return True
 
     def deploy_file_if_changed(self, src: pathlib.Path, dst: str, perm: str = "755", selftest: str = "") -> bool:
         """Upload src to dst when the MD5 differs. selftest: shell run on the uploaded copy ($s) before
@@ -403,28 +511,120 @@ class HubDeployer:
                 procs = self.wait_for_services()
                 if procs:
                     print(f"[!] Hub services running again (PIDs: {procs}), with the files deployed so far.", file=sys.stderr)
+                elif self.hub_unreachable:
+                    print(f"[-] Hub services not confirmed: {self.services_not_back()}", file=sys.stderr)
                 else:
                     print(f"[-] Hub services are NOT running. Start them with: ssh {self.hub_user}@{self.hub_host} /data/harmony/init.sh start", file=sys.stderr)
 
-    def wait_for_services(self) -> str:
-        """PIDs of the Hub daemons once they run (up to about 11 s), or "" """
-        for attempt in range(5):
-            time.sleep(3 if attempt == 0 else 2)
-            procs = self.run_ssh("pidof hub_daemon hub_rf hub_btstack 2>/dev/null || true").stdout.strip()
-            if procs:
-                return procs
+    SERVICES = "hub_daemon hub_rf hub_btstack"
+
+    def service_pids(self) -> set[str]:
+        """PIDs of the Hub daemons running now"""
+        out = self.run_ssh(f"pidof {self.SERVICES} 2>/dev/null || true").stdout
+        return set(out.split())
+
+    # ssh's own exit status: no connection (the command itself always ends with "|| true")
+    SSH_FAILED = 255
+
+    def wait_for_services(self, old: frozenset[str] = frozenset(), timeout: float = 60) -> str:
+        """PIDs of the Hub daemons once hub_daemon runs as a new process (not one of old, the PIDs
+        from before the restart), or "" once timeout seconds have passed. "init.sh restart" stops
+        the old ones first (up to about 10 s: plugins get 5 s to end) and the start takes a few
+        more seconds: a check after 11 s found none on a healthy Hub, or found the old ones.
+        The limit is time, not a count of polls: a poll of a Hub that no longer answers takes the
+        SSH connect timeout. self.hub_unreachable tells afterwards whether the last polls found
+        no SSH connection."""
+        self.hub_unreachable = False
+        end = time.monotonic() + timeout
+        time.sleep(3)
+        failed = 0
+        while True:
+            res = self.run_ssh("pidof hub_daemon 2>/dev/null || true")
+            failed = failed + 1 if res.returncode == self.SSH_FAILED else 0
+            if res.returncode == 0 and any(p not in old for p in res.stdout.split()):
+                return " ".join(sorted(self.service_pids(), key=int))
+            if time.monotonic() + 2 >= end:
+                break
+            time.sleep(2)
+        self.hub_unreachable = failed >= 2
         return ""
+
+    def services_not_back(self) -> str:
+        """Why wait_for_services() found no new hub_daemon"""
+        if self.hub_unreachable:
+            return (f"the Hub no longer answers over SSH ({self.hub_host}). Check that it is powered and on the "
+                    "network; if it stays unreachable, unplug it and plug it in again.")
+        return "hub_daemon did not start again within 60 s of the restart. Check /tmp/harmony-init.log on the Hub."
+
+    FLUSH_CMD = "(/cache/bin/sync || /cache/bin/busybox sync || sync) 2>/dev/null || true"
 
     RESTART_CMD = (
         "chmod +x /data/harmony/bin/* /data/harmony/*.sh /data/harmony/init.sh 2>/dev/null || true; "
         "mkdir -p /data/harmony/scripts 2>/dev/null || true; "
         "ln -sf /data/harmony/init.sh /data/harmony/scripts/init.sh 2>/dev/null || true; "
-        "ln -sf /data/harmony/bin/hub_sync /data/harmony/bin/sync 2>/dev/null || true; "
-        "ln -sf /data/harmony/bin/hub_sync /cache/bin/sync 2>/dev/null || true; "
-        "/data/harmony/bin/hub_sync 2>/dev/null || /cache/bin/sync 2>/dev/null || sync 2>/dev/null || true; "
+        "rm -f /data/harmony/bin/hub_sync /data/harmony/bin/sync /cache/bin/sync /data/harmony/bin/mknod /data/harmony/bin/register_ehci /data/harmony/bin/eth_fix 2>/dev/null || true; "
+        "/cache/bin/sync 2>/dev/null || sync 2>/dev/null || true; "
         "rm -f /tmp/harmony_stop 2>/dev/null || true; "
         "if [ -x /data/harmony/init.sh ]; then /data/harmony/init.sh restart >/dev/null 2>&1 & fi"
     )
+
+    def finish_services(self) -> bool:
+        """Step 5: reboot, hot restart, or (web UI only) just flush the flash. False when the
+        services did not come back after a restart."""
+        # Safe reboot OR hot service restart (none for the web UI alone: hub_daemon keeps the
+        # files of /cache/www in a cache that looks at each file's size and time at most every
+        # 2 s, so the new ones are served within 2 s). Not a reboot while the Hub's last update
+        # left the kernel partition incomplete (update.sh, /tmp/harmony_kernel_incomplete):
+        # safe_reboot.sh refuses then, and the services would stay stopped
+        reboot = self.reboot_hub
+        if reboot and not self.dry_run and self.kernel_incomplete():
+            instead = ("the services keep running (web UI only)" if self.webui_only
+                       else "the services restart instead")
+            print("[!] The Hub's last update could not write the kernel: the kernel partition is incomplete and a "
+                  f"restart would not come back. No reboot: {instead}. Run the update again "
+                  "(web UI: Install Update), or tools/install_kernel6.py from a PC.", file=sys.stderr)
+            reboot = False
+        if self.dry_run:
+            if self.reboot_hub:
+                action = "reboot the Hub (safe_reboot.sh)"
+            elif self.webui_only:
+                action = "flush the NOR flash buffers (web UI only: no service restart)"
+            else:
+                action = "restart hub services (init.sh restart)"
+            print(f"[5/5] [dry-run] would {action}")
+            print(f"=== Dry run for {self.hub_host} complete: nothing was changed. ===")
+        elif self.webui_only and not reboot:
+            print("[5/5] Flushing NOR flash buffers (web UI only: services keep running)...")
+            self.run_ssh(self.FLUSH_CMD)
+            procs = " ".join(sorted(self.service_pids(), key=int))
+            if procs:
+                print(f"=== Web UI deployed to {self.hub_host}: served within 2 s, no restart (PIDs: {procs}). ===")
+            else:
+                print(f"[!] Web UI deployed to {self.hub_host}, but no Hub service is running: start them with "
+                      f"ssh {self.hub_user}@{self.hub_host} /data/harmony/init.sh start", file=sys.stderr)
+        elif reboot:
+            print("[5/5] Verifying system shell and flushing NOR flash buffers (rebooting)...")
+            reboot_cmd = (
+                'if ! /bin/sh -c "true" 2>/dev/null; then echo "[-] CRITICAL: /bin/sh verification failed. Aborting reboot!"; exit 1; fi; '
+                "chmod +x /data/harmony/safe_reboot.sh 2>/dev/null || true; "
+                "ln -sf /data/harmony/safe_reboot.sh /data/harmony/bin/safe_reboot.sh 2>/dev/null || true; "
+                "(sleep 2 && /data/harmony/safe_reboot.sh) >/dev/null 2>&1 &"
+            )
+            self.services_stopped = False
+            self.run_ssh(reboot_cmd)
+            print(f"=== Deployment to {self.hub_host} Complete! Hub is rebooting safely. ===")
+        else:
+            print("[5/5] Flushing NOR flash buffers and hot-restarting services (no reboot)...")
+            old = frozenset(self.service_pids())
+            self.services_stopped = False
+            self.run_ssh(self.RESTART_CMD)
+            procs = self.wait_for_services(old)
+            if procs:
+                print(f"=== Deployment to {self.hub_host} Complete! Hub services running (PIDs: {procs}). ===")
+            else:
+                print(f"[-] Deployment to {self.hub_host}: files copied, but {self.services_not_back()}", file=sys.stderr)
+                return False
+        return True
 
     def _deploy(self) -> bool:
         print("=== Harmony Hub Firmware Deployment ===")
@@ -460,10 +660,34 @@ class HubDeployer:
         # cannot start. tools/install_kernel6.py switches a Hub (and deploys after it).
         rel = self.run_ssh("uname -r").stdout.strip()
         if "harmony" not in rel:
-            print(f"[-] {self.hub_host} runs the stock kernel ({rel or 'no answer'}): this Harmony-NG needs the "
-                  "Linux 6.18 system. Nothing was changed. Switch the Hub with: python tools/install_kernel6.py "
-                  f"{self.hub_host}", file=sys.stderr)
-            return False
+            # always refused (also with --skip-kernel-check): these binaries do not start on it
+            install_tool = self.find_install_kernel_tool()
+            run_install = False
+            if install_tool and not self.dry_run:
+                try:
+                    reply = input(f"[?] {self.hub_host} runs the stock kernel ({rel or 'no answer'}). "
+                                  "Run install_kernel6.py now? [y/N] ")
+                    run_install = reply.strip().lower() in ("y", "yes")
+                except (EOFError, OSError):
+                    run_install = False
+            if run_install and install_tool:
+                cmd = [sys.executable, str(install_tool), self.hub_host, "--no-deploy"]
+                if self.ssh_key:
+                    cmd.extend(["--key", self.ssh_key])
+                print(f"[*] Running {install_tool.name}...")
+                ret = subprocess.call(cmd)
+                if ret != 0:
+                    print("[-] install_kernel6.py failed.", file=sys.stderr)
+                    return False
+                rel = self.run_ssh("uname -r").stdout.strip()
+                if "harmony" not in rel:
+                    print(f"[-] {self.hub_host} still runs stock kernel after install.", file=sys.stderr)
+                    return False
+            else:
+                print(f"[-] {self.hub_host} runs the stock kernel ({rel or 'no answer'}): this Harmony-NG needs the "
+                      "Linux 6.18 system. Nothing was changed. Switch the Hub with: python tools/install_kernel6.py "
+                      f"{self.hub_host}", file=sys.stderr)
+                return False
         # A deploy without one of them reported success and left the Hub without it
         missing = [] if self.webui_only else [b for b in REQUIRED_HUB_BINARIES if not (self.bin_dir / b).is_file()]
         if missing:
@@ -477,6 +701,44 @@ class HubDeployer:
             print(f"[-] Not built for the Hub (MIPS) in {self.bin_dir}: {', '.join(wrong)}. Nothing was changed.",
                   file=sys.stderr)
             return False
+
+        # The Hub's 6.18 system against the local images (same build or not; neither is called newer)
+        flash_img, rootfs_img = (None, None) if self.skip_kernel_check or self.webui_only else self.find_kernel_images()
+        if flash_img and rootfs_img:
+            mismatches = self.hub_system_differs(flash_img, rootfs_img)
+            if mismatches is None:
+                print("[!] The Hub's kernel and root file system could not be checked against "
+                      f"{flash_img.parent}: deploying without the check.")
+            elif mismatches:
+                if self.dry_run:
+                    print(f"    [dry-run] The Hub's 6.18 system differs from {flash_img.parent}: {'; '.join(mismatches)}")
+                else:
+                    print(f"[!] The Hub's 6.18 system differs from {flash_img.parent}: {'; '.join(mismatches)}")
+                    install_tool = self.find_install_kernel_tool()
+                    run_install = False
+                    if install_tool:
+                        try:
+                            reply = input(f"[?] Write these local images over the Hub's with {install_tool.name} "
+                                          "(the Hub restarts)? [y/N] ")
+                            run_install = reply.strip().lower() in ("y", "yes")
+                        except (EOFError, OSError):
+                            run_install = False
+                    if run_install and install_tool:
+                        cmd = [sys.executable, str(install_tool), self.hub_host, "--no-deploy",
+                               "--files", str(flash_img.parent)]
+                        if self.ssh_key:
+                            cmd.extend(["--key", self.ssh_key])
+                        print(f"[*] Running {install_tool.name}...")
+                        ret = subprocess.call(cmd)
+                        if ret != 0:
+                            print("[-] install_kernel6.py failed.", file=sys.stderr)
+                            return False
+                    else:
+                        tool_path = str(install_tool) if install_tool else "tools/install_kernel6.py"
+                        print(f"[-] Deployment cancelled: nothing was changed. To write the local images: python "
+                              f"{tool_path} {self.hub_host} --files {flash_img.parent}. To deploy on the Hub's "
+                              "system as it is: --skip-kernel-check.", file=sys.stderr)
+                        return False
 
         # If stock BusyBox lacks df, stage local BusyBox in RAM (/tmp)
         # so free space checks and tools work before /cache/bin/busybox is deployed.
@@ -541,7 +803,7 @@ class HubDeployer:
                 "killall -9 hub_rf hub_daemon hub_btstack hal luaworks luadraws lua 2>/dev/null || true; fi; "
                 "for _p in $(ps | grep '/data/codex/' | sed 's/^[ ]*//' | cut -d' ' -f1 2>/dev/null); do [ -n \"$_p\" ] && [ \"$_p\" != \"$$\" ] && kill -9 \"$_p\" 2>/dev/null || true; done; "
                 "for _p in $(ps | grep 'init\\.sh' | sed 's/^[ ]*//' | cut -d' ' -f1 2>/dev/null); do [ -n \"$_p\" ] && [ \"$_p\" != \"$$\" ] && kill -9 \"$_p\" 2>/dev/null || true; done; "
-                "/data/harmony/bin/hub_sync 2>/dev/null || /cache/bin/sync 2>/dev/null || sync 2>/dev/null || true"
+                "/cache/bin/sync 2>/dev/null || sync 2>/dev/null || true"
             )
             if not self.dry_skip("stop hub services (init.sh stop)"):
                 self.services_stopped = True
@@ -671,18 +933,18 @@ class HubDeployer:
             if (self.bin_dir / "hub_util").is_file():
                 self.deploy_file_if_changed(self.bin_dir / "hub_util", "/data/harmony/bin/hub_util", "755")
                 util_setup = (
-                    "for _app in hub_sync sync mknod register_ehci eth_fix hub_sntp; do "
+                    "for _app in hub_sntp hub_usbwifi; do "
                     "  [ -f /data/harmony/bin/$_app ] && [ ! -L /data/harmony/bin/$_app ] && rm -f /data/harmony/bin/$_app 2>/dev/null; "
                     "  ln -sf /data/harmony/bin/hub_util /data/harmony/bin/$_app 2>/dev/null || true; "
-                    "done"
+                    "done; "
+                    "rm -f /data/harmony/bin/hub_sync /data/harmony/bin/sync /cache/bin/sync /data/harmony/bin/mknod /data/harmony/bin/register_ehci /data/harmony/bin/eth_fix 2>/dev/null || true"
                 )
                 if not self.dry_skip("create hub_util symlinks and purge legacy standalone binaries"):
                     self.run_ssh(util_setup)
                 core_bins = ["hub_daemon", "hub_fetch", "hub_rf", "hub_btstack"]
             else:
                 core_bins = [
-                    "hub_daemon", "hub_fetch", "hub_rf", "hub_sntp", "hub_btstack", "hub_sync",
-                    "mknod", "register_ehci", "eth_fix"
+                    "hub_daemon", "hub_fetch", "hub_rf", "hub_sntp", "hub_btstack"
                 ]
             for b in core_bins:
                 src = self.bin_dir / b
@@ -845,23 +1107,7 @@ class HubDeployer:
         if self.dry_run and not self.www_dir.is_dir():
             print(f"    [dry-run] {self.www_dir} does not exist: web UI files not compared")
         else:
-            # Purge obsolete assets on Hub
-            remote_assets_res = self.run_ssh("for f in /cache/www/assets/*; do [ -f \"$f\" ] && echo \"${f##*/}\"; done; true")
-            for r_file in remote_assets_res.stdout.splitlines():
-                r_file = r_file.strip()
-                if r_file and not (self.www_dir / "assets" / r_file).is_file():
-                    if self.dry_run:
-                        print(f"    -> Would purge obsolete asset: {r_file}")
-                    else:
-                        print(f"    [-] Purging obsolete asset: {r_file}")
-                        self.run_ssh(f"rm -f '/cache/www/assets/{r_file}' 2>/dev/null || true")
-
-            # Deploy WebUI files
-            for root, _, files in os.walk(self.www_dir):
-                for f in files:
-                    wfile = pathlib.Path(root) / f
-                    rel = wfile.relative_to(self.www_dir).as_posix()
-                    self.deploy_file_if_changed(wfile, f"/cache/www/{rel}", "644")
+            self.deploy_webui_files()
 
         # Icon archive
         if not self.icons_tar.is_file() and self.dry_run:
@@ -921,45 +1167,13 @@ class HubDeployer:
         if not self.dry_run:
             self.run_ssh("chmod 755 /cache/www /cache/www/assets 2>/dev/null || true")
 
-        # 5. Safe reboot OR hot service restart. Not a reboot while the Hub's last update left the
-        # kernel partition incomplete (update.sh, /tmp/harmony_kernel_incomplete): safe_reboot.sh
-        # refuses then, and the services would stay stopped
-        reboot = self.reboot_hub
-        if reboot and not self.dry_run and self.kernel_incomplete():
-            print("[!] The Hub's last update could not write the kernel: the kernel partition is incomplete and a "
-                  "restart would not come back. No reboot: the services restart instead. Run the update again "
-                  "(web UI: Install Update), or tools/install_kernel6.py from a PC.", file=sys.stderr)
-            reboot = False
-        if self.dry_run:
-            action = "reboot the Hub (safe_reboot.sh)" if self.reboot_hub else "restart hub services (init.sh start)"
-            print(f"[5/5] [dry-run] would {action}")
-            print(f"=== Dry run for {self.hub_host} complete: nothing was changed. ===")
-        elif reboot:
-            print("[5/5] Verifying system shell and flushing NOR flash buffers (rebooting)...")
-            reboot_cmd = (
-                'if ! /bin/sh -c "true" 2>/dev/null; then echo "[-] CRITICAL: /bin/sh verification failed. Aborting reboot!"; exit 1; fi; '
-                "chmod +x /data/harmony/safe_reboot.sh 2>/dev/null || true; "
-                "ln -sf /data/harmony/safe_reboot.sh /data/harmony/bin/safe_reboot.sh 2>/dev/null || true; "
-                "ln -sf /data/harmony/bin/hub_sync /data/harmony/bin/sync 2>/dev/null || true; "
-                "(sleep 2 && /data/harmony/safe_reboot.sh) >/dev/null 2>&1 &"
-            )
-            self.services_stopped = False
-            self.run_ssh(reboot_cmd)
-            print(f"=== Deployment to {self.hub_host} Complete! Hub is rebooting safely. ===")
-        else:
-            print("[5/5] Flushing NOR flash buffers and hot-restarting services (no reboot)...")
-            self.services_stopped = False
-            self.run_ssh(self.RESTART_CMD)
-            procs = self.wait_for_services()
-            if procs:
-                print(f"=== Deployment to {self.hub_host} Complete! Hub services running (PIDs: {procs}). ===")
-            else:
-                print(f"[-] Deployment to {self.hub_host}: files copied, but no Hub service is running "
-                      f"(pidof found none). Check /tmp/harmony-init.log on the Hub.", file=sys.stderr)
-                return False
+        # 5. Reboot, hot restart, or nothing to restart (web UI only)
+        if not self.finish_services():
+            return False
 
         if self.deploy_failures:
-            print("[-] These files were not deployed; Hub runs with old copies:", file=sys.stderr)
+            print("[-] These files were not deployed (the Hub keeps its old copies, except as said above "
+                  "for the web UI):", file=sys.stderr)
             for f in self.deploy_failures:
                 print(f"    {f}", file=sys.stderr)
             return False
@@ -968,6 +1182,9 @@ class HubDeployer:
 
 
 def main() -> None:
+    # progress (stdout) and errors (stderr) in the order they happen, also through a pipe or a log
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description="Deploy firmware, WebUI, and configuration to Logitech Harmony Hub")
     parser.add_argument("host", nargs="?", help="Harmony Hub IP or hostname")
     parser.add_argument("--host", "-H", dest="flag_host", help="Harmony Hub IP or hostname (alternative)")
@@ -981,12 +1198,15 @@ def main() -> None:
     )
     parser.add_argument("--ui-legacy", "--legacy-ui", "--old-ui", action="store_true", help="Alias for --ui=legacy")
     parser.add_argument("--ui-new", "--new-ui", action="store_true", help="Alias for --ui=new")
-    parser.add_argument("--webui-only", "--ui-only", action="store_true", help="Deploy Web UI assets only to /cache/www")
+    parser.add_argument("--webui-only", "--ui-only", action="store_true", help="Deploy Web UI assets only to /cache/www (no service restart: served at once)")
     parser.add_argument("--reboot", action="store_true", help="Reboot Hub safely after deployment (default: hot restart)")
     parser.add_argument("--dry-run", "-n", action="store_true", help="Read Hub state and report changes without modifying Hub")
     parser.add_argument("--no-backup", action="store_true", help="Skip pre-deployment backup")
     parser.add_argument("--stage-remote-ota", action="store_true", help="Stage local remote_ui.ota.gz into Hub /tmp/remote_ui.ota.gz (RAM tmpfs) for offline testing")
     parser.add_argument("--dev-btstack", action="store_true", help="Install the hub_btstack dev build with BTstack info logs (build/output/hub_btstack_dev) instead of the release build")
+    parser.add_argument("--skip-kernel-check", action="store_true",
+                        help="Do not compare the Hub's kernel and root file system with the local images "
+                             "(a stock-kernel Hub is still refused)")
     ssh_hostkeys.add_reset_option(parser, "the Hub")
 
     args = parser.parse_args()
@@ -1019,6 +1239,7 @@ def main() -> None:
         no_backup=args.no_backup,
         stage_remote_ota=args.stage_remote_ota,
         dev_btstack=args.dev_btstack,
+        skip_kernel_check=args.skip_kernel_check,
     )
     success = deployer.deploy()
     sys.exit(0 if success else 1)

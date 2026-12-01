@@ -18,6 +18,9 @@
 #include <time.h>
 #include "http_api_devices.h"
 
+/* The longest a Test Live request runs (POST /api/activity-test-sequence) */
+#define TEST_LIVE_MAX_MS 300000
+
 static cJSON *build_activity_steps_cjson(const char *seq_text) {
     cJSON *arr = cJSON_CreateArray();
     if (!arr) return NULL;
@@ -35,11 +38,11 @@ static cJSON *build_activity_steps_cjson(const char *seq_text) {
         while (*p == '\n' || *p == '\r') p++;
         if (!line[0]) continue;
 
-        char type[32] = {0}, dev_id[32] = {0}, cmd[80] = {0}, del_str[32] = {0};
-        char *f[4] = { type, dev_id, cmd, del_str };
+        char type[32] = {0}, dev_id[32] = {0}, cmd[80] = {0}, del_str[32] = {0}, hold_str[32] = {0};
+        char *f[5] = { type, dev_id, cmd, del_str, hold_str };
         int fi = 0;
         char *lp = line;
-        while (fi < 4 && *lp) {
+        while (fi < 5 && *lp) {
             char *sep = strchr(lp, '|');
             if (sep) {
                 *sep = '\0';
@@ -83,6 +86,8 @@ static cJSON *build_activity_steps_cjson(const char *seq_text) {
             cJSON_AddStringToObject(step, "deviceId", dev_id);
             cJSON_AddStringToObject(step, "command", cmd);
             cJSON_AddNumberToObject(step, "delay", delay_ms >= 0 ? delay_ms : 0);
+            int hold_ms = atoi(hold_str);
+            if (hold_ms > 0) cJSON_AddNumberToObject(step, "hold", hold_ms); /* config_sanitize.c caps it */
         }
         cJSON_AddItemToArray(arr, step);
     }
@@ -656,10 +661,9 @@ int http_api_activities_handle(int client_fd, const char *method, const char *cl
                         cJSON_AddItemToArray(acts, matched);
                     }
 
-                    if (config_store_save_activities(root) == 0) {
+                    if ((save_failed = config_store_save_activities(root)) == 0) {
                         success = 1;
                     } else {
-                        save_failed = 1;
                         cJSON_Delete(root);
                     }
                 } else {
@@ -681,8 +685,8 @@ int http_api_activities_handle(int client_fd, const char *method, const char *cl
         cJSON *resp = cJSON_CreateObject();
         cJSON_AddBoolToObject(resp, "ok", success);
         cJSON_AddStringToObject(resp, "message", success ? "Activity saved successfully" : "Failed to save activity");
-        if (save_failed) cJSON_AddStringToObject(resp, "error", "Could not save the activities (flash full?)");
-        send_cjson_resp(client_fd, success ? 200 : (save_failed ? 500 : 400), resp);
+        if (save_failed) cJSON_AddStringToObject(resp, "error", config_store_save_error(save_failed, "activities"));
+        send_cjson_resp(client_fd, success ? 200 : (save_failed ? config_store_save_http_code(save_failed) : 400), resp);
         cJSON_Delete(resp);
         close(client_fd);
         return 1;
@@ -697,7 +701,21 @@ int http_api_activities_handle(int client_fd, const char *method, const char *cl
             if (!p_steps) p_steps = cJSON_GetObjectItemCaseSensitive(params, "sequence");
             cJSON *step_arr = NULL;
             if (p_steps && cJSON_IsArray(p_steps)) step_arr = p_steps;
-            else if (p_steps && cJSON_IsString(p_steps)) step_arr = build_activity_steps_cjson(p_steps->valuestring);
+            else if (p_steps && cJSON_IsString(p_steps) && p_steps->valuestring) {
+                /* The web UIs send the sequence as a JSON text (JSON.stringify of the steps), the
+                 * older form is "type|device|command|delay|hold" lines */
+                const char *sv = p_steps->valuestring;
+                while (*sv == ' ' || *sv == '\t' || *sv == '\r' || *sv == '\n') sv++;
+                if (*sv == '[') {
+                    step_arr = cJSON_Parse(sv);
+                    if (step_arr && !cJSON_IsArray(step_arr)) {
+                        cJSON_Delete(step_arr);
+                        step_arr = NULL;
+                    }
+                } else {
+                    step_arr = build_activity_steps_cjson(sv);
+                }
+            }
 
             /* The steps run on this request's thread, up to 3 s each: without a limit one request
              * held an HTTP worker for steps x 3 s. A sequence can hold no more steps than the
@@ -712,8 +730,17 @@ int http_api_activities_handle(int client_fd, const char *method, const char *cl
                 return 1;
             }
             if (step_arr && cJSON_IsArray(step_arr)) {
+                /* a whole request takes at most TEST_LIVE_MAX_MS (as the MQTT sequencer): with
+                 * holds, 64 steps could keep a worker 64 x 13 s */
+                uint64_t t_end = hw_hold_now_ms() + TEST_LIVE_MAX_MS;
                 cJSON *st = NULL;
                 cJSON_ArrayForEach(st, step_arr) {
+                    uint64_t t_now = hw_hold_now_ms();
+                    if (t_now >= t_end) {
+                        printf("[!] Test Live: %d ms used up, the steps left are not sent\n", TEST_LIVE_MAX_MS);
+                        fflush(stdout);
+                        break;
+                    }
                     cJSON *jtype = cJSON_GetObjectItemCaseSensitive(st, "type");
                     const char *type = (jtype && cJSON_IsString(jtype)) ? jtype->valuestring : "";
 
@@ -740,7 +767,19 @@ int http_api_activities_handle(int client_fd, const char *method, const char *cl
                     cJSON *jcmd = cJSON_GetObjectItemCaseSensitive(st, "command");
                     const char *cmd = (jcmd && cJSON_IsString(jcmd)) ? jcmd->valuestring : "";
 
-                    if (dev_buf[0] && cmd[0]) {
+                    /* A Command step with a hold keeps its key down that long, with the timing
+                     * of the orchestrator (hw_hold.c) */
+                    cJSON *jhold = cJSON_GetObjectItemCaseSensitive(st, "hold");
+                    uint32_t hold_ms = 0; /* a number, or a string holding one, as config_sanitize.c takes it */
+                    if (cJSON_IsNumber(jhold)) hold_ms = hw_hold_clamp_ms((long)jhold->valuedouble);
+                    else if (cJSON_IsString(jhold) && jhold->valuestring) hold_ms = hw_hold_clamp_ms(atol(jhold->valuestring));
+
+                    t_now = hw_hold_now_ms();
+                    if (hold_ms > 0 && t_now + hold_ms > t_end) hold_ms = t_now < t_end ? (uint32_t)(t_end - t_now) : 1;
+                    if (dev_buf[0] && cmd[0] && hold_ms > 0 && strcasecmp(type, "BTCommand") != 0) {
+                        hw_hold_run(dev_buf, 0, cmd, hold_ms); /* id or name, as the tap below */
+                        executed++;
+                    } else if (dev_buf[0] && cmd[0]) {
                         hw_device_command_send(dev_buf, cmd);
                         executed++;
                     }
@@ -762,6 +801,7 @@ int http_api_activities_handle(int client_fd, const char *method, const char *cl
     if (strcmp(clean_path, "/api/activity-delete") == 0 && strcmp(method, "POST") == 0) {
         cJSON *params = parse_request_params(body);
         int success = 0;
+        int save_rc = 0; /* activities.json could not be written (config_store_save_activities) */
         if (params) {
             cJSON *p_id = cJSON_GetObjectItemCaseSensitive(params, "id");
             if (p_id) {
@@ -794,7 +834,7 @@ int http_api_activities_handle(int client_fd, const char *method, const char *cl
                             else if (jid && cJSON_IsString(jid)) strncpy(item_id, jid->valuestring, sizeof(item_id) - 1);
                             if (strcmp(item_id, act_id_str) == 0) {
                                 cJSON_DeleteItemFromArray(acts, i);
-                                if (config_store_save_activities(root) == 0) {
+                                if ((save_rc = config_store_save_activities(root)) == 0) {
                                     root = NULL;
                                     success = 1;
                                 }
@@ -812,7 +852,8 @@ int http_api_activities_handle(int client_fd, const char *method, const char *cl
         }
         cJSON *resp = cJSON_CreateObject();
         cJSON_AddBoolToObject(resp, "ok", success);
-        send_cjson_resp(client_fd, 200, resp);
+        if (save_rc) cJSON_AddStringToObject(resp, "error", config_store_save_error(save_rc, "activities"));
+        send_cjson_resp(client_fd, save_rc ? config_store_save_http_code(save_rc) : 200, resp);
         cJSON_Delete(resp);
         close(client_fd);
         return 1;

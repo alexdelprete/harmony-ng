@@ -52,6 +52,8 @@ Returns high-level hub status, firmware, identity, active activity, flash space,
     "activity": "123456",
     "state": 2,
     "busy": false,
+    "devicesBytes": 48211,
+    "configMaxBytes": 1000000,
     "ip": "192.168.1.100",
     "total_kb": 5120,
     "free_kb": 1372,
@@ -78,6 +80,9 @@ Returns high-level hub status, firmware, identity, active activity, flash space,
     `cache_total_kb`, `cache_free_kb`: the same for `/cache`, both `0` when `/cache` is on the data
     file system (the Linux 6.18 system's one data partition, or a USB stick): its space is in `total_kb`
     already (`GET /api/disk-space` adds `cache_shared: true`).
+  - `devicesBytes`: the size of `devices.json` as the Hub writes it (a file read in another layout
+    is measured as the next save would write it); `configMaxBytes`: the size it
+    must stay under (3.6). An import that adds more is refused with `413`.
   - `updating`: `true` while a firmware update runs or the services restart after it, as in `GET /api/update-status` (2.1).
     `update_state` (`idle`, `running`, `restarting`, `failed`), `update_run` (the id of the last
     apply, while the Hub has a record of it), `update_target` (only while `restarting`) and
@@ -133,8 +138,13 @@ Returns Linux system uptime, CPU load average, kernel version, RAM breakdown, an
     "mem_total_kb": 131072,
     "mem_free_kb": 49152,
     "mem_available_kb": 73728,
+    "zram_available": true,
     "swap_total_kb": 16384,
     "swap_free_kb": 16384,
+    "swap_used_kb": 0,
+    "log_level": 1,
+    "log_level_name": "default",
+    "debug_logging": false,
     "network_details": "=== Network Interfaces (/proc/net/dev) ===\n..."
   }
   ```
@@ -241,7 +251,8 @@ no Harmony-NG). While the stick is used the port stays in host mode (no USB devi
 #### `POST /api/usb-storage`
 - **Body**: `{"action": "scan" | "setup" | "disable"}`.
   - `scan` switches the USB port to host mode (the USB device side, such as a network to a PC,
-    goes) and lists the disks.
+    goes) and lists the disks. The port stays in host mode until the next boot (a services
+    restart leaves it as it is), also after a `setup` that failed.
   - `setup` with `"device"` (a disk from `disks`, `/dev/sdX` or `/dev/sdXN`) and `"confirm": true`:
     stops the Hub services, **erases** that disk, formats it as ext4, copies the data and cache to
     it and restarts the Hub onto it.
@@ -296,8 +307,23 @@ Returns tail (up to 12KB) of requested daemon or system log.
   }
   ```
 
+**Log levels.** One scale for hub_daemon and hub_rf (`payload/source/hub_log.h`), set with the
+`log_level` action of `POST /system` (1.10) or the legacy UI: `0` errors and warnings, `1` default
+(start and stop, activity switch steps and who asked for them, links, battery reports, errors; no line per key), `2`
+developer (also a line per key press, MQTT and HBUS details), `3` debug (also the
+radio frames and sync requests of hub_rf, and the debug flag below). hub_btstack only follows the
+debug flag. `init.sh` cuts `/tmp/harmony-init.log` and `/tmp/harmony-network.log` at 64 KB and keeps
+the last 16 KB in `<log>.1` at levels 0 and 1, at 256 KB keeping 64 KB at levels 2 and 3;
+`GET /api/logs` adds the end of `<log>.1` when the live file holds less than 12 KB. Going back
+from level 2 or 3 to 0 or 1 cuts a log over 64 KB at the next check (within 20 s): fetch the log
+first. Level 0 hides only the lines that have a level: start-up, version, time sync and OTA progress
+lines of hub_daemon and hub_rf still print. hub_btstack keeps its older part in
+`/tmp/hub-btstack.log.old`, which `/api/logs` does not read.
+
 **Debug logs.** While `/data/harmony/debug_logging.conf` (or `/data/harmony/bt_remote_debug`)
-exists on the Hub, two more logs are written. `touch` the file over SSH to turn them on and `rm` it
+exists on the Hub, two more logs are written. The file is level 3: saving level 3 makes it, a
+lower level removes it, and a file made by hand wins over the saved level when hub_daemon or
+hub_rf start. `touch` the file over SSH to turn them on and `rm` it
 to turn them off; no restart is needed. Both are in RAM (`/tmp`, gone after a reboot) and are not
 served by `/api/logs`: read them over SSH.
 - `/tmp/bt_sent.log`: one line per Bluetooth command that `hub_daemon` hands to `hub_btstack`
@@ -443,6 +469,13 @@ Answers of the actions below:
   `{"ok": true}` also when MQTT is off or `topic` is empty, so it does not tell whether anything
   was published.
 - A fifth action, `auth`, turns authentication on or off and sets the admin account (11.6).
+- `log_level`: `logLevel` is `0` to `3` or its name (`error`, `default`, `developer`, `debug`;
+  `quiet` for `0`). It is saved in `/data/harmony/config/log_level`, applied to hub_daemon at once
+  and sent to hub_rf. Answers `{"ok": true, "log_level": 2, "log_level_name": "developer",
+  "debug_logging": false, "rf_applied": true}` (`rf_applied` false when hub_rf did not take it; it
+  reads the saved level when it starts). Any other value: `400`, nothing changes. Without
+  `logLevel` the action only reads the level (no `rf_applied`). The old action `debug_logging` with
+  `debugLogging` true or false sets level 3 or 1. `500` when the file cannot be written.
 - An unknown or missing `action` answers `200` `{"ok": true}` and does nothing.
 
 #### `POST /api/system-action` or `POST /system`
@@ -755,7 +788,7 @@ Executes `/data/harmony/update.sh` in the background and restarts services.
   route that changes the Hub this one is for admins once authentication is on (11.5). With
   authentication off (the default after install) any client on the LAN may call it.
 - **Signed releases only**: the update source (the official `ota4` branch, or `repo`) must publish `manifest.json` and `manifest.json.sig`, the Ed25519 signature of the manifest by a release key built into the Hub firmware (`payload/source/ota_keys.h`). `update.sh` checks the signature with `hub_util ota-verify`, takes the version from the signed manifest, and installs a file only when its SHA-256 matches the manifest. Without a valid signature nothing is changed, whatever server `repo` names. Downloads use `hub_fetch`, which checks the server certificate against the CA bundle (`/data/harmony/cacert.pem`); a Hub without `hub_fetch` (the first update from an older release) or without the bundle falls back to BusyBox `wget`, which checks no certificate. The signature check does not depend on TLS either way. When the certificate check fails, a file the signature covers (the manifest, its signature, the package and the files checked against the manifest) is fetched again without it and without the token of a private source, and the signature decides; the version check (`VERSION` files, the GitHub release list) is not fetched that way, since nothing signs it, and fails instead.
-- **Services restart, no reboot**: once every file is installed, `update.sh` restarts the Hub services with `init.sh restart`, as `build/deploy_hub.py` does by default. An update has no kernel modules. Waiting for the next boot: a new `rcS.local`, the running SSH server (it keeps its old binary) and the USB port mode chosen at boot. `update.sh` removes what a reboot used to clear and the new daemon would reuse: the icons extracted from the old `icons.tar.gz` (`/tmp/www/assets/icons`) and a remote image kept for a resume (`/tmp/remote_ui.ota.gz`, `/tmp/remote_manifest.json*`). Without an executable `init.sh` it reboots the Hub (`safe_reboot.sh`) instead.
+- **Services restart, no reboot**: once every file is installed, `update.sh` restarts the Hub services with `init.sh restart`, as `build/deploy_hub.py` does by default. An update has no kernel modules. The restart starts the network monitor again from the new `network_monitor.sh`, and leaves Wi-Fi, DHCP and the USB port as they are. Waiting for the next boot: a new `rcS.local`, the running SSH server (it keeps its old binary), the network boot itself (`network_manager.sh boot`: the USB port probe, the USB port mode chosen at boot, the start of Ethernet over USB). `update.sh` removes what a reboot used to clear and the new daemon would reuse: the icons extracted from the old `icons.tar.gz` (`/tmp/www/assets/icons`) and a remote image kept for a resume (`/tmp/remote_ui.ota.gz`, `/tmp/remote_manifest.json*`). Without an executable `init.sh` it reboots the Hub (`safe_reboot.sh`) instead.
 - **Not during an activity switch**: the update ends with a services restart, which must not cut an activity switch in the middle. While a switch runs, a request is queued behind it, or the steps after the switch point are still being sent, the request is refused with **`409 Conflict`** and starts nothing:
   ```json
   {"ok": false, "status": "activity_switch", "error": "An activity switch is running: start the update again when it has finished",
@@ -863,7 +896,8 @@ Returns all registered devices and basic commands from `/data/harmony/config/dev
   ```
   The object is `devices.json` as the Hub stores it. Every device has the fields above, and `icon`
   when one was set. By kind of device:
-  - infrared (every `type` that is not Bluetooth or MQTT): `controlPort` (the IR port mask, 0 to 7),
+  - infrared (every `type` that is not Bluetooth or MQTT): `controlPort` (the IR port mask, 0 to 7:
+    bit 0 is the Hub internal emitter, bit 1 is precision blaster jack 1, bit 2 is jack 2),
     `pressMinRepeats` when set (3.2), and `repeats` in each command. A command has `port` (1 to 7) only when it has its own Emitter
     Port, which a send uses instead of `controlPort`. `"commandPorts": 1` at the top marks a file
     whose command ports were set that way: in a file without it, every command's `port` is a copy
@@ -980,6 +1014,8 @@ it). The command fields are saved with `POST /api/command-save` (3.5) or a `comm
   delay is out of range, or `pressMinRepeats` is text that is not a number.
 - **Response `500`**: `{"ok": false, "error": "..."}` when `devices.json` could not be written (flash
   full); the stored devices are kept.
+- **Response `413`**: `{"ok": false, "error": "..."}` when `devices.json` would grow to
+  1,000,000 bytes or more (3.6); the stored devices are kept.
 
 ### 3.3 Delete Device
 #### `POST /api/device-delete` or `POST /ir/delete-device`
@@ -1008,6 +1044,8 @@ scanned: the web remote drops buttons of a device that no longer exists by itsel
   well as `deviceId` (a string or a number), and the body may also be form fields
   (`deviceId=70321456`). Without a body the id comes from the query (`?deviceId=` or `?id=`).
 - **Response `200 OK`**: `{"ok": true}` (`{"ok": false}` for an unknown device)
+- **Response `500`** / **`413`**: `{"ok": false, "error": "..."}` when `devices.json` could not be
+  written, or would still be 1,000,000 bytes or more (3.6); the device is kept.
 - **Response `409 Conflict`**: the device is in use; `users` lists what uses it: activities (with
   `name` and the `fields` that name the device), devices whose Bluetooth trigger names it, and per
   remote map the key bindings (`keys`: paths, at most 32, `count`: the total) and `groups`: the
@@ -1089,6 +1127,8 @@ Adds or updates a single command for a device.
   exist or `deviceId` or `name` is missing.
 - **Response `500`**: `{"ok": false, "error": "..."}` when `devices.json` could not be written (flash
   full); the stored devices are kept.
+- **Response `413`**: `{"ok": false, "error": "..."}` when `devices.json` would grow to
+  1,000,000 bytes or more (3.6); the stored devices are kept.
 
 ### 3.6 Batch Import Commands
 #### `POST /api/commands-batch` or `POST /ir/commands-batch`
@@ -1108,6 +1148,17 @@ Imports multiple commands into a device in one atomic write.
   `200`) when the device does not exist or `commands` is not a list.
 - **Response `500`**: `{"ok": false, "count": 0, "error": "..."}` when `devices.json` could not be
   written (flash full); nothing was stored.
+- **Response `413`**: `{"ok": false, "count": 0, "error": "..."}` when `devices.json` would grow to
+  1,000,000 bytes or more (`CONFIG_FILE_MAX_BYTES`, `config_store.h`): hub_rf, hub_btstack, the
+  MQTT inventory and the Logitech shim read less, and above 4 MB hub_daemon itself starts with no
+  devices. Nothing was stored. Every save of `devices.json` and `activities.json` keeps this limit
+  and answers `413` with this text (3.2, 3.3, 3.5, 3.7, 4.6, 4.7,
+  `bt-link-device`), and so does a restore (`POST /import`, 9.2) of a larger section. A change that
+  does not make the file longer than the configuration it replaces (both written the way the Hub
+  writes them) is saved, so a file already that large may still shrink one change at a time.
+  `GET /api/status` reports `devicesBytes` (the size of `devices.json` as the Hub writes it) and
+  `configMaxBytes`. A body of more than 64 KB is refused before it is read: send a long list in
+  pieces.
 
 ### 3.7 Delete Command
 #### `POST /api/command-delete` or `POST /ir/delete-command` or `POST /bt/delete-command`
@@ -1124,6 +1175,8 @@ Deletes a command by name from a device.
   command does not exist.
 - **Response `500`**: `{"ok": false, "error": "..."}` when `devices.json` could not be written (flash
   full); the stored devices are kept.
+- **Response `413`**: `{"ok": false, "error": "..."}` when `devices.json` would grow to
+  1,000,000 bytes or more (3.6); the stored devices are kept.
 
 ### 3.8 Device MQTT Test
 Publishes the MQTT pulse of a device once, the way a command to an MQTT-type device does (8.1,
@@ -1334,7 +1387,8 @@ Switches to or starts the target activity sequence.
 - **With `"dry_run": true`** nothing is sent and nothing changes: the answer is the plan of the
   switch instead of `success` and `state`. `type` is the step type as a number (`0` a delay, `2` a
   device command, `4` the point where the activity counts as switched), `delayMs` the time the
-  step takes, `switchedDurationMs` the time until that point, `backgroundSteps` the steps of a
+  step takes (a step with a `hold`, 4.6, also has `holdMs`: the key is held that long before its
+  delay runs), `switchedDurationMs` the time until that point, `backgroundSteps` the steps of a
   sequence that follow its `Switched` step and `trueEndMs` the time until the last of them:
   ```json
   {
@@ -1414,23 +1468,56 @@ Saves activity configuration with start and stop sequence steps.
   - `deviceIds` (also `devices`): the devices of the activity, as a list or as text separated by
     commas. When left out, the list is built from the devices named in the two sequences.
   - Steps are stored in one form, each with `type`, `command` and `deviceId`. Types: `Command` (a
-    device command, with an optional `delay` after it), `BTCommand` (a Bluetooth command: also any
+    device command, with an optional `delay` after it, and an optional `hold`: how long the key is
+    held, in ms, 0 to 10000; without it the key is tapped), `BTCommand` (a Bluetooth command: also any
     command that starts with `HID:` or `BT:`), `Delay` (`delay` in ms; 1000 when left out) and
     `Switched` (the point from which the activity counts as switched, see 4.2 `busy`; the steps
     after it are sent in the background). `delay` is 0 to 120000 ms (a larger value is lowered to
     120000). A step without a command and without a delay is dropped.
-  - A sequence may also be given as text, one step per line: `Type|deviceId|command|delay`.
+  - A sequence may also be given as text, one step per line: `Type|deviceId|command|delay|hold`
+    (`hold` optional).
+  - A `Command` step with a `hold` presses its key, keeps it down (a hold every 300 ms, so a held
+    infrared key keeps repeating) and releases it when the hold is up: the key is down at least
+    for the hold, and a little longer when another send waits its device gap at that moment (an
+    infrared key ends at the latest 600 ms after the hold). Its `delay` runs from the release, and
+    the next step comes after it. Each device holds one key at a time: a step that
+    holds a key of a device releases the key that device still holds, while a step after
+    `Switched` (sent in the background) can hold a key of another device at the same time. A
+    cancel, or a new transition, releases every key that is still held. Infrared has one
+    transmitter: a held infrared key ends when another infrared command goes out (a background
+    step to another infrared device, for example), and it is not started again for the rest of its
+    hold. Bluetooth also holds one key for all its hosts: any other Bluetooth key ends a held
+    Bluetooth key (another Bluetooth step, or a key pressed on the remote after `Switched`), and a
+    Bluetooth step that holds a key first releases the key another Bluetooth device holds. What
+    counts as Bluetooth is the command, as it is sent: a command of a Bluetooth device, or of a
+    combined device whose command has transport `bt`. An infrared command stays infrared, also on
+    a device that names a Bluetooth host (`bdaddr`) or on a combined device. The hold counts from
+    the moment the key goes down: when the step waits the device's `interDeviceDelay` or
+    `interKeyDelay` before its press (a command to another device just before), the key is still
+    down for the whole hold. After `Switched` the same holds when the step goes out late (another
+    send waited its gap just before): the steps after it move by that time too. A Bluetooth hold while the host's link is down (an activity start
+    that wakes the device) is sent as the wake key, a short tap once the link is up, not as a
+    hold: put a `Delay` step before the held step. A hold
+    on a Bluetooth device that a stop sequence switches off belongs before `Switched` or in the
+    device's `powerOffSequence`: after `Switched` its link may close under the held key. The
+    timing is the one of MQTT `send_command` with `hold_secs`. A `BTCommand` step (a raw `HID:` or `BT:` code) keeps no `hold`: hold the
+    device's command instead (a `Command` step of a Bluetooth device). The steps of a device's
+    `powerOnSequence` and `powerOffSequence` (3.2) take `hold` the same way.
 - **Response `200 OK`**: `{"ok": true, "message": "Activity saved successfully"}`
 - **Response `400`**: `{"ok": false, "message": "Failed to save activity"}` when the body is empty.
 - **Response `500`**: `{"ok": false, "error": "..."}` when `activities.json` could not be written
   (flash full); the stored activities are kept.
+- **Response `413`**: `{"ok": false, "error": "..."}` when `activities.json` would grow to
+  1,000,000 bytes or more (3.6); the stored activities are kept.
 
 ### 4.7 Delete Activity
 #### `POST /api/activity-delete`
 Deletes an activity by ID.
 - **Request Body**: `{"id": "123456"}`
-- **Response `200 OK`**: `{"ok": true}`; `{"ok": false}` (also `200`) when `id` is missing, no
-  activity has that id, or `activities.json` could not be written.
+- **Response `200 OK`**: `{"ok": true}`; `{"ok": false}` (also `200`) when `id` is missing or no
+  activity has that id.
+- **Response `500`** / **`413`**: `{"ok": false, "error": "..."}` when `activities.json` could not
+  be written, or would still be 1,000,000 bytes or more (3.6); the activity is kept.
 - **Error `409 Conflict`**: the activity is running (its power off is built from its definition):
   power off or start another activity first. If the activity file loses the running activity in
   another way (a restore, a reload), the Hub reports PowerOff (`-1`, idle).
@@ -1448,8 +1535,12 @@ Executes a test sequence immediately without modifying activity state.
   }
   ```
 - **Response `200 OK`**: `{"ok": true, "executed": 2}`. The steps run before the answer is sent.
-  `sequence` is accepted for `steps`, also as text lines (4.6). Each delay is cut to 3000 ms. A
-  command step that also has a `delay` counts twice in `executed`.
+  `sequence` is accepted for `steps`, also as text: JSON text of the steps (what the web UIs send,
+  `JSON.stringify` of the list) when it starts with `[`, else text lines (4.6). Each delay is cut
+  to 3000 ms. A command step that also has a `delay` counts twice in `executed`. A `Command` step
+  with a `hold` (4.6) holds its key that long (at most 10000 ms) before the next step, so the
+  answer comes after every delay and hold: the web UIs wait 12 s plus the delays and holds of the
+  steps. A test runs for at most 300 s: the steps left after that are not sent.
 - **Error `400`**: more than 64 steps (`"Too many steps (limit 64)"`); nothing is run.
 
 ### 4.9 Activity Progress Webhook
@@ -1750,8 +1841,9 @@ Returns `hub_btstack`'s status (`/tmp/hub_btstack_status.json`) with four fields
 `ok`, `running` (the `hub_btstack` process is alive), `connected` (any host connected) and
 `pairing` (pairing mode on). `hosts` lists every known host (paired, or only named in
 `devices.json`) with its address (`addr`), name, `connected`, `paired` (whether a link key is
-stored for it), `cid` and `profile` (what it paired the Hub as: `keyboard`, or `ps3` for the
-BD Remote Control, section 6.2); `host` is the host keys go to. `pin` is legacy PIN pairing
+stored for it), `cid`, `profile` (what it paired the Hub as: `keyboard`, or `ps3` for the
+BD Remote Control, section 6.2) and `pages` (the HID pages a `keyboard` host gets, of
+`keyboard`, `media`, `mouse`; empty for `ps3`); `host` is the host keys go to. `pin` is legacy PIN pairing
 (section 6.2a): `state` `none`, `required` (the host `addr`/`name` refused PIN 0000 or the code
 entered for it: pair it again from the host) or `waiting` (its PIN request is held for the code it
 shows). `reason` says why the state is `required`: `default_refused` (it refused 0000) or
@@ -1773,8 +1865,8 @@ Bluetooth LE remote, not a host; `state` is that link's state. `hub_btstack` wri
     "host": {"connected": true, "addr": "AA:BB:CC:DD:EE:FF", "name": "Media Player", "pairing": false},
     "pin": {"state": "none", "addr": "", "name": "", "reason": null},
     "hosts": [
-      {"addr": "AA:BB:CC:DD:EE:01", "name": "Television", "connected": false, "paired": true, "cid": 2, "profile": "keyboard"},
-      {"addr": "AA:BB:CC:DD:EE:FF", "name": "Media Player", "connected": true, "paired": true, "cid": 6, "profile": "keyboard"}
+      {"addr": "AA:BB:CC:DD:EE:01", "name": "Television", "connected": false, "paired": true, "cid": 2, "profile": "keyboard", "pages": ["media"], "paired_pages": ["media"]},
+      {"addr": "AA:BB:CC:DD:EE:FF", "name": "Media Player", "connected": true, "paired": true, "cid": 6, "profile": "keyboard", "pages": ["keyboard", "media"], "paired_pages": ["keyboard", "media", "mouse"]}
     ],
     "ok": true,
     "running": true,
@@ -1793,7 +1885,8 @@ Puts hub HID keyboard emulator into pairing/discoverable mode for target device.
     "enable": true,
     "name": "Harmony Keyboard",
     "deviceId": "70321456",
-    "profile": "keyboard"
+    "profile": "keyboard",
+    "pages": ["keyboard", "media", "mouse"]
   }
   ```
   - `deviceId` (read from `targetDev` first, when the body has it): the device the new host is
@@ -1810,12 +1903,24 @@ Puts hub HID keyboard emulator into pairing/discoverable mode for target device.
     for a `ps3` host become BD Remote reports (see BLUETOOTH_HID_CODES.md). `ps3` is for a
     PlayStation 3 only: a PlayStation 5 pairs with it (Secure Simple Pairing, no PIN request) but
     drops every BD Remote report.
+  - `pages` (default every page; `keyboard` profile only): the HID pages the host gets, of
+    `keyboard` (report ID 1), `media` (consumer control: D-pad, volume, playback, ID 2) and
+    `mouse` (ID 3). The Hub's SDP record, class of device (keyboard, pointing device, or remote
+    control for `media` alone) and reports follow them. Example: `["media"]` for a TV that hides
+    its on-screen keyboard while a keyboard is connected. A key for a page the host lacks is sent
+    as the other page's key of the same meaning (arrows, Enter, Escape/Back, volume, mute), else
+    dropped (the first drop per host is logged at the normal level); mouse reports and raw reports
+    of a page the host does not get are dropped. The host keeps the pages it paired with
+    (`hosts[].paired_pages`, the report IDs of its descriptor) and the pages switched on
+    (`hosts[].pages`, within those), in `/data/harmony/bt_host_profiles`; `POST /api/bt-connect`
+    changes the pages switched on.
   - Turning pairing mode on disconnects the connected hosts (their link keys are kept). It ends by
     itself after 180 s, or with `"enable": false`.
-- **Response `200 OK`**: `{"ok": true, "pairing": true, "profile": "keyboard"}`
+- **Response `200 OK`**: `{"ok": true, "pairing": true, "profile": "keyboard", "pages": ["keyboard", "media"]}`
+  (`pages` for the `keyboard` profile, in the shape of the request and of `hosts[].pages`)
 - **Error `400`**: `"enable": true` without a target device
-  (`"Target device is required for Bluetooth pairing"`), or a `profile` other than `keyboard`
-  and `ps3`.
+  (`"Target device is required for Bluetooth pairing"`), a `profile` other than `keyboard`
+  and `ps3`, or `pages` that is not a non-empty array of `keyboard`, `media`, `mouse`.
 
 ### 6.2a Pairing PIN
 #### `POST /api/bt-pairing-pin`
@@ -1849,10 +1954,19 @@ send `0000`.
 Connects to a paired Bluetooth host MAC address. Without `bdaddr`: the default host (the host
 keys go to: the one of the current activity's Bluetooth device, else the pinned host, which is the
 host paired last).
-- **Request Body**: `{"bdaddr": "AA:BB:CC:DD:EE:FF"}`
+- **Request Body**: `{"bdaddr": "AA:BB:CC:DD:EE:FF", "pages": ["keyboard", "media"]}`
+  - `pages` (optional, needs `bdaddr` of a host the Hub knows or has a link key for): the HID pages
+    this `keyboard` host gets from now on (see `POST /api/bt-pairing`), saved for it; ignored for
+    a `ps3` host. Only pages of the record the host paired with (`hosts[].paired_pages`) are taken:
+    its descriptor has no report ID for another page, so adding one needs a new pairing (forget the
+    Hub on the host and pair again; `hub_btstack` logs the pages it left out). The Hub sends only
+    reports of these pages at once, translating the other page's keys. While it connects to the host
+    it serves the record the host paired with (for a host that reads it again), and the keyboard
+    with every page again once the attempt is over.
 - **Response `200 OK`**: `{"ok": true}`
 - **Errors**: `400` when `bdaddr` is given and is not `XX:XX:XX:XX:XX:XX` (the same holds for
-  `POST /api/bt-disconnect`, `POST /api/bt-link-device` and `POST /api/remote-pair`).
+  `POST /api/bt-disconnect`, `POST /api/bt-link-device` and `POST /api/remote-pair`), or `pages`
+  without `bdaddr` or not a non-empty array of `keyboard`, `media`, `mouse`.
 
 ### 6.4 Disconnect Host
 #### `POST /api/bt-disconnect`
@@ -1872,15 +1986,16 @@ Associates a logical device ID with a paired Bluetooth MAC address. An empty or 
   ```
 - **Response `200 OK`**: `{"ok": true}`
 - **Errors**: `400` without `deviceId` or with a `bdaddr` that is not an address; `404` when there
-  is no device with that id; `500` when `devices.json` could not be saved. (Older builds answered
+  is no device with that id; `500` when `devices.json` could not be saved; `413` when it would grow
+  to 1,000,000 bytes or more (3.6). (Older builds answered
   `200`: `{"ok": false}` without a device id or for an unknown device, `{"ok": true}` after a failed
   save.)
 
 `hub_daemon` is the only writer of `devices.json`. When a new pairing links a device, `hub_btstack`
 sends this request on loopback; when `hub_daemon` does not answer, or answers anything but `200`,
-`400` or `404` (restarting, busy, the save failed), `hub_btstack` keeps the link and sends it again
+`400`, `404` or `413` (restarting, busy, the save failed), `hub_btstack` keeps the link and sends it again
 after 1 s, then with a pause that doubles up to 60 s, until it is saved. It never writes the file
-itself. Only a `404` or `400` drops the link, and three `200 {"ok": false}` answers (an older
+itself. Only a `404`, `400` or `413` (the file would be too large: no retry can fit) drops the link, and three `200 {"ok": false}` answers (an older
 `hub_daemon`'s "no such device"). A newer link of the same device waits for the answer to the older
 one (or its 3 s timeout), so that the older address is not applied after it.
 
@@ -2007,8 +2122,10 @@ Other `hub_rf` routes:
 - `GET` or `POST /api/rf/pull-config?slot={1..6}`: asks the remote to send its settings back
   (`RF_MSG_CONFIG_PULL_REQ`). `{"status":"pull_requested","slot":1,"ok":true}`; `400` for a
   Companion slot, `409` during an RF OTA.
-- `GET` or `POST /api/rf/log-level?level={0..3}`: sets `hub_rf`'s log level (3 = debug) until it
-  restarts; without `level` it only reports it. `{"log_level":1,"ok":true}`.
+- `GET` or `POST /api/rf/log-level?level={0..3}`: `POST` sets `hub_rf`'s log level (the scale of
+  1.7, a name is taken too) until it restarts, without saving it: hub_daemon saves the level
+  (`log_level` action, 1.10). `GET`, or no `level`, only reports it. `{"log_level":1,"ok":true}`;
+  a value that is no level answers `400` `{"log_level":<the unchanged level>,"ok":false}`.
 - `GET` or `POST /api/rf/push-icon?id=<id>&type=<type>&slot={0..6}`: sends a custom icon to the
   remote (slot `0` or none: every paired remote). `id` and `type` are 1 to 19 characters of
   `A-Z a-z 0-9 _ -` (`400` otherwise; `type` defaults to `activity`). The transfer runs in the
@@ -2714,7 +2831,7 @@ address that is not a valid IPv4 address is stored empty too; in `static` mode i
 `400` below). Send every field each time. The one exception is `usb_wifi_setup`: left out, it
 keeps its stored value (the web UIs send it only after reading the stored value, so an older client cannot turn it back on). The settings are
 applied (`network_manager.sh apply`) only when `apply` is `apply`, `1`, `reconfigure` or
-`restart`; without it they take effect at the next network restart.
+`restart`; without it they take effect at the next boot (a services restart does not run the network boot again), except what the network monitor reads from `ethernet.conf` at each of its 3 s cycles.
 - **Request Body**:
   ```json
   {
@@ -2819,6 +2936,12 @@ as the new web UI calls it). An import of the accounts that turns authentication
   `{"ok": false, "error": "Import refused, nothing was changed: 'devices' is not valid"}`.
   An unknown `target`, or a single target without `payload`, answers
   `{"ok": false, "message": "Import failed"}`.
+- **Response `413`**: the `devices` or `activities` section would be 1,000,000 bytes or more as the
+  Hub writes it (3.6, measured after the Hub's own clean-up, which for example stores every code
+  as both `keyCode` and `raw`); nothing was written, and no other section of a bundle is applied.
+  These two sections are written in the Hub's own layout (indented, as every later save writes
+  them). A bundle from a Hub that was already over the limit restores once its `devices` section
+  is taken out.
 - **Response `500`**: a file could not be written.
 
 ---

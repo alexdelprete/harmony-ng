@@ -1,6 +1,7 @@
 import { HarmonyClient } from '../api.js';
 import { getSavedHubs, saveHub, deleteHub, getActiveHub, setActiveHubId } from '../storage.js';
 import { RemoteEngine } from '../remote-engine.js';
+import { bindBtPagesToProfile, readBtPages } from './bt_pages_ui.js';
 import {
   getHarmonyManufacturers,
   searchHarmonyManufacturers,
@@ -486,10 +487,12 @@ export class HarmonyAppEventsNav extends HarmonyAppIconPicker {
           if (typeof this.updateDeviceStudioPluginTypes === 'function') {
             this.updateDeviceStudioPluginTypes();
           }
-          const isPlugin = !!(dev.plugin || (dev.type && (dev.type.startsWith('plugin:') || this.getPluginForType(dev.type))));
-          const isBt = (dev.type === 'BT' || dev.type === 'Bluetooth' || dev.isBt);
-          const isMqtt = (dev.type === 'MQTT' || dev.mqttEnabled);
-          const isIr = !isPlugin && !isBt && !isMqtt && !this.isNetDevice(dev);
+          const editDev = this.studioView(dev);
+          const isPlugin = !!(editDev.plugin || (editDev.type &&
+            (editDev.type.startsWith('plugin:') || this.getPluginForType(editDev.type))));
+          const isBt = (editDev.type === 'BT' || editDev.type === 'Bluetooth' || editDev.isBt);
+          const isMqtt = (editDev.type === 'MQTT' || editDev.mqttEnabled);
+          const isIr = !isPlugin && !isBt && !isMqtt && !this.isNetDevice(editDev);
           const devEditBtBox = document.getElementById('devEditBtReconnectBox');
           if (devEditBtBox) devEditBtBox.style.display = isBt ? 'block' : 'none';
           const devEditTimingsBox = document.getElementById('devEditTimingsBox');
@@ -602,9 +605,10 @@ export class HarmonyAppEventsNav extends HarmonyAppIconPicker {
       const pmrText = (document.getElementById('devPressMinRepeats')?.value ?? '').trim();
       const pmr = parseInt(pmrText, 10);
       const pao = document.getElementById('devIsPowerAlwaysOn')?.checked ? 1 : 0;
-      /* only an IR device has the blaster choice: others keep their saved port */
+      /* only the selected IR transport exposes a blaster choice */
       const blasterShown = document.getElementById('curDevBlasterBox')?.style.display !== 'none';
       const portVal = parseInt(document.getElementById('curDevPortSelect')?.value, 10);
+      const controlPort = Number.isInteger(portVal) && portVal >= 0 && portVal <= 7 ? portVal : undefined;
       const hideOnRemote = Boolean(document.getElementById('devHideOnRemote')?.checked);
       const hideInDevicesTab = Boolean(document.getElementById('devHideInDevicesTab')?.checked);
       const btHost = document.getElementById('curDevBtHost')?.value.trim();
@@ -673,7 +677,7 @@ export class HarmonyAppEventsNav extends HarmonyAppIconPicker {
           powerOnDelay: isNaN(pod) ? 1500 : pod,
           pressMinRepeats: timingsShown ? (pmrText === '' ? '' : pmr) : undefined,
           isPowerAlwaysOn: pao,
-          controlPort: (blasterShown && !isNaN(portVal)) ? portVal : undefined,
+          controlPort: blasterShown ? controlPort : undefined,
           hideOnRemote,
           hideInDevicesTab,
           bdaddr: btHost || undefined,
@@ -693,9 +697,16 @@ export class HarmonyAppEventsNav extends HarmonyAppIconPicker {
     });
 
     // Bluetooth Host Pairing Controls on Device Setup
+    bindBtPagesToProfile(document.getElementById('curDevBtPairProfile'), document.getElementById('curDevBtPairPages'));
     document.getElementById('btnCurDevBtStartPair')?.addEventListener('click', async () => {
       const devId = this.selectedIrDeviceId;
       if (!devId) return;
+      const pairProfile = document.getElementById('curDevBtPairProfile')?.value || 'keyboard';
+      const pairPages = readBtPages(document.getElementById('curDevBtPairPages'));
+      if (pairProfile !== 'ps3' && !pairPages.length) {
+        showToast(t('bt_pages_none'), 'error');
+        return;
+      }
       const helpBox = document.getElementById('curDevBtPairHelp');
       const statusMsg = document.getElementById('curDevBtPairStatusMsg');
       const startBtn = document.getElementById('btnCurDevBtStartPair');
@@ -707,7 +718,7 @@ export class HarmonyAppEventsNav extends HarmonyAppIconPicker {
         const initialBtSt = await this.client.getBtStatus().catch(() => null);
         const initialHosts = new Set(((initialBtSt?.hosts) || []).map(h => (h.addr || '').toLowerCase()));
         const profile = document.getElementById('curDevBtPairProfile')?.value || 'keyboard';
-        await this.client.setBtPairing(true, 'Harmony Keyboard', devId, profile);
+        await this.client.setBtPairing(true, 'Harmony Keyboard', devId, profile, pairPages);
         if (profile === 'ps3') showToast(t('bt_discoverable_ps3'), 'success');
 
         // Start polling for pairing completion. The poll follows pairing mode (host.pairing): a PIN
