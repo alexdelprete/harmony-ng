@@ -1,10 +1,16 @@
 # Activity transitions as a state machine
 
-Design document, version 0.2 (2026-11-12). Status: proposal, not implemented. Lives in the
-alexdelprete fork only until agreed with upstream.
+Design document, version 0.3 (2026-12-02). Status: proposal for roadmap phase 3 (task 3.1),
+not implemented. Device names used as examples (a TV, a streamer, a soundbar) stand for any
+device of that transport.
 
-Companion to `HA_INTEGRATION_FIRMWARE_SPEC.md`. Device names used as examples (a TV, a streamer,
-a soundbar) stand for any device of that transport.
+Roadmap tasks covered: 3.2 (sections 3, 4), 3.3 (8), 3.4 to 3.6 (5), 3.7 (9), 3.8 and 3.9 (10),
+3.10 and 3.11 (11, 13), 3.12 (11); 4.1 and 4.2 use 5.1 and 9; Home Assistant commands (4.3 to 4.6,
+discussion #351) use the step contract of section 4 and the rules of 7.
+
+Changes in 0.3: brought up to date with main 4.x (plugins, HTTP and TCP devices, the activity
+request queue of #105, the Bluetooth power-off and wake rules of #104, Linux 6.18); Home
+Assistant commands as a transport (2, 4, 14); command event sources aligned with task 3.7.
 
 Changes in 0.2: device state reports and their rules (5.1 to 5.3), the `plugin` state source,
 command classes (6), command sets that only grow (7), the command event (9), repair of a
@@ -25,14 +31,14 @@ patched with repeated keys and longer delays. The goal is a transition that:
 
 ## 2. What each channel can report
 
-| Channel | Feedback the Hub can get | Today in harmony-ng |
+| Channel | Feedback the Hub can get | Today in Harmony-NG |
 |---|---|---|
-| Bluetooth HID (hosts such as an Android TV box or a TV) | Link open and close events with a reason code. Delivery over L2CAP is reliable: a report accepted on an open link reaches the host. Whether the host is ready to act on it is not reported. | `hub_daemon` writes commands to a pipe and a datagram socket; `hub_btstack` answers nothing and only counts `sent`. |
+| Bluetooth HID (hosts such as an Android TV box or a TV) | Link open and close events with a reason code. Delivery over L2CAP is reliable: a report accepted on an open link reaches the host. Whether the host is ready to act on it is not reported. | `hub_daemon` writes commands to a pipe and a datagram socket; `hub_btstack` queues a report the controller refuses and sends it again (#207), but answers nothing to `hub_daemon` and only counts `sent`. |
 | Infrared | Nothing from the device. The Hub's receiver sees its own blaster, so emission can be verified, reception cannot. | `ir_i2s_blast_blob()` returns when the burst is out. |
 | RF remote | Every frame is acknowledged; config version, firmware version and battery reports. | Synchronous at the protocol level already. |
-| Network | A device that is up answers a TCP probe or its own API (a TV's control API, a soundbar's local API, a streamer that is reachable only when awake). | The Hub core has no network device control. Plugins bring it (next row). |
-| Plugin | A plugin that talks to a device over its own protocol knows whether the device answered and often its power state, input and volume. | In progress upstream (`feat/plugin-system`): commands go to the plugin as one datagram on a UNIX socket, with a 200 ms send timeout and no reply. Nothing flows back. |
-| Home Assistant | Knows the real state of many devices through their own integrations. | The Hub publishes to HA; nothing flows back. |
+| Network | A device that is up answers a TCP probe or its own API (a TV's control API, a soundbar's local API, a streamer that is reachable only when awake). | HTTP and TCP devices send commands from a queue on a worker thread (`net_action.c`); the HTTP status reaches the device test, not the orchestrator. |
+| Plugin | A plugin that talks to a device over its own protocol knows whether the device answered and often its power state, input and volume. | Commands go to the plugin as one datagram on a UNIX socket (`docs/PLUGINS.md`), sent with `MSG_DONTWAIT`, no reply. Reply and state datagrams are roadmap 1.4 and 1.5 (5.4). |
+| Home Assistant | Knows the real state of many devices through their own integrations, and can run any service. | The Hub publishes to HA (integration, MQTT, Logitech mode); nothing flows back. Commands from the Hub to HA are roadmap 4.3 to 4.6 (discussion #351). |
 
 The stock firmware was not synchronous either: its activity engine ran the command list in
 order with fixed sleeps, checked a result code per command (a Bluetooth device not reachable was
@@ -57,9 +63,13 @@ Running ──repair requested──> Repairing(step i) ──> ... ──> Runn
 - `Starting` and `Stopping` execute the step and move to `WaitAck` when the transport can
   acknowledge, else to `WaitState` when the step has a verification, else to the next step.
 - A stop requested while starting is legal: the machine moves to `Stopping` with the steps
-  for the devices the start had already powered on.
-- The current activity file holds the activity being started from the first step; a failed or
-  cancelled start restores the previous one.
+  for the devices the start had already powered on. Today (#105) such a request is queued and
+  runs after the start ends; the machine replaces the queue for stops, and keeps it (latest
+  request wins) for a switch to another activity.
+- The target is written to `/tmp/activity_target` from the first step (`hub_btstack` reads it to
+  reconnect the right host); the current activity changes at the Switched point, as today
+  (#106), so the remotes follow when the activity is usable. A failed or cancelled start clears
+  the target.
 - `Repairing` runs the repair steps of section 10 with the same step contract.
 
 ## 4. Step contract
@@ -69,7 +79,7 @@ Every step declares how it completes:
 | `complete` | Meaning | Allowed for |
 |---|---|---|
 | `sent` | the command left the Hub: IR burst emitted, HID report accepted on an open link, datagram handed to a plugin | any transport |
-| `acked` | the transport confirmed it: `hub_btstack` reports the HID report went out on that host's channel; an RF frame was acknowledged; a plugin answered that the device took the command | Bluetooth, RF, plugins that reply |
+| `acked` | the transport confirmed it: `hub_btstack` reports the HID report went out on that host's channel; an RF frame was acknowledged; a plugin answered that the device took the command; the Home Assistant integration answered that the service call succeeded; an HTTP device answered 2xx | Bluetooth, RF, plugins that reply, Home Assistant, HTTP |
 | `verified` | a device-state condition became true within a timeout | any transport, when the device has a state source |
 | `timed` | a fixed wait, declared as such (the old delay) | any transport; the editor marks it as unverified |
 
@@ -96,6 +106,11 @@ streamer and an always-on soundbar:
 Old configurations load unchanged: a step without `complete` is `sent` followed by a `timed`
 wait of its old delay. Nothing changes for them until the user edits a step.
 
+Waiting: the machine runs on its own thread and waits for acknowledgements and state with
+timed waits (Linux 6.18 on the Hub has futexes, so condition variables block as they should).
+A key pressed on a remote never waits for an acknowledgement: it is sent, and its result
+arrives as a command event (section 9).
+
 ## 5. Device state model
 
 Each device has a `powerState` (`on`, `off`, `unknown`) and, where it applies, an `input`, with
@@ -119,23 +134,27 @@ not for keystrokes, which stay `sent` or `acked`.
 
 ### 5.1 Device state reports
 
-A reporter (the Home Assistant integration, a plugin) sends the state of the devices it knows:
+A reporter (the Home Assistant integration, a plugin) sends the state of the devices it knows.
+Each entry names either a Hub device (`device`) or, for a Home Assistant entity exported to the
+Hub without being a Hub device (roadmap 4.3), its catalog key (`key`):
 
 ```json
 {"reporter": "ha", "session": "5f1c", "seq": 17,
  "states": [
    {"device": "3", "available": true, "power": "on", "input": "HDMI 2",
-    "volume": 0.35, "muted": false, "playing": "playing", "app": "Netflix"}
+    "volume": 0.35, "muted": false, "playing": "playing", "app": "Netflix"},
+   {"key": "light.living", "available": true, "power": "on", "level": 0.5}
  ]}
 ```
 
 | Field | Values | Used by |
 |---|---|---|
-| `device` | Hub device id | all |
+| `device` or `key` | Hub device id, or catalog key (an opaque string chosen by the integration) | all |
 | `available` | bool: the reporter can see the device | machine, UIs |
 | `power` | `on`, `off`, `unknown` | machine, UIs |
 | `input` | the device's input name as configured on the Hub, or null | machine, UIs |
 | `volume`, `muted`, `playing`, `app` | 0..1, bool, `playing`/`paused`/`idle`, string; each may be null | UIs only |
+| `level` | 0..1: brightness, position or speed; may be null | UIs only |
 | `session`, `seq` | reporter start id, counter per report | ordering |
 
 Ways in, all carrying the same object: WebSocket action `device_state`, `POST /api/device-state`,
@@ -144,8 +163,8 @@ and MQTT), the same data in the snapshot, `GET /api/device-state`. A capability 
 tells reporters the Hub accepts reports.
 
 The mapping from an entity's own vocabulary to these fields is the reporter's job (for a media
-player, `standby` is `off`, `idle`, `playing` and `paused` are `on`). The Hub does not know
-entity ids, platforms or service names.
+player, `standby` is `off`, `idle`, `playing` and `paused` are `on`). The Hub does not interpret
+entity ids, platforms or service names: a catalog key is only a name for the entry.
 
 ### 5.2 Rules for reported state
 
@@ -197,7 +216,7 @@ After a step, the same state is the `verified` criterion of section 4.
 
 ### 5.4 What the plugin protocol needs
 
-The plugin protocol being built upstream is one way. For a plugin to serve as `acked` transport
+The plugin protocol (`docs/PLUGINS.md`) is one way. For a plugin to serve as `acked` transport
 and as `plugin` state source it needs, as optional additions that old plugins can ignore:
 
 - a request id in the command datagram and a reply datagram `{"id", "ok", "reason"}`;
@@ -245,12 +264,17 @@ by the user) follows three rules:
 
 ## 8. Bluetooth acknowledgements
 
+Both rules below are in main since #104: the orchestrator adds a "close the Bluetooth link" step
+after a departing device's power-off commands, and `hub_btstack` sends a buffered wake key 1.5 s
+after the host's channel opens. This section adds acknowledgements and moves the link-close
+rule into `hub_btstack`, next to the link state.
+
 `hub_btstack` gets a request id on every command and answers on the same socket:
 `ACK <id> <addr>` when the report was handed to the controller on that host's open channel,
 `NACK <id> <reason>` (no link, host busy, timeout). Link events (`LINK_UP <addr>`,
 `LINK_DOWN <addr> <reason>`) are pushed to the daemon instead of polled from the status file.
 
-Two rules move from the orchestrator into `hub_btstack`, where the link state is known:
+The two rules, as the machine keeps them:
 
 - a wake key for a host whose link just opened is sent after the host has settled (about
   1.5 s), once; a key sent in the same instant as the link opens is lost by Android TV hosts;
@@ -268,8 +292,8 @@ Two rules move from the orchestrator into `hub_btstack`, where the link state is
  "result": "skipped", "reason": "already on"}
 ```
 
-`origin`: `activity` (a step), `remote` (a key or on-screen button, with the slot), `api`,
-`repair`. `result`: `sent`, `acked`, `verified`, `skipped`, `failed`. The existing `button`
+`origin`: `activity` (a step), `remote` (a key or on-screen button, with the slot), `api`
+(REST and WebSocket, so also the web UIs), `mqtt`, `repair`. `result`: `sent`, `acked`, `verified`, `skipped`, `failed`. The existing `button`
 event stays as it is; this one is about the device command that resulted. It means "the Hub
 handled this command", not "the device obeyed", unless the result is `verified`. Home Assistant
 turns it into an event entity or an event on its own bus, so any Harmony key or activity step
@@ -309,7 +333,7 @@ With the step contract and device state it becomes a set of small, named repairs
 | Component | Change | Size |
 |---|---|---|
 | `orchestrator.c`, `orchestrator_queue.c` | the machine of section 3; the public API (`orch_switch_activity`, `orch_power_off`, `orch_repair_activity`, dry-run previews) kept | large |
-| `hub_btstack` IPC | request ids, ACK/NACK replies, pushed link events; the two rules of section 8 | medium |
+| `hub_btstack` IPC | request ids, ACK/NACK replies, pushed link events; the link-close rule of section 8 moved here | medium |
 | `hw_action.c` | per-transport delivery result instead of 0/-1; command classes; the command event | medium |
 | device state module (new) | sources `bt_link`, `probe`, reported states with the rules of 5.2, the `device_state` event and routes | medium |
 | plugin manager | optional reply and state datagrams (5.4) | small |
@@ -330,17 +354,18 @@ With the step contract and device state it becomes a set of small, named repairs
   configurable per step: stale or missing state is `unknown`, and `unknown` behaves as today.
   An activity always starts.
 - Reported state can be forged by anything allowed to call the API. It is accepted only from an
-  authenticated client with the operator role or higher, like the commands themselves.
-- This touches the core of the firmware and the configuration format. It needs upstream
-  agreement on the design before code, and would land as a series of PRs behind a capability
+  authenticated client with the user role or higher, like the commands themselves.
+- This touches the core of the firmware and the configuration format. We agree the design
+  before code (roadmap 3.1), and would land as a series of PRs behind a capability
   flag (`fsm`), with the old behaviour kept until the user opts in per activity.
 
 ## 13. Phasing
 
 1. The machine with Bluetooth acknowledgements: orchestrator rewrite, `hub_btstack` reply
-   protocol, one step at a time, command classes, old configurations unchanged. This alone
-   fixes the known problems of today's transitions: a host link left open after power off, the
-   lost wake key, a power off refused during a start.
+   protocol, one step at a time, command classes, old configurations unchanged. Over today's
+   orchestrator (which already closes host links at power off, delays the wake key and queues
+   a request made during a transition): a stop interrupts a start, and a Bluetooth step that
+   did not go out is retried or reported instead of counted as sent.
 2. Device state: sources `bt_link` and `probe`; reported state (`ha`, `plugin`) with its
    rules; `verified` steps, `WaitState` and the skip table; the `device_state` and
    `device_command` events.
@@ -356,11 +381,12 @@ With the step contract and device state it becomes a set of small, named repairs
 - Whether `probe` should also drive wake (Wake-on-LAN for devices that support it), or whether
   that belongs in a plugin.
 - How Help's toggle questions integrate with `on_fail: ask` on the remote's screen.
-- Whether upstream wants the reply and state datagrams in the first version of the plugin
-  protocol; adding them later is compatible, but plugin authors would have to revisit.
-- Whether Home Assistant entities should also become Hub devices (commands sent to HA), as
-  Melodious does. This document only takes state from HA; commands to HA would be a plugin or
-  an integration feature of its own.
+- The exact shape of the plugin reply and state datagrams (roadmap 1.4 and 1.5, in progress):
+  they should carry the fields of 4 and 5.1 so plugins and Home Assistant share one model.
+- Home Assistant entities as Hub devices (commands sent to HA): answered by roadmap 4.3 to 4.6
+  and discussion #351: an `ha` transport whose commands travel as events on the integration's
+  connection, with the integration's reply as the step's `acked`; entity state comes in through
+  5.1, with the integration as reporter; the sets follow section 7.
 
 ## 15. Prior art
 
