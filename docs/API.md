@@ -42,7 +42,7 @@ Returns high-level hub status, firmware, identity, active activity, flash space,
     "version": "2.2.0",
     "commit": "abc1234",
     "api_version": 2,
-    "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state"],
+    "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state", "sleep_timer"],
     "legacy_enabled": false,
     "mdns_enabled": true,
     "boot_time": 1762352379,
@@ -111,7 +111,9 @@ Returns high-level hub status, firmware, identity, active activity, flash space,
     `events` (event bus, pushed WebSocket messages 10.8 to 10.13), `snapshot` (10.14), `ws_auth`
     (11.4), `ws_keepalive` (10.15), `ir_raw` (5.4), `ir_capture` (5.5), `mdns` (1.11), `legacy`
     (1.12), `mqtt_v2` (8.1), `rf_wake` (`POST /api/rf/wake`), `update_state` (the update fields of
-    the hub object, their push 10.13d and the `update_status` action 10.6a).
+    the hub object, their push 10.13d and the `update_status` action 10.6a), `sleep_timer`
+    (`/api/sleep-timer` 4.4a, the snapshot's `sleep_timer` 10.14, its push 10.13e, MQTT
+    `<base>/sleep_timer`).
   - `legacy_enabled`, `mdns_enabled`: mirror the settings of the Logitech protocol shim (default
     off) and the mDNS responder (default on), see 1.9.
   - `ir_capture`: whether the IR capture mode (5.5) is on; `false` at every start, never stored.
@@ -463,7 +465,8 @@ Answers of the actions below:
 - `reboot`: `{"ok": true, "message": "Rebooting hub now"}`; `409` while a firmware update runs
   or the services restart after it (`updating` of `GET /api/update-status`, 2.1).
 - `factory_reset`: `{"ok": true, "message": "Factory reset initiated. Reverting to stock firmware and rebooting."}`;
-  `400` without `"confirm": "RESET"`.
+  `400` without `"confirm": "RESET"`; `409` on Linux 6.18 (use `tools/rollback_kernel6.py` over SSH)
+  or when the last update could not write the kernel.
 - `mqtt_publish`: only `topic` and `payload` are read. `retain` is ignored: the message goes out
   with QoS 0 and is not retained. An empty `payload` is sent as `cmd`. The answer is
   `{"ok": true}` also when MQTT is off or `topic` is empty, so it does not tell whether anything
@@ -484,7 +487,7 @@ Executes system maintenance operations.
   ```json
   {"action": "reboot"}
   ```
-- **Factory Reset** (runs `factory_reset.sh` on the Hub, the same script `tools/factory_reset.py` uses): reverts to the stock Logitech firmware (stock `rcS.local` and `/etc/network/interfaces` back) and deletes `/data/harmony` (devices, activities, button maps, accounts and tokens, MQTT settings, Bluetooth keys), the Wi-Fi configuration and SSH access, then reboots. The stock firmware's own data stays. Save a backup first:
+- **Factory Reset** (runs `factory_reset.sh` on the Hub, the same script `tools/factory_reset.py` uses): on stock-kernel Hubs, reverts to the stock Logitech firmware (stock `rcS.local` and `/etc/network/interfaces` back) and deletes `/data/harmony` (devices, activities, button maps, accounts and tokens, MQTT settings, Bluetooth keys), the Wi-Fi configuration and SSH access, then reboots. The stock firmware's own data stays. On Linux 6.18 Hubs, this action is blocked (`409`; use `tools/rollback_kernel6.py` over SSH). Save a backup first:
   ```json
   {"action": "factory_reset", "confirm": "RESET"}
   ```
@@ -800,9 +803,13 @@ Executes `/data/harmony/update.sh` in the background and restarts services.
   {
     "ok": true,
     "status": "applying",
-    "message": "Software update triggered. Hub services downloading and applying in background."
+    "message": "Software update triggered. Hub services downloading and applying in background.",
+    "update_run": "3f0c6a52-6a0e-4d5e-9b1c-2f4b8e7d9a10"
   }
   ```
+  `update_run` is the id of this apply, the same one the update state carries from then on
+  (2.3): a client can tell its own run apart at once, also when it fails before it was seen
+  `running`.
 - **Response `409 Conflict`**: `{"ok": false, "status": "busy", "error": "A software update is already running"}` while an update started earlier is still running or the services restart after it (`update_state` `running` or `restarting`, 2.1). `update.sh apply` also runs only once at a time.
 
 ### 2.4 Development builds (nightly, pull request and branch builds)
@@ -1107,7 +1114,13 @@ Adds or updates a single command for a device.
   ```
   - `deviceId` (also `id`) and `name` are required. `raw` (also `code`) is the code; it is stored
     as the command's `keyCode` and `raw`.
-  - `oldName`: the present name of a command to rename (to `name`).
+  - `commandId`: optional command ID (`[A-Za-z0-9_-]{1,15}`, e.g. `c_<8-hex>`). When present,
+    updates/renames that exact command while preserving its `id`.
+  - `oldName`: the present name of a command to rename (to `name`). On a Combined device with
+    multiple same-named commands, specify `commandId` or `transport` (and `plugin` if two
+    plugins share the name), else `409 Conflict` is returned.
+  - `transport` / `plugin`: optional transport (and plugin ID for `plugin` commands) on a
+    Combined device.
   - `script`: a Bluetooth macro; it is stored as `BT:SCRIPT:<script>` with `"isMacro": true` and
     replaces `raw`.
   - `repeats` (1 to 20, higher is 20) and `port` are numbers or, from a form post, numeric text.
@@ -1124,8 +1137,10 @@ Adds or updates a single command for a device.
     one is kept; a new command without them gets those of the plugin manifest's `default_commands`
     entry of the same name. A plugin command with an `irKeyCode` stores `port` and `repeats` like
     an IR command; other plugin commands store neither. 3.6 treats both fields the same way.
-- **Response `200 OK`**: `{"ok": true}`; `{"ok": false}` (also `200`) when the device does not
+- **Response `200 OK`**: `{"ok": true, "commandId": "c_..."}`; `{"ok": false}` (also `200`) when the device does not
   exist or `deviceId` or `name` is missing.
+- **Response `409 Conflict`**: `{"ok": false, "error": "..."}` when `oldName` matches multiple
+  commands on a Combined device without `commandId` or `transport`.
 - **Response `500`**: `{"ok": false, "error": "..."}` when `devices.json` could not be written (flash
   full); the stored devices are kept.
 - **Response `413`**: `{"ok": false, "error": "..."}` when `devices.json` would grow to
@@ -1163,17 +1178,21 @@ Imports multiple commands into a device in one atomic write.
 
 ### 3.7 Delete Command
 #### `POST /api/command-delete` or `POST /ir/delete-command` or `POST /bt/delete-command`
-Deletes a command by name from a device.
+Deletes a command by `commandId` or name from a device.
 - **Request Body**:
   ```json
   {
     "deviceId": "70321456",
-    "command": "VolumeUp"
+    "command": "VolumeUp",
+    "commandId": "c_1a2b3c4d"
   }
   ```
-  `name` is accepted for `command`, `id` for `deviceId`.
+  `name` is accepted for `command`, `id` for `deviceId`. Optional `commandId`, `transport`, and
+  `plugin` disambiguate same-named commands on a Combined device.
 - **Response `200 OK`**: `{"ok": true}`; `{"ok": false}` (also `200`) when the device or the
   command does not exist.
+- **Response `409 Conflict`**: `{"ok": false, "error": "..."}` when `command` matches multiple
+  commands on a Combined device without `commandId` or `transport`.
 - **Response `500`**: `{"ok": false, "error": "..."}` when `devices.json` could not be written (flash
   full); the stored devices are kept.
 - **Response `413`**: `{"ok": false, "error": "..."}` when `devices.json` would grow to
@@ -1257,7 +1276,9 @@ the inputs the plugin cannot select; a receiver on Telnet and HTTP).
   `plugin`. The first is the transport of a command that names none (or an unknown name).
 - The settings of each listed transport are the usual device fields: `controlPort` (IR),
   `bdaddr` and the `bt*` fields (BT), `mqttTopic` and `mqttPulseMs` (MQTT), `plugin` and `config`
-  (plugin). The HTTP and TCP connections are the objects `http` and `tcp`, with the fields of an
+  (single plugin) or `plugins` (object mapping `<plugin_id>` to its config object for multiple
+  plugins on the same Combined device; `plugin` and `config` stay synced to the primary plugin).
+  The HTTP and TCP connections are the objects `http` and `tcp`, with the fields of an
   HTTP or TCP device (3.9): `netHost`, `netPort`, `netTls`, `httpHeaders`, `httpAuthType`, and so
   on. `http.httpPassword` and `http.httpToken` are never returned (`hasHttpPassword`,
   `hasHttpToken` inside `http`), and a save without them keeps the stored ones for the same
@@ -1266,22 +1287,40 @@ the inputs the plugin cannot select; a receiver on Telnet and HTTP).
   there): ticking it again restores it. `"http": null` (or `"tcp": null`) removes a kept
   connection, with its credentials, once no transport lists it and no command names it; while
   one still does, the save is refused with `400`.
-- Each command has `transport` and the fields of that transport only: `keyCode`, `port` and
-  `repeats` (IR), `HID:` codes (BT), `PLUGIN:<id>:<sub>` (plugin), `HTTP:<name>` with the
+- Each command has a stable `id` (`[A-Za-z0-9_-]{1,15}`, generated as `c_<8-hex>` when omitted).
+  A `device-save` command without `id` keeps the stored id of the command in the same
+  `(name, transport, plugin)` slot; a rename through `device-save` is a new slot and gets a new id
+  unless the command carries its `id`. A rename through `command-save` (`oldName` or `commandId`)
+  keeps the id. Each command has a `transport`, and the
+  fields of that transport only: `keyCode`, `port` and
+  `repeats` (IR), `HID:` codes (BT), `PLUGIN:<id>:<sub>` and optional `plugin` (plugin),
+  `HTTP:<name>` with the
   request fields, or `TCP:<name>` with `tcpPayload` (3.9). Connect and Disconnect are added (BT)
-  when `bt` is listed. A plugin command keeps its infrared alternative (`irKeyCode`, `irWhen`).
-- A command whose `transport` is taken off the list keeps it and is not sent while it is off:
+  when `bt` is listed. A plugin command keeps its infrared alternative (`irKeyCode`, `irWhen`,
+  evaluated against `plugins[<id>]`).
+- A command whose `transport` is taken off the list (or whose `plugin` is removed from `plugins`)
+  keeps it and is not sent while it is off:
   `POST /api/ir-send` answers `409` with `"error": "The command's transport is not on the
   device's list"` (a command name the device does not have: `"The device has no command of that
   name"`, `500`), as does a WebSocket or MQTT `send_command`, also a queued one (a list of
   commands or `num_repeats`: the whole job is refused). An activity dry run marks such a step
   with `"notSent": "transport off"`; the run skips it.
-- Command names are unique on a combined device, compared as the sender looks them up: case
-  ignored, as stored (without `<`, `>` and control characters). A `device-save` that sets the
-  commands, or converts a device, and leaves two of one name is refused with `400` and an
-  `error` naming it (a save of other fields still works on a device that has such a pair from
-  before). `command-save` and `commands-batch` take a name that differs only that way as the
-  existing command (`hdmi 2` updates `HDMI 2`); a rename onto another command's name is `400`.
+- Command names are unique per `(name, transport, plugin)` slot on a combined device, compared as
+  the sender looks them up: case
+  ignored, as stored (without `<`, `>` and control characters). Same-named commands on different
+  transports or different plugins (e.g. `Play` [IR], `Play` [BT], `Play` [kodi]) are allowed and
+  receive distinct `id` values. A `device-save` that sets the
+  commands, or converts a device, and leaves two of one name in the same `(transport, plugin)`
+  slot is refused with `400` and an
+  `error` naming it. `command-save` and `commands-batch` match within the resolved
+  `(name, transport, plugin)` slot (or by `commandId`); a rename onto another command's name in
+  the same slot is `400`.
+- Activity steps, device power sequence steps and remote key/screen button mappings may carry
+  `commandId`, `transport` and `plugin` alongside `command`, so they survive renames and target a
+  specific command in a pair. If a `commandId` is no longer present, lookup falls back to
+  `command` name within the given `transport` and `plugin` (a step keeps `plugin` only with
+  `"transport": "plugin"` or no transport). These senders never answer `409` for an ambiguous
+  name: they send the first match.
 - `POST /api/command-save` and `POST /api/commands-batch` take `transport` per command: one the
   device lists, or the command's own while it is off the list (an edit that keeps it there).
   Any other or unknown `transport` is refused with `400` (in a batch, nothing is saved). Without
@@ -1641,9 +1680,17 @@ command of an HTTP or TCP device that finds their send queue full `503` `"send q
   ```json
   {
     "deviceId": "70321456",
-    "command": "PowerToggle"
+    "command": "PowerToggle",
+    "commandId": "c_1a2b3c4d",
+    "transport": "ir",
+    "plugin": "kodi"
   }
   ```
+  `commandId` (or `transport` / `plugin`) is optional; when `command` matches multiple commands on
+  different `(transport, plugin)` slots of a Combined device without disambiguation, `POST /api/ir-send`
+  and WebSocket `send_command` answer `409 Conflict` (`"Multiple commands match that name; specify commandId or transport"`).
+  A request with `"live": true` (a person's press) is not refused: like a remote key, it sends
+  the first match. `commandId` may be passed without `command`.
 - **Value (plugin commands)**: `"value": 42` (an integer, or a string holding one; `1.9`,
   `"abc"` or `true` answers `400` "value must be an integer") reaches the plugin as the
   datagram's `value`. A plugin command with `"range": [min, max]` refuses a value outside it with
@@ -3199,7 +3246,7 @@ check, plus the check's `message`. The check runs `update.sh check` or downloads
 version, which takes seconds: the action runs it on a thread and the reply comes when it ends
 (other actions are answered meanwhile). One check at a time; another request meanwhile gets
 `409`. `update_apply` starts `POST /api/update-apply` (optional `repo`, `token`) and answers at
-once with its `status` (`applying`) and `message`, or `409` while an update is already running;
+once with its `status` (`applying`), `message` and `update_run`, or `409` while an update is already running;
 the Hub restarts its services when the update is installed. Both are admin actions, like their REST endpoints.
 ```json
 {"action": "update_check", "msgId": 41}
@@ -3530,7 +3577,7 @@ above 65535 bytes uses the 64-bit length form of RFC 6455).
   "type": "snapshot",
   "msgId": 8,
   "hub": {"hub_name": "Living Room Hub", "hub_id": "20140101120000-000001", "version": "2.2.0",
-          "api_version": 2, "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state"],
+          "api_version": 2, "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state", "sleep_timer"],
           "legacy_enabled": false, "mdns_enabled": true, "boot_time": 1762352379, "ir_capture": false,
           "updating": false, "update_state": "idle", "auth_enabled": false, "uptime_sec": 34821},
   "activity_state": {"type": "activity_state", "activity": "-1", "state": 0, "stateName": "idle", "busy": false, "sending": false, "queued": null, "seq": 3, "ts": 1762387100},
