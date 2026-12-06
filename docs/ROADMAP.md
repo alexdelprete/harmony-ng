@@ -1,6 +1,6 @@
 # Harmony-NG roadmap
 
-Version 0.14 (2026-12-06). Status: proposal for review. It collects the items of issue #17, the
+Version 0.16 (2026-12-07). Status: proposal for review. It collects the
 work in progress on branches and the open design questions into phases with tasks, priorities
 and a status for each task.
 
@@ -107,7 +107,7 @@ the marketplace and run in an activity with power on, input and navigation.
 
 | Id | Task | Pri | Size | Status |
 |---|---|---|---|---|
-| 1.1 | Plugin manager, marketplace, plugin devices in the device editor, documentation | P0 | L | done (#243, #253); extended by #292, #293 |
+| 1.1 | Plugin manager, marketplace, plugin devices in the device editor, documentation | P0 | L | done (#243, #253); extended by #292, #293; on-demand plugins #411 open |
 | 1.2 | Reference plugins: Roku (ECP), PlayStation wake, Android TV | P0 | M | done (#243; plugins in `iranl/harmony-ng-plugins`) |
 | 1.3 | Plugin packages verified before install (checksum from the repository index; signature for the official repository) and installed with a flash-space check | P0 | M | in progress (#243, #253: SHA-256 required for every install except dev, free-space check, swap only when complete; signed `repository.json` open) |
 | 1.4 | Optional reply datagram: a plugin can confirm or refuse a command (request id, ok, reason) | P1 | S | open |
@@ -250,29 +250,8 @@ version.
 | 6.12 | Free flash on the Hub: one copy of the SSH server, stock resources that can be emptied | P1 | S | done (#239, #246, #254, #255, #258, #264) |
 | 6.13 | RF protocol version exchanged between Hub and remote, so mixed versions are detected | P2 | M | open (deferred in #220) |
 | 6.14 | Allow OTA using dev/beta builds, OTA from PRs: an update channel besides the releases, so a Hub and its remotes can take a development or beta build, or the build of a pull request, for testing | P2 | M | done (beta channel #305, development builds #329, keys and Environment #405; nightly builds published on `ota-dev`); not yet installed on a Hub |
-| 6.15 | Linux 6.18 system for the Hub and the screen remotes: kernel, root file system, install and roll back tools | P1 | L | in progress (Hub: base of v4.0.0, #308, #309, #310, #332, #335, #344, #345, #363, #390, #393, #396; screen remotes: experimental, installed by hand, #365; toolchain upgrade #367 open; #365, #390, #393, #396 not yet tested on hardware) |
+| 6.15 | Linux 6.18 system for the Hub and the screen remotes: kernel, root file system, install and roll back tools | P1 | L | in progress (Hub: base of v4.0.0, #308, #309, #310, #332, #335, #344, #345, #363, #390, #393, #396; screen remotes: experimental, installed by hand, #365; toolchain upgrade #367 open; RF startup fix #410 open; #365, #390, #393, #396 not yet tested on hardware) |
 | 6.16 | Harmony Pro 2400 support: LAN rooting, Linux 6.18, install guide | P2 | M | done (LAN rooting, Linux 6.18 and install guide #397; Ethernet bridge in BusyBox #357); #397 not yet tested on hardware |
-
-## Items of issue #17
-
-The TODO list of #17 as it stood on 2026-11-18, with its status and where each item lives in this
-roadmap.
-
-| #17 item | Status | Task |
-|---|---|---|
-| Hygiene: documentation fully up to date and reviewed | done | 0.3 |
-| Hygiene: OpenAPI up to date and reviewed | done | 0.4 |
-| Hygiene: tests complete for all features and parts | done in #17; a coverage map is still open | 0.5 |
-| Hygiene: code review | done | 0.1, 0.2 |
-| Feature: plugin system | done (#243, #253) | 1.1, 1.2 |
-| Feature: bi-directional communication between Elite/Hub and MQTT (smart home control on the Elite and the Hub) | in progress (#380; steps of discussion #351) | 4.3, 4.6 |
-| Feature: better press, release and hold for every input (Bluetooth remote, RF remote, web, Android) and output (IR, Bluetooth, MQTT) | in progress (#110, #207-#210, #288, #301, #353) | 2.1, 2.2, 2.3 |
-| Feature: the new frontend reaches parity with the legacy interface, or a new unified UI | in progress (#372, #373 merged; #374-#378 open) | 5.1 |
-| Feature: reduce flash wear and SPI contention (Hub and Linux RF remotes) | done (#106) | |
-| Feature: full Elite physical button navigation | done (506794a) | |
-| Feature: no Elite update image on the Hub's flash; downloaded to `/tmp` only for an update | done (#108) | |
-| Bug: Elite screen turns off and on again at the first display timeout, off only after two (2.2.1) | done (#251) | 0.9 |
-| Docs: README screenshots of the new Elite interface after #36 | done (#248) | 0.10 |
 
 ## Dependencies
 
@@ -308,7 +287,6 @@ state.
 - **Issues only when needed:** a draft item becomes an issue when someone starts the work or it
   needs a written decision. Discussion otherwise happens on Discord. Pull requests reference the
   issue (`Refs #<issue>`).
-- **Issue #17** is replaced by this document and the board; its items are mapped above.
 - **This document** changes when a task is added, dropped or moved between phases, or changes
   hands. The live status is on the board; the Status column here is refreshed at releases.
 
@@ -330,3 +308,5 @@ state.
 | 0.12 | 2026-12-06 | 4.7 is the integration's task, worded with what is done and what is left: in progress (ha-harmony-ng #8, #16); power switch and input select need 3.5 |
 | 0.13 | 2026-12-06 | 4.8 done (ha-harmony-ng #86 merged) |
 | 0.14 | 2026-12-06 | 6.16 done (#397 merged: Harmony Pro 2400 LAN rooting, Linux 6.18, install guide); not yet tested on hardware |
+| 0.15 | 2026-12-06 | Cleanup references to issue #17 |
+| 0.16 | 2026-12-07 | Open pull requests recorded: 1.1 on-demand plugins (#411), 6.15 RF startup fix on Linux 6.18 (#410); no status changed |
