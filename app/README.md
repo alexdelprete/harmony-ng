@@ -11,7 +11,7 @@ the Python tools.
 
 | Path | Crate | What it is |
 |---|---|---|
-| `core/` | `hng-core` (lib `hng_core`) | Shared library: stable errors and exit codes, plain-text/JSON output, version information, the SSH client (`ssh`). Stub modules for `usb`, `release`, `steps`, `hub`, `remote` and `stock_fw`. |
+| `core/` | `hng-core` (lib `hng_core`) | Shared library: stable errors and exit codes, plain-text/JSON output, version information, secrets, the SSH client (`ssh`) and the step engine (`steps`: journal, resume, rollback, dry run, events, redaction; contract in [`docs/APP_TOOLS_CONTRACTS.md`](../docs/APP_TOOLS_CONTRACTS.md)). Stub modules for `usb`, `release`, `hub`, `remote` and `stock_fw`. |
 | `cli/` | `hng` | Command-line front end. |
 
 The web UI (`app/ui`) is built separately, and the desktop and mobile shell
@@ -67,7 +67,17 @@ hng version
 hng --json version
 hng hub status --usb
 hng hub status --ip 192.168.1.10
+hng hub discover
+hng --json hub discover --wait 5
 ```
+
+`hng hub discover` lists the Harmony-NG Hubs that answer on the local network
+over mDNS (`_harmony-ng._tcp`, `docs/API.md` 1.11): name, unit id, addresses,
+port and the values of their TXT record. It listens for `--wait` seconds (1 to
+60, default 3), and finding no Hub is not an error: the list is empty. A Hub on
+stock firmware, or with mDNS off, does not answer. TXT keys this version does
+not know are kept in `other_txt`. On macOS the tool needs the Local Network
+permission of the app that runs it (Terminal, for example) to see any answer.
 
 `hng hub status` parses its options but is not implemented yet: it exits with
 code 3 and says so. With `--json` the error is one JSON object on stderr:
@@ -104,18 +114,24 @@ The table is stable for scripts; it is also documented in `core/src/error.rs`.
 | 5 | Output serialization failure |
 | 6 | No Hub found (reserved for M1) |
 | 7 | No permission on the USB device (reserved for M1) |
-| 8 | Device busy (reserved for M1) |
-| 9 | Precondition failed (reserved for M2 and M3) |
-| 10 | Verification failed (reserved for M2 and M3) |
+| 8 | Device busy (step engine: another run holds the device; USB in M1) |
+| 9 | Precondition failed (step engine) |
+| 10 | Verification failed (step engine) |
 | 11 | Interrupted, can resume (step engine) |
+| 14 | The device refused (SSH: the device refused the key) |
 | 16 | SSH host key changed or unknown |
+| 17 | Cancelled by the user at a prompt (step engine) |
 | 101 | Internal error (panic) |
 
 Code 1 is deliberately unused so that a missing feature and a bad invocation
 stay distinguishable.
 
-Codes 6 to 11 are reserved for the device flows of M1 to M3 and documented in
-`core/src/error.rs`; `hng` does not return them yet. Code 101 is a panic: a bug
+Codes 6 and 7 are reserved for the USB transport of M1, and 12 to 15 are
+agreed for the device steps (`docs/APP_TOOLS_CONTRACTS.md`, section 7.4),
+added with them; codes 8 to 11 and 17 come from the step engine of
+`hng-core`, 8 also from the USB transport later, and 16 from the SSH host key
+check. These are documented in `core/src/error.rs`;
+`hng` returns them once its device commands land. Code 101 is a panic: a bug
 in `hng`, never a device or an argument result, and not part of the JSON error
 contract.
 
