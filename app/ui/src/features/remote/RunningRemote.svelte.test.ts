@@ -10,7 +10,7 @@ import { createRouter } from '../../lib/router/router.svelte';
 import type { HubHttpClient } from '../../lib/services/http';
 import { InventoryStore, type InventoryHttp } from '../../lib/services/inventory.svelte';
 import type { LayoutButton, RemoteLayouts } from '../../lib/services/remote-layouts';
-import type { Device } from '../../lib/services/types';
+import type { Device, UserRole } from '../../lib/services/types';
 import {
   lamp,
   movieActivity,
@@ -33,11 +33,13 @@ function setup({
   layouts = { ok: true, layouts: {} },
   devices = remoteDevicesFixture,
   admin = true,
+  session = { role: admin ? 'admin' : 'user' },
 }: {
   /** The Hub's layouts, or the error its read fails with; a save replaces them. */
   layouts?: RemoteLayouts | Error;
   devices?: Device[];
   admin?: boolean;
+  session?: { role: UserRole | null };
 } = {}) {
   const harness = activityHarness({ state: activityState(movieActivity.id, 2) });
   stops.push(harness.stop);
@@ -59,7 +61,7 @@ function setup({
     props: {
       control: harness.control,
       inventory,
-      admin,
+      session,
       noHub: false,
       http: harness.http as unknown as HubHttpClient,
     },
@@ -636,6 +638,36 @@ describe('RunningRemote', () => {
     });
   });
 
+  it('sends the fixed value of a Home Assistant button', async () => {
+    const lounge: Device = {
+      id: '3005',
+      name: 'Lounge',
+      type: 'HomeAssistant',
+      commands: [{ name: 'Input' }],
+    };
+    const { http, user } = setup({
+      devices: [...remoteDevicesFixture, lounge],
+      layouts: {
+        ok: true,
+        layouts: {
+          activity_1101: {
+            grid: [{ deviceId: '3005', command: 'Input', label: 'HDMI 2', value: 'HDMI 2' }],
+          },
+        },
+      },
+    });
+
+    await user.click(within(await findKeypad()).getByRole('button', { name: 'More keys' }));
+    const sheet = screen.getByRole('dialog', { name: 'More keys' });
+    await user.click(await within(sheet).findByRole('button', { name: 'HDMI 2' }));
+    expect(http.post).toHaveBeenCalledWith('/api/ir-send', {
+      deviceId: '3005',
+      command: 'Input',
+      value: 'HDMI 2',
+      live: true,
+    });
+  });
+
   it('says when the saved buttons cannot be read, and reads them again', async () => {
     const { http, user } = setup({ layouts: new Error('Internal error') });
 
@@ -931,5 +963,19 @@ describe('the on-screen buttons editor', () => {
     setup({ admin: false });
     await findKeypad();
     expect(screen.queryByRole('button', { name: 'Edit on-screen buttons' })).toBeNull();
+  });
+
+  it('offers editing once the session says it is an admin’s, after the remote opened', async () => {
+    const session = $state<{ role: UserRole | null }>({ role: null });
+    setup({ session });
+    await findKeypad();
+    expect(screen.queryByRole('button', { name: 'Edit on-screen buttons' })).toBeNull();
+
+    session.role = 'admin';
+    expect(await screen.findByRole('button', { name: 'Edit on-screen buttons' })).toBeEnabled();
+    session.role = 'user';
+    await vi.waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Edit on-screen buttons' })).toBeNull(),
+    );
   });
 });

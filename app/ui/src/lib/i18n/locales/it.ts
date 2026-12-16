@@ -86,6 +86,13 @@ const it: Catalog = {
     transport_mqtt: 'MQTT',
     transport_plugin: 'Plugin',
     transport_ha: 'Home Assistant',
+    ha_kind_button: 'Pulsante',
+    ha_kind_switch: 'Interruttore',
+    ha_kind_slider: 'Cursore',
+    ha_kind_select: 'Scelta tra opzioni',
+    ha_needs_value:
+      'Richiede un valore: inviato da un tasto del telecomando o da un passo di attività che lo imposta.',
+    ha_unknown_kind: 'Un controllo che l’app non sa ancora inviare.',
     state: 'Stato del dispositivo',
     state_on: 'Acceso',
     state_off: 'Spento',
@@ -708,6 +715,18 @@ const it: Catalog = {
     community_kind_raw: 'Tempi grezzi',
     community_kind_pronto: 'Pronto hex',
     community_kind_broadlink: 'Broadlink, 38 kHz',
+    community_ac_title: 'Stati del condizionatore',
+    community_ac_help:
+      'Questo file imposta ogni stato dell’apparecchio con un proprio codice. Scegli le modalità, le velocità della ventola, l’oscillazione e le temperature da importare; i codici che non impostano alcuno stato, come Spento, restano selezionati.',
+    community_ac_first:
+      'Questo file ha più codici di quanti un telecomando ne accetti ({max} per dispositivo): scegli prima le modalità da importare.',
+    community_ac_modes: 'Modalità',
+    community_ac_fans: 'Velocità della ventola',
+    community_ac_swing: 'Oscillazione',
+    community_ac_min: 'Temperatura più bassa',
+    community_ac_max: 'Temperatura più alta',
+    import_too_many:
+      'Un telecomando accetta al massimo {max} comandi di un dispositivo; dopo questa importazione ne avrebbe {total}. Scegline meno.',
     partly_added: {
       one: '{count} comando aggiunto, poi l’Hub ha rifiutato il resto: {error}',
       other: '{count} comandi aggiunti, poi l’Hub ha rifiutato il resto: {error}',
@@ -716,6 +735,12 @@ const it: Catalog = {
       'Questo codice è per {plugin}: scegli il trasporto di quel plugin per aggiungerlo.',
   },
   remotes: {
+    rename_layer: 'Rinomina',
+    rename_layer_title: 'Rinomina il livello {name}',
+    layer_name: 'Nome del livello',
+    layer_rename_hint:
+      'I tasti che attivano il livello seguono il suo nuovo nome. Uno script che lo attiva per nome (/api/rf/layer) deve usare quello nuovo.',
+    layer_exists: 'Esiste già un livello con questo nome.',
     input_settings: 'Ingresso e affidabilità RF',
     key_ack_label: 'ACK tasti e nuovo tentativo',
     key_ack_desc: 'Conferma pressione e rilascio via RF e riprova una volta.',
@@ -765,6 +790,10 @@ const it: Catalog = {
     unmapped: 'Non assegnato',
   },
   remote_map: {
+    clear_map: 'Cancella la mappa',
+    clear_map_title: 'Cancellare la mappa dello slot {slot}?',
+    clear_map_message:
+      'Tutti i tasti, i pulsanti a schermo, i preferiti e i livelli di questo slot vengono rimossi nell’editor. L’Hub tiene la sua mappa finché non salvi; Ripristina la riporta.',
     slot: 'Slot del telecomando',
     no_remote_paired:
       "Nessun telecomando è associato all'Hub. Puoi comunque impostare i tasti di ogni slot: un telecomando associato lì in seguito li userà.",
@@ -1694,6 +1723,25 @@ const it: Catalog = {
     save_failed_named: 'Impossibile salvare {name}: {reason}',
     copy_name: '{name} (copia)',
   },
+  device_inputs: {
+    help: 'Gli ingressi che un’attività può scegliere su questo dispositivo, ciascuno con il comando che lo seleziona.',
+    ha: 'Home Assistant fornisce gli ingressi di questo dispositivo: le opzioni del suo selettore di sorgente.',
+    none: 'Ancora nessun ingresso.',
+    row: 'Ingresso {n}',
+    name: 'Nome dell’ingresso',
+    command: 'Comando',
+    command_choose: 'Scegli un comando',
+    add: 'Aggiungi ingresso',
+    remove: 'Rimuovi l’ingresso {n}',
+    too_many: 'Al massimo {max} ingressi.',
+    name_required: 'Dai un nome all’ingresso.',
+    name_long: 'Al massimo {max} byte.',
+    name_control: 'Nessun carattere di controllo nel nome.',
+    name_taken: 'Un altro ingresso ha questo nome.',
+    command_required: 'Scegli il comando che seleziona questo ingresso.',
+    command_missing: 'Il dispositivo non ha un comando con questo nome.',
+    invalid: 'Correggi prima gli ingressi.',
+  },
   device_settings: {
     details: 'Dettagli',
     name: 'Nome',
@@ -1780,8 +1828,6 @@ const it: Catalog = {
     probe_port_invalid: 'Indica una porta da 1 a 65535.',
     probe_url_invalid: 'Indica un indirizzo http://.',
     inputs: 'Ingressi',
-    no_inputs:
-      'Nessuno: i comandi chiamati Input… sono gli ingressi che le attività possono scegliere.',
     visibility: 'Visibilità ed emettitori',
     hide_on_remote: 'Nascondi sul telecomando',
     hide_on_remote_detail:
@@ -2385,6 +2431,17 @@ const it: Catalog = {
     wifi_saved: 'Salvato: l’Hub si collega a {ssid} al prossimo avvio.',
     wifi_joined: 'L’Hub si è collegato a {ssid}.',
     wifi_failed: 'L’Hub è rimasto sulla sua rete: {error}',
+    country: 'Paese o regione',
+    country_world: 'Predefinito (mondo)',
+    country_hint:
+      'Imposta il tuo paese per abilitarne i canali Wi-Fi, come il 12 e il 13 fuori dagli Stati Uniti.',
+    country_with_network:
+      'Il nuovo paese va con la rete: Prova, Salva e applica e Salva e riavvia provano entrambi insieme. Applica paese lo imposta da solo.',
+    country_apply: 'Applica paese',
+    country_applied: 'Paese Wi-Fi aggiornato.',
+    country_failed: 'L’Hub ha mantenuto il suo paese: {error}',
+    country_no_answer:
+      'Nessuna risposta dall’Hub. Riapri questa pagina per vedere quale paese ha mantenuto.',
     error_ssid_empty: 'Inserisci il nome della rete.',
     error_ssid: 'Il nome deve essere da 1 a 32 byte, senza a capo.',
     error_password:
@@ -2532,6 +2589,9 @@ const it: Catalog = {
     },
     in_sync: 'sincronizzato',
     sync_pending: 'aggiornamento in attesa',
+    ble_connected: 'Telecomando Bluetooth connesso',
+    ble_paired: 'Telecomando Bluetooth associato',
+    keyboard_ready: 'tastiera pronta',
     bt_off: 'Bluetooth disattivato',
     no_host: 'Nessun host connesso',
     hosts: {

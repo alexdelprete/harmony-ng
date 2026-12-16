@@ -4,6 +4,7 @@ import type {
   ActivityStep,
   Device,
   DeviceCommand,
+  DeviceInput,
   DeviceUser,
   Inventory,
   NetConnectionSave,
@@ -59,6 +60,8 @@ export interface DeviceChanges extends NetConnectionSave {
   btTriggerCommandName?: string;
   stateSource?: StateSource | null;
   stateProbe?: StateProbe | null;
+  /** The whole list, which replaces the stored one; `[]` removes it (3.2). */
+  inputs?: DeviceInput[];
   /** A combined device's HTTP and TCP connections (3.10); another's are its own fields. */
   http?: NetConnectionSave;
   tcp?: NetConnectionSave;
@@ -195,11 +198,20 @@ export function sendDeviceCommand(
   http: Pick<HubHttpClient, 'post'>,
   deviceId: string,
   command: DeviceCommand,
-  { live = true, action = 'tap' }: { live?: boolean; action?: KeyAction } = {},
+  {
+    live = true,
+    action = 'tap',
+    value,
+  }: {
+    live?: boolean;
+    action?: KeyAction;
+    /** A fixed value the command takes (docs/API.md 5.1, 12.4). */
+    value?: number | string;
+  } = {},
 ): Promise<unknown> {
   const named = typeof command.transport === 'string' && command.transport !== '';
   const slot = named || !live ? commandSlot(command) : {};
-  const body = { deviceId, command: command.name, ...slot };
+  const body = { deviceId, command: command.name, ...slot, ...(value !== undefined && { value }) };
   if (!live) return http.post('/api/ir-send', body, { timeoutMs: QUEUED_SEND_TIMEOUT_MS });
   // A tap is the route's default: its body stays as it was.
   const key = { ...body, ...(action !== 'tap' && { action }), live: true };

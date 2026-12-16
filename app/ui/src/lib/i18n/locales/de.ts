@@ -87,6 +87,13 @@ const de: Catalog = {
     transport_mqtt: 'MQTT',
     transport_plugin: 'Plugin',
     transport_ha: 'Home Assistant',
+    ha_kind_button: 'Taste',
+    ha_kind_switch: 'Schalter',
+    ha_kind_slider: 'Schieberegler',
+    ha_kind_select: 'Auswahl aus Optionen',
+    ha_needs_value:
+      'Braucht einen Wert: gesendet von einer Fernbedienungstaste oder einem Aktivitätsschritt, der ihn festlegt.',
+    ha_unknown_kind: 'Ein Bedienelement, das die App noch nicht senden kann.',
     state: 'Gerätezustand',
     state_on: 'An',
     state_off: 'Aus',
@@ -717,6 +724,18 @@ const de: Catalog = {
     community_kind_raw: 'Rohe Zeiten',
     community_kind_pronto: 'Pronto-Hex',
     community_kind_broadlink: 'Broadlink, 38 kHz',
+    community_ac_title: 'Zustände der Klimaanlage',
+    community_ac_help:
+      'Diese Datei stellt jeden Zustand des Geräts mit einem eigenen Code ein. Wählen Sie die Modi, Lüfterstufen, Schwenkung und Temperaturen für den Import; Codes, die keinen Zustand einstellen, wie Aus, bleiben angehakt.',
+    community_ac_first:
+      'Diese Datei hat mehr Codes, als eine Fernbedienung annimmt ({max} pro Gerät): Wählen Sie zuerst die Modi für den Import.',
+    community_ac_modes: 'Modi',
+    community_ac_fans: 'Lüfterstufen',
+    community_ac_swing: 'Schwenkung',
+    community_ac_min: 'Niedrigste Temperatur',
+    community_ac_max: 'Höchste Temperatur',
+    import_too_many:
+      'Eine Fernbedienung nimmt höchstens {max} Befehle eines Geräts; nach diesem Import hätte es {total}. Wählen Sie weniger.',
     partly_added: {
       one: '{count} Befehl hinzugefügt, dann hat der Hub den Rest abgelehnt: {error}',
       other: '{count} Befehle hinzugefügt, dann hat der Hub den Rest abgelehnt: {error}',
@@ -725,6 +744,12 @@ const de: Catalog = {
       'Dieser Code ist für {plugin}: Wählen Sie den Transport dieses Plugins, um ihn hinzuzufügen.',
   },
   remotes: {
+    rename_layer: 'Umbenennen',
+    rename_layer_title: 'Ebene {name} umbenennen',
+    layer_name: 'Name der Ebene',
+    layer_rename_hint:
+      'Die Tasten, die die Ebene umschalten, folgen ihrem neuen Namen. Ein Skript, das sie per Namen einschaltet (/api/rf/layer), braucht den neuen.',
+    layer_exists: 'Eine Ebene mit diesem Namen gibt es schon.',
     input_settings: 'Eingabe & RF-Zuverlässigkeit',
     key_ack_label: 'Tasten-ACK & Wiederholung',
     key_ack_desc: 'Drücken und Loslassen per RF bestätigen und bei Verlust einmal wiederholen.',
@@ -775,6 +800,10 @@ const de: Catalog = {
     unmapped: 'Nicht belegt',
   },
   remote_map: {
+    clear_map: 'Belegung löschen',
+    clear_map_title: 'Belegung von Slot {slot} löschen?',
+    clear_map_message:
+      'Alle Tasten, Bildschirmtasten, Favoriten und Ebenen dieses Slots werden im Editor entfernt. Der Hub behält seine Belegung bis zum Speichern; Zurücksetzen holt sie zurück.',
     slot: 'Fernbedienungsplatz',
     no_remote_paired:
       'Keine Fernbedienung ist mit dem Hub gekoppelt. Die Tasten jedes Platzes lassen sich trotzdem einrichten: Eine später dort gekoppelte Fernbedienung nutzt sie.',
@@ -1723,6 +1752,25 @@ const de: Catalog = {
     save_failed_named: '{name} konnte nicht gespeichert werden: {reason}',
     copy_name: '{name} (Kopie)',
   },
+  device_inputs: {
+    help: 'Die Eingänge, die eine Aktivität auf diesem Gerät wählen kann, jeweils mit dem Befehl, der ihn auswählt.',
+    ha: 'Home Assistant liefert die Eingänge dieses Geräts: die Optionen seiner Quellenauswahl.',
+    none: 'Noch keine Eingänge.',
+    row: 'Eingang {n}',
+    name: 'Name des Eingangs',
+    command: 'Befehl',
+    command_choose: 'Befehl wählen',
+    add: 'Eingang hinzufügen',
+    remove: 'Eingang {n} entfernen',
+    too_many: 'Höchstens {max} Eingänge.',
+    name_required: 'Benennen Sie den Eingang.',
+    name_long: 'Höchstens {max} Bytes.',
+    name_control: 'Keine Steuerzeichen im Namen.',
+    name_taken: 'Ein anderer Eingang hat diesen Namen.',
+    command_required: 'Wählen Sie den Befehl, der diesen Eingang auswählt.',
+    command_missing: 'Das Gerät hat keinen Befehl mit diesem Namen.',
+    invalid: 'Korrigieren Sie zuerst die Eingänge.',
+  },
   device_settings: {
     details: 'Details',
     name: 'Name',
@@ -1807,7 +1855,6 @@ const de: Catalog = {
     probe_port_invalid: 'Geben Sie einen Port von 1 bis 65535 an.',
     probe_url_invalid: 'Geben Sie eine http://-Adresse an.',
     inputs: 'Eingänge',
-    no_inputs: 'Keine: Befehle namens Input… sind die Eingänge, die Aktivitäten wählen können.',
     visibility: 'Sichtbarkeit und Sender',
     hide_on_remote: 'Auf der Fernbedienung ausblenden',
     hide_on_remote_detail:
@@ -2424,6 +2471,17 @@ const de: Catalog = {
     wifi_saved: 'Gespeichert: Der Hub verbindet sich beim nächsten Start mit {ssid}.',
     wifi_joined: 'Der Hub hat sich mit {ssid} verbunden.',
     wifi_failed: 'Der Hub ist in seinem Netzwerk geblieben: {error}',
+    country: 'Land oder Region',
+    country_world: 'Standard (Welt)',
+    country_hint:
+      'Land festlegen, um seine WLAN-Kanäle zu aktivieren, z. B. Kanal 12 und 13 außerhalb der USA.',
+    country_with_network:
+      'Das neue Land geht mit dem Netzwerk: Testen, Speichern und anwenden sowie Speichern und neu starten probieren beides zusammen. Land anwenden setzt es allein.',
+    country_apply: 'Land anwenden',
+    country_applied: 'WLAN-Land aktualisiert.',
+    country_failed: 'Der Hub hat sein Land behalten: {error}',
+    country_no_answer:
+      'Keine Antwort vom Hub. Öffne diese Seite erneut, um zu sehen, welches Land er behalten hat.',
     error_ssid_empty: 'Geben Sie den Netzwerknamen ein.',
     error_ssid: 'Der Name muss 1 bis 32 Byte lang sein, ohne Zeilenumbrüche.',
     error_password:
@@ -2574,6 +2632,9 @@ const de: Catalog = {
     },
     in_sync: 'synchron',
     sync_pending: 'Update ausstehend',
+    ble_connected: 'Bluetooth-Fernbedienung verbunden',
+    ble_paired: 'Bluetooth-Fernbedienung gekoppelt',
+    keyboard_ready: 'Tastatur bereit',
     bt_off: 'Bluetooth aus',
     no_host: 'Kein Host verbunden',
     hosts: {

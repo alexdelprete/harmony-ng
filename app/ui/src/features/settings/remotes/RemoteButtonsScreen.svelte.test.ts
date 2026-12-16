@@ -669,6 +669,76 @@ describe('RemoteButtonsScreen', () => {
     });
   });
 
+  it('renames a key layer, refusing a bad or a taken name, and saves its toggles renamed', async () => {
+    const toggle = { action: 'layer_toggle', layer: 'kodi' };
+    const { posts } = setup({
+      map: { activities: { '100': { Red: toggle } }, layers: { kodi: {}, tv: {}, '100': {} } },
+    });
+    await ready();
+    await userEvent.click(screen.getByRole('tab', { name: 'Key layer' }));
+    await userEvent.selectOptions(screen.getByLabelText('Key layer'), 'kodi');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    const sheet = screen.getByRole('dialog', { name: 'Rename the layer kodi' });
+    const name = within(sheet).getByLabelText('Layer name');
+    await userEvent.clear(name);
+    await userEvent.type(name, 'tv');
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Rename' }));
+    expect(within(sheet).getByText('A layer of that name already exists.')).toBeInTheDocument();
+    await userEvent.clear(name);
+    await userEvent.type(name, '42');
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Rename' }));
+    expect(within(sheet).getByText(/^A layer name is 1 to 23 letters/)).toBeInTheDocument();
+    await userEvent.clear(name);
+    await userEvent.type(name, 'media');
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Rename' }));
+
+    expect(screen.queryByRole('dialog', { name: /Rename the layer/ })).toBeNull();
+    expect(screen.getByLabelText('Key layer')).toHaveDisplayValue('media');
+    await userEvent.click(save());
+    expect(posts[0]).toMatchObject({
+      body: {
+        activities: { '100': { Red: { action: 'layer_toggle', layer: 'media' } } },
+        layers: { media: {}, tv: {}, '100': {} },
+      },
+    });
+
+    // An activity's own layer keeps the name it has from the activity.
+    await userEvent.selectOptions(screen.getByLabelText('Key layer'), '100');
+    expect(screen.queryByRole('button', { name: 'Rename' })).toBeNull();
+  });
+
+  it('leaves nothing to save after clearing a map that is already empty', async () => {
+    setup({ map: { activities: {}, devices: {} } });
+    await ready();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Clear the map' }));
+    await userEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Clear the map' }),
+    );
+    expect(save()).toBeDisabled();
+  });
+
+  it('clears the map in the editor once confirmed, for Save to write', async () => {
+    const { posts } = setup();
+    await ready();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Clear the map' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Clear the map of slot 1?' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(save()).toBeDisabled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Clear the map' }));
+    await userEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Clear the map' }),
+    );
+    expect(posts).toEqual([]);
+    await userEvent.click(save());
+    expect(posts).toEqual([
+      { path: '/api/rf-mapping-save?slot=1', body: { activities: {}, devices: {}, layers: {} } },
+    ]);
+  });
+
   it("opens no editor for Off in a touch remote's key layer", async () => {
     setup({ map: { activities: {}, layers: { kodi: {} } } });
     await ready();
@@ -811,6 +881,34 @@ describe('RemoteButtonsScreen', () => {
     const sheet = await screen.findByRole('dialog', { name: 'Copy to slot 2' });
     await userEvent.click(within(sheet).getByRole('button', { name: 'Copy' }));
     expect(posts[0]).toMatchObject({ body: { targetHasScreen: false } });
+  });
+
+  it('binds the gestures of a running activity on a remote that has the gesture screen', async () => {
+    const rfStatus = structuredClone(rfStatusFixture) as RfStatusEvent;
+    rfStatus.slots[0]!.gestures = true;
+    const { posts } = setup({ rfStatus, map: { activities: { '-1': {}, '100': {} } } });
+    await ready();
+    // Not in Off / idle, where a binding would act unseen in every activity.
+    expect(screen.queryByRole('group', { name: 'Gestures' })).toBeNull();
+
+    await pickActivity('Watch TV');
+    const pad = within(screen.getByRole('group', { name: 'Gestures' }));
+    for (const name of ['Swipe up', 'Swipe down', 'Swipe left', 'Swipe right', 'Tap']) {
+      expect(pad.getByRole('button', { name: new RegExp(`^${name}:`) })).toBeInTheDocument();
+    }
+    expect(screen.queryByText(/has no gesture screen yet/)).toBeNull();
+
+    await userEvent.click(pad.getByRole('button', { name: /^Swipe up:/ }));
+    const editor = await screen.findByRole('dialog', { name: /Swipe up/ });
+    await userEvent.selectOptions(within(editor).getByLabelText('Action type'), 'Device command');
+    await userEvent.selectOptions(within(editor).getByLabelText('Target device'), 'TV');
+    await userEvent.selectOptions(within(editor).getByLabelText('Command'), 'Mute');
+    await userEvent.click(within(editor).getByRole('button', { name: 'Save' }));
+    await userEvent.click(save());
+
+    const [{ body }] = posts as unknown as [{ body: RemoteSlotMap }];
+    expect(body.activities['100']?.['SwipeUp']).toMatchObject({ command: 'Mute' });
+    expect(body.activities['-1']).not.toHaveProperty('SwipeUp');
   });
 
   it('shows the number pad and the gesture note of a running activity on a touch remote', async () => {
