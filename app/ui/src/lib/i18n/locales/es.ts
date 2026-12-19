@@ -878,6 +878,8 @@ const es: Catalog = {
     copied: 'Ranura {from} copiada a la ranura {to}.',
     copied_without_settings:
       'Asignaciones de la ranura {from} copiadas a la ranura {to}; la ranura {from} no tiene ajustes guardados.',
+    copy_empty:
+      'No se ha copiado nada. El origen no tiene asignaciones de botones compatibles con este mando.',
     copy_failed: 'El Hub no copió la ranura: {error}',
     picture_label: 'Teclas del mando',
     live_hint: 'Pulsa una tecla del mando para encontrarla aquí.',
@@ -1117,6 +1119,18 @@ const es: Catalog = {
     hold_auto_single: 'Según el comando (una pulsación)',
     hold_on: 'Repetir siempre',
     hold_off: 'No repetir nunca',
+    keypad_keys: 'Teclas del teclado',
+    keypad_help:
+      'Cada tecla envía el comando cambiado aquí; si no, lo que el paso Botones de la actividad eligió para los mandos; si no, un comando encontrado por su nombre.',
+    key_saved: 'cambiado aquí',
+    key_buttons_step: 'paso Botones',
+    key_found: 'encontrado por su nombre',
+    key_none: 'Sin comando',
+    key_reset: 'Restablecer valor predeterminado',
+    key_title: 'Tecla: {key}',
+    key_shows: 'muestra «{label}»',
+    key_label_hint:
+      'Si se deja vacío, la tecla muestra su nombre y su icono mientras envía uno de sus propios comandos; si no, el nombre del comando.',
   },
   unsaved: {
     title: '¿Descartar los cambios?',
@@ -1132,6 +1146,9 @@ const es: Catalog = {
   },
   plugins: {
     tabs: 'Vistas de plugins',
+    search: 'Buscar plugins',
+    no_match: 'Ningún plugin coincide',
+    one_column: 'Una columna',
     installed: 'Instalados',
     marketplace: 'Marketplace',
     repositories: 'Repositorios',
@@ -1387,6 +1404,8 @@ const es: Catalog = {
     locked: 'Bloqueado mientras se actualiza el mando de la ranura {slot}.',
     update: 'Actualizar',
     update_available: 'Hay una actualización disponible.',
+    update_kernel6:
+      'Este mando necesita primero su nuevo sistema Linux 6.18: conéctelo por USB a un ordenador y cámbielo con install_remote_kernel6.py. Si ya ejecuta Linux 6.18, instale una vez con deploy_remote.py. Después, las actualizaciones llegan por RF.',
     update_usb:
       'Anterior a 2.4.0: instala una actualización por USB; las siguientes llegan por RF.',
     update_same_build:
@@ -1450,6 +1469,7 @@ const es: Catalog = {
     night_start: 'La noche empieza',
     night_end: 'La noche termina',
     theme: 'Tema',
+    theme_on_remote: 'Configurado en el mando',
     theme_classic: 'Clásico',
     theme_dark: 'Oscuro',
     theme_light: 'Claro',
@@ -1486,6 +1506,7 @@ const es: Catalog = {
     save_failed: 'Los ajustes no se han guardado: {error}',
   },
   remote: {
+    pin_command: 'Fijar {command}',
     key_page_up: 'Página anterior',
     key_page_down: 'Página siguiente',
     control_layout: 'Distribución de controles',
@@ -1682,7 +1703,7 @@ const es: Catalog = {
       '{host} es una PlayStation 3: el Hub solo escribiría los dígitos del texto de la macro.',
     save_title: 'Guardar como comando',
     save_hint:
-      'El Hub la guarda con los comandos del dispositivo; se ejecuta desde esta página, no desde un botón del mando.',
+      'El Hub la guarda con los comandos del dispositivo: los botones del mando y las actividades también pueden ejecutarla.',
     save_device: 'Dispositivo',
     save_name: 'Nombre del comando',
     save: 'Guardar',
@@ -1761,10 +1782,7 @@ const es: Catalog = {
     running: 'En curso',
     no_devices: 'Sin dispositivos',
     steps: 'Pasos: {start} al encender, {stop} al apagar',
-    steps_power_off: {
-      one: '{count} paso cuando todo se apaga',
-      other: '{count} pasos cuando todo se apaga',
-    },
+    steps_power_off: 'Pasos: {off} cuando todo se apaga, {leave} al salir de Power Off',
     power_off: 'Power Off',
     power_off_detail: 'Apaga todo',
     turn_off_all: 'Apagar todo',
@@ -2039,7 +2057,8 @@ const es: Catalog = {
     sequences_help: 'Pasos enviados tras encender los dispositivos y antes de apagarlos.',
     review_question: '¿Listo para guardar?',
     review_help: 'Esto es lo que guardará el Hub. Elige una línea para cambiarla.',
-    power_off_help: 'Estos pasos se ejecutan cada vez que todo se apaga.',
+    power_off_help:
+      'Pasos que el Hub ejecuta cuando todo se apaga y cuando una actividad empieza desde Power Off.',
     next: 'Siguiente: {step}',
     save: 'Guardar actividad',
     name: 'Nombre',
@@ -2076,6 +2095,12 @@ const es: Catalog = {
     turn_on_steps: 'Encender',
     turn_off_steps: 'Apagar',
     power_off_steps: 'Pasos del apagado general',
+    power_off_enter_steps: 'Cuando todo se apaga',
+    power_off_enter_help:
+      'Estos pasos se ejecutan cada vez que todo se apaga, después de que el Hub apague los dispositivos de la actividad en curso.',
+    power_off_leave_steps: 'Al salir de Power Off',
+    power_off_leave_help:
+      'Estos pasos se ejecutan una vez cuando inicias cualquier actividad desde Power Off, antes de que el Hub encienda sus dispositivos y envíe sus propios pasos. Úsalos para alimentar lo que necesita cada actividad, como un enchufe inteligente, la TV o el receptor.',
     turn_on_help: 'Enviados después de que el Hub encienda los dispositivos.',
     turn_off_help: 'Enviados antes de que el Hub apague los dispositivos.',
     test_live: 'Probar en vivo',
@@ -2864,6 +2889,25 @@ const es: Catalog = {
     key_mute: 'Silencio',
     key_ch_up: 'Canal siguiente',
     key_ch_down: 'Canal anterior',
+    key_search: 'Buscar',
+    key_profile: 'Perfil',
+    key_tv: 'TV',
+    key_recall: 'Recall',
+    key_page_up: 'Página arriba',
+    key_page_down: 'Página abajo',
+    key_rewind: 'Retroceder',
+    key_play_pause: 'Reproducir/pausa',
+    key_fast_forward: 'Avance rápido',
+    key_stop: 'Detener',
+    key_record: 'Grabar',
+    key_faves: 'Favoritos',
+    key_category: 'Categoría',
+    key_server: 'Servidor',
+    key_vod: 'VOD',
+    key_series: 'Series de TV',
+    key_pvr: 'PVR',
+    other_keys: 'Otras teclas',
+    other_keys_hint: 'Teclas de otros mandos, como el BuzzTV BT-350 y el Homatics BIG.',
     action_device: '{command} en {device}',
     action_start: 'Iniciar {activity}',
     action_other: 'Otra acción ({action})',

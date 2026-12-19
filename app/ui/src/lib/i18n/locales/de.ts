@@ -894,6 +894,8 @@ const de: Catalog = {
     copied: 'Platz {from} in Platz {to} kopiert.',
     copied_without_settings:
       'Tastenbelegung von Platz {from} in Platz {to} kopiert; Platz {from} hat keine gespeicherten Einstellungen.',
+    copy_empty:
+      'Nichts kopiert. Die Quelle enthält keine für diese Fernbedienung nutzbaren Tastenbelegungen.',
     copy_failed: 'Der Hub hat den Platz nicht kopiert: {error}',
     picture_label: 'Tasten der Fernbedienung',
     live_hint: 'Drücke eine Taste auf der Fernbedienung, um sie hier zu finden.',
@@ -1135,6 +1137,18 @@ const de: Catalog = {
     hold_auto_single: 'Wie der Befehl (ein Druck)',
     hold_on: 'Immer wiederholen',
     hold_off: 'Nie wiederholen',
+    keypad_keys: 'Tasten des Tastenfelds',
+    keypad_help:
+      'Jede Taste sendet den hier geänderten Befehl, sonst die Wahl des Schritts Tasten der Aktivität für die Fernbedienungen, sonst einen Befehl, der über seinen Namen gefunden wurde.',
+    key_saved: 'hier geändert',
+    key_buttons_step: 'Schritt Tasten',
+    key_found: 'über den Namen gefunden',
+    key_none: 'Kein Befehl',
+    key_reset: 'Auf Standard zurücksetzen',
+    key_title: 'Taste: {key}',
+    key_shows: 'zeigt „{label}“',
+    key_label_hint:
+      'Leer zeigt die Taste ihren Namen und ihr Symbol, solange sie einen ihrer eigenen Befehle sendet, sonst den Namen des Befehls.',
   },
   unsaved: {
     title: 'Änderungen verwerfen?',
@@ -1150,6 +1164,9 @@ const de: Catalog = {
   },
   plugins: {
     tabs: 'Plugin-Ansichten',
+    search: 'Plugins suchen',
+    no_match: 'Keine passenden Plugins',
+    one_column: 'Eine Spalte',
     installed: 'Installiert',
     marketplace: 'Marktplatz',
     repositories: 'Repositorys',
@@ -1411,6 +1428,8 @@ const de: Catalog = {
     locked: 'Gesperrt, solange die Fernbedienung in Slot {slot} aktualisiert wird.',
     update: 'Aktualisieren',
     update_available: 'Eine Aktualisierung ist verfügbar.',
+    update_kernel6:
+      'Diese Fernbedienung braucht zuerst ihr neues Linux-6.18-System: per USB an einen Computer anschließen und mit install_remote_kernel6.py umstellen. Läuft sie bereits mit Linux 6.18, einmal mit deploy_remote.py installieren. Danach kommen Aktualisierungen per RF.',
     update_usb:
       'Älter als 2.4.0: Einmal per USB aktualisieren, danach kommen die Aktualisierungen per RF.',
     update_same_build:
@@ -1480,6 +1499,7 @@ const de: Catalog = {
     night_start: 'Nacht beginnt',
     night_end: 'Nacht endet',
     theme: 'Design',
+    theme_on_remote: 'Auf der Fernbedienung festgelegt',
     theme_classic: 'Klassisch',
     theme_dark: 'Dunkel',
     theme_light: 'Hell',
@@ -1518,6 +1538,7 @@ const de: Catalog = {
     save_failed: 'Die Einstellungen wurden nicht gespeichert: {error}',
   },
   remote: {
+    pin_command: '{command} anheften',
     key_page_up: 'Seite hoch',
     key_page_down: 'Seite runter',
     control_layout: 'Tastenanordnung',
@@ -1715,7 +1736,7 @@ const de: Catalog = {
       '{host} ist eine PlayStation 3: Der Hub würde vom Text des Makros nur die Ziffern tippen.',
     save_title: 'Als Befehl speichern',
     save_hint:
-      'Der Hub bewahrt es bei den Befehlen des Geräts auf; es läuft von dieser Seite, nicht von einer Fernbedienungstaste.',
+      'Der Hub bewahrt es bei den Befehlen des Geräts auf: Fernbedienungstasten und Aktivitäten können es auch ausführen.',
     save_device: 'Gerät',
     save_name: 'Befehlsname',
     save: 'Speichern',
@@ -1794,10 +1815,8 @@ const de: Catalog = {
     running: 'Läuft',
     no_devices: 'Keine Geräte',
     steps: 'Schritte: {start} beim Einschalten, {stop} beim Ausschalten',
-    steps_power_off: {
-      one: '{count} Schritt, wenn alles ausgeschaltet wird',
-      other: '{count} Schritte, wenn alles ausgeschaltet wird',
-    },
+    steps_power_off:
+      'Schritte: {off} wenn alles ausgeschaltet wird, {leave} beim Verlassen von Power Off',
     power_off: 'Power Off',
     power_off_detail: 'Schaltet alles aus',
     turn_off_all: 'Alles ausschalten',
@@ -2073,7 +2092,8 @@ const de: Catalog = {
     sequences_help: 'Schritte nach dem Einschalten der Geräte und vor dem Ausschalten.',
     review_question: 'Bereit zum Speichern?',
     review_help: 'Das speichert der Hub. Wähle eine Zeile, um sie zu ändern.',
-    power_off_help: 'Diese Schritte laufen jedes Mal, wenn alles ausgeschaltet wird.',
+    power_off_help:
+      'Schritte, die der Hub ausführt, wenn alles ausgeschaltet wird und wenn eine Aktivität aus Power Off startet.',
     next: 'Weiter: {step}',
     save: 'Aktion speichern',
     name: 'Name',
@@ -2110,6 +2130,12 @@ const de: Catalog = {
     turn_on_steps: 'Einschalten',
     turn_off_steps: 'Ausschalten',
     power_off_steps: 'Schritte beim Ausschalten',
+    power_off_enter_steps: 'Wenn alles ausgeschaltet wird',
+    power_off_enter_help:
+      'Diese Schritte laufen jedes Mal, wenn alles ausgeschaltet wird, nachdem der Hub die Geräte der laufenden Aktivität ausgeschaltet hat.',
+    power_off_leave_steps: 'Beim Verlassen von Power Off',
+    power_off_leave_help:
+      'Diese Schritte laufen einmal, wenn Sie eine Aktivität aus Power Off starten, bevor der Hub deren Geräte einschaltet und ihre eigenen Schritte sendet. Nutzen Sie sie, um einzuschalten, was jede Aktivität braucht, etwa eine smarte Steckdose, den Fernseher oder den Receiver.',
     turn_on_help: 'Gesendet, nachdem der Hub die Geräte eingeschaltet hat.',
     turn_off_help: 'Gesendet, bevor der Hub die Geräte ausschaltet.',
     test_live: 'Live testen',
@@ -2908,6 +2934,25 @@ const de: Catalog = {
     key_mute: 'Stumm',
     key_ch_up: 'Sender hoch',
     key_ch_down: 'Sender runter',
+    key_search: 'Suche',
+    key_profile: 'Profil',
+    key_tv: 'TV',
+    key_recall: 'Recall',
+    key_page_up: 'Seite hoch',
+    key_page_down: 'Seite runter',
+    key_rewind: 'Zurückspulen',
+    key_play_pause: 'Wiedergabe/Pause',
+    key_fast_forward: 'Vorspulen',
+    key_stop: 'Stopp',
+    key_record: 'Aufnahme',
+    key_faves: 'Favoriten',
+    key_category: 'Kategorie',
+    key_server: 'Server',
+    key_vod: 'VOD',
+    key_series: 'TV-Serien',
+    key_pvr: 'PVR',
+    other_keys: 'Weitere Tasten',
+    other_keys_hint: 'Tasten anderer Fernbedienungen, etwa der BuzzTV BT-350 und der Homatics BIG.',
     action_device: '{command} auf {device}',
     action_start: '{activity} starten',
     action_other: 'Andere Aktion ({action})',

@@ -12,6 +12,7 @@
 #include "sha256.h"
 #include "harmony_version.h"
 #include "ota_source.h"
+#include "platform.h"
 #include "ota_verify.h"
 
 #include <stdio.h>
@@ -578,7 +579,8 @@ int plugin_mgr_set_enabled(const char *plugin_id, int enabled) {
 /* The platform a manifest's binaries were built for ("platform", ota_source.h); no field means
  * "v4". v4-time64's 64-bit time_t is an ABI break: a plugin of one platform on the other's
  * libc.so.0 reads garbage times and oversized structs, and the SONAMEs match so the loader cannot
- * catch it. The Hub's own platform is HARMONY_OTA_PLATFORM, a constant of this build. */
+ * catch it. The Hub's own platform is HARMONY_OTA_PLATFORM, a constant of this build
+ * (PLATFORM_PLUGIN_ABI, platform.h). */
 static const char *manifest_platform(const cJSON *m) {
     const cJSON *j = cJSON_GetObjectItemCaseSensitive(m, "platform");
     return (j && cJSON_IsString(j) && j->valuestring[0]) ? j->valuestring : "v4";
@@ -586,13 +588,13 @@ static const char *manifest_platform(const cJSON *m) {
 
 /* "any": a plugin with no binary of its own (shell only) runs on every platform */
 static int platform_ok(const char *p) {
-    return strcmp(p, HARMONY_OTA_PLATFORM) == 0 || strcmp(p, "any") == 0;
+    return strcmp(p, PLATFORM_PLUGIN_ABI) == 0 || strcmp(p, "any") == 0;
 }
 
 int plugin_mgr_platform_ok(const cJSON *entry, char *err_msg, size_t err_msg_sz) {
     if (platform_ok(manifest_platform(entry))) return 0;
     if (err_msg) snprintf(err_msg, err_msg_sz, "This plugin is built for platform %.20s but this Hub runs %s",
-                          manifest_platform(entry), HARMONY_OTA_PLATFORM);
+                          manifest_platform(entry), PLATFORM_PLUGIN_ABI);
     return -1;
 }
 
@@ -841,7 +843,7 @@ static int do_start(const char *plugin_id) {
     plugin_dir_platform(plug_dir, p_pf, sizeof(p_pf));
     if (!platform_ok(p_pf)) {
         printf("[!] plugin %s not started: built for platform %s, this Hub runs %s (update the plugin)\n",
-               plugin_id, p_pf, HARMONY_OTA_PLATFORM);
+               plugin_id, p_pf, PLATFORM_PLUGIN_ABI);
         fflush(stdout);
         return -1;
     }
@@ -1819,6 +1821,19 @@ static int pm_fail(char *err, size_t cap, const char *why) {
     return -1;
 }
 
+/* The official repository's old URL is its current one: else a Hub that saved it would take the
+ * official catalog as an unsigned community one, and plugins installed from it got no updates */
+static const char *current_repo_url(const char *url) {
+    return url && strcmp(url, HARMONY_OLD_REPO_URL) == 0 ? HARMONY_DEFAULT_REPO_URL : url;
+}
+
+/* Renames the old URL in the "repository" of a .source.json or a catalog entry */
+static void update_repo_field(cJSON *o) {
+    const char *r = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o, "repository"));
+    const char *now = current_repo_url(r);
+    if (now != r) cJSON_ReplaceItemInObjectCaseSensitive(o, "repository", cJSON_CreateString(now));
+}
+
 static cJSON *installed_source(const char *plugin_id) {
     char src_path[300];
     snprintf(src_path, sizeof(src_path), "%s/%s/.source.json", HARMONY_PLUGINS_DIR, plugin_id);
@@ -1826,6 +1841,7 @@ static cJSON *installed_source(const char *plugin_id) {
     char *txt = read_file_text_alloc(src_path, 4096, &flen);
     cJSON *src = txt ? cJSON_Parse(txt) : NULL;
     free(txt);
+    update_repo_field(src);
     return src;
 }
 
@@ -2524,7 +2540,17 @@ cJSON *plugin_mgr_get_repositories(void) {
     cJSON *root = txt ? cJSON_Parse(txt) : NULL;
     if (txt) free(txt);
 
-    if (root && cJSON_IsArray(root)) return root;
+    if (root && cJSON_IsArray(root)) {
+        int official = 0; /* listed once, also when both its URLs were saved */
+        for (int i = 0; i < cJSON_GetArraySize(root); i++) {
+            const char *url = cJSON_GetStringValue(cJSON_GetArrayItem(root, i));
+            const char *now = current_repo_url(url);
+            if (!url || strcmp(now, HARMONY_DEFAULT_REPO_URL) != 0) continue;
+            if (official++) cJSON_DeleteItemFromArray(root, i--);
+            else if (now != url) cJSON_ReplaceItemInArray(root, i, cJSON_CreateString(now));
+        }
+        return root;
+    }
     if (root) cJSON_Delete(root);
 
     cJSON *def = cJSON_CreateArray();
@@ -2545,6 +2571,7 @@ static int save_repositories(cJSON *arr) {
 
 int plugin_mgr_add_repository(const char *url) {
     if (!is_safe_url(url)) return -1;
+    url = current_repo_url(url);
     cJSON *repos = plugin_mgr_get_repositories();
     cJSON *it = NULL;
     cJSON_ArrayForEach(it, repos) {
@@ -2561,6 +2588,7 @@ int plugin_mgr_add_repository(const char *url) {
 
 int plugin_mgr_remove_repository(const char *url) {
     if (!url) return -1;
+    url = current_repo_url(url);
     cJSON *repos = plugin_mgr_get_repositories();
     cJSON *new_repos = cJSON_CreateArray();
     cJSON *it = NULL;
@@ -2581,6 +2609,8 @@ static cJSON *read_catalog_cache(const char *cache_path) {
     if (!cached) return NULL;
     cJSON *c_root = cJSON_Parse(cached);
     free(cached);
+    cJSON *e = NULL;
+    cJSON_ArrayForEach(e, c_root) update_repo_field(e);
     return c_root;
 }
 

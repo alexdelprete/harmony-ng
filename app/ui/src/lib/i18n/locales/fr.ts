@@ -892,6 +892,8 @@ const fr: Catalog = {
     copied: "Emplacement {from} copié vers l'emplacement {to}.",
     copied_without_settings:
       "Affectations de l'emplacement {from} copiées vers l'emplacement {to} ; l'emplacement {from} n'a pas de réglages enregistrés.",
+    copy_empty:
+      'Aucune copie. La source ne contient aucune affectation de touche utilisable par cette télécommande.',
     copy_failed: "Le Hub n'a pas copié l'emplacement : {error}",
     picture_label: 'Touches de la télécommande',
     live_hint: 'Appuyez sur une touche de la télécommande pour la trouver ici.',
@@ -1133,6 +1135,18 @@ const fr: Catalog = {
     hold_auto_single: 'Selon la commande (un appui)',
     hold_on: 'Toujours répéter',
     hold_off: 'Ne jamais répéter',
+    keypad_keys: 'Touches du pavé',
+    keypad_help:
+      'Chaque touche envoie la commande changée ici, sinon ce que l’étape Boutons de l’activité a choisi pour les télécommandes, sinon une commande trouvée par son nom.',
+    key_saved: 'changée ici',
+    key_buttons_step: 'étape Boutons',
+    key_found: 'trouvée par son nom',
+    key_none: 'Aucune commande',
+    key_reset: 'Rétablir par défaut',
+    key_title: 'Touche : {key}',
+    key_shows: 'affiche « {label} »',
+    key_label_hint:
+      'Vide, la touche garde son nom et son icône tant qu’elle envoie une de ses commandes, sinon elle affiche le nom de la commande.',
   },
   unsaved: {
     title: 'Abandonner les modifications ?',
@@ -1147,6 +1161,9 @@ const fr: Catalog = {
   },
   plugins: {
     tabs: 'Vues des plugins',
+    search: 'Rechercher des plugins',
+    no_match: 'Aucun plugin correspondant',
+    one_column: 'Une colonne',
     installed: 'Installés',
     marketplace: 'Marketplace',
     repositories: 'Dépôts',
@@ -1405,6 +1422,8 @@ const fr: Catalog = {
     locked: 'Verrouillé pendant la mise à jour de la télécommande du slot {slot}.',
     update: 'Mettre à jour',
     update_available: 'Une mise à jour est disponible.',
+    update_kernel6:
+      'Cette télécommande a d’abord besoin de son nouveau système Linux 6.18 : branchez-la en USB à un ordinateur et passez-la avec install_remote_kernel6.py. Si elle exécute déjà Linux 6.18, installez une fois avec deploy_remote.py. Ensuite, les mises à jour arrivent par RF.',
     update_usb:
       'Antérieure à 2.4.0 : installez une mise à jour par USB, les suivantes passent ensuite par RF.',
     update_same_build:
@@ -1471,6 +1490,7 @@ const fr: Catalog = {
     night_start: 'Début de la nuit',
     night_end: 'Fin de la nuit',
     theme: 'Thème',
+    theme_on_remote: 'Défini sur la télécommande',
     theme_classic: 'Classique',
     theme_dark: 'Sombre',
     theme_light: 'Clair',
@@ -1507,6 +1527,7 @@ const fr: Catalog = {
     save_failed: 'Les réglages n’ont pas été enregistrés : {error}',
   },
   remote: {
+    pin_command: 'Épingler {command}',
     key_page_up: 'Page précédente',
     key_page_down: 'Page suivante',
     control_layout: 'Disposition des commandes',
@@ -1703,7 +1724,7 @@ const fr: Catalog = {
       '{host} est une PlayStation 3 : le Hub ne taperait que les chiffres du texte de la macro.',
     save_title: 'Enregistrer comme commande',
     save_hint:
-      'Le Hub la garde avec les commandes de l’appareil ; elle se lance depuis cette page, pas depuis un bouton de télécommande.',
+      'Le Hub la garde avec les commandes de l’appareil : les boutons de télécommande et les activités peuvent aussi la lancer.',
     save_device: 'Appareil',
     save_name: 'Nom de la commande',
     save: 'Enregistrer',
@@ -1781,10 +1802,7 @@ const fr: Catalog = {
     running: 'En cours',
     no_devices: 'Aucun appareil',
     steps: 'Étapes : {start} à l’allumage, {stop} à l’extinction',
-    steps_power_off: {
-      one: '{count} étape quand tout s’éteint',
-      other: '{count} étapes quand tout s’éteint',
-    },
+    steps_power_off: 'Étapes : {off} quand tout s’éteint, {leave} en quittant Power Off',
     power_off: 'Power Off',
     power_off_detail: 'Éteint tout',
     turn_off_all: 'Tout éteindre',
@@ -2062,7 +2080,8 @@ const fr: Catalog = {
     sequences_help: 'Étapes envoyées après l’allumage des appareils, et avant leur extinction.',
     review_question: 'Prêt à enregistrer ?',
     review_help: 'Voici ce que le Hub va enregistrer. Choisissez une ligne pour la modifier.',
-    power_off_help: 'Ces étapes s’exécutent chaque fois que tout s’éteint.',
+    power_off_help:
+      'Étapes que le Hub exécute quand tout s’éteint, et quand une activité démarre depuis Power Off.',
     next: 'Suivant : {step}',
     save: 'Enregistrer l’activité',
     name: 'Nom',
@@ -2099,6 +2118,12 @@ const fr: Catalog = {
     turn_on_steps: 'Allumage',
     turn_off_steps: 'Extinction',
     power_off_steps: 'Étapes d’extinction générale',
+    power_off_enter_steps: 'Quand tout s’éteint',
+    power_off_enter_help:
+      'Ces étapes s’exécutent chaque fois que tout s’éteint, après que le Hub a éteint les appareils de l’activité en cours.',
+    power_off_leave_steps: 'En quittant Power Off',
+    power_off_leave_help:
+      'Ces étapes s’exécutent une fois quand vous démarrez une activité depuis Power Off, avant que le Hub allume ses appareils et envoie ses propres étapes. Servez-vous-en pour alimenter ce dont toutes les activités ont besoin, comme une prise connectée, la TV ou l’ampli.',
     turn_on_help: 'Envoyées après que le Hub a allumé les appareils.',
     turn_off_help: 'Envoyées avant que le Hub éteigne les appareils.',
     test_live: 'Tester en direct',
@@ -2889,6 +2914,25 @@ const fr: Catalog = {
     key_mute: 'Muet',
     key_ch_up: 'Chaîne suivante',
     key_ch_down: 'Chaîne précédente',
+    key_search: 'Recherche',
+    key_profile: 'Profil',
+    key_tv: 'TV',
+    key_recall: 'Recall',
+    key_page_up: 'Page précédente',
+    key_page_down: 'Page suivante',
+    key_rewind: 'Retour rapide',
+    key_play_pause: 'Lecture/pause',
+    key_fast_forward: 'Avance rapide',
+    key_stop: 'Stop',
+    key_record: 'Enregistrer',
+    key_faves: 'Favoris',
+    key_category: 'Catégorie',
+    key_server: 'Serveur',
+    key_vod: 'VOD',
+    key_series: 'Séries TV',
+    key_pvr: 'PVR',
+    other_keys: 'Autres touches',
+    other_keys_hint: "Touches d'autres télécommandes, comme la BuzzTV BT-350 et la Homatics BIG.",
     action_device: '{command} sur {device}',
     action_start: 'Lancer {activity}',
     action_other: 'Autre action ({action})',

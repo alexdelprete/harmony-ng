@@ -1,8 +1,9 @@
 # Legacy UI inventory
 
 What the legacy web UI (`android-app/`) does, screen by screen, and whether `frontend/` has it.
-It is the parity checklist of roadmap phase 5 (discussion #314): the legacy UI stays the default
-until the new app has every function listed here (task 5.10), then both old UIs are retired.
+It is the parity checklist of roadmap phase 5 (discussion #314): the new app is the default
+page of the Hub (#700), and the legacy UI stays at `/index.html` until the new app has every
+function listed here (task 5.10); then both old UIs are retired.
 
 ## How to use this list
 
@@ -148,9 +149,9 @@ Legacy: `#view-activity-remote`, `renderActivityRemote`, the remote engine in `r
 | 3.03 | Nothing running: a "Standby" heading over a grid of activity tiles (icon, name on several lines), one tap starts it (#498) | `renderActivityRemote` | ✅ activity chips in the selector bar | 7.1 | ☑ #509 |
 | 3.04 | Header: activity name and icon | `remote/engine_base.js` `render` | ✅ | 7.3 | ☑ #538 |
 | 3.05 | Sub-tabs: Remote, Commands, Keypad, Keyboard, Mouse (the last two only with a Bluetooth device in the activity) | `engine_base.js` | ✅ Remote, Commands, Keypad, BT input | 7.3 | ☑ #538, #617 |
-| 3.06 | Remote grid: 40 slots, default layout made from the activity's devices (navigation, volume, channel, transport, numbers) | `engine_base.js` `generateDefaultLayout`, `engine_views.js` `renderRemoteGrid` | ✅ | 7.3 | ☑ #538 |
-| 3.07 | Edit mode (pencil): tap a slot to add or change a button | `toggleEditMode`, `openSlotEditorModal` | ✅ | 7.3, 7.4 buttons editor | ☑ the header's pencil (admins) opens the on-screen buttons editor in place of the keypad: the buttons of More keys, tap one to change it, add one: #642 |
-| 3.08 | Slot editor: device, command, label | `openSlotEditorModal` | ✅ | 7.4 | ☑ any device of the Hub (the activity's first), the command by its place (a combined device's transports), the label; a command the keypad already has is said not to show in More keys: #642 |
+| 3.06 | Remote grid: 40 slots, default layout made from the activity's devices (navigation, volume, channel, transport, numbers) | `engine_base.js` `generateDefaultLayout`, `engine_views.js` `renderRemoteGrid` | ✅ | 7.3 | ☑ #538; the keypad's keys follow a key saved in the layout, then the activity's Buttons step (the paired remotes' maps, first remote in slot order), then the name guess: #754 |
+| 3.07 | Edit mode (pencil): tap a slot to add or change a button | `toggleEditMode`, `openSlotEditorModal` | ✅ | 7.3, 7.4 buttons editor | ☑ the header's pencil (admins) opens the on-screen buttons editor in place of the keypad: the buttons of More keys, tap one to change it, add one: #642; the keypad's keys too, each with where its command comes from, and a reset to its default: #754; a key given another command shows that command's name or its own label, in place of its icon: #770 |
+| 3.08 | Slot editor: device, command, label | `openSlotEditorModal` | ✅ | 7.4 | ☑ any device of the Hub (the activity's first), the command by its place (a combined device's transports), the label; a command the keypad already has is said not to show in More keys: #642; a keypad key takes a device and a command, saved in its legacy slot, and a VOL + the legacy remote gave another device is read too: #754; and a label, which the keypad shows (any device command, MQTT ones included): #770 |
 | 3.09 | Slot editor: style (dark, cyan accent, green, orange, red) | `openSlotEditorModal` `editBtnVariant` | ❌ | 7.4 | ☑ stored for the legacy remotes, which draw it: #642 |
 | 3.10 | Slot editor: hold-repeat (auto, on, off) | `openSlotEditorModal` `editBtnHoldRepeat` | ❌ | 7.4 | ☑ with what auto does for the command: #642 |
 | 3.11 | Clear a slot | `openSlotEditorModal` | ✅ | 7.4 | ☑ Remove, and Move up or down among the listed buttons (the keypad's keys keep their slots): #642 |
@@ -208,7 +209,7 @@ Legacy: `#view-activities`, `app/app_activities_view.js`, `app/app_activities_ed
 | 6.07 | Editor in three tabs (profile, turn-on, turn-off) | `#actEditTabsNav` | 🟡 one page | 7.4 editor | ☑ #510: a wizard (name and icon, devices and roles, inputs, review), the sequences under Advanced; its Buttons step, the control roles on every paired Harmony remote (the RF remotes; the Homatics B25 keeps its own map): #625; the list's Buttons entry opens a paired remote's map on the activity (7.4): #641 |
 | 6.08 | Editor tab 1: name, display order (0 to 99), icon (list of 28 and full picker) | `openActivityEditor` | 🟡 no display order | 7.4 editor | ☑ name, order, the 28 icons: #510; the full icon picker ("More icons", also behind the list's Change icon, 6.06): #641 |
 | 6.09 | Editor tab 1: participating devices with power order (earlier, later, remove) | `openActivityEditor` | 🟡 devices without order | 7.4 | ☑ #510 |
-| 6.10 | Editor tab 2 and 3: turn-on and turn-off sequences | `renderSequenceList` | ✅ | 7.4 | ☑ #510 |
+| 6.10 | Editor tab 2 and 3: turn-on and turn-off sequences | `renderSequenceList` | ✅ | 7.4 | ☑ #510; Power Off's two sequences, when everything turns off and when leaving Power Off: #743 |
 | 6.11 | Step types: command (tap or hold, hold seconds), delay (ms), Switched (marks the activity started early, the rest runs in the background) | `addSequenceStep` | 🟡 no Switched step | 7.4 | ☑ #510 |
 | 6.12 | Move a step up or down, delete a step | `addSequenceStep` | ✅ | 7.4 | ☑ #510 |
 | 6.13 | Test Live for the turn-on and the turn-off sequence (runs the steps on the Hub) | `testLiveSequence` (`/api/activity-test-sequence`) | 🟡 turn-on sequence only | 7.4 | ☑ #616 |
@@ -315,7 +316,7 @@ Legacy: `#view-bt-keyboard`, `app/app_bluetooth.js`. `frontend/`: `views/setup/b
 | 9.05 | Touchpad with speed (3 to 20), ripple, scroll zone, left, middle, right click, wheel, coordinates | `#btMouseContainer`, `setupBtTouchpad` | 🟡 drag, left and right click only | 7.3 | ☑ #617 |
 | 9.06 | Type text: send, clear | `sendBtDirectText` | 🟡 Send (empties the box), no Clear button | 7.3 | ☑ #617 |
 | 9.07 | Macro script studio: `TEXT`, `KEY`, `WAIT`, delay between keys, run, stop | `runBtMacroScript` | ❌ | ? 7.5 tools | ☑ #622 |
-| 9.08 | Save a macro as a device command | `saveBtMacroCommand` (`/bt/command`) | ❌ | ? 7.5 tools | ☑ #622 (runs from the tool: the Hub does not play `BT:SCRIPT:` commands) |
+| 9.08 | Save a macro as a device command | `saveBtMacroCommand` (`/bt/command`) | ❌ | ? 7.5 tools | ☑ #622 (since #680 the Hub runs the saved macro too, from any button or activity) |
 | 9.09 | Saved BT devices and macros, delete a macro | `renderBtSavedCommands` (`/bt/delete-command`) | ❌ | ? 7.5 tools | ☑ #622 |
 
 ## 10. Bluetooth remote (Homatics B25)
@@ -347,7 +348,7 @@ Legacy: `#view-rf-remote`, `app/app_remotes_rf.js`, `app/app_remotes_screen.js`.
 | 11.1.03 | One card per slot (six slots): product, firmware, config version, RF address, battery (percent, millivolts, charging), in sync or not | `renderRfSlotCard`, `syncRfSlotCards` | 🟡 no versions, battery, sync state | 7.6 Remotes | ☑ #506 |
 | 11.1.04 | Per slot: pair, unpair, remote settings, pull config, refresh | `#rfSlotCardTpl` | 🟡 pair and unpair only | 7.6 Remotes | ☑ #506 |
 | 11.1.05 | Cancel pairing, unpair all, refresh all | `#rfStopPairBtn`, `#rfUnpairBtn`, `#rfRefreshBtn` | 🟡 no unpair all | 7.6 Remotes | ☑ #506 |
-| 11.1.06 | Firmware update over RF per slot, with progress, abort, locks during OTA | `startRemoteOta` | 🟡 one button, no per-slot progress | 7.6 Remotes | ☑ #506 |
+| 11.1.06 | Firmware update over RF per slot, with progress, abort, locks during OTA | `startRemoteOta` | 🟡 one button, no per-slot progress; a slot that needs one USB update (`needs_usb`) or the move to Linux 6.18 (`needs_kernel6`) says so instead | 7.6 Remotes | ☑ #506 |
 | 11.1.07 | Pull config from a remote | `pullConfigFromRemote` (`/api/rf/pull-config`) | ❌ | 7.6 Remotes | ☑ #506 |
 | 11.1.08 | Push config to the remote | `pushConfigToRemote` | ✅ | 7.6 Remotes | ☑ #506 |
 
@@ -380,7 +381,7 @@ Legacy: `#view-rf-remote`, `app/app_remotes_rf.js`, `app/app_remotes_screen.js`.
 | 11.3.01 | No remote paired: message | `#rfNoRemotesPairedMsg` | ❌ | 7.6 Remotes | ☑ #540 |
 | 11.3.02 | Slot switcher | `#rfRemoteSlotSelectorBar`, `switchRemoteSlot` | ✅ | 7.6 Remotes | ☑ #540 |
 | 11.3.03 | Scope: activity or device; activity picker (with Off / idle defaults); device picker | `#remoteActivitySelectCard` | ✅ | 7.4 button maps | ☑ #540 |
-| 11.3.04 | Copy another slot's mappings, its remote settings or both (#421); a remote without a screen leaves out what it cannot show | `copySlotMappings`, `#rfCopySlotModal` | ✅ | 7.6 Remotes | ☑ #540 |
+| 11.3.04 | Copy another slot's mappings, its remote settings or both (#421). Both UIs warn on empty maps, check the source before copying buttons and make settings opt-in; a remote without a screen leaves out what it cannot show | `copySlotMappings`, `#rfCopySlotModal`, `#rfEmptyMapNotice`, `confirmCopySlotModal` | ✅ | 7.6 Remotes | ☑ #540, notice #590, ☑ source check |
 | 11.3.05 | Save all to the Hub; push to the remote | `saveAllRemoteMappings`, `pushRemoteConfiguration` | ✅ | 7.4 | ☑ #540 |
 | 11.3.06 | Touch remote picture with hotspots: Off, transport, Exit, Menu, volume, D-pad, channel, Mute, Back, DVR, Guide, Info, colours, home-automation keys | `#remoteShell` | ✅ drawn by the remote renderer | 7.4 | ☑ #540 |
 | 11.3.07 | Screen preview drawn by the remote's own code (wasm) | `updateRemoteScreenCanvas` | ✅ `remote/remote-renderer.js` | 7.4 | ☑ #540 |
@@ -455,6 +456,7 @@ Legacy: `#view-plugins`, `app/app_plugins.js`. `frontend/`: `views/setup/plugins
 | 15.05 | Install through the browser when the Hub cannot download (fallback) | `installPluginWithFallback` | ✅ | 7.6 Plugins | ☑ #516 |
 | 15.06 | Upload an archive; install a dev plugin from a URL | `handlePluginArchiveUpload`, `bindPluginEvents` | ✅ | 7.6 Plugins | ☑ #516 |
 | 15.07 | Repositories: add by URL, remove | `renderRepositories` | ✅ | 7.6 Plugins | ☑ #516 |
+| 15.08 | Search the installed plugins and the marketplace (name, id, description, author, device type, version), and show the cards in one column | none, new in the new app | ❌ | 7.6 Plugins | ☑ #697 |
 
 ## 16. System
 

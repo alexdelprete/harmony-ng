@@ -10,6 +10,7 @@ import { SessionStore, type SessionHttp } from '../../lib/services/session.svelt
 import { LocalStorageStore } from '../../lib/services/storage';
 import { hubSettingsFixture } from '../../test/fixtures/settings';
 import { snapshotFixture } from '../../test/fixtures/snapshot';
+import { activityHarness } from '../../test/harness/activity-hub.svelte';
 import AppShell from './AppShell.svelte';
 import { DryRunState, type DryRunHttp } from './dry-run.svelte';
 
@@ -92,6 +93,7 @@ function createHub(
     start: vi.fn(),
     dispose: vi.fn(),
     retry: vi.fn(),
+    requireSignIn: vi.fn(),
   };
 }
 
@@ -197,6 +199,26 @@ describe('AppShell', () => {
     expect(await screen.findByRole('heading', { name: 'Remote' })).toBeTruthy();
     expect(container.querySelector('.nav-rail')).not.toBeNull();
     expect(container.querySelector('.bottom-bar')).toBeNull();
+  });
+
+  it('wraps the activity bar on expanded screens only', async () => {
+    setWidth(1024);
+    const { control, stop } = activityHarness();
+    try {
+      render(AppShell, {
+        hub: createHub('connected'),
+        session: { status: 'open', role: 'admin', signIn: vi.fn(), refresh: vi.fn() },
+        dryRun: new DryRunState(fakeSettingsHttp(false) as unknown as DryRunHttp),
+        activities: control,
+      });
+      const banner = await screen.findByRole('region', { name: 'Activities' });
+
+      expect(within(banner).getByRole('list')).toHaveClass('wrap');
+      setWidth(700);
+      await waitFor(() => expect(within(banner).getByRole('list')).not.toHaveClass('wrap'));
+    } finally {
+      stop();
+    }
   });
 
   it('keeps the bottom bar on medium screens', async () => {
@@ -408,6 +430,18 @@ describe('AppShell', () => {
     expect(container.querySelectorAll('.banner')).toHaveLength(0);
     expect(screen.getByText('Sign-in required on this Hub')).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Remote' })).toBeNull();
+  });
+
+  it.each([
+    ['signed-out', 1],
+    ['open', 0],
+    ['unknown', 0],
+  ] as const)('tells the Hub store a %s account needs a sign-in', async (status, calls) => {
+    const hub = createHub('connecting');
+    renderShell(hub, { status, role: null, signIn: vi.fn(), refresh: vi.fn() });
+    await tick();
+
+    expect(hub.requireSignIn).toHaveBeenCalledTimes(calls);
   });
 
   it('brings back the same screen once signed in', async () => {

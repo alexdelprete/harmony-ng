@@ -2,12 +2,46 @@
 
 This guide walks you through rooting and installing **Harmony-NG** (`hub_daemon`) on a stock Logitech Harmony Hub (Standard Model O-R0004 or Harmony Pro 2400).
 
+## The installer app
+
+The simplest way. Each release has the installer app, one download per system on the [**Releases Page**](https://github.com/iranl/harmony-ng/releases):
+
+| System | Download |
+| :--- | :--- |
+| Windows 10 and 11 (x64) | `harmony-ng-installer-v<version>-windows-x64.zip` |
+| macOS, Apple silicon | `harmony-ng-installer-v<version>-macos-arm64.zip` |
+| macOS, Intel | `harmony-ng-installer-v<version>-macos-x64.zip` |
+| Linux (x64) | `harmony-ng-installer-v<version>-linux-x64.tar.gz` |
+
+Unpack it and open the app. It brings what the tools need: Python 3.13, 7-Zip (for the Logitech icons of the deploy) and, in the Windows archive, the OpenSSH client (Microsoft's Win32-OpenSSH, a build it publishes as Preview; used only when Windows has none), with the Hub and remote files of the release; each in its own folder with its licence and a `SOURCE.txt`. Nothing is installed on the computer. It runs `tools/install_hub.py` (see [One command](#one-command)) and shows its steps, its questions and a debug log.
+
+What it still needs from the computer:
+
+- the hardware of section 1 (USB data cable, the Hub on your network);
+- macOS and Linux: the OpenSSH client (`ssh`, `scp`, `ssh-keygen`), part of both systems;
+- Internet access, to download the Logitech firmware the icons and a firmware update come from;
+- Linux: FUSE 2 for the AppImage, and the udev rule for USB, which needs root once (below);
+- Windows, remotes only: the USB network driver (`remote/drivers/windows/rndis/` in the archive, installed by `remote/tools/setup_remote_driver.ps1`), which needs administrator rights once.
+
+The app is not signed, so the system asks once before it opens it:
+
+- **Windows**: unpack the zip first (**Extract All**), then open `Harmony-NG-Installer.exe` in the unpacked folder. When SmartScreen says "Windows protected your PC", click **More info**, then **Run anyway**. The window needs the WebView2 runtime, part of Windows 11 and of an up-to-date Windows 10.
+- **macOS**: double-click the zip to unpack it. The first time, Control-click (or right-click) **Harmony-NG Installer**, choose **Open**, then **Open** again. When macOS only offers **Done** or **Move to Trash** (macOS 15 and newer): click **Done**, open **System Settings**, **Privacy & Security**, click **Open Anyway** under the message about Harmony-NG Installer and confirm. Everything is inside the app: it can be moved, to **Applications** for example.
+- **Linux**: `tar -xzf harmony-ng-installer-v<version>-linux-x64.tar.gz`, then start `Harmony-NG-Installer.AppImage` in the unpacked folder (from the file manager or a terminal). For USB, install the udev rule once (in `tools/udev/` of that folder, see section 1): `sudo cp tools/udev/60-harmony.rules /etc/udev/rules.d/`, `sudo udevadm control --reload`, then connect the Hub again. An AppImage needs FUSE 2 (package `libfuse2`, `libfuse2t64` on Ubuntu 24.04); without it, start it with `./Harmony-NG-Installer.AppImage --appimage-extract-and-run`.
+
+On Windows and Linux the app finds its files beside it: keep it in the unpacked folder. On macOS it runs a copy of them in `~/Library/Application Support/org.harmony-ng.installer` (an app opened from a download may be read-only), where the icon archive and firmware downloads are written; a new version replaces that copy.
+
+**Backups.** The stock backup (the only way back to the Logitech firmware) and the other backups do not stay in the download: they go to `~/.local/state/harmony-ng/backups` in your home folder (`C:\Users\<you>\.local\state\harmony-ng\backups` on Windows; `$XDG_STATE_HOME/harmony-ng/backups` when that is set), the same folder for every download and version. Keep that folder; the command-line tools of the archive use it too (`--backup-dir` or `HNG_BACKUP_DIR` choose another). The release bundles for the command line keep `backups/` beside `tools/` as before.
+
+The command line below stays the reference: the same script, with all its options.
+
 ## One command
 
 With the prerequisites of section 1 in place, `tools/install_hub.py` runs the whole install from the release bundle or the repository:
 
 ```bash
-python tools/install_hub.py                          # asks how the Hub is connected
+python tools/install_hub.py                          # offers the Hubs on the network, else asks how it is connected
+python tools/install_hub.py --discover               # lists the Hubs on the network and changes nothing
 python tools/install_hub.py --wifi-ssid "YourNetwork"  # sets the Hub's Wi-Fi over USB; asks for the password
 python tools/install_hub.py --method lan --hub-ip <YOUR_HUB_IP>   # Pro 2400, or a Hub USB does not see
 ```
@@ -15,7 +49,9 @@ python tools/install_hub.py --method lan --hub-ip <YOUR_HUB_IP>   # Pro 2400, or
 It runs the tools of the manual steps below, one after the other: `root_hub_usb.py` (or `root_hub_lan.py <ip> --no-shell`), which roots the Hub and takes the stock backup; `--backup-only` when that backup is missing; `install_kernel6.py <ip> --no-deploy --yes` after it asks whether the Hub is on battery-backed power; `deploy_hub.py <ip> --skip-kernel-check`; then it checks that `hub_daemon` runs and that the web UI answers on port 8089, and prints its address.
 
 - Nothing more is written to the Hub until a stock backup taken in this run opens as a tar with entries. When there is none, it stops. A Hub rooted earlier keeps the stock backup taken then, and a Hub that already runs Harmony-NG 3.x is no longer stock: no new backup is taken (a warning says when the folder has none).
+- Without `--hub-ip` or `--method` it first looks for the Hubs on the network for about 2 seconds (`tools/hub_discovery.py`): a Hub on Harmony-NG answers mDNS (`_harmony-ng._tcp`, unless `mdns_enabled` is off), a stock Hub answers SSDP and its local API on port 8088. Each one found is offered before USB and the network: a Harmony-NG Hub is updated over the network (the answer offered when it is the only Hub that answered), a stock Hub is installed at its address (USB or the network is asked next). A Harmony-NG Hub where root does not log in over SSH (another computer installed it, with its own key) stops with a hint, as the root tools would refuse it. Both answer only on the computer's own network: a Hub behind a router, on another VLAN, or out of reach behind a VPN that takes the default route, is not found; give its `--hub-ip`. The app shows the same list on its start screen.
 - Run it again after any stop, with the `--hub-ip` the hint names: a Hub that answers over SSH is inspected, and the steps it has done (Wi-Fi, root, stock backup, an unchanged 6.18 system) are skipped. The deploy runs again: it only uploads what changed, but it restarts the services.
+- A Hub on USB that already runs Harmony-NG is not rooted again: the install reaches it over SSH on its USB network, `192.168.7.1` (the Linux 6.18 system: the computer sets up a USB network adapter, CDC NCM, and gets `192.168.7.2` from the Hub), else at the Wi-Fi address it reports over USB (Harmony-NG 3.x). When root does not log in yet, it sends your SSH key over USB (`set_wifi_usb.py --ssh-key`), which the Hub takes only when it has none. Then it goes on as for a Hub that answers over SSH.
 - A changed SSH host key stops it until you answer; `--yes` does not answer that question.
 - The Wi-Fi password is only asked (or read from the GUI's answer), never taken from the command line.
 - Other options: `--key <file>` (the SSH private key), `--no-kernel6` (keeps the 6.18 system of a Hub that runs it; refused on a stock Hub, which needs it), `--start-fresh` (a second-hand Hub: the deploy leaves the previous owner's Logitech setup out, see "A second-hand Hub" below), `--skip-fw-check` (no Logitech firmware check in the USB root step), `--yes` (answers yes to the battery question, keeps the Hub's Wi-Fi and, with `--json`, builds the icon archive; the firmware update question is still asked), `--verbose` (prints its SSH commands, HTTP requests and the Hub's answers to stderr) and `--json` (events for a graphical installer, [docs/INSTALL_HUB_EVENTS.md](INSTALL_HUB_EVENTS.md); the tools' questions, the firmware update included, become its prompts).
@@ -30,7 +66,7 @@ The sections below are the same install step by step.
 - **Harmony Hub**: Standard Hub (Model O-R0004, USB `046D:C129`) or Harmony Pro 2400 (PoE/RJ45 Ethernet; Micro-USB port is power-only with no USB data).
 - **Micro-USB Cable**: Data-capable cable (not charge-only) for Standard Hub.
 - **Host PC**: Windows 10/11, macOS, or Linux.
-- **Python 3.13 or newer**: Installed on host PC (no external libraries needed; uses standard library). Ubuntu 24.04 and Debian 12 ship an older Python: there, install 3.13 from python.org or with `uv python install 3.13`.
+- **Python 3.13 or newer**: Installed on host PC (no external libraries needed; uses standard library). Not needed for [the installer app](#the-installer-app), which brings its own. Ubuntu 24.04 and Debian 12 ship an older Python: there, install 3.13 from python.org or with `uv python install 3.13`.
 - **OpenSSH client**: `ssh`, `scp` and `ssh-keygen` in the PATH. The tools run these programs.
 - **7-Zip** (`7z` or `7zz` in the PATH): only for the icon archive of the deploy (section 4).
 - **Linux only**: the kernel binds no driver to Logitech's Harmony USB IDs (046D:C110-C14F are ignored on purpose), so there is no `/dev/hidraw*` node; the tools open the USB device node `/dev/bus/usb/<bus>/<device>` directly. No package is needed, only read and write access to that node: run the USB tools with `sudo`, or install the udev rule [`tools/udev/60-harmony.rules`](../tools/udev/60-harmony.rules) (in the checkout and in `tools/udev/` of both release bundles): `sudo cp tools/udev/60-harmony.rules /etc/udev/rules.d/`, run `sudo udevadm control --reload` and connect the device again. A distribution package can install the same file in `/usr/lib/udev/rules.d/`. Its rule gives the user logged in at the desktop access:
@@ -50,6 +86,7 @@ The sections below are the same install step by step.
 ### Choose Your Installation Method
 
 #### Option A: Release Bundle (Recommended — No Compilation)
+The installer app's archive ([above](#the-installer-app)) holds these files too (on macOS inside the app, in `Contents/Resources/harmony-ng`), with a Python in `python/`. For the command line:
 1. Download the latest `harmony-hub-v*.zip` (Windows) or `harmony-hub-v*.tar.gz` (Linux/macOS) from the [**Releases Page**](https://github.com/iranl/harmony-ng/releases).
 2. Extract the archive into a folder on your computer.
 3. Open a terminal (PowerShell or Bash) in the extracted directory. All required binaries, scripts, modules, and deployment tools are pre-packaged and ready to run.
@@ -68,9 +105,10 @@ tar -xJf mips32--uclibc--stable-2026.08-1.tar.xz -C build/toolchains/
 #    hub_btstack, and the deploy then installs no Bluetooth daemon). Fetches BTstack with git.
 ./build/compile_all.sh
 
-# 2. Compile WebUI bundle (deploy_hub.py runs "npm run build" again itself, so npm and
-#    "npm install" are needed in any case)
-cd android-app && npm install && npm run build && cd ..
+# 2. Build the web app (app/ui) and the legacy web UI (android-app/) into payload/www. Installs
+#    the npm packages when they are missing (deploy_hub.py runs the same build again itself, so
+#    npm is needed in any case; the web app needs Node ^22.22.2, ^24.15.0 or >=26)
+python3 build/build_webui.py
 ```
 
 > [!NOTE]
@@ -231,7 +269,7 @@ switches to the Linux 6.18 system with `python tools/install_kernel6.py <YOUR_HU
 itself at the end. `deploy_hub.py` refuses a Hub on the stock kernel: its binaries need the 6.18
 system and do not start there.
 
-On a Hub that runs the 6.18 system, the deployment script pushes `hub_daemon`, the WebUI and the
+On a Hub that runs the 6.18 system, the deployment script pushes `hub_daemon`, the web app, the legacy web UI and the
 scripts:
 
 ```bash
@@ -245,7 +283,7 @@ python deploy_hub.py <YOUR_HUB_IP>
 
 Add `--dry-run` (or `-n`) to see what a deployment would change without changing anything: it reads the Hub's checksums, lists the files it would upload or purge and the steps it would run (backup, service stop, restart or reboot), and leaves the Hub and the local tree as they are. It does not build the web UI; from the repository it compares the files already in `payload/www`.
 
-Other options: `--key <file>` or `-k` (the SSH private key; default: the file named by `$SSH_KEY`, else the newest `~/.ssh/harmony_owner_*` key), `--user`, `--ui legacy|new` (the web UI a git checkout builds and deploys; default `legacy`), `--webui-only` (uploads only the web UI: no backup, no service stop or restart; the Hub serves the new files at once), `--reboot` (reboots the Hub instead of restarting the services), `--no-backup`, `--stage-remote-ota` (copies a local `remote_ui.ota.gz` to `/tmp/remote_ui.ota.gz` on the Hub, in RAM, as the image for a remote update) and `--dev-btstack` (from a git checkout only: installs `build/output/hub_btstack_dev`, the Bluetooth daemon built with the BTstack info logs; with `touch /data/harmony/bt_packet_dump.conf` and a restart it also logs the packets. A release build logs packets and errors only. A crash line of the dev build resolves with `build/output/hub_btstack_dev.debug`; a later deploy without the option puts the release build back. Each GitHub release also carries `hub_btstack_dev_v<version>.tar.gz` with the dev build and both `.debug` files of that release). From a git checkout the deploy builds the web UI itself, so `npm` must be installed and `npm install` done in `android-app/` (or `frontend/` for `--ui new`).
+Other options: `--key <file>` or `-k` (the SSH private key; default: the file named by `$SSH_KEY`, else the newest `~/.ssh/harmony_owner_*` key), `--user`, `--ui legacy|new` (the web UI a git checkout builds for `/index.html`: `android-app/`, the default, or `frontend/`; the web app at `/app/` is built and deployed with either), `--webui-only` (uploads only the web UI: no backup, no service stop or restart; the Hub serves the new files at once), `--reboot` (reboots the Hub instead of restarting the services), `--no-backup`, `--stage-remote-ota` (copies a local `remote_ui.ota.gz` to `/tmp/remote_ui.ota.gz` on the Hub, in RAM, as the image for a remote update) and `--dev-btstack` (from a git checkout only: installs `build/output/hub_btstack_dev`, the Bluetooth daemon built with the BTstack info logs; with `touch /data/harmony/bt_packet_dump.conf` and a restart it also logs the packets. A release build logs packets and errors only. A crash line of the dev build resolves with `build/output/hub_btstack_dev.debug`; a later deploy without the option puts the release build back. Each GitHub release also carries `hub_btstack_dev_v<version>.tar.gz` with the dev build and both `.debug` files of that release). From a git checkout the deploy builds the web UI itself, so `npm` must be installed; the packages are installed when missing.
 
 **A second-hand Hub**: the first deployment brings the Logitech setup already on the Hub (its
 devices and activities) into Harmony-NG, and names the activities it brings in. When they are
@@ -258,7 +296,7 @@ The installer automatically:
 1. Validates available flash memory before writing.
 2. Installs `hub_daemon` (Hub micro-daemon) to `/data/harmony/bin/`.
 3. Deploys the startup scripts, and the rescue BusyBox of the fallback boot to `/cache/kernel6` (`bin/busybox` of a git checkout, the `LINK=static` build; `tools/bin/busybox` of the release bundle).
-4. Deploys the lightweight Web UI to `/cache/www/`.
+4. Deploys the legacy web UI to `/cache/www/` and the web app to `/cache/www/app/`.
 5. **Device and activity icons**: when the icon archive is not built yet (`icons.tar.gz` in the folder of the release bundle, `build/icons.tar.gz` in a git checkout), the script offers to build it (with no input to read, as in a script, it goes ahead). It takes the 1,350 stock icons from a rooted Harmony remote's backup on this computer when there is one (`backups/remote/*.tar`, written by `setup_remote.py`: `remote/setup_remote.py` in a git checkout, `tools/setup_remote.py` in the release bundle; here or in a `harmony-remote-*` folder next to this one), else it downloads the Elite remote firmware (`remote_111_4.15.330.hfw2`) from Logitech and extracts them (7-Zip must be installed), and stages the archive to `/cache/icons.tar.gz` on the Hub. When Logitech's update service does not answer it gives up after one 5 s check. Without icons Harmony-NG works as before, with plain icons; put a `.hfw2` in `firmware/` or a remote backup in `backups/remote/` and deploy again to add them.
 6. Restarts the services (`init.sh restart`) and checks with `pidof`, for up to 60 s, that a new `hub_daemon` runs (one that was not running before the restart). When the Hub stops answering over SSH during that wait, it says so. With `--reboot` it reboots the Hub and checks nothing; with `--webui-only` it restarts nothing (only flushes the flash). It requests no API: open `http://<YOUR_HUB_IP>:8089` to check the Hub answers.
 
@@ -311,6 +349,7 @@ The host tools (`deploy_hub.py`, `backup_hub.py`, `root_hub_usb.py`, `restore_st
 - If the file cannot be written (for example a `~/.ssh` owned by root after a run with `sudo`), the tools stop at their start, before any USB or device work, and name the file; fix its owner or set `$HARMONY_KNOWN_HOSTS`.
 - `accept-new` needs OpenSSH 7.6 or newer (Windows 10 and 11 ship a newer one). An older client refuses the option, and the tools report that they cannot reach the device.
 - An entry for the remote that an older `setup_remote.py` wrote to `~/.ssh/config` is not changed; only `ssh` by hand uses it.
+- The remotes' USB address, `192.168.2.1`, is the exception: its keys are kept in `<file>_remotes` next to the file above (`~/.ssh/harmony_ng_known_hosts_remotes`), and a changed key there is replaced with a log line instead of stopping the tool (every remote answers there over its own cable; see the remote guide). The rule follows the address, not the tool, so a Hub at any address keeps the strict check. Keys of `192.168.2.1` recorded in the main file by an older release are no longer used.
 - The Hub's SSH server loads only an Ed25519 host key. A Hub that had only the stock RSA key gets an Ed25519 one when the server is installed; `deploy_hub.py` reads it over the connection it just checked and records it next to the RSA one. A Hub updated by OTA from v2.5.3 or older gets the key without that step: a client that recorded only its RSA key then reports a changed key, and `--reset-host-key` records the new one.
 - If `root_hub_usb.py` meets a changed key after rooting, the Hub is rooted and only the stock backup is missing: `python tools/backup_hub.py <YOUR_HUB_IP> --reset-host-key` records the new key.
 
@@ -362,9 +401,9 @@ python tools/rollback_kernel6.py <YOUR_HUB_IP> backups/<hub>-<date>
 
 ---
 
-## 5. Accessing the Web Console & Android App
+## 5. Accessing the Web App & Android App
 
-1. In your browser or companion app, navigate to:
+1. In your browser, navigate to:
    ```text
    http://<YOUR_HUB_IP>:8089
    ```
@@ -373,7 +412,7 @@ python tools/rollback_kernel6.py <YOUR_HUB_IP> backups/<hub>-<date>
    **App**, **About**; in the legacy web UI: **New app** in the header).
 2. Choose the language in **Settings**, **App**, **Language** (the legacy web UI has a language
    selector in its header).
-3. Download the Android companion app (`harmony-hub-release.apk`) from the [**Releases Page**](https://github.com/iranl/harmony-ng/releases) to control devices and activities directly from your phone.
+3. Download the Android companion app (`harmony-hub-release.apk`) from the [**Releases Page**](https://github.com/iranl/harmony-ng/releases) to control devices and activities directly from your phone. It still has the legacy interface; the web app also works in the phone's browser.
 4. If authentication is on, log in once in the app. The app does not save your password: it creates a
    personal access token named "Android app (<phone model>, <date>)" for your account and keeps only
    that token. Log out in the app deletes the token on the Hub; an admin can also delete it in the
