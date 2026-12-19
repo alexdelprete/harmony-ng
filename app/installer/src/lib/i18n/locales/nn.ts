@@ -28,6 +28,10 @@ const nn: InstallerCatalog = {
     searching: 'Ser etter huber på nettverket ditt…',
     none_found: 'Ingen Hub svara på nettverket ditt.',
     search_again: 'Søk igjen',
+    address: 'Er ikkje huben på lista? IP-adressa hans',
+    address_hint: 'For ein hub på eit anna nettverk eller VLAN, som søket ikkje når.',
+    address_use: 'Bruk denne adressa',
+    address_invalid: 'Skriv inn ei IP-adresse som 192.168.1.20, eller eit vertsnamn.',
     hub_ng: 'Harmony-NG · {address}',
     hub_ng_version: 'Harmony-NG {version} · {address}',
     hub_stock: 'Opphavleg fastvare · {address}',
@@ -264,6 +268,11 @@ const nn: InstallerCatalog = {
     verify: {
       checking: 'Sjekkar tenestene og nettgrensesnittet',
       done: 'Tenestene køyrer og nettgrensesnittet svarar',
+      plugins: 'Oppdaterer utvidingar for dette systemet: {count}',
+      done_plugins:
+        'Tenestene køyrer og nettgrensesnittet svarar. Oppdater desse utvidingane i Innstillingar, Utvidingar: {names}',
+      done_plugins_unchecked:
+        'Tenestene køyrer og nettgrensesnittet svarar. Utvidingane kunne ikkje kontrollerast: sjå i Innstillingar, Utvidingar.',
       remote_checking: 'Kontrollerer at grensesnittet på fjernkontrollen køyrer',
       remote_paired:
         'Grensesnittet på fjernkontrollen {version} køyrer; fjernkontrollen er para med ein Hub',

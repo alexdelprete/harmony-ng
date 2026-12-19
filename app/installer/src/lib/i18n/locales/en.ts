@@ -31,6 +31,10 @@ const en = {
     searching: 'Looking for Hubs on your network…',
     none_found: 'No Hub answered on your network.',
     search_again: 'Search again',
+    address: 'Hub not in the list? Its IP address',
+    address_hint: 'For a Hub on another network or VLAN, which the search does not reach.',
+    address_use: 'Use this address',
+    address_invalid: 'Enter an IP address such as 192.168.1.20, or a host name.',
     hub_ng: 'Harmony-NG · {address}',
     hub_ng_version: 'Harmony-NG {version} · {address}',
     hub_stock: 'Original firmware · {address}',
@@ -267,6 +271,11 @@ const en = {
     verify: {
       checking: 'Checking the services and the web UI',
       done: 'The services run and the web UI answers',
+      plugins: 'Updating plugins for this system: {count}',
+      done_plugins:
+        'The services run and the web UI answers. Update these plugins in Settings, Plugins: {names}',
+      done_plugins_unchecked:
+        'The services run and the web UI answers. The plugins could not be checked: look in Settings, Plugins.',
       remote_checking: 'Checking that the remote’s interface runs',
       remote_paired: 'The remote’s interface {version} runs; the remote is paired with a Hub',
       remote_unpaired:

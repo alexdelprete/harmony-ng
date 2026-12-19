@@ -28,6 +28,10 @@ const fr: InstallerCatalog = {
     searching: 'Recherche des Hubs sur votre réseau…',
     none_found: 'Aucun Hub n’a répondu sur votre réseau.',
     search_again: 'Chercher à nouveau',
+    address: 'Le Hub n’est pas dans la liste ? Son adresse IP',
+    address_hint: 'Pour un Hub sur un autre réseau ou VLAN, que la recherche n’atteint pas.',
+    address_use: 'Utiliser cette adresse',
+    address_invalid: 'Saisissez une adresse IP comme 192.168.1.20, ou un nom d’hôte.',
     hub_ng: 'Harmony-NG · {address}',
     hub_ng_version: 'Harmony-NG {version} · {address}',
     hub_stock: 'Firmware d’origine · {address}',
@@ -265,6 +269,11 @@ const fr: InstallerCatalog = {
     verify: {
       checking: 'Vérification des services et de l’interface web',
       done: 'Les services tournent et l’interface web répond',
+      plugins: 'Mise à jour des plugins pour ce système : {count}',
+      done_plugins:
+        'Les services tournent et l’interface web répond. Mettez à jour ces plugins dans Paramètres, Plugins : {names}',
+      done_plugins_unchecked:
+        'Les services tournent et l’interface web répond. Les plugins n’ont pas pu être vérifiés : regardez dans Paramètres, Plugins.',
       remote_checking: 'Vérification que l’interface de la télécommande tourne',
       remote_paired:
         'L’interface de la télécommande {version} tourne ; la télécommande est appairée avec un Hub',

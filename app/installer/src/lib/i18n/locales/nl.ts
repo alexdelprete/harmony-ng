@@ -28,6 +28,10 @@ const nl: InstallerCatalog = {
     searching: 'Hubs op uw netwerk zoeken…',
     none_found: 'Geen Hub heeft geantwoord op uw netwerk.',
     search_again: 'Opnieuw zoeken',
+    address: 'Hub niet in de lijst? Het IP-adres',
+    address_hint: 'Voor een Hub op een ander netwerk of VLAN, dat de zoekopdracht niet bereikt.',
+    address_use: 'Dit adres gebruiken',
+    address_invalid: 'Voer een IP-adres in zoals 192.168.1.20, of een hostnaam.',
     hub_ng: 'Harmony-NG · {address}',
     hub_ng_version: 'Harmony-NG {version} · {address}',
     hub_stock: 'Originele firmware · {address}',
@@ -266,6 +270,11 @@ const nl: InstallerCatalog = {
     verify: {
       checking: 'De diensten en de webinterface worden gecontroleerd',
       done: 'De diensten draaien en de webinterface antwoordt',
+      plugins: 'Plug-ins worden bijgewerkt voor dit systeem: {count}',
+      done_plugins:
+        'De diensten draaien en de webinterface antwoordt. Werk deze plug-ins bij in Instellingen, Plug-ins: {names}',
+      done_plugins_unchecked:
+        'De diensten draaien en de webinterface antwoordt. De plug-ins konden niet worden gecontroleerd: kijk in Instellingen, Plug-ins.',
       remote_checking: 'Controleren of de interface van de afstandsbediening draait',
       remote_paired:
         'De interface van de afstandsbediening {version} draait; de afstandsbediening is gekoppeld aan een Hub',

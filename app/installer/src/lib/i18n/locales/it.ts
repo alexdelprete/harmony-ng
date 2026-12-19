@@ -28,6 +28,10 @@ const it: InstallerCatalog = {
     searching: 'Ricerca degli Hub sulla tua rete…',
     none_found: 'Nessun Hub ha risposto sulla tua rete.',
     search_again: 'Cerca di nuovo',
+    address: 'L’Hub non è nell’elenco? Il suo indirizzo IP',
+    address_hint: 'Per un Hub su un’altra rete o VLAN, che la ricerca non raggiunge.',
+    address_use: 'Usa questo indirizzo',
+    address_invalid: 'Inserisci un indirizzo IP come 192.168.1.20, o un nome host.',
     hub_ng: 'Harmony-NG · {address}',
     hub_ng_version: 'Harmony-NG {version} · {address}',
     hub_stock: 'Firmware originale · {address}',
@@ -264,6 +268,11 @@ const it: InstallerCatalog = {
     verify: {
       checking: 'Verifica dei servizi e dell’interfaccia web',
       done: 'I servizi funzionano e l’interfaccia web risponde',
+      plugins: 'Aggiornamento dei plugin per questo sistema: {count}',
+      done_plugins:
+        'I servizi funzionano e l’interfaccia web risponde. Aggiorna questi plugin in Impostazioni, Plugin: {names}',
+      done_plugins_unchecked:
+        'I servizi funzionano e l’interfaccia web risponde. Non è stato possibile controllare i plugin: guarda in Impostazioni, Plugin.',
       remote_checking: 'Verifica che l’interfaccia del telecomando sia in funzione',
       remote_paired:
         'L’interfaccia del telecomando {version} è in funzione; il telecomando è associato a un Hub',
