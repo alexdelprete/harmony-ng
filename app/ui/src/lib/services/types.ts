@@ -412,6 +412,16 @@ export interface DeviceStateEntry {
   app?: string | null;
   /** 0 to 1: brightness, position or speed. */
   level?: number | null;
+  /** Optional media metadata (docs/API.md 13.4, capability `device_state_media`). */
+  title?: string | null;
+  artist?: string | null;
+  album?: string | null;
+  /** Playback position in seconds as of `elapsedAt`. */
+  elapsed?: number | null;
+  /** Hub wall clock in ms when `elapsed` was reported; null when `elapsed` is null or clock unset. */
+  elapsedAt?: number | null;
+  /** Total media duration in seconds, or null for live streams/radio. */
+  duration?: number | null;
   /** Hub clock, seconds; null while the clock is not set. */
   since: number | null;
   age: number | null;
@@ -782,6 +792,10 @@ export interface Device {
   btReconnectDelaySec?: number;
   btTriggerDeviceId?: string;
   btTriggerCommandName?: string;
+  /** Identity the Hub advertises to this host: Device ID SDP record and Bluetooth name (docs/API.md 3.2). */
+  btVendorId?: number;
+  btProductId?: number;
+  btName?: string;
   mqttEnabled?: boolean;
   mqttTopic?: string;
   mqttPulseMs?: number;
