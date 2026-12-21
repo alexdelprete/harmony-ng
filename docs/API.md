@@ -53,7 +53,7 @@ use it to decide whether an install or update fits.
     "version": "2.2.0",
     "commit": "abc1234",
     "api_version": 2,
-    "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state", "sleep_timer", "device_state", "device_state_reports", "input_switching", "plugin_reply", "plugin_state", "bt_ack", "device_inputs", "device_power", "activity_keys", "favorites", "ha_bridge", "sleep_timer_actions"],
+    "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state", "sleep_timer", "device_state", "device_state_reports", "input_switching", "plugin_reply", "plugin_state", "bt_ack", "device_inputs", "device_power", "activity_help_fix", "activity_keys", "favorites", "ha_bridge", "sleep_timer_actions"],
     "ir_outputs": 3,
     "legacy_enabled": false,
     "mdns_enabled": true,
@@ -140,6 +140,8 @@ use it to decide whether an install or update fits.
     `device_inputs` (a device's `inputs`, checked on every save, import and load: 3.1, 3.2; a
     reported `input` must be one of them, another one is dropped: 13.4),
     `device_power` (`POST /api/device-power` 4.4b and the `device_power` action 10.6d),
+    `activity_help_fix` (Help's list of single fixes and one fix, 4.11: `GET /api/activity/help`,
+    `POST /api/activity/help/fix`, the `activity_help_list` and `activity_help_fix` actions 10.6b),
     `activity_keys` (a client presses a remote slot's keys, 4.12: `POST /api/activity-key`,
     `GET /api/activity-keys`, the `activity_key` action 10.7f), `favorites` (4.13:
     `GET /api/favorites`, `POST /api/favorite`, the `favorite` action 10.7g),
@@ -709,6 +711,68 @@ integration is needed.
   `upnp:rootdevice` gets `USN: uuid:<uuid>::upnp:rootdevice`; one for `ssdp:all` is answered with
   the `urn:myharmony-com:device:harmony:1` `ST`. Only searches from a private address are
   answered; one from a public address gets no reply.
+
+### 1.13 Key Latency
+#### `GET /api/latency`
+How long the keys of RF remotes take from the radio to the device, measured by the Hub on every
+key (always on, a few stores per key). Times are `CLOCK_MONOTONIC` in ms, the same clock in
+`hub_rf` and `hub_daemon`. A key counts once, at its press or tap (a hold or a release starts
+nothing), when its command starts:
+- infrared: the first frame on the I2S bus (the start ioctl returned), after the frame of a key
+  before it has gone out and the code was encoded;
+- Bluetooth (`bt`): the command written to `hub_btstack`'s key pipe;
+- HTTP and TCP devices (`ip`): the request starts (its address checked, before the connection).
+
+Phases, in ms:
+- `rf`: `hub_rf` read the key's RF packet from `/dev/rfspi` until it handed the key to the key
+  channel (5.3): its parsing, the acknowledgement to the remote, the dispatch queue, the map
+  lookup. For a key that binds a `longPress` or a `doublePress` this includes the wait for the
+  press to be decided (counted from the key-down it decided, INPUT_MODEL.md);
+- `send`: the hand-over until the command starts: the key channel, the send lock, a frame of
+  another key still on air, encoding;
+- `total`: the RF packet until the command starts. The radio time before `hub_rf` and the time
+  on air after the start are not in it.
+
+Keys are grouped by path, `fast` (neither `longPress` nor `doublePress`: sent on key-down) or
+`disambiguated`, and by transport `ir`, `bt` or `ip`: six groups, always all of them. Not
+counted: keys that start an activity or another action, plugin and Home Assistant commands,
+sequences, keys in dry run (nothing goes out), and keys `hub_rf` sends over REST when the key
+channel is down. A key from an older `hub_rf` (no `dts`) counts in `total` only.
+
+- **Response `200 OK`**:
+  ```json
+  {
+    "window": 64,
+    "stale": 0,
+    "groups": [
+      {
+        "path": "fast", "transport": "ir", "count": 37,
+        "rf":    {"count": 37, "min": 2, "p50": 3, "p95": 6, "max": 11},
+        "send":  {"count": 37, "min": 4, "p50": 7, "p95": 18, "max": 95},
+        "total": {"count": 37, "min": 6, "p50": 10, "p95": 23, "max": 99},
+        "recent": [
+          {"button": "VolumeUp", "rf": 3, "channel": 1, "send": 7, "total": 10, "ageMs": 5120}
+        ]
+      }
+    ]
+  }
+  ```
+  (five more groups follow: `fast` `bt` and `ip`, `disambiguated` `ir`, `bt` and `ip`.)
+  `count` of a group: its keys since `hub_daemon` started or the last reset; `count` of a phase:
+  the keys with that phase known. `min` and `max` cover all of them, `p50` and `p95` (nearest
+  rank) the last `window` keys of the group; `null` without a key. `recent`: the last 8 keys of
+  the group, the newest first, with `channel` (the key channel alone, part of `send`) and `ageMs`
+  (since its command started); a phase is `null` when unknown. `stale`: presses and taps
+  `hub_daemon` skipped because they were more than 1000 ms old when they arrived (5.3).
+
+**How to measure.** `DELETE /api/latency`, press the keys to measure a few times each, then
+`GET /api/latency`. A high `rf` on `fast` keys points at `hub_rf` (a busy radio link, a config
+push), a high `send` at `hub_daemon` (an activity sequence holding the send lock, a long infrared
+code of the key before). The Hub's clock has whole milliseconds: a phase of 0 is under 1 ms.
+
+#### `DELETE /api/latency`
+Starts every count again (also `stale`) and answers the empty object, as `GET`. Both routes need
+the admin role (11.5).
 
 ## 2. Firmware & OTA Updates
 
@@ -2402,6 +2466,76 @@ Answers the question for one device of the last Help. `"on": false` sends that d
   (the command has a range)" and nothing goes out. So does an infrared toggle without a code:
   `409` "The command has no code to send" (5.1).
 
+#### `GET /api/activity/help`
+The list of single fixes for an activity (`docs/ACTIVITY_FSM_DESIGN.md` 10, roadmap 3.8): for each
+device of the activity, what the activity expects of it, what the device state (13.5) observes, and
+whether a fix is needed. Clients show it as the repair list ("It's off", "Wrong input") and send
+one fix with `POST /api/activity/help/fix`. Capability `activity_help_fix` (1.2). Open to the
+`user` role (11.5). Reads only; it sends nothing.
+- **Query**: `activity` (optional): the activity to list; the running one when left out. Another
+  activity can be listed, with `running` `false`.
+- **Response `200 OK`**:
+  ```json
+  {"ok": true, "activity": "30", "name": "Watch", "running": true,
+   "devices": [
+     {"id": "1", "name": "TV", "source": "ha",
+      "power": {"expected": "on", "observed": "on", "kind": "discrete", "needed": false},
+      "input": {"expected": "HDMI 1", "command": "InputHdmi1", "observed": "TV", "needed": true}},
+     {"id": "2", "name": "Amp", "source": "assumed",
+      "power": {"expected": "on", "observed": null, "kind": "toggle", "needed": null},
+      "input": null}
+   ]}
+  ```
+  - One entry per device of the activity's `deviceIds`, in that order.
+  - `source`: the device's state source (`bt_link`, `probe`, `plugin`, `ha`), `assumed` without one.
+  - `power.expected` is always `on` (every device of an activity is on while it runs). `kind`: how
+    the device's own power-on steps switch it on (its `powerOnSequence`, else `PowerOn`, else the
+    toggle; the rules of 4.11 above): `discrete`, `toggle`, `always_on` (`isPowerAlwaysOn`: nothing
+    to fix), `none` (no power command). `observed`: `on`, `off` or `unknown` (a source that cannot
+    see the device or gives no value), `null` without a state source.
+  - `input` is `null` when the activity selects no input of the device. Otherwise `expected` is the
+    name of the input (3.2 `inputs`; for a `HomeAssistant` device the option of its input select,
+    12.2) whose command the last command step of the device in the activity's `startSequence`
+    names, and `command` that command. `observed` is the reported input (13.4), `null` when the
+    state has none or cannot see the device.
+  - `needed`: `true` when the observed state differs from the expected one, `false` when it
+    matches (or there is nothing to fix), `null` when the state cannot tell (`unknown`, or no state
+    source). A fix whose `needed` is `false` is still offered, dimmed: the state can be wrong.
+- **Error `409`**: `Activity is not running` (no `activity` given and the Hub is off).
+- **Error `404`**: `Activity not found`.
+- Errors have the form `{"ok": false, "error": "..."}`.
+- WebSocket: the `activity_help_list` action (10.6b).
+
+#### `POST /api/activity/help/fix`
+One fix of the list for one device of the running activity, nothing else: no other device is
+touched and the activity stays running. Capability `activity_help_fix`. Open to the `user` role,
+as `POST /api/device-power` (11.5).
+- **Request Body**: `{"device": "1", "fix": "power", "dry_run": false}`. `device` is the device id;
+  `fix` is `power` or `input`; `dry_run` (optional) lists the steps and sends nothing.
+- **`power`**: the device's power-on steps exactly as `POST /api/device-power` with `"power": "on"`
+  sends them (4.4b: its power sequence or fallback command, the warm-up, the same job, the same
+  `409` rules), except that the device state leaves nothing out: the user says the device is off,
+  which overrides a state that says `on` (a toggle is sent too). The reply is the reply of 4.4b
+  with `activity` and `"fix": "power"` added.
+- **`input`**: the command of the activity's expected input (`input.command` of the list) sent
+  alone, with the step's transport, plugin and value, as `POST /api/ir-send` sends one command
+  (its errors too, 5.1). A Home Assistant command goes out with `origin` `repair` (12.4) on the
+  route of the request, as Help's answer.
+  ```json
+  {"ok": true, "activity": "30", "device": "1", "name": "TV", "fix": "input", "input": "HDMI 1",
+   "state": "sent",
+   "steps": [{"description": "Input TV: InputHdmi1", "deviceId": "1", "command": "InputHdmi1"}]}
+  ```
+  `state` is `sent` or `dry_run`.
+- **Error `400`**: `JSON object required`, `device required (a device id)`, `fix must be "power"
+  or "input"`.
+- **Error `404`**: `Device is not in the running activity`, `The activity selects no input of this
+  device`, `Device not found`.
+- **Error `409`**: `Activity is not running`; for `power` the busy replies of 4.4b (`busy`,
+  `busyId`); for `input`, `Busy: an activity switch, Help or a device-power job is sending
+  commands` while one runs.
+- WebSocket and MQTT: the `activity_help_fix` action (10.6b, 8.1).
+
 ### 4.12 Activity Keys: a Client as a Remote
 #### `POST /api/activity-key`
 Presses a key of a remote slot in the running activity, as that slot's remote would: the Hub looks
@@ -2488,7 +2622,7 @@ a script) sends what the remote sends without copying the key map's rules. Capab
 - **Not covered**: the Bluetooth remote (6.6) has its own key map and is not a slot. With no
   remote paired and no map saved for the slot, every key is `no_map`.
 
-#### `GET /api/activity-keys?slot=1`
+#### `GET /api/activity-keys?slot=1&detail=1&activity=2`
 The keys whose press runs something now in slot `slot` (default 1): the layer's, the running
 activity's, the fallback entry's, the number keys `numpadDevice` has a command for, and
 `PowerOffActivity` while an activity runs. A `layer_toggle` key is listed only while an activity
@@ -2499,6 +2633,39 @@ on (its activity for an unnamed one), `null` for none. Errors as above (`invalid
 ```json
 {"ok": true, "activity": "2", "layer": null, "keys": ["ChannelDown", "ChannelUp", "Number0", "PowerOffActivity", "VolumeUp"]}
 ```
+- `detail=1` (or `true`) adds `bindings`: what each listed key's press runs, found by the same
+  lookup as a press (the layer, the activity, the fallback entries, `numpadDevice`, Off), in the
+  fields of the `200` answer of `POST /api/activity-key` above. A client can then show what a key
+  will do ("VolumeUp: Soundbar VolumeUp", "Red: starts Movie") with the code that shows what a
+  key did. Nothing runs: no layer turns and no key is held. Left out (or any other value), the
+  answer has no `bindings`, as before.
+  ```json
+  {"ok": true, "activity": "2", "layer": null,
+   "keys": ["ChannelUp", "Guide", "PowerOffActivity", "Red", "VolumeUp"],
+   "bindings": {
+     "ChannelUp": {"kind": "command", "deviceId": "6", "command": "ChannelUp"},
+     "Guide": {"kind": "layer", "layer": "menus", "deviceId": "6", "command": "Guide"},
+     "PowerOffActivity": {"kind": "activity_stop"},
+     "Red": {"kind": "activity_start", "activity": "3"},
+     "VolumeUp": {"kind": "command", "deviceId": "4", "command": "VolumeUp",
+                  "longPress": {"kind": "sleep_timer", "minutes": 30}}
+   }}
+  ```
+  - `kind` `command` (`deviceId`, `command`, and `commandId`, `transport`, `plugin`, `value`
+    when the binding has them), `activity_start` (`activity`), `activity_stop`, `help`,
+    `sleep_timer` (`minutes`) or `layer`. A layer key has `layer` when it names one, and
+    `deviceId` and `command` when its press sends a command: the binding's `on` command while
+    that layer is off, its `off` command while it is on (`POST /api/activity-key` answers that
+    press as `kind` `command`).
+  - `longPress` and `doublePress`: what the remote runs for a long or a double press of the key,
+    as an object of the same form, present when the binding has one that runs something.
+    `POST /api/activity-key` runs the press only.
+  - A Hub from before `detail` ignores it and answers without `bindings`.
+- `activity`: the keys of another activity than the running one, as they would be once it runs
+  (as `GET /api/favorites` takes it): its own bindings, then the fallback entries, with no layer
+  on (a layer is on only in the activity it was turned on in, and stays on). The running
+  activity's id, or none, gives the keys bound now. An id the map does not name lists what the
+  fallback entries bind.
 
 ### 4.13 Favorites
 #### `GET /api/favorites?slot=1&activity=2`
@@ -2789,8 +2956,10 @@ none yet when it goes down, and its release names the one it sent.
 
 **Key channel from `hub_rf`.** One UNIX datagram per press, hold and release on
 `/tmp/hub_daemon_keys.sock`, read in order by one thread of `hub_daemon` (no HTTP worker, no
-main loop): `{"seq", "ts", "slot", "button", "action", "deviceId", "command"}`, `ts` being
-`CLOCK_MONOTONIC` in ms when `hub_rf` received the key. `hub_daemon` sends the device command as
+main loop): `{"seq", "ts", "dts", "slot", "button", "action", "deviceId", "command"}`, `ts` being
+`CLOCK_MONOTONIC` in ms when `hub_rf` received the key (for a long or double press, when it was
+decided; `kts` then holds the key-down), `dts` when `hub_rf` handed it to the channel and `kd` 1
+for a key that binds a long or double press (the times of 1.13). `hub_daemon` sends the device command as
 `POST /api/ir-send` with that `action` does and gives the same button event as this route. A
 press or hold older than 1000 ms is skipped (logged), a release always runs. A key from this
 channel is sent at once: the device's `interDeviceDelay`, `interKeyDelay` and
@@ -3667,7 +3836,16 @@ Returns physical button and screen mappings for the remote in the slot (1 to 6).
 - **Which mapping a key uses**: the running activity's entry under `activities`. A key that activity does not map, or any key while nothing runs, uses the `"-1"` entry, then `"default"`, then the map's only activity when the map has exactly one. With several activities and neither `"-1"` nor `"default"`, the key is not sent. The "only activity" counts the non-empty entries in the map. A `"-1"` or `"default"` entry, or a key binding, that is not an object (`null` in a hand-edited map) binds nothing and ends the search. This also covers `activity_start` bindings: a Companion or Smart Control activity key bound in one activity's entry starts nothing from Off or from the other activities; put keys meant for every activity and for Off under `"-1"`. `PowerOffActivity` (Off) is looked up the same way on the remotes that send it (Companion, Smart Control, Smart Keyboard): see Off below; a touchscreen remote ends the activity itself. A key pressed while the remote browses a device uses that device's entry under `devices`, then the device command with the button's name.
 - **Sleep timer binding**: a key, or an entry of an activity's `screen_buttons` or `favorites`, bound as `{"action": "sleep_timer"}` opens the remote's Sleep Timer screen, where the user picks a duration or Cancel (4.4a); on a remote without that screen the press does nothing. `{"action": "sleep_timer", "minutes": 30}` starts the timer for the running activity directly on the press, `"minutes": 0` cancels it. A screen button or favourite bound this way has a `label` and an `icon` like the others, and no `deviceId` or `command`.
 - **Screen remote options of an activity** (sent only to remotes whose software reports them):
-  `numpadDisabled` (true: no number pad in this activity), `favoritesEnabled`, `favorites` (an
+  `numpadDisabled` (true: no number pad in this activity), `startPage` (the page the remote opens
+  the activity on, after a switch to it, when the Hub reports it, and on a tap on it in the
+  activity list: `"numpad"` its number pad, `"favorites"` its favourites grid; left out, or any
+  other value, its commands. The swipe order stays commands, number pad, favourites. A pad that is
+  off (`numpadDisabled` or the remote's Number Pad setting) or favourites that are off or empty
+  open the commands, as does a remote whose software predates it. A map saved before `startPage`
+  may have `"numpadFirst": true`, read as `"startPage": "numpad"` when there is no `startPage`;
+  the web UI replaces it with `startPage` at its next save. The copy to a remote without a screen
+  drops both),
+  `favoritesEnabled`, `favorites` (an
   array of up to 48 `{label, deviceId, command, icon}` objects, the activity's favourites grid),
   `favoritesIconOnly` (the grid without labels), `numpadDevice` (a device id: the device the
   number keys, `Number0` to `Number9`, `NumberPlus` and `NumberEnter`, go to in this activity).
@@ -4021,6 +4199,7 @@ same way), `bt_key` (`key`, `keyAction`, `target`), `bt_text`,
 `device_state` (the report of 13.4 in the request itself; the reply carries the fields of its answer),
 `device_power` (`device`, `power`, `dry_run`; 4.4b, 10.6d),
 `get_sleep_timer` and `sleep_timer` (`minutes`, `activity`; 4.4a, 10.6e; the reply carries the timer's state),
+`activity_help_list` (`activity`) and `activity_help_fix` (`device`, `fix`, `dry_run`; 4.11, 10.6b),
 `activity_key` (`slot`, `button`, `cmdAction`, 10.7f) and `favorite` (`slot`, `label`, 10.7g; both
 replies carry the key's fields and `reason`).
 
@@ -4563,6 +4742,13 @@ the refusal's code and text, and the question stays open.
 {"type": "ack", "action": "activity_help", "ok": true, "msgId": 51, "activity": "11",
  "toggleDevices": [{"id": "2", "name": "Media Player", "command": "PowerToggle"}]}
 {"type": "ack", "action": "activity_help_answer", "ok": true, "msgId": 52, "sent": true}
+```
+`activity_help_list` is `GET /api/activity/help` (`activity`, optional) and `activity_help_fix` is
+`POST /api/activity/help/fix` (`device`, `fix`, `dry_run`); the ack carries the fields of the REST
+reply (a `409` of a power fix also `busy` and `busyId`). Both are open to a `user` token.
+```json
+{"action": "activity_help_list", "msgId": 53}
+{"action": "activity_help_fix", "device": "1", "fix": "input", "msgId": 54}
 ```
 
 #### 10.6c IR Capture Mode
@@ -5209,8 +5395,8 @@ With authentication on, each request is checked before its route runs:
 
   | Method | Paths |
   | --- | --- |
-  | `GET`, `HEAD` | `/api/status`, `/api/auth/me`, `/api/auth/tokens` (11.6, own tokens only), `/api/activities`, `/api/activity`, `/api/current_activity`, `/api/devices`, `/api/inventory`, `/api/ha-bridge`, `/api/device-state` (13.5), `/api/icons`, `/api/icons/...`, `/api/icons/archive`, `/api/custom-icons`, `/api/ui-remote-layout`, `/api/sleep-timer` (4.4a), `/api/rf/layer` (`GET` only), `/api/activity-keys`, `/api/favorites`, `/assets/...` |
-  | `POST` | `/api/auth/logout`, `/api/auth/tokens` (11.6, own tokens only), `/api/activity`, `/api/activity-start`, `/api/activity-stop`, `/api/poweroff`, `/api/activity-cancel`, `/api/device-power` (4.4b), `/api/sleep-timer` (4.4a), `/api/ir-send`, `/ir/send`, `/api/ir-raw`, `/api/button-press`, `/api/mqtt-publish`, `/api/bt-key`, `/api/bt-text`, `/api/bt-mouse`, `/api/v1/bt/mouse`, `/api/rf/layer`, `/api/activity-key`, `/api/favorite` |
+  | `GET`, `HEAD` | `/api/status`, `/api/auth/me`, `/api/auth/tokens` (11.6, own tokens only), `/api/activities`, `/api/activity`, `/api/current_activity`, `/api/devices`, `/api/inventory`, `/api/ha-bridge`, `/api/device-state` (13.5), `/api/activity/help` (4.11), `/api/icons`, `/api/icons/...`, `/api/icons/archive`, `/api/custom-icons`, `/api/ui-remote-layout`, `/api/sleep-timer` (4.4a), `/api/rf/layer` (`GET` only), `/api/activity-keys`, `/api/favorites`, `/assets/...` |
+  | `POST` | `/api/auth/logout`, `/api/auth/tokens` (11.6, own tokens only), `/api/activity`, `/api/activity-start`, `/api/activity-stop`, `/api/poweroff`, `/api/activity-cancel`, `/api/device-power` (4.4b), `/api/activity/help/fix` (4.11), `/api/sleep-timer` (4.4a), `/api/ir-send`, `/ir/send`, `/api/ir-raw`, `/api/button-press`, `/api/mqtt-publish`, `/api/bt-key`, `/api/bt-text`, `/api/bt-mouse`, `/api/v1/bt/mouse`, `/api/rf/layer`, `/api/activity-key`, `/api/favorite` |
   | `DELETE` | `/api/auth/tokens` (11.6, own tokens only), `/api/sleep-timer` (4.4a) |
 
   `/api/bt-key` and `/api/bt-text` are not REST routes: the two entries only decide whether a
@@ -5221,7 +5407,8 @@ With authentication on, each request is checked before its route runs:
   REST twin is in the `POST` row: `send_command`/`ir_send` (`/api/ir-send`), `start_activity`
   (`/api/activity`), `stop_activity`/`power_off` (`/api/poweroff`),
   `cancel_activity`/`reset_interlock` (`/api/activity-cancel`), `device_power`
-  (`/api/device-power`), `bt_key`, `bt_text`, `bt_mouse`, `ir_raw`, `activity_key`
+  (`/api/device-power`), `activity_help_fix` (`/api/activity/help/fix`), `activity_help_list`
+  (twin `GET /api/activity/help`, in the `GET` row), `bt_key`, `bt_text`, `bt_mouse`, `ir_raw`, `activity_key`
   (`/api/activity-key`), `favorite` (`/api/favorite`), and `get_sleep_timer` and `sleep_timer`
   (`GET` and `POST /api/sleep-timer`). `ir_capture`, `rf_wake`, `rf_sleep`, `sync`, `update_check`, `update_apply`,
   `activity_help`, `activity_help_answer` and `device_state` (13.4, twin `POST /api/device-state`,
