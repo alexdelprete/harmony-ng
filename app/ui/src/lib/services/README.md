@@ -142,6 +142,12 @@ store. Feature-specific logic stays in `src/features/`.
   shows in the activity banner over every view. A refused request lands in `error` until the
   activity banner reports it.
 - `platform.ts` — `servedByHub()`: false in the wrapped apps, which have no Hub until one is added.
+  `nativeShell()`: what a wrapped app provides as `window.__HARMONY_NG_SHELL__`, set before this app
+  starts. Its `allowHub(url)` is called with the address typed in the Hub form before the first
+  request there, for an app that reaches only the Hubs the user chose. The subnet scan is then
+  left out: `HubScan` lists the Hubs of its `findHubs(signal)` instead, if it has one, and
+  `canSearchHubs()` says whether there is a search at all. Null in a browser, where nothing
+  changes.
 - `storage.ts` — small key-value interface, the `localStorage` implementation under the
   `harmony-ng.` prefix (`appStorage()`), and a Tauri implementation later.
 
@@ -221,6 +227,6 @@ Native HTTP requests and WebSocket upgrades must omit `Origin`: forwarding the T
 origin is still rejected by the Hub. Validate this on the wire when integrating the adapters;
 a transport being native alone does not guarantee that it omits that header.
 
-Hubs with [firmware PR #414](https://github.com/iranl/harmony-ng/pull/414) close sockets whose
+Hubs with [firmware PR #414](https://github.com/Harmony-NG/harmony-ng/pull/414) close sockets whose
 session or token ended themselves. This app still closes its own socket on logout and account
 switches, so older Hubs behave the same; no firmware changes are included here.

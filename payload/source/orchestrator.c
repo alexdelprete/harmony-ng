@@ -469,6 +469,14 @@ orch_state_t orch_get_state(void) {
 
 static void cancel_locked(void);
 
+int orch_input_position(const char *id, const char *set, char current[64]) {
+    queue_lock();
+    int status = set && (g_queue_len || orch_is_sending()) ? 409 :
+                 config_sync_input(id, set, current) ? 200 : 400;
+    queue_unlock();
+    return status;
+}
+
 void orch_cancel(void) {
     queue_lock();
     cancel_locked();
@@ -736,6 +744,8 @@ static int execute_step(const orch_step_t *step) {
     cJSON *step_val = step_value_load(step->value);
     hctx.value = step_val;
     ha_send_ctx_t *hprev = ha_ctx_push(&hctx);
+    /* a step of a macro sent inline goes out as the macro runner sends its steps (hw_action.h) */
+    g_macro_step = step->macro_group ? 1 : 0;
     switch (step->type) {
     case STEP_ACT_IR_PRONTO:
         if (step->pronto_hex[0]) {
@@ -746,7 +756,7 @@ static int execute_step(const orch_step_t *step) {
         if (step->device_id[0] && (step->command_id[0] || step->command_name[0]) && step->hold_ms > 0) {
             rc = hold_press(step); /* hold_service() releases it */
         } else if (step->device_id[0] && (step->command_id[0] || step->command_name[0])) {
-            rc = hw_device_command_send_ref(step->device_id, 0,
+            rc = hw_device_command_send_ref(step->device_id, step->input_revision ? 1 : 0,
                                             step->command_id[0] ? step->command_id : NULL,
                                             step->command_name[0] ? step->command_name : NULL,
                                             step->transport[0] ? step->transport : NULL,
@@ -756,9 +766,9 @@ static int execute_step(const orch_step_t *step) {
              * of that name without a code: its name is the code); never a refused Home
              * Assistant command, nor any command of a HomeAssistant device (an unknown one too)
              * or a Combined device's "ha" command whose target is gone (12.4: those never go
-             * out as infrared) */
+             * out as infrared), nor a generated input step */
             int sent_rc = rc;
-            if (rc != 0 && (hw_send_result_http(rc, NULL) == 0 || rc == HW_ERR_NO_CODE) &&
+            if (rc != 0 && !step->input_revision && (hw_send_result_http(rc, NULL) == 0 || rc == HW_ERR_NO_CODE) &&
                 (strncmp(step->command_name, "0000 ", 5) == 0 ||
                  step->command_name[0] == 'F' || step->command_name[0] == 'f') &&
                 !hw_device_command_never_ir(step->device_id, 0,
@@ -814,6 +824,7 @@ static int execute_step(const orch_step_t *step) {
     default:
         break;
     }
+    g_macro_step = 0;
     if (rc == HW_ERR_QUEUE_FULL) {
         /* called from orch_tick under the queue lock, which every write of g_target_act holds */
         HUB_LOG_WARN("Orch: activity '%s' step '%s' lost: the HTTP/TCP send queue is full (device '%s', command '%s')",
@@ -859,6 +870,19 @@ static void bg_shift_after(size_t pos, uint32_t ms) {
     pthread_mutex_unlock(&g_bg_lock);
 }
 
+/* A stopOnError step of a macro sent inline could not be sent: the rest of its macro is not sent,
+ * as the macro runner stops (hw_macro.c) */
+static void bg_end_macro(uint16_t group) {
+    pthread_mutex_lock(&g_bg_lock);
+    for (size_t b = 0; b < g_bg_len; b++) {
+        if (!g_bg_queue[b].executed && g_bg_queue[b].step.macro_group == group) {
+            g_bg_queue[b].executed = 1;
+            HUB_LOG_WARN("Orch: step '%s' not sent: its macro stopped at an earlier step", g_bg_queue[b].step.description);
+        }
+    }
+    pthread_mutex_unlock(&g_bg_lock);
+}
+
 static int orch_tick_locked(void) {
     uint64_t now = get_now_ms();
     int holding = hold_service(now);
@@ -891,6 +915,7 @@ static int orch_tick_locked(void) {
             ORCH_LOG("Orch bg step %zu/%zu: %s (type=%d)", pos + 1, len, due.description, due.type);
             uint64_t start = get_now_ms();
             int due_rc = execute_step(&due);
+            if (due_rc != 0 && due.macro_stop && due.macro_group) bg_end_macro(due.macro_group);
             /* A held step's key goes down later than planned by how late the loop reached the step
              * (another send waited its gap in this loop) and by the gap its own press waited, and
              * hw_hold.c counts the hold from key down: the steps planned after it move by both, or
@@ -967,7 +992,21 @@ static int orch_tick_locked(void) {
             ORCH_LOG("Orch step %zu/%zu: %s (type=%d, delay=%ums)",
                    g_current_step + 1, g_queue_len, step->description, step->type, step->delay_ms);
         }
-        int step_rc = execute_step(step);
+        /* A partial menu operation (including cancel) has no known destination.
+         * A rejected arrow must never be followed by a blind OK press. */
+        int step_rc;
+        if (step->type == STEP_ACT_INPUT_UNAVAILABLE) {
+            step_rc = -1;
+        } else if (step->input_revision && !g_dry_run) {
+            step_rc = config_input_position(step->device_id, step->input_revision, -1) &&
+                      !hw_device_command_transport_off_ref(step->device_id, 1, NULL, step->command_name, NULL, NULL)
+                      ? execute_step(step) : -1;
+            if (!step_rc && step->input_end &&
+                !config_input_position(step->device_id, step->input_revision, step->input_end - 1))
+                step_rc = -1;
+        } else {
+            step_rc = execute_step(step);
+        }
         if (step_rc != 0) g_failed_steps++;
         /* a power command of a device-power job could not be sent: its device is not counted as
          * powered (a retry is not answered "running", a switch sends its power on). Only a power
@@ -986,6 +1025,19 @@ static int orch_tick_locked(void) {
          * and counting from before it shortened the gap to the next step (two equal commands
          * then fell under the dispatcher's same-button filter and the second was dropped). */
         uint32_t delay = step->delay_ms ? step->delay_ms : 50;
+        /* a stopOnError step of a macro sent inline could not be sent: the rest of the macro is
+         * not sent (the macro runner stops there too), and the gap after the macro follows */
+        if (step_rc != 0 && step->macro_stop && step->macro_group) {
+            size_t end = g_current_step + 1;
+            while (end < g_queue_len && g_queue[end].macro_group == step->macro_group) {
+                HUB_LOG_WARN("Orch: step '%s' not sent: its macro stopped at an earlier step", g_queue[end].description);
+                end++;
+            }
+            if (end > g_current_step + 1) {
+                delay = g_queue[end - 1].delay_ms ? g_queue[end - 1].delay_ms : 50;
+                g_current_step = end - 1;
+            }
+        }
         /* a held key: the delay runs from its release */
         if (step_rc == 0 && step->type == STEP_ACT_DEVICE_CMD && step->hold_ms > 0)
             delay += hw_hold_clamp_ms((long)step->hold_ms);
@@ -998,6 +1050,11 @@ static int orch_tick_locked(void) {
         /* the job's own warm-up begins: its device is ready when the warm-up ends (the commands
          * before it may have taken longer than their gaps) */
         if (g_device_job[0] && g_current_step == g_job_warm_idx) warm_set(g_device_job, 1, get_now_ms() + g_job_warm_ms);
+        if (step_rc && step->input_revision) {
+            while (!g_queue[g_current_step].input_end && g_current_step + 1 < g_queue_len &&
+                   g_queue[g_current_step + 1].input_revision == step->input_revision)
+                g_current_step++;
+        }
         g_current_step++;
         /* a device-power job whose commands are out and whose warm-up has begun: an activity
          * switch queued behind it starts now and takes over the warm-up (design 0.8: a new
@@ -1139,7 +1196,9 @@ static cJSON *step_json(const orch_step_t *step, int switched) {
     if (step->device_id[0]) cJSON_AddStringToObject(st, "deviceId", step->device_id);
     if (step->command_name[0]) cJSON_AddStringToObject(st, "command", step->command_name);
     /* a combined device's command whose transport is off its list: the run skips it */
-    if (step_transport_off(step))
+    if (step->type == STEP_ACT_INPUT_UNAVAILABLE)
+        cJSON_AddStringToObject(st, "notSent", step->description);
+    else if (step_transport_off(step))
         cJSON_AddStringToObject(st, "notSent", "transport off");
     else if (step_ha_unconnected(step))
         cJSON_AddStringToObject(st, "notSent", HW_ERR_HA_NO_BRIDGE_TEXT);

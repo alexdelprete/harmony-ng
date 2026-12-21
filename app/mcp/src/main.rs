@@ -2,9 +2,13 @@
 mod api;
 mod audit;
 mod error;
+mod events;
 mod http;
 mod identity;
+mod init;
 mod policy;
+mod prompts;
+mod resources;
 mod server;
 #[cfg(test)]
 mod tests;
@@ -15,14 +19,17 @@ use rmcp::ServiceExt;
 use std::{ffi::OsString, net::SocketAddr, path::PathBuf};
 
 const USAGE: &str = "\
-Usage: hng-mcp [--config PATH] [--enable-controls] [--audit-log PATH]
+Usage: hng-mcp [--config PATH] [--enable-controls] [--enable-admin] [--audit-log PATH]
                [--http [ADDR]] [--allow-lan] [--allowed-host NAME]... [--allowed-origin ORIGIN]...
+       hng-mcp init [--output PATH] [--preset read-only|daily|admin] [--hub ALIAS=IP:UNIT_ID]...
+                    [--token-env VAR] [--no-discover] [--http] [--force] [--help]
        hng-mcp --discover
        hng-mcp --version
 
   --config PATH          Owner policy (JSON): Hubs, addresses, unit ids and grants.
   --enable-controls      Enable Tier 2 day-to-day control grants in the config. Off by default.
-  --audit-log PATH       Append JSONL audit records for every control tool call.
+  --enable-admin         Enable Tier 3 authoring & maintenance tools for hubs with admin:true.
+  --audit-log PATH       Append JSONL audit records for every control/admin tool call.
   --http [ADDR]          Serve MCP Streamable HTTP at http://ADDR/mcp instead of stdio
                          (default 127.0.0.1:8790).
   --allow-lan            Allow a non-loopback ADDR. Requires HNG_MCP_HTTP_TOKEN.
@@ -37,6 +44,7 @@ Usage: hng-mcp [--config PATH] [--enable-controls] [--audit-log PATH]
 struct Args {
     config: Option<OsString>,
     controls: bool,
+    admin: bool,
     audit_log: Option<PathBuf>,
     discover: bool,
     version: bool,
@@ -58,6 +66,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                 out.config = Some(args.next().ok_or("--config needs a path")?);
             }
             Some("--enable-controls") => out.controls = true,
+            Some("--enable-admin") => out.admin = true,
             Some("--audit-log") if out.audit_log.is_none() => {
                 let p = text(args.next().ok_or("--audit-log needs a path")?)?;
                 out.audit_log = Some(PathBuf::from(p));
@@ -93,7 +102,11 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
         return Err("--allow-lan, --allowed-host and --allowed-origin need --http".into());
     }
     if out.discover
-        && (want_http || out.config.is_some() || out.controls || out.audit_log.is_some())
+        && (want_http
+            || out.config.is_some()
+            || out.controls
+            || out.admin
+            || out.audit_log.is_some())
     {
         return Err("--discover takes no other option".into());
     }
@@ -112,6 +125,16 @@ fn fail(message: &str) -> ! {
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() {
     let raw_args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if raw_args.first().and_then(|a| a.to_str()) == Some("init") {
+        let init_args = init::parse_init(raw_args.into_iter().skip(1)).unwrap_or_else(|e| {
+            if !e.is_empty() {
+                eprintln!("hng-mcp init: {e}");
+            }
+            eprint!("{}", init::INIT_USAGE);
+            std::process::exit(2);
+        });
+        std::process::exit(init::run(init_args));
+    }
     let args = parse(raw_args).unwrap_or_else(|e| fail(&e));
     if args.version {
         println!("hng-mcp {}", env!("CARGO_PKG_VERSION"));
@@ -128,13 +151,13 @@ async fn main() {
         }),
     };
     let cfg = match &args.config {
-        None => Config::parse(b"{}", args.controls).expect("empty config valid"),
+        None => Config::parse(b"{}", args.controls, args.admin).expect("empty config valid"),
         Some(path) => {
             let bytes = std::fs::read(path).unwrap_or_else(|e| {
                 eprintln!("hng-mcp: cannot read the config: {e}");
                 std::process::exit(1)
             });
-            Config::parse(&bytes, args.controls).unwrap_or_else(|e| {
+            Config::parse(&bytes, args.controls, args.admin).unwrap_or_else(|e| {
                 eprintln!("hng-mcp: {e}");
                 std::process::exit(1)
             })
@@ -212,13 +235,14 @@ mod arg_tests {
             "192.168.1.4:9000",
             "--allow-lan",
             "--enable-controls",
+            "--enable-admin",
             "--audit-log",
             "audit.jsonl",
         ])
         .unwrap();
         let h = a.http.unwrap();
         assert_eq!(h.bind, Some("192.168.1.4:9000".parse().unwrap()));
-        assert!(h.allow_lan && a.controls);
+        assert!(h.allow_lan && a.controls && a.admin);
         assert_eq!(a.audit_log, Some(PathBuf::from("audit.jsonl")));
         assert!(p(&["--allow-lan"]).is_err());
         assert!(p(&["--http", "nonsense"]).is_err());
@@ -226,6 +250,7 @@ mod arg_tests {
         assert!(p(&["--fingerprint-usb"]).is_err());
         assert!(p(&["--discover"]).unwrap().discover);
         assert!(p(&["--discover", "--http"]).is_err());
+        assert!(p(&["--discover", "--enable-admin"]).is_err());
         assert!(p(&["--version"]).unwrap().version);
     }
 }

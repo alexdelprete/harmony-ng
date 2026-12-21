@@ -181,6 +181,12 @@
 #define RF_CMD_FLAG_PRESS          0x04
 #define RF_CMD_FLAG_HOLD           0x08
 #define RF_CMD_FLAG_RELEASE        0x10
+
+/* RF_MSG_DEVICE_CMD_INDEX f->flags action bits (0 = single tap, backward compatible with older
+ * remotes/Hubs). Avoids 0x01 (RF_FLAG_ACK_REQ), 0x02 (RF_FLAG_IS_ACK), 0x04 (RF_FLAG_STREAM). */
+#define RF_DEV_CMD_FLAG_PRESS      0x08
+#define RF_DEV_CMD_FLAG_HOLD       0x10
+#define RF_DEV_CMD_FLAG_RELEASE    0x20
 #define RF_SLEEP_QUERY             0xFFFF
 #define RF_SLEEP_OFF               0x00  /* no timer runs */
 #define RF_SLEEP_ON                0x01  /* a timer runs: [1..2] minutes left */
@@ -390,11 +396,11 @@ static inline const char *rf_activity_icon_keyword(uint8_t type) {
     return (type >= 1 && type <= RF_ACTIVITY_ICON_COUNT) ? names[type - 1] : names[0];
 }
 
-/* The built-in themes the Hub can choose in the settings push (payload[21], 1..4). 0 keeps the
-   remote's own choice; other theme packages are chosen on the remote. */
+/* Settings push payload[21]. Append IDs so a previous build keeps its own
+   theme for an unknown choice. Zero always means leave unchanged. */
 static inline const char *rf_theme_name(uint8_t id) {
-    static const char *const names[] = { "classic", "dark", "light", "colourful" };
-    return (id >= 1 && id <= 4) ? names[id - 1] : NULL;
+    static const char *const names[] = { "classic", "dark", "light", "colourful", "aurora", "dusk", "tide" };
+    return (id >= 1 && id <= sizeof(names) / sizeof(names[0])) ? names[id - 1] : NULL;
 }
 
 static inline uint8_t rf_theme_id(const char *name) {

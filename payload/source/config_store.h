@@ -11,6 +11,7 @@
 #define MAX_IR_COMMANDS 512
 #define MAX_ACTIVITIES 24
 #define MAX_ACTIVITY_STEPS 64
+#define MAX_INPUT_TARGETS 8
 
 #define BT_TEXT_FIFO "/tmp/bthid_input"
 
@@ -93,6 +94,8 @@ struct activity_item {
     int order;
     char device_ids[MAX_IR_DEVICES][32];
     int device_count;
+    struct { char id[32], name[64]; } input_targets[MAX_INPUT_TARGETS];
+    int input_count;
     struct activity_step start_steps[MAX_ACTIVITY_STEPS];
     int start_count;
     struct activity_step stop_steps[MAX_ACTIVITY_STEPS];
@@ -113,9 +116,13 @@ struct hub_settings {
     char ntp_server[128];           /* Custom NTP server hostname/IP (default: empty = use pools) */
     char timezone[64];              /* Timezone string e.g. "CET-1CEST,M3.5.0,M10.5.0/3" (default: empty) */
     char led_mode[32];              /* "green", "amber", "red", "off" (default: "green"); see hub_led.h */
+    int led_ack;                    /* Brief dark LED blink on accepted commands (default: 0) */
     int mdns_enabled;               /* mDNS responder for _harmony-ng._tcp (default: 1) */
     int legacy_enabled;             /* Logitech protocol shim on port 8088 + SSDP (default: 0) */
     char update_repo[256];          /* Update source URL (default: empty = HARMONY_OTA_DEFAULT_URL) */
+    int custom_icon_max_bytes;      /* 0 = flash default (16 KB); USB-mode override (4 KB..256 KB) */
+    int custom_icon_max_count;      /* 0 = flash default (128); USB-mode override (16..2048) */
+    int custom_icon_max_total_bytes;/* 0 = flash default (512 KB); USB-mode override (128 KB..64 MB) */
 };
 
 #ifdef __cplusplus
@@ -130,6 +137,12 @@ int load_ir_inventory(struct ir_inventory *inv);
 void free_ir_inventory(struct ir_inventory *inv);
 
 int load_activity_inventory(struct activity_inventory *inv);
+
+/* Volatile source positions, zero-based. Caller holds the config lock for a plan
+ * or correction. A changed profile invalidates even a previously queued plan. */
+const cJSON *config_input_profile(const char *id, unsigned *revision, int *position, const cJSON **inputs_out);
+int config_input_position(const char *id, unsigned revision, int position);
+int config_sync_input(const char *id, const char *set, char current[64]);
 
 int run_bt_saved_script(const char *type, const char *bdaddr, const char *script,
                         int gap_ms, char *out, size_t outlen);
