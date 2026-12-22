@@ -1,4 +1,4 @@
-# Firmware specification for the Harmony NG Home Assistant integration
+# Firmware specification for the Harmony-NG Home Assistant integration
 
 Version 1.4, 2026-12-04 (1.3: 2026-12-03, 1.2: 2026-11-29, 1.1: 2026-11-09, 1.0: 2026-11-06). Companion to the
 integration's architecture document (`docs/HA_INTEGRATION_ARCHITECTURE.md` in the ha-harmony-ng repository), which
@@ -983,7 +983,7 @@ New `hub_ssdp.c`, sharing the UDP helpers of `hub_mdns.c`. Active only while `le
 - Listens on `239.255.255.250:1900`; answers `M-SEARCH` with `ST` `ssdp:all`,
   `upnp:rootdevice` or `urn:myharmony-com:device:harmony:1`. Reply headers: `CACHE-CONTROL:
   max-age=1800`, `EXT:`, `LOCATION: http://<ip>:8088/description`, `SERVER: Linux/2.6 UPnP/1.0
-  HarmonyNG/<version>`, `ST` as asked (or the harmony URN for `ssdp:all`),
+  Harmony-NG/<version>`, `ST` as asked (or the harmony URN for `ssdp:all`),
   `USN: uuid:<uuid>::urn:myharmony-com:device:harmony:1` where `<uuid>` is a UUID v5 derived from
   `hub_id`.
 - Sends `NOTIFY ssdp:alive` on enable and every 900 s, `ssdp:byebye` on disable and shutdown.
