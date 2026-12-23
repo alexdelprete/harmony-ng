@@ -43,6 +43,7 @@ const nl: Catalog = {
     bt_remote: 'Bluetooth-afstandsbediening',
     gallery: 'Componentengalerij',
     placeholder: 'Dit scherm is nog niet beschikbaar.',
+    hidden_devices: 'Verborgen apparaten',
     ir_lab: 'IR-lab',
     capture_monitor: 'Ontvangstmonitor',
     bt_keyboard: 'Bluetooth-toetsenbord',
@@ -121,7 +122,9 @@ const nl: Catalog = {
     views: 'Apparaatweergaven',
     none: 'Er staan nog geen apparaten op deze Hub.',
     all_hidden:
-      'Alle apparaten zijn verborgen in dit tabblad. Zet "Verbergen in tabblad Apparaten" uit in de apparaatinstellingen om er een te tonen.',
+      'Alle apparaten zijn verborgen in dit tabblad. Zet "Verbergen in Apparaten" uit in de apparaatinstellingen om er een te tonen.',
+    hidden_count: 'Verborgen apparaten ({count})',
+    none_hidden: 'Er is geen apparaat verborgen in het tabblad Apparaten.',
     no_match: 'Geen apparaat of opdracht komt overeen met "{query}".',
     no_command_match: 'Geen opdracht komt overeen met "{query}".',
     no_commands: 'Dit apparaat heeft nog geen opdrachten.',
@@ -624,6 +627,10 @@ const nl: Catalog = {
     repeats_more: 'Meer herhalingen',
     repeats_hint:
       'Bewaard bij de opdracht: een druk verstuurt de herhalingen die op het apparaat zijn ingesteld.',
+    repeats_once_hint:
+      'Deze code heeft geen herhalingsdeel: een druk stuurt hem één keer, ongeacht de herhalingen.',
+    let_repeat_hint: 'Sommige apparaten negeren een code die maar één keer wordt gestuurd.',
+    let_repeat: 'Laten herhalen',
     port_label: 'Zendpoort',
     test: 'Testen',
     code_sent: 'Code verzonden.',
@@ -922,7 +929,6 @@ const nl: Catalog = {
     action_help: 'Activiteitshulp',
     action_sleep_timer: 'Slaaptimer',
     action_layer_toggle: 'Toetsenlaag wisselen',
-    target_device: 'Doelapparaat',
     target_command: 'Opdracht',
     target_activity: 'Doelactiviteit',
     target_layer: 'Doellaag',
@@ -1254,8 +1260,6 @@ const nl: Catalog = {
     new_title: 'Nieuwe knop',
     edit_title: 'Knop bewerken',
     no_command: 'Kies een commando voor de knop.',
-    scope_devices: 'Apparaten van deze activiteit',
-    other_devices: 'Andere apparaten',
     on_keypad:
       'Het toetsenblok heeft deze toets al: de knop houdt zijn plaats voor de oudere afstandsbedieningen, maar ‘Meer toetsen’ toont hem niet.',
     variant: 'Stijl',

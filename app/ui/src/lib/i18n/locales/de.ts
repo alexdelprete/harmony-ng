@@ -43,6 +43,7 @@ const de: Catalog = {
     bt_remote: 'Bluetooth-Fernbedienung',
     gallery: 'Komponentengalerie',
     placeholder: 'Dieser Bildschirm ist noch nicht verfügbar.',
+    hidden_devices: 'Ausgeblendete Geräte',
     ir_lab: 'IR-Labor',
     capture_monitor: 'Empfangsmonitor',
     bt_keyboard: 'Bluetooth-Tastatur',
@@ -121,7 +122,9 @@ const de: Catalog = {
     views: 'Geräteansichten',
     none: 'Auf diesem Hub gibt es noch keine Geräte.',
     all_hidden:
-      'Alle Geräte sind in diesem Tab ausgeblendet. Deaktivieren Sie „Im Tab Geräte ausblenden“ in den Geräteeinstellungen, um eines anzuzeigen.',
+      'Alle Geräte sind in diesem Tab ausgeblendet. Deaktivieren Sie „In Geräte ausblenden“ in den Geräteeinstellungen, um eines anzuzeigen.',
+    hidden_count: 'Ausgeblendete Geräte ({count})',
+    none_hidden: 'Kein Gerät ist im Tab Geräte ausgeblendet.',
     no_match: 'Kein Gerät und kein Befehl passt zu „{query}“.',
     no_command_match: 'Kein Befehl passt zu „{query}“.',
     no_commands: 'Dieses Gerät hat noch keine Befehle.',
@@ -634,6 +637,10 @@ const de: Catalog = {
     repeats_more: 'Mehr Wiederholungen',
     repeats_hint:
       'Wird mit dem Befehl gespeichert: Ein Druck sendet die am Gerät eingestellten Wiederholungen.',
+    repeats_once_hint:
+      'Dieser Code hat keinen Wiederholungsteil: Ein Druck sendet ihn einmal, unabhängig von den Wiederholungen.',
+    let_repeat_hint: 'Manche Geräte ignorieren einen nur einmal gesendeten Code.',
+    let_repeat: 'Wiederholen lassen',
     port_label: 'Sendeanschluss',
     test: 'Testen',
     code_sent: 'Code gesendet.',
@@ -936,7 +943,6 @@ const de: Catalog = {
     action_help: 'Aktionshilfe',
     action_sleep_timer: 'Schlaf-Timer',
     action_layer_toggle: 'Tastenebene umschalten',
-    target_device: 'Zielgerät',
     target_command: 'Befehl',
     target_activity: 'Zielaktion',
     target_layer: 'Zielebene',
@@ -1267,8 +1273,6 @@ const de: Catalog = {
     new_title: 'Neue Taste',
     edit_title: 'Taste bearbeiten',
     no_command: 'Wähle einen Befehl für die Taste.',
-    scope_devices: 'Geräte dieser Aktivität',
-    other_devices: 'Andere Geräte',
     on_keypad:
       'Das Tastenfeld hat diese Taste schon: Die Taste behält ihren Platz für die älteren Fernbedienungen, aber „Weitere Tasten“ zeigt sie nicht.',
     variant: 'Stil',

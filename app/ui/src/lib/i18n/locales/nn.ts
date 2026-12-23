@@ -43,6 +43,7 @@ const nn: Catalog = {
     bt_remote: 'Bluetooth-fjernkontroll',
     gallery: 'Komponentgalleri',
     placeholder: 'Denne skjermen er ikkje tilgjengeleg enno.',
+    hidden_devices: 'Skjulte einingar',
     ir_lab: 'IR-lab',
     capture_monitor: 'Opptaksmonitor',
     bt_keyboard: 'Bluetooth-tastatur',
@@ -121,7 +122,9 @@ const nn: Catalog = {
     views: 'Einingsvisingar',
     none: 'Det er ingen einingar på denne huben enno.',
     all_hidden:
-      'Alle einingar er skjulte i denne fana. Fjern «Skjul i fana Einingar» i einingsinnstillingane for å vise ei.',
+      'Alle einingar er skjulte i denne fana. Fjern «Skjul i Einingar» i einingsinnstillingane for å vise ei.',
+    hidden_count: 'Skjulte einingar ({count})',
+    none_hidden: 'Inga eining er skjult i fana Einingar.',
     no_match: 'Inga eining eller kommando passar til «{query}».',
     no_command_match: 'Ingen kommando passar til «{query}».',
     no_commands: 'Denne eininga har ingen kommandoar enno.',
@@ -626,6 +629,10 @@ const nn: Catalog = {
     repeats_more: 'Fleire gjentakingar',
     repeats_hint:
       'Blir lagra med kommandoen: eit trykk sender gjentakingane som er sette på eininga.',
+    repeats_once_hint:
+      'Denne koden har ingen gjentakingsdel: eit trykk sender han éin gong, uansett gjentakingar.',
+    let_repeat_hint: 'Nokre einingar ignorerer ein kode som berre blir send éin gong.',
+    let_repeat: 'La han gjentakast',
     port_label: 'Sendarport',
     test: 'Test',
     code_sent: 'Koden er send.',
@@ -925,7 +932,6 @@ const nn: Catalog = {
     action_help: 'Aktivitetshjelp',
     action_sleep_timer: 'Sovetimar',
     action_layer_toggle: 'Slå tastelag av/på',
-    target_device: 'Måleining',
     target_command: 'Kommando',
     target_activity: 'Målaktivitet',
     target_layer: 'Mållag',
@@ -1252,8 +1258,6 @@ const nn: Catalog = {
     new_title: 'Ny knapp',
     edit_title: 'Rediger knapp',
     no_command: 'Vel ein kommando for knappen.',
-    scope_devices: 'Einingar i denne aktiviteten',
-    other_devices: 'Andre einingar',
     on_keypad:
       'Taltastaturet har allereie denne tasten: knappen held på plassen sin for dei eldre fjernkontrollane, men Fleire tastar viser han ikkje.',
     variant: 'Stil',

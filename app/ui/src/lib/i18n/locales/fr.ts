@@ -43,6 +43,7 @@ const fr: Catalog = {
     bt_remote: 'Télécommande Bluetooth',
     gallery: 'Galerie de composants',
     placeholder: "Cet écran n'est pas encore disponible.",
+    hidden_devices: 'Appareils masqués',
     ir_lab: 'Labo IR',
     capture_monitor: 'Moniteur de capture',
     bt_keyboard: 'Clavier Bluetooth',
@@ -121,7 +122,9 @@ const fr: Catalog = {
     views: 'Vues de l’appareil',
     none: 'Il n’y a encore aucun appareil sur ce Hub.',
     all_hidden:
-      'Tous les appareils sont masqués dans cet onglet. Décochez « Masquer dans l’onglet Appareils » dans les réglages de l’appareil pour en afficher un.',
+      'Tous les appareils sont masqués dans cet onglet. Décochez « Masquer dans Appareils » dans les réglages de l’appareil pour en afficher un.',
+    hidden_count: 'Appareils masqués ({count})',
+    none_hidden: 'Aucun appareil n’est masqué dans l’onglet Appareils.',
     no_match: 'Aucun appareil ni aucune commande ne correspond à « {query} ».',
     no_command_match: 'Aucune commande ne correspond à « {query} ».',
     no_commands: 'Cet appareil n’a pas encore de commande.',
@@ -630,6 +633,10 @@ const fr: Catalog = {
     repeats_more: 'Plus de répétitions',
     repeats_hint:
       'Gardé avec la commande : un appui envoie les répétitions réglées sur l’appareil.',
+    repeats_once_hint:
+      'Ce code n’a pas de partie répétée : un appui l’envoie une fois, quelles que soient les répétitions.',
+    let_repeat_hint: 'Certains appareils ignorent un code envoyé une seule fois.',
+    let_repeat: 'Le laisser se répéter',
     port_label: 'Port d’émission',
     test: 'Tester',
     code_sent: 'Code envoyé.',
@@ -931,7 +938,6 @@ const fr: Catalog = {
     action_help: "Aide d'activité",
     action_sleep_timer: 'Minuteur de veille',
     action_layer_toggle: 'Basculer la couche',
-    target_device: 'Appareil cible',
     target_command: 'Commande',
     target_activity: 'Activité cible',
     target_layer: 'Couche cible',
@@ -1261,8 +1267,6 @@ const fr: Catalog = {
     new_title: 'Nouveau bouton',
     edit_title: 'Modifier le bouton',
     no_command: 'Choisissez une commande pour le bouton.',
-    scope_devices: 'Appareils de cette activité',
-    other_devices: 'Autres appareils',
     on_keypad:
       'Le pavé a déjà cette touche : le bouton garde sa place pour les anciennes télécommandes, mais « Plus de touches » ne l’affiche pas.',
     variant: 'Style',
