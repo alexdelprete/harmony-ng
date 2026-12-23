@@ -48,6 +48,10 @@ const de: Catalog = {
     capture_monitor: 'Empfangsmonitor',
     bt_keyboard: 'Bluetooth-Tastatur',
   },
+  stepper: {
+    less: 'Weniger: {label}',
+    more: 'Mehr: {label}',
+  },
   actions: {
     save: 'Speichern',
     cancel: 'Abbrechen',
@@ -904,6 +908,7 @@ const de: Catalog = {
       'Dieser Code ist für {plugin}: Wählen Sie den Transport dieses Plugins, um ihn hinzuzufügen.',
   },
   remotes: {
+    edit: 'Fernbedienungen bearbeiten',
     rename_layer: 'Umbenennen',
     rename_layer_title: 'Ebene {name} umbenennen',
     layer_name: 'Name der Ebene',
@@ -963,7 +968,6 @@ const de: Catalog = {
     clear_map_title: 'Belegung von Slot {slot} löschen?',
     clear_map_message:
       'Alle Tasten, Bildschirmtasten, Favoriten und Ebenen dieses Slots werden im Editor entfernt. Der Hub behält seine Belegung bis zum Speichern; Zurücksetzen holt sie zurück.',
-    slot: 'Fernbedienungsplatz',
     no_remote_paired:
       'Keine Fernbedienung ist mit dem Hub gekoppelt. Die Tasten jedes Platzes lassen sich trotzdem einrichten: Eine später dort gekoppelte Fernbedienung nutzt sie.',
     no_buttons: 'Keine Tasten zugewiesen.',
@@ -1637,7 +1641,6 @@ const de: Catalog = {
     double_press_longer: 'Längeres Doppeldruck-Fenster',
     load_failed: 'Die Einstellungen dieser Fernbedienung konnten nicht gelesen werden.',
     no_remote: 'Keine Fernbedienung in Slot {slot}.',
-    no_settings: 'Diese Fernbedienung hat keinen Bildschirm und daher keine Einstellungen.',
     activities: 'Aktivitäten',
     language: 'Sprache',
     confirm_activity: 'Aktivitätswechsel bestätigen',
@@ -1701,7 +1704,6 @@ const de: Catalog = {
     system: 'System',
     debug: 'Energie-Debug-Protokoll',
     debug_detail: 'Wird auf der Fernbedienung in /tmp/power_debug.log geschrieben',
-    save: 'Speichern und senden',
     saved:
       'Gespeichert. Eine Fernbedienung im Ruhezustand erhält die Einstellungen beim Aufwachen.',
     save_failed: 'Die Einstellungen wurden nicht gespeichert: {error}',
@@ -2038,7 +2040,6 @@ const de: Catalog = {
     edit_name: '{name} bearbeiten',
     buttons: 'Tasten',
     buttons_name: 'Tasten von {name}',
-    buttons_remote: 'Tasten von {name} auf welcher Fernbedienung?',
     change_icon: 'Symbol ändern',
     duplicate: 'Duplizieren',
     duplicate_name: '{name} duplizieren',
@@ -2136,8 +2137,6 @@ const de: Catalog = {
     repeat_per_hold: 'Einmal pro Halten schalten',
     repeat_per_hold_detail:
       'Eine gehaltene Taste sendet den Befehl bei jedem Takt der Fernbedienung erneut, mit einer Pause dazwischen, statt eines durchgehenden Signals. Für Lautstärke, die beim Halten zu schnell steigt.',
-    less: 'Weniger',
-    more: 'Mehr',
     state: 'Zustand',
     state_source: 'Woher sein Zustand kommt',
     state_assumed: 'Keine: Der Hub leitet ihn aus dem Gesendeten ab',
@@ -2339,8 +2338,6 @@ const de: Catalog = {
     order_hint: 'Kleinere Zahlen kommen zuerst, auch auf den Fernbedienungen.',
     more_icons: 'Weitere Symbole',
     icon: 'Symbol',
-    less: 'Weniger',
-    more: 'Mehr',
     power_order: 'Einschaltreihenfolge',
     no_devices: 'Noch keine Geräte: füge sie unten hinzu.',
     add_devices: 'Geräte hinzufügen',

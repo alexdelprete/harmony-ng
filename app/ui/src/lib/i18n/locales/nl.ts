@@ -48,6 +48,10 @@ const nl: Catalog = {
     capture_monitor: 'Ontvangstmonitor',
     bt_keyboard: 'Bluetooth-toetsenbord',
   },
+  stepper: {
+    less: 'Minder: {label}',
+    more: 'Meer: {label}',
+  },
   actions: {
     save: 'Opslaan',
     cancel: 'Annuleren',
@@ -890,6 +894,7 @@ const nl: Catalog = {
       'Deze code is voor {plugin}: kies het transport van die plug-in om hem toe te voegen.',
   },
   remotes: {
+    edit: 'Afstandsbedieningen bewerken',
     rename_layer: 'Hernoemen',
     rename_layer_title: 'Laag {name} hernoemen',
     layer_name: 'Naam van de laag',
@@ -949,7 +954,6 @@ const nl: Catalog = {
     clear_map_title: 'Indeling van slot {slot} wissen?',
     clear_map_message:
       'Alle toetsen, schermknoppen, favorieten en lagen van dit slot worden in de editor verwijderd. De Hub houdt zijn indeling tot je opslaat; Terugzetten haalt hem terug.',
-    slot: 'Afstandsbedieningsplek',
     no_remote_paired:
       'Er is geen afstandsbediening aan de Hub gekoppeld. Je kunt de toetsen van elke plek toch instellen: een afstandsbediening die er later wordt gekoppeld, gebruikt ze.',
     no_buttons: 'Geen knoppen toegewezen.',
@@ -1616,7 +1620,6 @@ const nl: Catalog = {
     double_press_longer: 'Langer dubbeldrukvenster',
     load_failed: 'De instellingen van deze afstandsbediening konden niet worden gelezen.',
     no_remote: 'Geen afstandsbediening in slot {slot}.',
-    no_settings: 'Deze afstandsbediening heeft geen scherm en dus geen instellingen.',
     activities: 'Activiteiten',
     language: 'Taal',
     confirm_activity: 'Wisselen van activiteit bevestigen',
@@ -1680,7 +1683,6 @@ const nl: Catalog = {
     system: 'Systeem',
     debug: 'Debuglogboek voor energie',
     debug_detail: 'Geschreven naar /tmp/power_debug.log op de afstandsbediening',
-    save: 'Opslaan en versturen',
     saved:
       'Opgeslagen. Een afstandsbediening in slaapstand krijgt de instellingen bij het ontwaken.',
     save_failed: 'De instellingen zijn niet opgeslagen: {error}',
@@ -2017,7 +2019,6 @@ const nl: Catalog = {
     edit_name: '{name} bewerken',
     buttons: 'Knoppen',
     buttons_name: 'Knoppen van {name}',
-    buttons_remote: 'Knoppen van {name} op welke afstandsbediening?',
     change_icon: 'Pictogram wijzigen',
     duplicate: 'Dupliceren',
     duplicate_name: '{name} dupliceren',
@@ -2117,8 +2118,6 @@ const nl: Catalog = {
     repeat_per_hold: 'Eén stap per vasthouden',
     repeat_per_hold_detail:
       'Een vastgehouden toets stuurt het commando bij elke tik van de afstandsbediening opnieuw, met een pauze ertussen, in plaats van een doorlopend signaal. Voor volume dat te snel oploopt bij vasthouden.',
-    less: 'Minder',
-    more: 'Meer',
     state: 'Status',
     state_source: 'Waar de status vandaan komt',
     state_assumed: 'Geen: de Hub leidt die af uit wat hij stuurde',
@@ -2321,8 +2320,6 @@ const nl: Catalog = {
     order_hint: 'Lagere nummers komen eerst, ook op de afstandsbedieningen.',
     more_icons: 'Meer pictogrammen',
     icon: 'Pictogram',
-    less: 'Minder',
-    more: 'Meer',
     power_order: 'Inschakelvolgorde',
     no_devices: 'Nog geen apparaten: voeg ze hieronder toe.',
     add_devices: 'Apparaten toevoegen',

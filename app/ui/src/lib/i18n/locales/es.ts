@@ -48,6 +48,10 @@ const es: Catalog = {
     capture_monitor: 'Monitor de captura',
     bt_keyboard: 'Teclado Bluetooth',
   },
+  stepper: {
+    less: 'Menos: {label}',
+    more: 'Más: {label}',
+  },
   actions: {
     save: 'Guardar',
     cancel: 'Cancelar',
@@ -889,6 +893,7 @@ const es: Catalog = {
     plugin_other: 'Este código es para {plugin}: elija el transporte de ese plugin para añadirlo.',
   },
   remotes: {
+    edit: 'Editar mandos',
     rename_layer: 'Renombrar',
     rename_layer_title: 'Renombrar la capa {name}',
     layer_name: 'Nombre de la capa',
@@ -948,7 +953,6 @@ const es: Catalog = {
     clear_map_title: '¿Borrar el mapa del slot {slot}?',
     clear_map_message:
       'Todas las teclas, botones en pantalla, favoritos y capas de este slot se quitan en el editor. El Hub conserva su mapa hasta que guardes; Revertir lo recupera.',
-    slot: 'Ranura del mando',
     no_remote_paired:
       'No hay ningún mando emparejado con el Hub. Aun así puede configurar las teclas de cualquier ranura: un mando emparejado allí más tarde las usará.',
     no_buttons: 'No hay botones asignados.',
@@ -1603,7 +1607,6 @@ const es: Catalog = {
     double_press_longer: 'Ventana de doble pulsación más larga',
     load_failed: 'No se han podido leer los ajustes de este mando.',
     no_remote: 'No hay ningún mando en la ranura {slot}.',
-    no_settings: 'Este mando no tiene pantalla, así que no tiene ajustes.',
     activities: 'Actividades',
     language: 'Idioma',
     confirm_activity: 'Confirmar el cambio de actividad',
@@ -1666,7 +1669,6 @@ const es: Catalog = {
     system: 'Sistema',
     debug: 'Registro de depuración de energía',
     debug_detail: 'Se escribe en /tmp/power_debug.log en el mando',
-    save: 'Guardar y enviar',
     saved: 'Guardado. Un mando suspendido recibe los ajustes al despertar.',
     save_failed: 'Los ajustes no se han guardado: {error}',
   },
@@ -2000,7 +2002,6 @@ const es: Catalog = {
     edit_name: 'Editar {name}',
     buttons: 'Botones',
     buttons_name: 'Botones de {name}',
-    buttons_remote: '¿Botones de {name} en qué mando?',
     change_icon: 'Cambiar icono',
     duplicate: 'Duplicar',
     duplicate_name: 'Duplicar {name}',
@@ -2098,8 +2099,6 @@ const es: Catalog = {
     repeat_per_hold: 'Un paso por pulsación mantenida',
     repeat_per_hold_detail:
       'Una tecla mantenida envía el comando de nuevo en cada pulso del mando, con una pausa entre ellos, en lugar de una señal continua. Para un volumen que sube demasiado rápido al mantener.',
-    less: 'Menos',
-    more: 'Más',
     state: 'Estado',
     state_source: 'De dónde viene su estado',
     state_assumed: 'Ninguna: el Hub lo supone por lo que envió',
@@ -2302,8 +2301,6 @@ const es: Catalog = {
     order_hint: 'Los números más bajos van primero, también en los mandos.',
     more_icons: 'Más iconos',
     icon: 'Icono',
-    less: 'Menos',
-    more: 'Más',
     power_order: 'Orden de encendido',
     no_devices: 'Aún no hay dispositivos: añádelos abajo.',
     add_devices: 'Añadir dispositivos',
