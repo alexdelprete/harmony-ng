@@ -184,10 +184,10 @@ int main(void) {
     write_file("/data/harmony/config/activities.json",
                "{\"activities\": ["
                "{\"id\": \"10\", \"name\": \"Watch\", \"deviceIds\": [\"1\"]},"
-               "{\"id\": \"11\", \"name\": \"Music\", \"deviceIds\": [\"1\"]},"
+               "{\"id\": \"11\", \"name\": \"Films\", \"deviceIds\": [\"1\"]},"
                "{\"id\": \"12\", \"name\": \"Game\", \"deviceIds\": [\"1\"]}"
                "]}");
-    /* slot 1: Off under "default", Watch the D-pad, Music none, Game options only */
+    /* slot 1: Off under "default", Watch the D-pad, Films none, Game options only */
     write_file("/data/harmony/remote_slot1_map.json",
                "{\"activities\": {"
                "\"default\": {\"navKeys\": {\"up\": \"RockerUp\", \"select\": \"Ha1\", \"back\": \"Ha3\"}},"

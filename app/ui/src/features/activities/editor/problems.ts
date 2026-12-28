@@ -8,6 +8,7 @@ const PROBLEM_KEYS: Record<ProblemCode, MessageKey> = {
   step_device_missing: 'activity_editor.problem_step_device_missing',
   step_command_missing: 'activity_editor.problem_step_command_missing',
   step_command_unknown: 'activity_editor.problem_step_command_unknown',
+  step_value_missing: 'activity_editor.problem_step_value_missing',
   step_device_outside: 'activity_editor.problem_step_device_outside',
   step_unconfirmed: 'activity_editor.problem_step_unconfirmed',
   step_unverified: 'activity_editor.problem_step_unverified',

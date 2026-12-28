@@ -149,7 +149,7 @@ const answers: Record<string, unknown> = {
     cache_used_kb: 51200,
     cache_shared: true,
   },
-  '/api/usb-storage': { ok: true, mode: 'flash', disks: [], busy: false, message: '' },
+  '/api/usb-storage': { ok: true, mode: 'flash' },
   '/api/kernel-packages': { ok: true, build: '', packages: [], busy: false, message: '' },
   '/api/logs': { ok: true, source: 'daemon', logs: 'hub_daemon: started' },
 };

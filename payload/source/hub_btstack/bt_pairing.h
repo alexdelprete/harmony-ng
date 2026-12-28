@@ -75,6 +75,8 @@ void host_link_acl_dropped(host_conn_t *h, uint8_t reason);
 void host_link_open_failed(host_conn_t *h, uint8_t status);
 /* An outgoing HID connection failed or was cancelled; reconnects only a host still in the table */
 void host_open_failed(const bd_addr_t conn_addr, uint16_t cid, uint8_t status);
+/* The page of this host ended (Connection Complete, whatever its status): another host's can begin */
+void host_page_ended(const bd_addr_t addr);
 /* A host's link closed: the host keys go to is connected again while an activity runs */
 void host_closed_reconnect(void);
 /* An ACL link whose HID channel closed first ended. A host of the running activity that went away

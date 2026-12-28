@@ -271,6 +271,10 @@ void hw_bt_events_init(void);
 #define HW_ERR_HA_TOO_MANY (-1020)       /* 503: a fifth REST request would wait for a result */
 /* 400: the caller's "value" is not an integer and the command is not a Home Assistant one */
 #define HW_ERR_VALUE_NOT_INT (-1021)
+#define HW_ERR_HA_BY_RANGE (-1022)       /* 400: "by" is no number other than 0, or came with a value */
+#define HW_ERR_HA_NO_BY (-1023)          /* 400: "by" for a slider the catalog does not mark, or a select */
+/* The largest "by" either way: the whole range of the widest slider, a white's kelvins (12.2) */
+#define HA_BY_MAX 65535
 #define HW_ERR_HA_NOT_EXPORTED_TEXT "not exported by Home Assistant"
 #define HW_ERR_HA_NO_BRIDGE_TEXT "Home Assistant not connected"
 #define HW_ERR_HA_AUTH_OFF_TEXT "Home Assistant devices need authentication"
@@ -324,11 +328,13 @@ int hw_device_command_ha_class_ref(const char *target, int match_mode,
  * command does not take. at_save: checked as a save checks it, where a select option need only be
  * one a catalog could offer (1 to HA_OPTION_MAX bytes, no '<', '>' or control characters), not one
  * of the current catalog's: an option a later catalog drops stays saved, and its press sends
- * nothing until a catalog offers it again. 0: as a send checks it (Test Live). */
+ * nothing until a catalog offers it again. 0: as a send checks it (Test Live). by: the binding's
+ * "by" (NULL for a step, which has none): HW_ERR_HA_BY_RANGE, HW_ERR_HA_NO_BY; at_save the slider
+ * need not be marked in the current catalog. */
 int hw_device_command_value_check_ref(const char *target, int match_mode,
                                       const char *command_id, const char *command,
                                       const char *transport, const char *plugin_id_filter,
-                                      const cJSON *value, int at_save);
+                                      const cJSON *value, const cJSON *by, int at_save);
 /* Every step of a sequence (JSON steps): the first refusal, or 0. own_device: a power sequence,
  * whose steps are all that device's commands (its deviceIds are not read); NULL for an activity's.
  * seq names the sequence in the refusal text written to why ("value out of range: seq[2] (device
@@ -425,9 +431,10 @@ void hw_set_mqtt_button_handler(hw_mqtt_button_handler_t handler);
 typedef int (*hw_macro_handler_t)(const char *device_id, const cJSON *macro_cmd);
 void hw_set_macro_handler(hw_macro_handler_t handler);
 
-/* Runs a saved Bluetooth script (bt_script.h) on the host bdaddr; hub_daemon registers
- * bt_script_start(). Without a handler (the unit tests) such a command answers -1. */
-typedef int (*hw_bt_script_handler_t)(const char *device_id, const char *bdaddr, const char *script);
+/* Runs a saved Bluetooth script (bt_script.h) on the host bdaddr through hub_btstack instance inst
+ * (bt_route.h); hub_daemon registers bt_script_start_to(). Without a handler (the unit tests) such
+ * a command answers -1. */
+typedef int (*hw_bt_script_handler_t)(const char *device_id, const char *inst, const char *bdaddr, const char *script);
 void hw_set_bt_script_handler(hw_bt_script_handler_t handler);
 
 /* IR from a screen remote's own emitter ("RF remote", IR_PORT_REMOTE): hub_daemon sets a handler
@@ -453,6 +460,9 @@ int hw_bt_release_all(void);
 /* The Bluetooth host a device's keys go to: its bdaddr in config/devices.json; for a device of
  * type BT without one, the default host. 1 and the address in out, 0 when the device has none. */
 int hw_device_bt_host(const char *device_id, char *out, size_t outlen);
+/* The same, and the device's hub_btstack instance (bt_route.h) in inst (BT_ADAPTER_ID_MAX + 1
+ * bytes; may be NULL): "default" when the device is not found */
+int hw_device_bt_host_inst(const char *device_id, char *out, size_t outlen, char *inst);
 /* Closes the Bluetooth link of a device's host (disconnect_host <addr> to hub_btstack), as the
  * stock firmware does after a Bluetooth device's power-off command. 0 when sent, -1 without a host. */
 int hw_device_bt_disconnect(const char *device_id);

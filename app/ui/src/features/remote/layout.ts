@@ -1,10 +1,12 @@
-import { commandOf } from '../../lib/services/devices';
+import { commandIndex, commandOf } from '../../lib/services/devices';
 import type { LayoutButton } from '../../lib/services/remote-layouts';
 import type { Device, DeviceCommand } from '../../lib/services/types';
+import { haValueSpec, stepUnit } from '../devices/ha-value';
 import {
   commandKeyName,
-  holdRepeats,
+  bindingRepeats,
   isRoleCommand,
+  sentName,
   type KeyBinding,
   type KeyBindings,
   type KeyColour,
@@ -46,33 +48,40 @@ const TINTS: ReadonlyMap<unknown, KeyColour> = new Map([
 export const tintOf = (variant: unknown): KeyColour | undefined => TINTS.get(variant);
 
 /**
- * A saved button as a key, or null when its device or its command is no longer on the Hub. Names
- * match as the legacy engine matched them; among one name on several transports of a combined
- * device, the command the button names by id.
+ * A saved button as a key, or null when its device or its command is no longer on the Hub. The
+ * command is found as the Hub finds it (`commandIndex`), else by its name as the legacy engine
+ * matched names; one with no letter or digit that engine knows matches no other.
  */
 export function savedKey(button: LayoutButton, devices: readonly Device[]): RemoteKey | null {
   const device = devices.find(({ id }) => id === String(button.deviceId));
   if (!device || typeof button.command !== 'string') return null;
-  const name = commandKeyName(button.command);
-  const named = device.commands
-    .map(commandOf)
-    .filter((command) => commandKeyName(command.name) === name);
+  const commands = device.commands.map(commandOf);
+  const folded = commandKeyName(button.command);
   const command =
-    named.find(({ id }) => button.commandId !== undefined && String(id) === button.commandId) ??
-    named[0];
+    commands[commandIndex(commands, button)] ??
+    commands.find(({ name }) => folded !== '' && commandKeyName(name) === folded);
   if (!command) return null;
-  const label = button.label || command.name;
   // The fixed value of a Home Assistant slider or select (docs/API.md 12.4) goes with a Home
   // Assistant command only, as the legacy remote sends it (engine_views.js
   // `isHomeAssistantCommand`): another command would refuse a text or pass a number to a plugin.
   const homeAssistant =
     String(device.type).toLowerCase() === 'homeassistant' || command.transport === 'ha';
   const { value } = button;
+  const by = homeAssistant && typeof button.by === 'number' ? button.by : undefined;
+  const unit = by === undefined ? undefined : stepUnit(haValueSpec(device, command, devices));
   const fixed = typeof value === 'number' || typeof value === 'string' ? value : undefined;
+  const binding: KeyBinding = {
+    device,
+    command,
+    ...(unit !== undefined && { unit }),
+    ...(by !== undefined ? { by } : homeAssistant && fixed !== undefined && { value: fixed }),
+  };
+  // "+" and "-" of one slider are told apart by their step.
+  const label = button.label || sentName(binding);
   return {
     label,
-    binding: { device, command, ...(homeAssistant && fixed !== undefined && { value: fixed }) },
-    repeats: button.holdRepeat ?? holdRepeats(command, label),
+    binding,
+    repeats: button.holdRepeat ?? bindingRepeats(binding, label, devices),
     tint: tintOf(button.variant),
   };
 }

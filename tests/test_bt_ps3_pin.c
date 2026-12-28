@@ -476,6 +476,12 @@ static void test_hosts(void) {
     pin_session_end();
 }
 
+/* The attempt that runs, and its page, are over */
+static void attempt_over(void) {
+    g_host_connecting = false;
+    s_page_runs = false;
+}
+
 /* HID pages per keyboard host (bt_pages.h): what is sent, translated or dropped, the profile
  * file, the commands and the status file */
 static void test_pages(void) {
@@ -633,13 +639,13 @@ static void test_pages(void) {
 
     printf("[-] the Hub serves a host's own records before it connects to it\n");
     host_mode_save(ADDR_C, BT_PROFILE_KEYBOARD, BT_PAGE_MOUSE, BT_PAGE_MOUSE);
-    g_host_connecting = false;
+    attempt_over();
     g_host_pairing = false;
     s_serve_sdp_calls = 0;
     try_connect_host_addr(ADDR_C);
     CHECK(s_serve_sdp_calls == 1 && s_serve_sdp_profile == BT_PROFILE_KEYBOARD && s_serve_sdp_pages == BT_PAGE_MOUSE,
           "C (not in the table yet): its saved mouse page is served");
-    g_host_connecting = false;
+    attempt_over();
     /* in the table: the pages it paired with, not the pages switched on */
     setup_hosts();
     g_hosts[1].paired_pages = BT_PAGE_KBD | BT_PAGE_MEDIA;
@@ -648,17 +654,17 @@ static void test_pages(void) {
     s_serve_sdp_calls = 0;
     try_connect_host_addr(ADDR_B);
     CHECK(s_serve_sdp_calls == 1 && s_serve_sdp_pages == (BT_PAGE_KBD | BT_PAGE_MEDIA), "B in the table: the record it paired with");
-    g_host_connecting = false;
+    attempt_over();
     s_connect_status = 1;
     s_serve_sdp_calls = 0;
     try_connect_host_addr(ADDR_B);
     CHECK(s_serve_sdp_calls == 2 && s_serve_sdp_pages == BT_PAGES_ALL, "a failed connect request puts every page back");
     s_connect_status = 0;
-    g_host_connecting = false;
-    /* two attempts overlap: B is still paged when the attempt to C starts. B's end must not take
-     * C's records; C's end puts every page back. */
+    attempt_over();
+    /* two attempts overlap: B answered its page, but its channel is not open yet when the attempt to
+     * C starts. B's end must not take C's records; C's end puts every page back. */
     try_connect_host_addr(ADDR_B);
-    g_host_connecting = false;
+    attempt_over();
     try_connect_host_addr(ADDR_C);
     s_serve_sdp_calls = 0;
     bt_host_sdp_done(ADDR_B);
@@ -668,7 +674,7 @@ static void test_pages(void) {
           "the end of C's attempt puts every page back");
     bt_host_sdp_done(ADDR_C);
     CHECK(s_serve_sdp_calls == 1, "once");
-    g_host_connecting = false;
+    attempt_over();
     unlink(BT_PROFILES_FILE);
 
     printf("[-] pair_host_on pages=\n");

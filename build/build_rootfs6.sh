@@ -1,6 +1,7 @@
 #!/bin/bash
-# Build the root file system of the Linux 6.18 Hub system: an XZ squashfs for the stock root
-# partition (mtd "root", 4 MB). Run in WSL/Linux after build_kernel6.sh and the dynamic builds:
+# Build the root file system of the Linux 6.18 Hub system: an XZ squashfs for the root partition
+# (mtd "root": 3.625 MB on the U-Boot-NG layout, 4 MB on the stock one; it must fit both). Run in
+# WSL/Linux after build_kernel6.sh and the dynamic builds:
 #
 #   sh build/compile_all.sh util                      hub_util (system tool: usbhid, mfg skin)
 #   bash build/build_busybox.sh mips
@@ -18,7 +19,7 @@
 # drivers of build/kernel6/packages.list, which the Hub downloads on demand (kernel module
 # packages, docs/KERNEL_PACKAGES.md): USB storage (with mke2fs) and USB Wi-Fi (with firmware).
 #
-# Output: $OUT/harmony-hub-rootfs.sqfs (fails over 4 MB). Installed by tools/install_kernel6.py
+# Output: $OUT/harmony-hub-rootfs.sqfs (fails over 0x3a0000 bytes). Installed by tools/install_kernel6.py
 # --rootfs (the fallback boot writes it: build/kernel6/rc.sh).
 #         $OUT/kpkg/<name>.tar.gz, the kernel module packages of this kernel build (published with
 #         the images: scripts/publish_ota.py kernel6/pkg/<name>.tar.gz).
@@ -37,7 +38,9 @@ done
 SYSROOT="${TC_ROOT}/mips-buildroot-linux-uclibc/sysroot"
 CROSS="${TC_ROOT}/bin/mips-buildroot-linux-uclibc-"
 BB_BUILD="$REPO_ROOT/build/tmp/busybox-1.36.1-mips"
-ROOT_SIZE=$((0x400000))
+# the U-Boot-NG layout's root partition (0x3a0000), smaller than the stock 0x400000: one image
+# for both layouts (payload/source/ubootng.h UBOOTNG_ROOT_SIZE; init refuses a root that is larger)
+ROOT_SIZE=$((0x3a0000))
 STAGE="${STAGE:-$HOME/kbuild6/rootfs}"
 
 # Reproducible images: every time stamp in them is SOURCE_DATE_EPOCH (the caller may set it),
@@ -143,7 +146,7 @@ else
 fi
 
 # boot and helper scripts
-for f in rc.sh modprobe.sh udhcpc.sh usb_gadget.sh usb_storage.sh; do
+for f in rc.sh modprobe.sh udhcpc.sh usb_gadget.sh usb_storage.sh usb_boot.sh; do
     tr -d '\r' < "$SRC/$f" > "usr/lib/kernel6/$f"
     chmod 755 "usr/lib/kernel6/$f"
 done
@@ -179,29 +182,44 @@ mkdir -p usr/lib/kernel6/firmware
 tar -xJf "$REGDB_TAR" -O "$REGDB/regulatory.db" > usr/lib/kernel6/firmware/regulatory.db
 tar -xJf "$REGDB_TAR" -O "$REGDB/regulatory.db.p7s" > usr/lib/kernel6/firmware/regulatory.db.p7s
 
-# USB Wi-Fi 5 adapters' firmware (rc.sh), at the names the drivers ask for: MT7610U (mt76x0u)
-# mediatek/mt7610u.bin, MT7612U (mt76x2u) mt7662.bin and mt7662_rom_patch.bin, the Realtek ones
-# (rtw88) rtw88/rtw8821c_fw.bin, rtw8821a_fw.bin, rtw8812a_fw.bin, rtw8822b_fw.bin. From a
-# linux-firmware release tag, each file checked (about 540 KB, 250 KB compressed). In the usb-wifi
-# package (firmware/; rc.sh links them into the firmware path), else in the image.
+# USB Wi-Fi adapters' firmware (rc.sh), at the names the drivers ask for. usb-wifi (Wi-Fi 5):
+# MT7610U (mt76x0u) mediatek/mt7610u.bin, MT7612U (mt76x2u) mt7662.bin and mt7662_rom_patch.bin,
+# the Realtek ones (rtw88) rtw88/rtw8821c_fw.bin, rtw8821a_fw.bin, rtw8812a_fw.bin,
+# rtw8822b_fw.bin, rtw8822c_fw.bin. usb-wifi6 (Wi-Fi 6 and 7): MT7921AU (mt7921u), MT7925
+# (mt7925u), RTL8851BU and RTL8852BU (rtw89). From a linux-firmware release tag, each file
+# checked. In its package (firmware/; rc.sh links them into the firmware path), else in the image.
 LINUX_FW_TAG=20250311
 FW_DIR="$HOME/kbuild6/linux-firmware-$LINUX_FW_TAG"
-FW_DST=$(pkgdir usb-wifi firmware usr/lib/kernel6/firmware)
-mkdir -p "$FW_DIR" "$FW_DST/mediatek" "$FW_DST/rtw88"
-while read -r sum src dst; do
+mkdir -p "$FW_DIR"
+while read -r pkg sum src dst; do
     f="$FW_DIR/$(basename "$src")"
-    [ -f "$f" ] || curl -fsSL -o "$f" \
-        "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/$src?h=$LINUX_FW_TAG"
+    # two hosts (git.kernel.org refused a request with 403 on CI, #1207), each with retries; to a
+    # temporary name, so that a cut download does not stay as a bad file
+    for url in "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/$src?h=$LINUX_FW_TAG" \
+               "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$LINUX_FW_TAG/$src"; do
+        [ -f "$f" ] && break
+        curl -fsSL --retry 3 --retry-all-errors -o "$f.part" "$url" && mv "$f.part" "$f" || rm -f "$f.part"
+    done
+    [ -f "$f" ] || { echo "Error: could not download $src" >&2; exit 1; }
     echo "$sum  $f" | sha256sum -c --quiet - || { echo "Error: $f is not the expected file" >&2; exit 1; }
-    cp "$f" "$FW_DST/$dst"
+    d="$(pkgdir "$pkg" firmware usr/lib/kernel6/firmware)/$dst"
+    mkdir -p "$(dirname "$d")"
+    cp "$f" "$d"
 done <<'EOF'
-5a4268e9021bb587426ba624b425f1e660bfc82cd63b36ad3ce6fb9ce6751760 mediatek/mt7610u.bin mediatek/mt7610u.bin
-f7e52492f58088cae50e51a54cca68e4abc5b74f7d0b6b731dbb4c04465a94b6 mediatek/mt7662.bin mt7662.bin
-6f0e871268f6e4d99196d90d89bcc09fe493d010366260a2cfcaa5dd66095f8c mediatek/mt7662_rom_patch.bin mt7662_rom_patch.bin
-2ef409bc418549fcf294061dd0cae1fc22fd9da79b60524950b25de18732f3f0 rtw88/rtw8821c_fw.bin rtw88/rtw8821c_fw.bin
-4693ece655044d96f81bd3f3e8db14dc352b493219c4fd0a75788a6fbd9eac3c rtw88/rtw8821a_fw.bin rtw88/rtw8821a_fw.bin
-abdcca4e8bf76ebfba23d433de310ffefebd0ff9d01990639d4cd9602b32b71a rtw88/rtw8812a_fw.bin rtw88/rtw8812a_fw.bin
-378ff7b43ae7da18a0311175abc351a1758d25ce553b44f3c5694758efbea84c rtw88/rtw8822b_fw.bin rtw88/rtw8822b_fw.bin
+usb-wifi 5a4268e9021bb587426ba624b425f1e660bfc82cd63b36ad3ce6fb9ce6751760 mediatek/mt7610u.bin mediatek/mt7610u.bin
+usb-wifi f7e52492f58088cae50e51a54cca68e4abc5b74f7d0b6b731dbb4c04465a94b6 mediatek/mt7662.bin mt7662.bin
+usb-wifi 6f0e871268f6e4d99196d90d89bcc09fe493d010366260a2cfcaa5dd66095f8c mediatek/mt7662_rom_patch.bin mt7662_rom_patch.bin
+usb-wifi 2ef409bc418549fcf294061dd0cae1fc22fd9da79b60524950b25de18732f3f0 rtw88/rtw8821c_fw.bin rtw88/rtw8821c_fw.bin
+usb-wifi 4693ece655044d96f81bd3f3e8db14dc352b493219c4fd0a75788a6fbd9eac3c rtw88/rtw8821a_fw.bin rtw88/rtw8821a_fw.bin
+usb-wifi abdcca4e8bf76ebfba23d433de310ffefebd0ff9d01990639d4cd9602b32b71a rtw88/rtw8812a_fw.bin rtw88/rtw8812a_fw.bin
+usb-wifi 378ff7b43ae7da18a0311175abc351a1758d25ce553b44f3c5694758efbea84c rtw88/rtw8822b_fw.bin rtw88/rtw8822b_fw.bin
+usb-wifi 3deecb31210986d98cdbfb000391e08d602a6eee4ffc883969faa2b907ab03ba rtw88/rtw8822c_fw.bin rtw88/rtw8822c_fw.bin
+usb-wifi6 78707a2ad29587cded8696b108b9abfb88e0ea6b60b08cfa22b3b42e67def00a mediatek/WIFI_RAM_CODE_MT7961_1.bin mediatek/WIFI_RAM_CODE_MT7961_1.bin
+usb-wifi6 65bb2b993ed98876d6c115c295c2c773f74431761177139bea23409145402aec mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin
+usb-wifi6 df9b9e5d16ee5ddd8eae28f3773be35732cdf0f42103f6a0b162ea35f20fa567 mediatek/mt7925/WIFI_RAM_CODE_MT7925_1_1.bin mediatek/mt7925/WIFI_RAM_CODE_MT7925_1_1.bin
+usb-wifi6 fbe27d2fe3081f003c5ae14dfe7ea491fab0348d31770478a326c73f5c96a66b mediatek/mt7925/WIFI_MT7925_PATCH_MCU_1_1_hdr.bin mediatek/mt7925/WIFI_MT7925_PATCH_MCU_1_1_hdr.bin
+usb-wifi6 f0980b436211f08682666777161db844f020c7c01f4d5864792f9ad8ee2ffd0a rtw89/rtw8851b_fw.bin rtw89/rtw8851b_fw.bin
+usb-wifi6 81c146406dce47cfdf719f88d0fdb13b75cfb651226650722280ab81f7e331f2 rtw89/rtw8852b_fw-1.bin rtw89/rtw8852b_fw-1.bin
 EOF
 
 # base /etc (the data partition's /etc, the stock one, has the Hub's own files on top)

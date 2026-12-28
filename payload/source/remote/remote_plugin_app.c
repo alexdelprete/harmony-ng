@@ -14,6 +14,7 @@
 #include "remote_fb.h"
 #include "remote_i18n.h"
 #include "remote_input.h"
+#include "remote_transition.h"
 
 #include <dirent.h>
 #include <ftw.h>
@@ -65,6 +66,8 @@ static struct {
     bool foreground;
     bool paused;
     bool stop_asked;              /* by us: its end is no crash */
+    bool page;                    /* opened as a main page (RF_PLUGIN_ENTRY_PAGE) */
+    int leave;                    /* the page is over: -1 to the main page before it, 1 after it */
     bool failed;                  /* stopped by us for what it did (the storage it filled): a crash */
     uint64_t started_ms, last_msg_ms, paused_ms, stop_ms, space_ms;
     uint16_t *canvas;             /* HNG_CANVAS_BUFFERS images, shared with the app */
@@ -521,12 +524,12 @@ static int launch_locked(const char *id, int entry, const char *args) {
         s_app.canvas = map;
         memset(s_app.canvas, 0, HNG_CANVAS_BYTES);
     }
-    static const char *const entries[] = { "apps", "settings", "device", "activity" };
+    static const char *const entries[] = { "apps", "settings", "device", "activity", "page" };
     char e_id[48], e_dir[128], e_lang[24], e_entry[32], e_args[96];
     snprintf(e_id, sizeof(e_id), "HNG_APP_ID=%s", id);
     snprintf(e_dir, sizeof(e_dir), "HNG_DATA_DIR=%s", data);
     snprintf(e_lang, sizeof(e_lang), "HNG_LANG=%s", remote_lang_code(g_language));
-    snprintf(e_entry, sizeof(e_entry), "HNG_ENTRY=%s", entries[entry >= 0 && entry < 4 ? entry : 0]);
+    snprintf(e_entry, sizeof(e_entry), "HNG_ENTRY=%s", entries[entry >= 0 && entry <= RF_PLUGIN_ENTRY_PAGE ? entry : 0]);
     snprintf(e_args, sizeof(e_args), "HNG_ARGS=%.80s", args ? args : "");
     char *envp[] = { "PATH=/bin:/usr/bin", "HOME=/tmp", "HNG_APP_FD=3",
                      canvas >= 0 ? "HNG_CANVAS_FD=4" : "HNG_CANVAS_FD=",
@@ -569,6 +572,8 @@ static int launch_locked(const char *id, int entry, const char *args) {
     s_app.foreground = true;
     s_app.paused = false;
     s_app.stop_asked = false;
+    s_app.page = entry == RF_PLUGIN_ENTRY_PAGE;
+    s_app.leave = 0;
     s_app.failed = false;
     s_app.hello = false;
     s_app.ready = -1;
@@ -598,6 +603,7 @@ int remote_plugin_app_launch(const char *id, int entry, const char *args, bool f
 
 static void stop_locked(void) {
     if (s_app.phase == APP_NONE || s_app.phase == APP_STOPPING) return;
+    ui_press_drop_tap();
     s_app.stop_asked = true;
     s_app.phase = APP_STOPPING;
     s_app.stop_ms = get_monotonic_ms();
@@ -615,7 +621,10 @@ int remote_plugin_app_stop_id(const char *id) {
     pthread_mutex_lock(&s_lock);
     int rc = 0;
     if (s_app.phase == APP_NONE || (id && strcmp(id, s_app.id) != 0)) rc = RF_PLUGIN_ERR_NOT_FOUND;
-    else stop_locked();
+    else {
+        s_app.leave = -1;
+        stop_locked();
+    }
     pthread_mutex_unlock(&s_lock);
     return rc;
 }
@@ -707,6 +716,7 @@ bool remote_plugin_app_key(int code, int value) {
         } else if (cls == RPKG_KEY_BACK) {
             /* Back (or Exit) the app does not take: leaves it; the press is not sent on */
             s_keys_taken[code / 8] |= (uint8_t)(1u << (code % 8));
+            s_app.leave = -1;
             stop_locked();
             used = true;
         }
@@ -717,7 +727,7 @@ bool remote_plugin_app_key(int code, int value) {
     return used;
 }
 
-bool remote_plugin_app_touch(int action, int x, int y) {
+static bool app_touch(int action, int x, int y, int x0, int y0) {
     pthread_mutex_lock(&s_lock);
     bool fg = s_app.phase != APP_NONE && s_app.phase != APP_STOPPING && s_app.foreground;
     if (fg && !s_app.paused && s_app.m.draw == RPKG_DRAW_VIEW && action == HNG_TOUCH_UP) {
@@ -729,6 +739,7 @@ bool remote_plugin_app_touch(int action, int x, int y) {
                 static const char back[] = "\x89{\"event\":\"back\"}";
                 send_ui((const uint8_t *)back, sizeof(back) - 1);
             } else {
+                s_app.leave = -1;
                 stop_locked();
             }
         } else if (r > 0 && ev[1]) {
@@ -737,13 +748,18 @@ bool remote_plugin_app_touch(int action, int x, int y) {
         }
         g_screen_dirty = true;
     } else if (fg && !s_app.paused && (s_app.m.keys & RPKG_KEY_TOUCH)) {
-        uint8_t t[6] = { HNG_UI_TOUCH, (uint8_t)action, (uint8_t)(x & 0xFF), (uint8_t)(x >> 8),
-                         (uint8_t)(y & 0xFF), (uint8_t)(y >> 8) };
-        send_ui(t, sizeof(t));
+        uint8_t t[10] = { HNG_UI_TOUCH, (uint8_t)action, (uint8_t)(x & 0xFF), (uint8_t)(x >> 8),
+                          (uint8_t)(y & 0xFF), (uint8_t)(y >> 8), (uint8_t)(x0 & 0xFF), (uint8_t)(x0 >> 8),
+                          (uint8_t)(y0 & 0xFF), (uint8_t)(y0 >> 8) };
+        send_ui(t, action == HNG_TOUCH_UP ? 10 : 6);
     }
     pthread_mutex_unlock(&s_lock);
     return fg; /* in front, the screen belongs to the app: no tap reaches the view under it */
 }
+
+bool remote_plugin_app_touch(int action, int x, int y) { return app_touch(action, x, y, x, y); }
+
+bool remote_plugin_app_touch_up(int x0, int y0, int x, int y) { return app_touch(HNG_TOUCH_UP, x, y, x0, y0); }
 
 void remote_plugin_app_draw(void) {
     pthread_mutex_lock(&s_lock);
@@ -909,6 +925,8 @@ static void read_app_locked(void) {
                 if (n > 1 && s_app.phase == APP_RUNNING) queue_to_hub(s_app.id, msg + 1, (size_t)n - 1);
                 break;
             case HNG_APP_EXIT:
+                /* an app also answers HNG_UI_STOP with this: only its own wish moves the page */
+                if (s_app.phase != APP_STOPPING) s_app.leave = n >= 2 && msg[1] == HNG_EXIT_NEXT ? 1 : -1;
                 stop_locked();
                 break;
             case HNG_APP_VIEW:
@@ -926,9 +944,12 @@ static void read_app_locked(void) {
     }
 }
 
+static void page_tick(int leave);
+
 void remote_plugin_app_tick(void) {
     char ended_id[RF_PLUGIN_ID_MAX + 1] = "";
     uint8_t ended_state = RF_APP_STATE_STOPPED;
+    int leave = 0;
     pthread_mutex_lock(&s_lock);
     if (s_app.phase != APP_NONE) {
         uint64_t now = get_monotonic_ms();
@@ -986,8 +1007,11 @@ void remote_plugin_app_tick(void) {
                    WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
             snprintf(ended_id, sizeof(ended_id), "%s", s_app.id);
             ended_state = crashed ? RF_APP_STATE_CRASHED : RF_APP_STATE_STOPPED;
+            if (crashed || !s_app.stop_asked) s_app.leave = -1;
             app_cleanup_locked();
         }
+        if (s_app.page) leave = s_app.leave;
+        s_app.leave = 0;
     }
     pthread_mutex_unlock(&s_lock);
     if (ended_id[0]) {
@@ -995,6 +1019,100 @@ void remote_plugin_app_tick(void) {
         if (ended_state == RF_APP_STATE_CRASHED) show_notice(tr(STR_APP_FAILED), 2500);
         g_screen_dirty = true;
     }
+    page_tick(leave);
+}
+
+/* ---------------------------------------------------------------- the app page */
+
+#define PAGE_LIST_MAX 8
+#define PAGE_SCAN_MS  5000
+
+typedef struct {
+    char id[RF_PLUGIN_ID_MAX + 1];
+    char name[RPKG_NAME_MAX * 4 + 1];
+} page_app_t;
+
+/* The apps that can be a page, by id. Installs and removals show within PAGE_SCAN_MS. */
+static page_app_t s_pages[PAGE_LIST_MAX];
+static int s_page_n;
+
+static void scan_pages(void) {
+    static uint64_t s_at;
+    uint64_t now = get_monotonic_ms();
+    if (s_at && ms_since(now, s_at) <= PAGE_SCAN_MS) return;
+    s_at = now;
+    int n = 0;
+    DIR *d = remote_plugin_api_version() ? opendir(RPLUGIN_APP_DIR) : NULL;
+    struct dirent *e;
+    while (d && n < PAGE_LIST_MAX && (e = readdir(d)) != NULL) {
+        if (!rf_plugin_id_valid(e->d_name)) continue;
+        char dir[96], err[64];
+        rpkg_manifest_t m;
+        snprintf(dir, sizeof(dir), RPLUGIN_APP_DIR "/%.16s", e->d_name);
+        if (rpkg_read_manifest(dir, &m, err, sizeof(err)) != 0 || m.type != RF_PLUGIN_TYPE_APP || !m.page ||
+            strcmp(m.id, e->d_name) != 0) continue;
+        int at = n++;
+        while (at > 0 && strcmp(s_pages[at - 1].id, m.id) > 0) {
+            s_pages[at] = s_pages[at - 1];
+            at--;
+        }
+        snprintf(s_pages[at].id, sizeof(s_pages[at].id), "%s", m.id);
+        snprintf(s_pages[at].name, sizeof(s_pages[at].name), "%s", m.name);
+    }
+    if (d) closedir(d);
+    s_page_n = n;
+}
+
+static int page_index(void) {
+    if (!g_app_page[0]) return -1;
+    scan_pages();
+    for (int i = 0; i < s_page_n; i++) if (strcmp(s_pages[i].id, g_app_page) == 0) return i;
+    return -1;
+}
+
+const char *app_page_id(void) { return page_index() >= 0 ? g_app_page : NULL; }
+
+const char *app_page_name(void) {
+    int i = page_index();
+    if (i >= 0) return s_pages[i].name;
+    scan_pages();
+    return s_page_n ? s_pages[0].name : NULL;
+}
+
+void app_page_toggle(void) {
+    scan_pages();
+    int next = page_index() + 1;
+    snprintf(g_app_page, sizeof(g_app_page), "%s", next < s_page_n ? s_pages[next].id : "");
+}
+
+bool app_page_open(void) {
+    if (!app_page_id()) return false;
+    g_current_view = VIEW_APP;
+    return true;
+}
+
+/* Away from the page: back (-1) or on (1) along the main pages */
+static void page_leave(int where) {
+    if (where > 0 || !ui_go_back()) {
+        if (!ui_open_running_activity()) open_device_browser();
+        transition_hint_forward();
+    }
+    g_screen_dirty = true;
+}
+
+/* The page's app runs while the page is on screen, whatever led to it or away from it */
+static void page_tick(int leave) {
+    pthread_mutex_lock(&s_lock);
+    bool idle = s_app.phase == APP_NONE, front = s_app.page && s_app.foreground;
+    pthread_mutex_unlock(&s_lock);
+    if (g_current_view != VIEW_APP) {
+        if (front) remote_plugin_app_leave();
+        return;
+    }
+    const char *id = app_page_id();
+    if (!id && !leave) leave = -1; /* removed */
+    if (!leave && idle && g_screen_on && remote_plugin_app_launch(id, RF_PLUGIN_ENTRY_PAGE, NULL, false) != 0) leave = -1;
+    if (leave) page_leave(leave);
 }
 
 /* ---------------------------------------------------------------- the Apps picker */
@@ -1061,6 +1179,7 @@ int remote_plugin_app_count(void) {
 }
 
 void ui_apps_open(void) {
+    ui_press_drop_tap();
     s_pick.n = scan_apps(s_pick.apps, APP_LIST_MAX);
     s_pick.sel = 0;
     s_pick.open = true;
@@ -1068,6 +1187,7 @@ void ui_apps_open(void) {
 }
 
 void ui_apps_close(void) {
+    ui_press_drop_tap();
     s_pick.open = false;
     g_screen_dirty = true;
 }

@@ -200,6 +200,16 @@ const nn: Catalog = {
       'Eit tal frå {low} til {high}. Til då blir han lagra utan verdi, og Huben sender ingenting.',
     not_an_option:
       '{value} er ikkje tilboden no. Verdien blir lagra, og Huben sender ingenting før eininga tilbyr han igjen.',
+    way: 'Kva eit trykk gjer',
+    set: 'Set til',
+    increase: 'Auk med',
+    decrease: 'Reduser med',
+    amount: 'Mengd ({unit})',
+    amount_hint: 'I steg på {step}, opptil {max} {unit}, frå verdien eininga har då.',
+    by_range:
+      'Eit tal opptil {max} {unit}, større enn 0. Til då blir han lagra utan verdi, og Huben sender ingenting.',
+    no_by:
+      'Home Assistant tilbyr ikkje steg for denne kommandoen no. Huben sender ingenting før det skjer.',
   },
   device_new: {
     add: 'Legg til eining',
@@ -378,6 +388,7 @@ const nn: Catalog = {
     title: 'Drivarar',
     usb_storage: 'USB-lagring',
     usb_wifi: 'USB Wi-Fi-adapter',
+    usb_wifi6: 'USB Wi-Fi 6/7-adapter',
     installing: 'Installerer frå oppdateringskjelda…',
     installed: 'Installert',
     restart: 'Installert: start huben på nytt for å bruke adapteren',
@@ -389,6 +400,8 @@ const nn: Catalog = {
     install: 'Installer',
     remove: 'Fjern',
     update: 'Oppdater huben',
+    usb_bluetooth: 'USB Bluetooth-adapter',
+    needed_bt: 'Ein USB Bluetooth-adapter er sett opp: installer drivarane',
   },
   session: {
     title: 'Logg på',
@@ -997,6 +1010,7 @@ const nn: Catalog = {
     stage_double: 'Dobbelttrykk',
     action_type: 'Handlingstype',
     action_none: 'Ikkje tilordna (gjer ingenting)',
+    action_event_only: 'Berre hending (ingen kommando)',
     action_command: 'Einingskommando',
     action_activity_start: 'Start aktivitet',
     action_activity_stop: 'Stopp aktivitet (slå av)',
@@ -1039,7 +1053,6 @@ const nn: Catalog = {
     changed_elsewhere:
       'Tastetilordninga er endra på huben. Last ho inn på nytt for å sjå endringa; endringane du ikkje har lagra, går då tapt.',
     reload: 'Last inn på nytt',
-    copy: 'Kopier frå ein plass',
     copy_title: 'Kopier til plass {slot}',
     copy_message:
       'Huben erstattar den lagra tastetilordninga for denne plassen med den frå den andre plassen.',
@@ -1060,6 +1073,27 @@ const nn: Catalog = {
     copy_empty:
       'Ingenting vart kopiert. Kjelda har ingen knappetildelingar som denne fjernkontrollen kan bruke.',
     copy_failed: 'Huben kopierte ikkje plassen: {error}',
+    copy_web: 'Nettfjernkontroll · {activity}',
+    copy_web_title: 'Kopier til nettfjernkontrollen',
+    copy_keys_message:
+      'Kopierer einingskommandoane til tastane som begge fjernkontrollane har, berre i denne aktiviteten. Ingenting blir sendt til huben før du lagrar.',
+    copy_keys_none: 'Ingenting å kopiere: ingen tastar ville blitt endra.',
+    copy_keys_changed: {
+      one: '{count} tast blir endra: {keys}',
+      other: '{count} tastar blir endra: {keys}',
+    },
+    copy_keys_same: {
+      one: '{count} tast sender allereie det same: {keys}',
+      other: '{count} tastar sender allereie det same: {keys}',
+    },
+    copy_skipped_source: 'Hoppa over, ingen einingskommando i kjelda: {keys}',
+    copy_skipped_kept: 'Hoppa over, brukt til noko anna på denne fjernkontrollen: {keys}',
+    copy_skipped_absent: 'Hoppa over, ikkje vist på nettfjernkontrollen: {keys}',
+    keys_copied: {
+      one: '{count} tast kopiert. Lagre for å behalde han.',
+      other: '{count} tastar kopierte. Lagre for å behalde dei.',
+    },
+    copy_web_failed: 'Nettfjernkontrollen kunne ikkje lesast: {error}',
     picture_label: 'Tastar på fjernkontrollen',
     live_hint: 'Trykk på ein tast på fjernkontrollen for å finne han her.',
     live_last: 'Sist trykt på fjernkontrollen: {key}',
@@ -1431,6 +1465,7 @@ const nn: Catalog = {
     state_stopped: 'Stoppa',
     state_disabled: 'Av',
     state_incompatible: 'Må oppdaterast',
+    state_on_demand: 'Ved behov',
     version: 'Versjon {version}',
     restarts: {
       one: 'starta på nytt {count} gong',
@@ -1850,6 +1885,10 @@ const nn: Catalog = {
     debug: 'Feilsøkingslogg for straum',
     debug_detail: 'Blir skriven til /tmp/power_debug.log på fjernkontrollen',
     saved: 'Lagra. Ein fjernkontroll som søv, får innstillingane når han vaknar.',
+    theme_missing_after_save:
+      'Lagra, men fjernkontrollen har ikkje temaet {theme} og heldt på {current}.',
+    theme_missing_after_save_unknown:
+      'Lagra, men fjernkontrollen har ikkje temaet {theme} og heldt på det han hadde.',
     save_failed: 'Innstillingane vart ikkje lagra: {error}',
   },
   equipment: {
@@ -1946,6 +1985,7 @@ const nn: Catalog = {
     keypad_hint:
       'Piltastane flyttar, Enter er OK, Tilbaketast er Tilbake; medietastane spelar av, pausar og spolar.',
     volume_overline: 'Vol',
+    below_arrows: 'Under pilene',
     modes: 'Fjernkontrollmodus',
     mode_buttons: 'Knappar',
     mode_keyboard: 'Tastatur',
@@ -2682,6 +2722,8 @@ const nn: Catalog = {
       '{sequence}, steg {step}: eininga finst ikkje lenger på huben ({command}).',
     problem_step_command_missing: '{sequence}, steg {step}: vel ein kommando.',
     problem_step_command_unknown: '{sequence}, steg {step}: {device} har ingen kommando {command}.',
+    problem_step_value_missing:
+      '{sequence}, steg {step}: {command} på {device} har ingen verdi enno, så huben sender ingenting. Vel ein i steget.',
     problem_step_device_outside:
       '{sequence}, steg {step}: {device} er ikkje ei av einingane i aktiviteten, så huben slår ho ikkje på.',
     problem_step_unconfirmed:
@@ -3095,9 +3137,10 @@ const nn: Catalog = {
       'Ei datamaskin som er kopla til USB-porten på huben, kan lese og setje Wi-Fi-nettverket. Slå det av viss andre kan kople til ein kabel.',
     usb_adapter: 'USB Wi-Fi-adapter',
     usb_adapter_hint:
-      'Ein USB Wi-Fi 5-adapter som er kopla til ved oppstart, blir Wi-Fi-en til huben, med 5 GHz-nettverk.',
+      'Ein USB-adapter med Wi-Fi 5, 6 eller 7 som er kopla til ved oppstart, blir Wi-Fi-en til huben, med 5 GHz-nettverk. Wi-Fi 6 og 7 verkar berre når systemet er på ein USB-pinne.',
     usb_adapter_in_use: 'Adapteren er Wi-Fi-en til huben no.',
-    usb_adapter_not_found: 'På, men ingen adapter vart funnen ved førre oppstart.',
+    usb_adapter_not_found:
+      'På, men ingen adapter vart brukt ved førre oppstart. Wi-Fi 6- og 7-adapterar fungerer berre når systemet er på ein USB-minnepinne.',
     save_apply: 'Lagre og bruk',
     save_reboot: 'Lagre og start på nytt',
     ethernet_saved: 'Lagra: blir brukt frå neste oppstart av huben.',
@@ -3371,6 +3414,40 @@ const nn: Catalog = {
     theme_system: 'Systemtema',
     theme_dark: 'Mørkt',
     theme_light: 'Lyst',
+  },
+  bt_adapters: {
+    title: 'Bluetooth-adapterar',
+    intro:
+      'Med ein ekstra adapter (ein USB-dongle) kan kvar oppgåve bruke sin eigen radio. Lagring startar Bluetooth på nytt.',
+    running: 'Køyrer',
+    stopped: 'Køyrer ikkje',
+    default_label: 'Innebygd',
+    label: 'Namn',
+    found: 'Kopla til: {hci} ({bus})',
+    add: 'Legg til',
+    remove: 'Fjern',
+    roles: 'Oppgåver',
+    role_ble_remote: 'Bluetooth-fjernkontroll',
+    role_hid_host: 'Tastatur og mus for vertar',
+    role_page: 'Vekk konsollen',
+    role_adv: 'Annonsering for programtillegg',
+    page_unsupported:
+      'Denne adapteren kan ikkje endre adressa si: vekking av konsollen verkar ikkje med han.',
+    save: 'Lagre adapterar',
+    saved: 'Adapterar lagra: Bluetooth startar på nytt.',
+    failed: 'Adapterar ikkje lagra: {error}',
+    device_adapter: 'Bluetooth-adapter',
+    device_adapter_default: 'Standard ({name})',
+    device_adapter_hint: 'Ein para vert som blir flytta til ein annan adapter, må parast på nytt.',
+    repair: 'Lagra. Denne eininga brukar no ein annan Bluetooth-adapter: par verten på nytt.',
+    usb: 'USB Bluetooth-adapter',
+    usb_hint: 'Set opp ein USB-dongle ved sida av den innebygde radioen',
+    waiting: 'Ventar på USB-adapteren',
+    waiting_help:
+      'Lagre, la drivarane bli installerte, start så huben på nytt med adapteren tilkopla og legg han til her. Frå den omstarten blir USB-porten i vertsmodus: inga USB-tilkopling til ei datamaskin.',
+    hid_host_moved: 'Para vertar utan eigen adapter blir òg flytta: par dei på nytt.',
+    saved_restart:
+      'Adapterar lagra. Start huben på nytt når drivarane er installerte: deretter verkar USB-adapteren.',
   },
   bt: {
     status: 'Status',
@@ -3705,6 +3782,27 @@ const nn: Catalog = {
     copied: 'Tidsverdiane er kopierte',
     copy_failed: 'Kunne ikkje kopiere tidsverdiane',
   },
+  usb_boot: {
+    legacy_uboot_ng:
+      'Dataa ligg på ein USB-pinne av den gamle typen. Installer U-Boot-NG (tools/install_kernel6.py --uboot-ng): neste oppstart gjer pinnen til eit system som startar frå han.',
+    legacy_pending:
+      'Dataa ligg på ein USB-pinne av den gamle typen: huben gjer pinnen til eit system og startar på nytt frå han nokre minutt etter oppstart.',
+    legacy_held:
+      'Dataa ligg på ein USB-pinne av den gamle typen: eit verktøy eller ei oppdatering køyrer, så pinnen blir eit system ved neste oppstart.',
+    legacy_failed:
+      'Dataa ligg på ein USB-pinne av den gamle typen: det lukkast ikkje å gjere pinnen til eit system (/tmp/stick_convert.log). Neste oppstart prøver att.',
+    legacy_not_started:
+      'Systemet på USB-pinnen starta ikkje: huben køyrer med dataa på pinnen som før. Sjå docs/USB_BOOT.md.',
+    title: 'Start frå USB',
+    running: 'Køyrer frå USB-pinnen: {name}',
+    boots_next: 'Startar neste gong',
+    boot_next: 'Start neste gong',
+    flash: 'Flashminnet til huben',
+    flash_note: 'Startar når pinnen manglar eller inkje system er valt',
+    use_flash: 'Bruk flash',
+    note: 'Valet gjeld frå neste omstart. Om eit system ikkje startar, startar flash i staden. USB-pinnen blir prøvd igjen etter neste vellukka start av flash og etter eit straumbrot.',
+    action_failed: 'Huben avviste: {error}',
+  },
   combine: {
     intro:
       'Gjer to eller fleire einingar om til éi eining som sender kvar kommando sin eigen veg: infraraudt, Bluetooth, nettverk eller plugin. Aktivitetar, fjernkontrolltastar, favorittar og oppsett vert flytte til henne, og dei gamle einingane vert sletta.',
@@ -3733,32 +3831,6 @@ const nn: Catalog = {
     input_renamed: 'Inngangen «{from}» vert «{to}»',
     input_steps: 'Aktivitetar der ein inngang vert eit startsteg: {count}',
     power_steps: 'Aktivitetar der av/på-stega blir endra: {count}',
-  },
-  usb: {
-    title: 'USB-lagring',
-    data_on: 'Data, ikon og utvidingar',
-    busy: 'Ei handling køyrer på huben…',
-    on_stick: 'På USB-pinnen {device}: {free} ledig av {total}',
-    stick_missing:
-      'Sett opp på ein USB-pinne som mangla ved oppstart: huben køyrer i redningsmodus',
-    on_flash: 'På flashminnet i huben',
-    scan: 'Søk',
-    scan_title: 'Leite etter USB-pinnar?',
-    scan_message:
-      'USB-porten byter til vertsmodus fram til neste omstart: eit USB-nettverk til ei datamaskin stoppar.',
-    scan_note:
-      'Ein pinne i USB-porten på huben, gjennom ein USB-hubkabel, blir vist her etter eit søk.',
-    drivers_missing: 'Drivarane for USB-lagring blir lasta ned først.',
-    setup: 'Set opp',
-    setup_title: 'Slette {device} ({size})?',
-    setup_message:
-      'Alt på disken blir sletta. Huben stoppar tenestene sine, formaterer disken, kopierer data og mellomlager over på han og startar på nytt frå han. Utan pinnen ved oppstart køyrer han i redningsmodus.',
-    disable: 'Bruk flashminnet',
-    disable_title: 'Gå tilbake til flashminnet?',
-    disable_message:
-      'Frå neste omstart brukar huben flashminnet att, med dataa slik dei var ved oppsettet. Seinare endringar blir liggjande på pinnen.',
-    load_failed: 'Kunne ikkje lese USB-lagringa: {error}',
-    action_failed: 'Huben avviste: {error}',
   },
   connection: {
     connected: '{name} · tilkopla',
@@ -3826,12 +3898,32 @@ const nn: Catalog = {
     source_picons: 'Picons',
     search_placeholder: 'Søk etter merke eller kanalar…',
     country_all: 'Alle land',
-    online_notice:
-      'Søk etter ikon på nett kontaktar Harmony-NG/icon-catalog og eksterne vertar over internett. Logoar høyrer til sine respektive varemerkeeigarar.',
     online_enable: 'Søk etter ikon på nett',
     online_loading: 'Lastar ikonkatalog…',
     online_empty: 'Ingen ikon passar til søket.',
     online_error: 'Kunne ikkje laste ikonkatalog: {error}',
+    match_open: 'Ikon frå katalogen',
+    match_subtitle: 'Bilete for element utan eige bilete',
+    match_title: 'Ikon frå katalogen',
+    match_intro:
+      'Bileta frå den nettbaserte ikonkatalogen for element utan eige bilete. Kvart avkryssa bilete blir lasta opp til huben og vist i appen og på fjernkontrollane.',
+    match_none: 'Katalogen har ikkje noko bilete for elementa utan eige bilete.',
+    match_unreadable: '{name}: kunne ikkje lesast',
+    match_apply: {
+      one: 'Bruk {count} bilete',
+      other: 'Bruk {count} bilete',
+    },
+    match_failed: {
+      one: '{count} bilete vart ikkje sett: {error}',
+      other: '{count} bilete vart ikkje sette: {error}',
+    },
+    archive_title: 'Logitech-ikonarkiv',
+    archive_installed: 'På huben ({size} MB).',
+    archive_absent:
+      'Ikkje på huben: ikona i bruk er tekne vare på som filer, og nye ikon kjem frå den nettbaserte katalogen.',
+    archive_keep: 'Behald arkivet',
+    archive_keep_hint:
+      'Av: huben tek vare på ikona i bruk som filer og fjernar arkivet for å frigjere flashminne. For å leggje det tilbake, installer frå ein PC med deploy_hub.py --icon-archive.',
     upload_file: 'Vel biletefil',
     upload_url_label: 'Bilete-URL',
     upload_url_placeholder: 'https://…',

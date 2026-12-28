@@ -51,7 +51,7 @@ and run the host renderer with `render --root ROOT --theme original --view activ
   above the footer are 112 × 82, so three whole rows fit, and **Settings → Display →
   Snap to rows** makes the grid come to rest on whole rows.
 - A fixed footer toggles Devices/Activities, opens existing gestures, and opens Menu.
-- Activities → active activity commands → numeric keypad form the horizontal sequence.
+- Activities → active activity commands → numeric keypad form the horizontal sequence (with Activity Pages on, Music comes first after Activities).
 - Home returns to Activities. Reopening an active activity shows its commands from
   the beginning without restarting it. Cold activity starts retain existing safety
   confirmations and progress reporting.

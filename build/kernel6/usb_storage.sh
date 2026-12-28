@@ -1,23 +1,26 @@
 #!/bin/sh
-# Data and cache on a USB stick (Linux 6.18 Hub system): an ext4 stick, formatted by the Hub with
-# the user's consent, holds the overlay's writable layer (data/upper, data/work) and /cache
-# (cache/). The flash keeps the boot state: /cache/kernel6 (flags, a staged root file system,
-# the rescue scripts) stays on flash, bound over the stick's cache/kernel6, and the flash data
-# partition keeps the data as they were at the set-up.
+# USB stick helpers of the Linux 6.18 Hub system, and the boot of the old data-on-stick mode.
 #
-#   usb_storage.sh status               mode=flash|usb|usb-missing, the stick and its space,
-#                                       package=installed|missing|builtin
+# Stick storage is a system on the stick that U-Boot-NG boots (build/kernel6/usb_boot.sh,
+# docs/USB_BOOT.md). The old mode (the flash system's data and cache on an ext4 stick, flag
+# /cache/kernel6/usb-storage with the stick's UUID) can no longer be set up: it still boots, and
+# rc.sh makes such a stick a U-Boot-NG system at the next healthy boot (update.sh stick-convert).
+#
+#   usb_storage.sh status               mode=flash|usb|usb-missing (usb also on a stick system),
+#                                       the stick and its space, package=installed|missing|builtin,
+#                                       legacy=1 in the old mode
 #   usb_storage.sh devices              the USB disks: device size_kb (host mode needed)
 #   usb_storage.sh scan                 USB host mode (the USB device side goes), then devices
-#   usb_storage.sh setup <dev> --yes    erase <dev>, copy data and cache to it, reboot onto it
-#   usb_storage.sh disable              back to the flash at the next boot (its copy from the
-#                                       set-up: what changed on the stick since is not on it)
+#   usb_storage.sh disable              the old mode off: the flash's own data and cache from the
+#                                       next boot (its copy from the set-up: what changed on the
+#                                       stick since is not on it). The way out of the rescue when
+#                                       the stick is dead or lost
 #   usb_storage.sh boot <uuid>          init (build/kernel6/init.c) only, chrooted in the root
-#                                       file system: USB host mode, drivers, the stick on /mnt
+#                                       file system: USB host mode, drivers, the old mode's stick
+#                                       on /mnt
 #
-# Without the stick (or with a stick that does not mount) init boots the rescue: the flash data,
-# no Harmony-NG, SSH over USB and Wi-Fi (rc.sh, flag usb-missing). The stick must stay in while
-# the Hub runs: its data are the Hub's.
+# Without the old mode's stick (or with one that does not mount) init boots the rescue: the flash
+# data, no Harmony-NG, SSH over USB and Wi-Fi (rc.sh, flag usb-missing).
 #
 # The drivers (usb-storage, sd_mod, ext4) and mke2fs are the usb-storage kernel module package
 # (docs/KERNEL_PACKAGES.md), on flash in /cache/kernel6/pkg/<build>/usb-storage: init binds the
@@ -120,6 +123,19 @@ boot)
     fi
     mount -t ext4 -o noatime "$dev" /mnt || die "cannot mount $dev"
     if [ ! -d /mnt/data/upper ] || [ ! -d /mnt/data/work ] || [ ! -d /mnt/cache ]; then
+        # made a U-Boot-NG system (update.sh stick-convert) that has started once: its data moved
+        # into it (usb_root.sh convert). The old mode ends here: exit 3 tells init to remove
+        # usb-missing and boot the flash with its own data right away.
+        for s in /mnt/harmony/*/data/upper; do
+            s=${s%/data/upper}
+            if [ -d "$s/data/upper" ] && [ ! -d "$s/.convert" ]; then
+                umount /mnt
+                rm -f $FLAG $MISSING $PKG_MISSING
+                sync
+                echo "usb_storage: $dev is a U-Boot-NG stick system now (${s##*/}): booting the flash with its own data" >&2
+                exit 3
+            fi
+        done
         umount /mnt
         die "$dev holds no Hub data"
     fi
@@ -148,9 +164,9 @@ devices)
     ;;
 
 status)
-    if [ -s $FLAG ] && grep -q ' /usb ' /proc/mounts; then
+    if { [ -s $FLAG ] || grep -q 'harmony.usb=' /proc/cmdline; } && grep -q ' /usb ' /proc/mounts; then
         echo mode=usb
-        echo "uuid=$(cat $FLAG)"
+        [ -s $FLAG ] && echo "uuid=$(cat $FLAG)"
         df -k /usb | awk 'NR == 2 { print "device=" $1; print "total_kb=" $2; print "free_kb=" $4 }'
     elif [ -s $FLAG ]; then
         echo mode=usb-missing
@@ -159,61 +175,9 @@ status)
         echo mode=flash
     fi
     echo "package=$(pkg_state)"
-    ;;
-
-setup)
-    dev="$2"
-    [ "$3" = --yes ] || die "setup erases $dev: run it with --yes"
-    case "$dev" in /dev/sd[a-z] | /dev/sd[a-z][0-9]) ;; *) die "$dev is not a USB disk" ;; esac
-    [ -b "$dev" ] || die "$dev not found"
-    grep -q '^overlay / overlay' /proc/mounts && [ -d /overlay/upper ] ||
-        die "only on a root file system boot from the flash"
-    [ -s $FLAG ] && die "already set up (disable first)"
-    need_pkg
-    MKFS=$PKG/bin/mke2fs
-    [ -x "$MKFS" ] || MKFS=$(command -v mkfs.ext4) || die "mkfs.ext4 missing"
-    # the stick may be mounted (USB Storage card): it goes
-    for m in $(grep "^${dev%[0-9]}" /proc/mounts | cut -d' ' -f2); do umount "$m" || die "$m busy"; done
-    used=$(du -sk /overlay/upper /cache | awk '{ s += $1 } END { print s }')
-    size=$(( $(cat /sys/block/$(basename "${dev%[0-9]}")/size) / 2 ))
-    [ "$size" -gt $((used * 2 + 65536)) ] || die "$dev is too small ($size KB, data and cache use $used KB)"
-
-    # after the services stop, every failure starts them again: the web UI shows the error
-    fail() {
-        grep -q ' /tmp/usbsetup ' /proc/mounts && umount /tmp/usbsetup
-        rm -f /tmp/harmony_stop $FLAG.new
-        /data/harmony/init.sh restart >/dev/null 2>&1 &
-        die "$*"
-    }
-    echo "usb_storage: stopping the Hub services"
-    touch /tmp/harmony_stop
-    killall -15 hub_rf hub_btstack hub_daemon 2>/dev/null
-    sleep 2
-    killall -9 hub_rf hub_btstack hub_daemon 2>/dev/null
-
-    echo "usb_storage: formatting $dev (ext4)"
-    "$MKFS" -F -q -t ext4 -L harmonyhub -m 0 "$dev" || fail "mke2fs failed"
-    uuid=$(blkid "$dev" | sed -n 's/.* UUID="\([^"]*\)".*/\1/p')
-    [ -n "$uuid" ] || fail "no UUID on $dev"
-    mkdir -p /tmp/usbsetup
-    mount -t ext4 -o noatime "$dev" /tmp/usbsetup || fail "cannot mount $dev"
-    mkdir -p /tmp/usbsetup/data/upper /tmp/usbsetup/data/work /tmp/usbsetup/cache
-    echo "usb_storage: copying data and cache"
-    # overlayfs xattrs (opaque directories) are not copied by BusyBox cp; whiteouts are
-    if ! cp -a /overlay/upper/. /tmp/usbsetup/data/upper/ || ! cp -a /cache/. /tmp/usbsetup/cache/; then
-        fail "copy failed: the Hub keeps the flash"
-    fi
-    rm -rf /tmp/usbsetup/cache/kernel6   # the flash's, bound over it at boot
-    mkdir /tmp/usbsetup/cache/kernel6
-    sync
-    umount /tmp/usbsetup || fail "cannot unmount $dev"
-    rm -f $MISSING
-    echo "$uuid" > $FLAG.new && mv -f $FLAG.new $FLAG || fail "cannot write $FLAG"
-    sync
-    echo "usb_storage: $dev ($uuid) holds data and cache from the next boot: rebooting"
-    killall -9 hub_rf hub_btstack 2>/dev/null
-    sleep 1
-    echo b > /proc/sysrq-trigger
+    # the old mode on this flash system: rc.sh makes the stick a U-Boot-NG system (state in
+    # /tmp/harmony_stick_convert)
+    [ -s $FLAG ] && ! grep -q 'harmony.usb=' /proc/cmdline && echo legacy=1
     ;;
 
 disable)
@@ -232,7 +196,7 @@ disable)
     ;;
 
 *)
-    sed -n '8,16p' "$0" >&2
+    sed -n '9,20p' "$0" >&2
     exit 2
     ;;
 esac

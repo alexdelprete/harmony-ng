@@ -63,7 +63,7 @@ The Linux 6.18 Hub system carries these drivers in its root file system (`build/
 | :--- | :--- | :--- | :--- |
 | **Realtek RTL8152 / RTL8153** | `0BDA:8152`, `0BDA:8153`, `2357:0601` | `r8152` | Tested on the stock kernel (`0BDA:8152`, `0BDA:8153`). Not yet tested on Linux 6.18. |
 | **ASIX AX88772 / AX88772B / AX88178** | `0B95:7720`, `0B95:772A`, `0B95:772B`, `0B95:1780`, `077B:2226`, `0846:1040` | `asix` | Not yet tested on Linux 6.18. |
-| **ASIX AX88179 / AX88178A** | `0B95:1790`, `0B95:178A` | `ax88179_178a` | Gigabit (the Hub's USB 2.0 port limits it). Not tested on a Hub. |
+| **ASIX AX88179 / AX88178A / AX88179A / AX88179B** | `0B95:1790`, `0B95:178A` | `ax88179_178a` (vendor cfg), `cdc_ncm` (CDC cfg) | Gigabit (the Hub's USB 2.0 port limits it). AX88179A/B in configuration 2 (CDC-NCM) uses `cdc_ncm`. Not tested on a Hub. |
 | **SMSC / Microchip LAN95xx** | `0424:9500`, `0424:EC00`, `0424:9505` | `smsc95xx` | Not tested on a Hub. |
 | **Davicom DM96xx** | `0A46:9601`, `0A46:9620` | `dm9601` | Not tested on a Hub. |
 | **USB CDC-Ethernet / CDC-NCM** | Class `02` Subclass `06` / `0D` | `cdc_ether`, `cdc_ncm` | Phones, docks and generic adapters. Not tested on a Hub. |

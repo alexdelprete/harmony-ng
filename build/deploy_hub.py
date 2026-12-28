@@ -300,7 +300,6 @@ class HubDeployer:
         hub_host: str,
         hub_user: str = "root",
         ssh_key: str | None = None,
-        ui_choice: str = "legacy",
         webui_only: bool = False,
         reboot_hub: bool = False,
         dry_run: bool = False,
@@ -314,12 +313,12 @@ class HubDeployer:
         start_fresh: bool = False,
         import_stock_setup: bool = False,
         no_icons: bool = False,
+        icon_archive: bool = False,
     ):
         self.hub_host = hub_host
         self.hub_user = hub_user
         self.ssh_key = ssh_key or find_default_ssh_key()
         self.session: ssh_session.Session | None = None   # run_ssh's one login (tools/ssh_session.py)
-        self.ui_choice = "legacy" if ui_choice in ("legacy", "old", "android-app") else "new"
         self.webui_only = webui_only
         self.reboot_hub = reboot_hub
         self.dry_run = dry_run
@@ -327,6 +326,7 @@ class HubDeployer:
         self.start_fresh = start_fresh
         self.import_stock_setup = import_stock_setup
         self.no_icons = no_icons
+        self.icon_archive = icon_archive
         self.stage_remote_ota = stage_remote_ota
         self.dev_btstack = dev_btstack
         self.skip_kernel_check = skip_kernel_check
@@ -460,9 +460,46 @@ class HubDeployer:
             self.session = ssh_session.Session(self.ssh_base())
         return self.session.run(cmd_str, timeout=None)
 
+    # The Hub keeps only the icons of the archive its configuration uses (payload/source/icon_trim.c):
+    # the archive goes up once, when the Hub has neither it nor the kept icons and its configuration
+    # names icons (a stock import, or the Linux 6.18 installer removed it for room), or with
+    # --icon-archive, which keeps all of it (the mark /data/harmony/icons_keep)
+    # A name that came after the last trim (stock_icons/names.txt; not an uploaded icon's) needs it again
+    ICONS_NEEDED_CHECK = (
+        "if [ -e /data/harmony/icons_keep ]; then echo keep; "
+        "elif [ -f /data/harmony/stock_icons/names.txt ] && ! cat /data/harmony/config/*.json /data/harmony/*.json "
+        "2>/dev/null | grep -o -i '[^\"/]*[.]png[\"?#]' | tr 'A-Z' 'a-z' "
+        "| sed 's/[.]png.$//' | sed 's/_smallon$//;t;s/_small$//;t;s/_on$//;t;s/_off$//' "
+        "| grep -v -e '^device_' -e '^activity_' -e '^custom_' "
+        "| grep -v -x -F -f /data/harmony/stock_icons/names.txt | grep -q .; then echo kept; "
+        "elif cat /data/harmony/config/*.json /data/harmony/*.json 2>/dev/null | grep -q -i '[.]png\"'; "
+        "then echo needed; else echo none; fi"
+    )
+
+    def icons_needed(self) -> str:
+        """What the Hub says about its icons (ICONS_NEEDED_CHECK): keep, kept, needed or none"""
+        res = self.run_ssh(self.ICONS_NEEDED_CHECK)
+        answer = (res.stdout or "").strip()
+        return answer if answer in ("keep", "kept", "needed", "none") else "none"
+
     def deploy_icon_archive(self) -> None:
-        """The icon archive: the bundle's, repacked for reading from flash; without one the Hub's
-        stays, or one is built when the Hub has none (asked)"""
+        """The icon archive: with --icon-archive, or once when the Hub's configuration names icons
+        it has no copy of (icons_needed); the Hub then keeps the icons in use and removes it"""
+        if not self.icon_archive:
+            if self.hub_has_icons():
+                print(f"[*] {self.icons_tar.name}: the Hub has its icon archive: left as it is (it keeps the icons in use unless "
+                      "--icon-archive marked it to keep all of it)")
+                return
+            need = self.icons_needed()
+            if need == "keep":
+                self.icon_archive = True  # the Hub keeps the whole archive: put it back
+            elif need != "needed":
+                print("[*] Icon archive: not needed (the Hub has the icons its configuration uses; new ones "
+                      "come from the online catalog). --icon-archive installs the whole archive.")
+                return
+            else:
+                print("[*] The Hub's configuration names icons it has no copy of: the icon archive goes up "
+                      "once, and the Hub keeps the icons in use and removes it.")
         if not self.icons_tar.is_file() and self.hub_has_icons():
             # A release bundle has no icon archive: the Hub's own stays (building one would replace
             # it with icons from a remote backup or Logitech's firmware, issue #805)
@@ -531,6 +568,9 @@ class HubDeployer:
                     "if [ -f /data/harmony/icons.tar.gz ] && [ ! -L /data/harmony/icons.tar.gz ]; then rm -f /data/harmony/icons.tar.gz 2>/dev/null; fi; "
                     "[ -L /data/harmony/icons.tar.gz ] || ln -sf /cache/icons.tar.gz /data/harmony/icons.tar.gz 2>/dev/null"
                 )
+        if self.icon_archive and not self.dry_run:
+            # the whole archive stays (payload/source/icon_trim.c): when it is there now
+            self.run_ssh("[ -s /cache/icons.tar.gz ] && echo 1 > /data/harmony/icons_keep; true")
 
     def hub_has_icons(self) -> bool:
         """The Hub holds an icon archive (/cache/icons.tar.gz, not empty): from the MD5s the deploy
@@ -839,12 +879,12 @@ class HubDeployer:
         new app (www/app) only warns when it fails: a web UI deployed without the app removes the
         Hub's (deploy_webui_files), and the Hub then serves the legacy web UI at / again. False when the web UI
         build failed."""
-        if self.www_dir != self.repo_root / "payload" / "www" or not (self.repo_root / "frontend").is_dir():
+        if self.www_dir != self.repo_root / "payload" / "www" or not (self.repo_root / "android-app").is_dir():
             return True
         if self.dry_run:
-            print(f"    [dry-run] would build web UI ({self.ui_choice}) first; comparison below uses files currently in payload/www")
+            print("    [dry-run] would build web UI first; comparison below uses files currently in payload/www")
             return True
-        ui_src_dir = self.repo_root / ("android-app" if self.ui_choice == "legacy" else "frontend")
+        ui_src_dir = self.repo_root / "android-app"
         # One copy of the build steps for build_webui.py and this tool (same folder)
         sys.path.insert(0, str(self.script_dir))
         import build_webui
@@ -1942,7 +1982,7 @@ class HubDeployer:
             self.query_remote_hashes(f"{www_dir_paths('/*')} /cache/icons.tar.gz")
 
         # 4. Deploy WebUI to /cache/www/ (built before the Hub was touched: build_web)
-        print(f"[4/5] Syncing WebUI ({self.ui_choice}) to /cache/www/ (MD5 check)...")
+        print("[4/5] Syncing WebUI to /cache/www/ (MD5 check)...")
         if not self.dry_run:
             self.run_ssh(
                 "mkdir -p /cache/www/assets 2>/dev/null; rm -rf /cache/www/assets/icons 2>/dev/null; "
@@ -1980,19 +2020,12 @@ def main() -> None:
     # progress (stdout) and errors (stderr) in the order they happen, also through a pipe or a log
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
-    parser = argparse.ArgumentParser(description="Deploy firmware, WebUI, and configuration to Logitech Harmony Hub")
+    parser = argparse.ArgumentParser(description="Deploy firmware, WebUI, and configuration to Logitech Harmony Hub",
+                                     allow_abbrev=False)
     parser.add_argument("host", nargs="?", help="Harmony Hub IP or hostname")
     parser.add_argument("--host", "-H", dest="flag_host", help="Harmony Hub IP or hostname (alternative)")
     parser.add_argument("--user", default="root", help="SSH username (default: root)")
     parser.add_argument("--key", "-k", help="Path to SSH private key")
-    parser.add_argument(
-        "--ui",
-        choices=["legacy", "new", "v3", "frontend", "old", "android-app"],
-        default="legacy",
-        help="Choice of Web UI: 'legacy' (android-app) or 'new' (frontend v3) (default: legacy)",
-    )
-    parser.add_argument("--ui-legacy", "--legacy-ui", "--old-ui", action="store_true", help="Alias for --ui=legacy")
-    parser.add_argument("--ui-new", "--new-ui", action="store_true", help="Alias for --ui=new")
     parser.add_argument("--webui-only", "--ui-only", action="store_true", help="Deploy Web UI assets only to /cache/www (no service restart: served at once)")
     parser.add_argument("--reboot", action="store_true", help="Reboot Hub safely after deployment (default: hot restart)")
     parser.add_argument("--dry-run", "-n", action="store_true", help="Read Hub state and report changes without modifying Hub")
@@ -2002,6 +2035,11 @@ def main() -> None:
     parser.add_argument("--skip-kernel-check", action="store_true",
                         help="Do not compare the Hub's kernel and root file system with the local images "
                              "(a stock-kernel Hub is still refused)")
+    parser.add_argument("--icon-archive", action="store_true",
+                        help="Install the whole Logitech icon archive (about 2 MB of flash: built from a remote's "
+                             "backup or Logitech's remote firmware) and keep it, for the Logitech tab of the icon "
+                             "picker. Without it the Hub keeps only the icons its configuration uses "
+                             "(docs/API.md 1.8)")
     parser.add_argument("--no-icons", action="store_true",
                         help="Do not offer to build icons.tar.gz (the build takes the icons from a remote's backup on this "
                              "computer, else from a .hfw2 in firmware/, else it downloads Logitech's remote "
@@ -2036,19 +2074,10 @@ def main() -> None:
     if args.reset_host_key:
         ssh_hostkeys.reset_host(target_host)
 
-    ui_choice = "legacy"
-    if args.ui_new:
-        ui_choice = "new"
-    elif args.ui_legacy:
-        ui_choice = "legacy"
-    else:
-        ui_choice = args.ui
-
     deployer = HubDeployer(
         hub_host=target_host,
         hub_user=args.user,
         ssh_key=args.key,
-        ui_choice=ui_choice,
         webui_only=args.webui_only,
         reboot_hub=args.reboot,
         dry_run=args.dry_run,
@@ -2062,6 +2091,7 @@ def main() -> None:
         start_fresh=args.start_fresh,
         import_stock_setup=args.import_stock_setup,
         no_icons=args.no_icons,
+        icon_archive=args.icon_archive,
     )
     success = deployer.deploy()
     sys.exit(0 if success else 1)

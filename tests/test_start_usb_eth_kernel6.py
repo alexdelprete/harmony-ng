@@ -83,13 +83,42 @@ class StartUsbEthKernel6(unittest.TestCase):
         self.assertIn("modprobe ax88179_178a", calls)
         self.assertNotIn("modprobe cdc_ether", calls)
 
+    def test_ax88179a_cdc_ncm_loads_cdc_ncm(self):
+        # AX88179A/B (0b95:1790) defaults to configuration 2 (CDC-NCM, bInterfaceClass 02)
+        devs = self.root / "sys/bus/usb/devices"
+        (devs / "1-1").rename(devs / "old-1-1")
+        d = devs / "1-1.1"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "idVendor").write_text("0b95\n")
+        (d / "idProduct").write_text("1790\n")
+        (d / "speed").write_text("480\n")
+        (d / "bDeviceClass").write_text("00\n")
+        (d / "1-1.1:2.0").mkdir(exist_ok=True)
+        (d / "1-1.1:2.0" / "bInterfaceClass").write_text("02\n")
+        subprocess.run(["sh", str(self.script)], env=self.env, capture_output=True, text=True, timeout=120)
+        calls = self.log.read_text().splitlines()
+        self.assertIn("modprobe usbnet", calls)
+        self.assertIn("modprobe cdc_ether", calls)
+        self.assertIn("modprobe cdc_ncm", calls)
+        self.assertNotIn("modprobe ax88179_178a", calls)
+
 
     def test_usb_wifi_adapter_is_not_an_ethernet_adapter(self):
         # the TP-Link 802.11ac adapter (rtw88_8822bu) behind a USB hub: no Ethernet driver for it
+        self.wifi_is_not_ethernet("2357", "0138", "rtw88_8822bu")
+
+    def test_usb_wifi6_adapter_is_not_an_ethernet_adapter(self):
+        # Wi-Fi 6/7 adapters (the usb-wifi6 package): the same patterns as rc.sh usb_wifi_driver
+        self.wifi_is_not_ethernet("0e8d", "7961", "mt7921u")
+
+    def test_usb_wifi6_realtek_adapter_is_not_an_ethernet_adapter(self):
+        self.wifi_is_not_ethernet("0bda", "b832", "rtw89_8852bu")
+
+    def wifi_is_not_ethernet(self, wvid: str, wpid: str, driver: str) -> None:
         devs = self.root / "sys/bus/usb/devices"
         (devs / "1-1").rename(devs / "old-1-1")
         for name, vid, pid, cls, ifcls in (("1-1", "214b", "7260", "09", "09"),
-                                           ("1-1.4", "2357", "0138", "00", "ff")):
+                                           ("1-1.4", wvid, wpid, "00", "ff")):
             d = devs / name
             d.mkdir(parents=True, exist_ok=True)
             (d / "idVendor").write_text(vid + "\n")
@@ -102,11 +131,11 @@ class StartUsbEthKernel6(unittest.TestCase):
         mods = self.root / "lib/modules" / rel
         mods.mkdir(parents=True)
         (mods / "modules.alias").write_text(
-            "alias usb:v2357p0138d*dc*dsc*dp*icFFiscFFipFFin* rtw88_8822bu\n"
+            f"alias usb:v{wvid.upper()}p{wpid.upper()}d*dc*dsc*dp*icFFiscFFipFFin* {driver}\n"
             "alias usb:v0B95p1790d*dc*dsc*dp*ic*isc*ip*in* ax88179_178a\n")
         res = subprocess.run(["sh", str(self.script)], env=self.env, capture_output=True, text=True, timeout=120)
         calls = self.log.read_text().splitlines() if self.log.exists() else []
-        self.assertNotIn("Detected USB device 2357:0138", res.stdout)
+        self.assertNotIn(f"Detected USB device {wvid}:{wpid}", res.stdout)
         self.assertFalse([c for c in calls if c.startswith("modprobe") and "ci_hdrc" not in c], calls)
 
 

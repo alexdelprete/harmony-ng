@@ -89,8 +89,7 @@ const STANDARD_KEY_ALIASES = {
 };
 // The number keys: "5", "Number5", "Num5", "Digit5"..., then Enter and the dash. The stock
 // remote's number pad takes "-", ".", "*" or NumberPlus for the dash key and Enter, NumberEnter,
-// "#" or ENT for Enter: the names a migrated stock config has (the same list as the new UI's
-// remote-buttons.js)
+// "#" or ENT for Enter: the names a migrated stock config has
 const NUMBER_KEY_ALIASES = {
   ...Object.fromEntries([...Array(10).keys()].map(n => [`Number${n}`, [String(n), `number${n}`, `num${n}`, `digit${n}`]])),
   NumberEnter: ['numberenter', 'enter', 'ent', '#', 'ok'],

@@ -24,7 +24,7 @@
   import { getActivityNames } from './overview';
   import RevertSection from './RevertSection.svelte';
   import ServicesSection from './ServicesSection.svelte';
-  import UsbStorageSection from './UsbStorageSection.svelte';
+  import UsbBootSection from './UsbBootSection.svelte';
 
   /**
    * Settings, System (docs/UI_DESIGN.md 7.6): status, storage (a USB stick too) and drivers, the
@@ -161,9 +161,9 @@
 </div>
 
 {#if !isLinux}
-  <UsbStorageSection {http} />
+  <UsbBootSection {http} />
 
-  <KernelPackagesPanel names={['usb-storage', 'usb-wifi']} {http} />
+  <KernelPackagesPanel names={['usb-storage', 'usb-wifi', 'usb-wifi6']} {http} />
 {/if}
 
 <SectionLabel label={t('system.system')} id="system-label" />

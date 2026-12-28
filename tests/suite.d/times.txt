@@ -11,7 +11,7 @@
 17-ha-bridge 241
 18-device-state 66
 19-device-inputs 7
-20-orchestrator-ir 166
+20-orchestrator-ir 230
 26-unit-tests-b 440
 27-plugins 52
 28-command-api-edge-cases 10

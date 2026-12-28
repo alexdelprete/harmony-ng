@@ -210,6 +210,16 @@ const en = {
       'A number from {low} to {high}. Until then it is saved without a value, and the Hub sends nothing.',
     not_an_option:
       '{value} is not offered right now. It stays saved, and the Hub sends nothing until the device offers it again.',
+    way: 'What a press does',
+    set: 'Set to',
+    increase: 'Increase by',
+    decrease: 'Decrease by',
+    amount: 'Amount ({unit})',
+    amount_hint: 'In steps of {step}, up to {max} {unit}, from the value the device has then.',
+    by_range:
+      'A number up to {max} {unit}, more than 0. Until then it is saved without a value, and the Hub sends nothing.',
+    no_by:
+      'Home Assistant does not offer steps for this command right now. The Hub sends nothing until it does.',
   },
   device_new: {
     add: 'Add device',
@@ -382,6 +392,7 @@ const en = {
     title: 'Drivers',
     usb_storage: 'USB storage',
     usb_wifi: 'USB Wi-Fi adapter',
+    usb_wifi6: 'USB Wi-Fi 6/7 adapter',
     installing: 'Installing from the update source…',
     installed: 'Installed',
     restart: 'Installed: restart the Hub to use the adapter',
@@ -393,6 +404,8 @@ const en = {
     install: 'Install',
     remove: 'Remove',
     update: 'Update the Hub',
+    usb_bluetooth: 'USB Bluetooth adapter',
+    needed_bt: 'A USB Bluetooth adapter is set up: install its drivers',
   },
   session: {
     title: 'Sign in',
@@ -987,6 +1000,7 @@ const en = {
     stage_double: 'Double press',
     action_type: 'Action type',
     action_none: 'Unmapped (do nothing)',
+    action_event_only: 'Event only (no command)',
     action_command: 'Device command',
     action_activity_start: 'Start activity',
     action_activity_stop: 'Stop activity (Power off)',
@@ -1028,7 +1042,6 @@ const en = {
     changed_elsewhere:
       'The key map changed on the Hub. Reload it to see the change; your unsaved changes are then lost.',
     reload: 'Reload',
-    copy: 'Copy from a slot',
     copy_title: 'Copy to slot {slot}',
     copy_message: "The Hub replaces this slot's stored key map with the other slot's.",
     copy_drops_changes:
@@ -1046,6 +1059,27 @@ const en = {
       'Key mappings of slot {from} copied to slot {to}; slot {from} has no stored settings.',
     copy_empty: 'Nothing copied. The source has no button mappings this remote can use.',
     copy_failed: 'The Hub did not copy the slot: {error}',
+    copy_web: 'Web remote · {activity}',
+    copy_web_title: 'Copy to the web remote',
+    copy_keys_message:
+      'Copies the device commands of the keys both remotes have, in this activity only. Nothing reaches the Hub before you save.',
+    copy_keys_none: 'Nothing to copy: no key would change.',
+    copy_keys_changed: {
+      one: '{count} key will change: {keys}',
+      other: '{count} keys will change: {keys}',
+    },
+    copy_keys_same: {
+      one: '{count} key already sends the same: {keys}',
+      other: '{count} keys already send the same: {keys}',
+    },
+    copy_skipped_source: 'Skipped, no device command on the source: {keys}',
+    copy_skipped_kept: 'Skipped, used for something else on this remote: {keys}',
+    copy_skipped_absent: 'Skipped, not shown on the web remote: {keys}',
+    keys_copied: {
+      one: '{count} key copied. Save to keep it.',
+      other: '{count} keys copied. Save to keep them.',
+    },
+    copy_web_failed: 'The web remote could not be read: {error}',
     picture_label: 'Remote keys',
     live_hint: 'Press a key on the remote to find it here.',
     live_last: 'Last pressed on the remote: {key}',
@@ -1413,6 +1447,7 @@ const en = {
     state_stopped: 'Stopped',
     state_disabled: 'Disabled',
     state_incompatible: 'Needs an update',
+    state_on_demand: 'On demand',
     version: 'Version {version}',
     restarts: {
       one: 'restarted {count} time',
@@ -1823,6 +1858,10 @@ const en = {
     debug: 'Power debug log',
     debug_detail: 'Written to /tmp/power_debug.log on the remote',
     saved: 'Saved. A remote that is asleep gets the settings when it wakes.',
+    theme_missing_after_save:
+      'Saved, but the remote does not have the {theme} theme and kept {current}.',
+    theme_missing_after_save_unknown:
+      'Saved, but the remote does not have the {theme} theme and kept the one it had.',
     save_failed: 'The settings were not saved: {error}',
   },
   equipment: {
@@ -1920,6 +1959,7 @@ const en = {
     keypad_hint:
       'Arrow keys move, Enter is OK, Backspace is Back; media keys play, pause and seek.',
     volume_overline: 'Vol',
+    below_arrows: 'Below the arrows',
     modes: 'Remote mode',
     mode_buttons: 'Buttons',
     mode_keyboard: 'Keyboard',
@@ -2639,6 +2679,8 @@ const en = {
       '{sequence}, step {step}: its device is no longer on the Hub ({command}).',
     problem_step_command_missing: '{sequence}, step {step}: choose a command.',
     problem_step_command_unknown: '{sequence}, step {step}: {device} has no command {command}.',
+    problem_step_value_missing:
+      '{sequence}, step {step}: {command} of {device} has no value yet, so the Hub sends nothing. Choose one in the step.',
     problem_step_device_outside:
       '{sequence}, step {step}: {device} is not one of the activity’s devices, so the Hub does not turn it on.',
     problem_step_unconfirmed:
@@ -3050,9 +3092,10 @@ const en = {
       'A computer plugged into the Hub’s USB port can read and set its Wi-Fi network. Turn it off if others can plug in a cable.',
     usb_adapter: 'USB Wi-Fi adapter',
     usb_adapter_hint:
-      'A USB Wi-Fi 5 adapter plugged in at start becomes the Hub’s Wi-Fi, with 5 GHz networks.',
+      'A USB Wi-Fi 5, 6 or 7 adapter plugged in at start becomes the Hub’s Wi-Fi, with 5 GHz networks. Wi-Fi 6 and 7 work only when the system is on a USB stick.',
     usb_adapter_in_use: 'The adapter is the Hub’s Wi-Fi now.',
-    usb_adapter_not_found: 'On, but no adapter was found at the last start.',
+    usb_adapter_not_found:
+      'On, but no adapter was taken at the last start. Wi-Fi 6 and 7 adapters work only when the system is on a USB stick.',
     save_apply: 'Save and apply',
     save_reboot: 'Save and restart',
     ethernet_saved: 'Saved: used from the next start of the Hub.',
@@ -3321,6 +3364,39 @@ const en = {
     theme_system: 'System theme',
     theme_dark: 'Dark',
     theme_light: 'Light',
+  },
+  bt_adapters: {
+    title: 'Bluetooth adapters',
+    intro:
+      'With a second adapter (a USB dongle) each job can run on its own radio. Saving restarts Bluetooth.',
+    running: 'Running',
+    stopped: 'Not running',
+    default_label: 'Built-in',
+    label: 'Name',
+    found: 'Plugged in: {hci} ({bus})',
+    add: 'Add',
+    remove: 'Remove',
+    roles: 'Jobs',
+    role_ble_remote: 'Bluetooth remote',
+    role_hid_host: 'Keyboard and mouse for hosts',
+    role_page: 'Console wake',
+    role_adv: 'Advertising for plugins',
+    page_unsupported: 'This adapter cannot change its address: console wake does not work on it.',
+    save: 'Save adapters',
+    saved: 'Adapters saved: Bluetooth restarts.',
+    failed: 'Adapters not saved: {error}',
+    device_adapter: 'Bluetooth adapter',
+    device_adapter_default: 'Default ({name})',
+    device_adapter_hint: 'A paired host moved to another adapter has to pair again.',
+    repair: 'Saved. This device now uses another Bluetooth adapter: pair its host again.',
+    usb: 'USB Bluetooth adapter',
+    usb_hint: 'Set up a USB dongle next to the built-in radio',
+    waiting: 'Waiting for the USB adapter',
+    waiting_help:
+      'Save, let the drivers install, then restart the Hub with the adapter plugged in and add it here. From that restart the USB port stays in host mode: no USB connection to a computer.',
+    hid_host_moved: 'Paired hosts without an adapter of their own move too: pair them again.',
+    saved_restart:
+      'Adapters saved. Restart the Hub when the drivers are installed: the USB adapter works after that.',
   },
   bt: {
     status: 'Status',
@@ -3650,6 +3726,27 @@ const en = {
     copied: 'Timings copied',
     copy_failed: 'Could not copy the timings',
   },
+  usb_boot: {
+    legacy_uboot_ng:
+      'The data are on a USB stick of the old kind. Install U-Boot-NG (tools/install_kernel6.py --uboot-ng): the next start makes the stick a system that boots from it.',
+    legacy_pending:
+      'The data are on a USB stick of the old kind: the Hub makes the stick a system and restarts onto it, a few minutes after it starts.',
+    legacy_held:
+      'The data are on a USB stick of the old kind: a tool or an update is running, so the stick becomes a system at the next start.',
+    legacy_failed:
+      'The data are on a USB stick of the old kind: making the stick a system failed (/tmp/stick_convert.log). The next start tries again.',
+    legacy_not_started:
+      'The USB stick system did not start: the Hub runs with the data on the stick as before. See docs/USB_BOOT.md.',
+    title: 'Boot from USB',
+    running: 'Running from the USB stick: {name}',
+    boots_next: 'Boots next',
+    boot_next: 'Boot next',
+    flash: "The Hub's flash",
+    flash_note: 'Boots when the stick is out, or when no system is picked',
+    use_flash: 'Use the flash',
+    note: 'The pick takes effect at the next restart. If a system does not start, the flash starts instead. The stick is tried again after the next good start of the flash, and after a power cut.',
+    action_failed: 'The Hub refused: {error}',
+  },
   combine: {
     intro:
       'Make two or more devices into one device that sends each command its own way: infrared, Bluetooth, network or plugin. Activities, remote keys, favorites and layouts move to it, and the old devices are deleted.',
@@ -3678,30 +3775,6 @@ const en = {
     input_renamed: 'Input “{from}” becomes “{to}”',
     input_steps: 'Activities where an input becomes a start step: {count}',
     power_steps: 'Activities whose power steps change: {count}',
-  },
-  usb: {
-    title: 'USB storage',
-    data_on: 'Data, icons and plugins',
-    busy: 'An action is running on the Hub…',
-    on_stick: 'On the USB stick {device}: {free} free of {total}',
-    stick_missing: 'Set up on a USB stick that was missing at start: the Hub runs in rescue mode',
-    on_flash: "On the Hub's flash",
-    scan: 'Scan',
-    scan_title: 'Look for USB sticks?',
-    scan_message:
-      'The USB port switches to host mode until the next restart: a USB network to a computer stops.',
-    scan_note: "A stick on the Hub's USB port, through a USB hub cable, shows here after a scan.",
-    drivers_missing: 'The USB storage drivers are downloaded first.',
-    setup: 'Set up',
-    setup_title: 'Erase {device} ({size})?',
-    setup_message:
-      'Everything on the disk is erased. The Hub stops its services, formats the disk, copies its data and cache onto it and restarts on it. Without the stick at start, it runs in rescue mode.',
-    disable: 'Use the flash',
-    disable_title: 'Go back to the flash?',
-    disable_message:
-      'From the next restart the Hub uses its flash again, with the data as they were at the set-up. Later changes stay on the stick.',
-    load_failed: 'Could not read the USB storage: {error}',
-    action_failed: 'The Hub refused: {error}',
   },
   connection: {
     connected: '{name} · connected',
@@ -3768,12 +3841,32 @@ const en = {
     source_picons: 'Picons',
     search_placeholder: 'Search brands or channels…',
     country_all: 'All countries',
-    online_notice:
-      'Searching online icons contacts Harmony-NG/icon-catalog and external icon hosts over the internet. Logos belong to their respective trademark owners.',
     online_enable: 'Search online icons',
     online_loading: 'Loading icon catalog…',
     online_empty: 'No icons match your search.',
     online_error: 'Could not load icon catalog: {error}',
+    match_open: 'Icons from the catalog',
+    match_subtitle: 'For the ones without a picture of their own',
+    match_title: 'Icons from the catalog',
+    match_intro:
+      'Pictures from the online icon catalog for the items that have none of their own. Each one ticked is uploaded to the Hub and shown in the app and on the remotes.',
+    match_none: 'The catalog has no picture for the items without their own.',
+    match_unreadable: '{name}: could not be read',
+    match_apply: {
+      one: 'Use {count} picture',
+      other: 'Use {count} pictures',
+    },
+    match_failed: {
+      one: '{count} picture was not set: {error}',
+      other: '{count} pictures were not set: {error}',
+    },
+    archive_title: 'Logitech icon archive',
+    archive_installed: 'On the Hub ({size} MB).',
+    archive_absent:
+      'Not on the Hub: the icons in use are kept as files, and new icons come from the online catalog.',
+    archive_keep: 'Keep the archive',
+    archive_keep_hint:
+      'Off, the Hub keeps the icons in use as files and removes the archive to free flash. To put it back, deploy from a PC with deploy_hub.py --icon-archive.',
     upload_file: 'Choose image file',
     upload_url_label: 'Image URL',
     upload_url_placeholder: 'https://…',

@@ -103,6 +103,35 @@ int main(void) {
         failures++;
     }
 
+    /* rf_activity_is_music: the type decides; one that names no kind leaves it to the icon and name */
+    static const struct { const char *icon, *name, *type; int music; } kinds[] = {
+        { "tv.png", "Rabbit Hole", "ListenToMusic", 1 },  { NULL, "CD", "VirtualCdMulti", 1 },
+        { "music.png", "Concerts", "WatchTV", 0 },        { NULL, "Radio Times", "VirtualTelevisionN", 0 },
+        { NULL, "Spotify", "PlayGame", 0 },               { NULL, "Films", "VirtualDvd", 0 },
+        { NULL, "Listen to Music", "Custom", 1 },         { NULL, "Vinyl", "VirtualGeneric", 1 },
+        { "sonos.png", "Kitchen", "", 1 },                { "music.png", "Kitchen", NULL, 1 },
+        { NULL, "Watch TV", "Custom", 0 },                { NULL, "Good night", "Custom", 0 },
+        { NULL, "", "", 0 },                              { NULL, NULL, NULL, 0 },
+        /* "music" in the remote's languages, by the name of an activity whose icon names nothing */
+        { "custom.png", "Musik hören", "Custom", 1 },     { NULL, "Écouter de la musique", "Custom", 1 },
+        { NULL, "Muziek luisteren", "Custom", 1 },        { NULL, "Escuchar música", "Custom", 1 },
+        { NULL, "MÚSICA", "Custom", 1 },                  { NULL, "Ascolta musica", "Custom", 1 },
+        { NULL, "שמע מוזיקה", "Custom", 1 },              { NULL, "Musik von Apple TV", "Custom", 1 },
+        /* the icon decides before the name: a new activity has the TV icon */
+        { "watchtv.png", "Listen to Music", "Custom", 0 }, { "watchtv.png", "Musik hören", "Custom", 0 },
+        { NULL, "Soundbar Music", "Custom", 0 },          { NULL, "Soundbar Musik", "Custom", 0 },
+        { NULL, "Musik", "WatchTV", 0 },
+    };
+    for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
+        if (rf_activity_is_music(kinds[i].icon, kinds[i].name, kinds[i].type) == kinds[i].music) continue;
+        printf("FAIL music kind of '%s' (%s)\n", kinds[i].name ? kinds[i].name : "", kinds[i].type ? kinds[i].type : "");
+        failures++;
+    }
+
+    /* those words sort the activity only: its icon stays what it was */
+    expect(NULL, "Musik hören", "Custom", "watchtv");
+    expect(NULL, "Escuchar música", "Custom", "watchtv");
+
     if (failures) return 1;
     printf("ALL ICON MAPPING TESTS PASSED!\n");
     return 0;

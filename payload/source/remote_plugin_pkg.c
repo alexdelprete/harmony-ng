@@ -277,6 +277,10 @@ int rpkg_parse_manifest(const char *json, rpkg_manifest_t *m, char *err, size_t 
         const cJSON *entries = cJSON_GetObjectItemCaseSensitive(root, "entries");
         m->entries = entries ? mask_from(entries, entry_names, entry_bits, &bad) : RPKG_ENTRY_APPS;
         if (bad || !m->entries) { SET_ERR("manifest.json: \"entries\": apps, settings, device, activity"); goto out; }
+        /* a key of its own, not an entry: older software refuses an entry it does not know */
+        const cJSON *page = cJSON_GetObjectItemCaseSensitive(root, "page");
+        if (page && !cJSON_IsBool(page)) { SET_ERR("manifest.json: \"page\" must be true or false"); goto out; }
+        m->page = cJSON_IsTrue(page);
         static const char *const key_names[] = { "dpad", "ok", "back", "digits", "media", "colours", "channel", "touch", NULL };
         static const unsigned key_bits[] = { RPKG_KEY_DPAD, RPKG_KEY_OK, RPKG_KEY_BACK, RPKG_KEY_DIGITS,
                                              RPKG_KEY_MEDIA, RPKG_KEY_COLOURS, RPKG_KEY_CHANNEL, RPKG_KEY_TOUCH };

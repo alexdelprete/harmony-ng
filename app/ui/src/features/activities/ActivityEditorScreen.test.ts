@@ -1368,6 +1368,49 @@ describe('ActivityEditorScreen, Save on every step of an existing activity', () 
     expect(saves).toEqual([]);
   });
 
+  it('leaves a source list to the user, and says when its step has no value', async () => {
+    const player = {
+      id: '8',
+      name: 'Player',
+      type: 'HomeAssistant',
+      commands: [
+        {
+          name: 'Source',
+          kind: 'select',
+          class: 'input',
+          options: ['Game', 'Radio'],
+          ha: { key: 'media_player.source' },
+        },
+      ],
+    };
+    const hub = fakeHub([{ ...music, deviceIds: ['8'], startSequence: [], stopSequence: [] }]);
+    const get = hub.http.get.getMockImplementation()!;
+    hub.http.get.mockImplementation(async (path: string) =>
+      path === '/api/inventory' ? { devices: [...inventory.devices, player] } : get(path),
+    );
+    const { saves } = open({ id: '2' }, hub);
+    await openStep('Inputs');
+    const inputs = await screen.findByRole('radiogroup', { name: 'Player' });
+    expect(within(inputs).getByRole('radio', { name: 'No input change' })).toBeChecked();
+    expect(screen.queryByText(/^We filled these in/)).toBeNull();
+
+    await userEvent.click(within(inputs).getByRole('radio', { name: 'Source' }));
+    await userEvent.click(save());
+    expect(
+      await screen.findByText(
+        'Turn on, step 1: Source of Player has no value yet, so the Hub sends nothing. Choose one in the step.',
+      ),
+    ).toBeInTheDocument();
+    expect(saves).toEqual([]);
+
+    await openStep('Steps');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Value' }), 'Radio');
+    await userEvent.click(save());
+    expect(saves[0]).toMatchObject({
+      startSequence: [{ deviceId: '8', command: 'Source', value: 'Radio' }],
+    });
+  });
+
   it('shows Review first when the change brought a warning, and saves from there', async () => {
     const { saves } = open({ id: '2' });
     await openStep('Devices and roles');

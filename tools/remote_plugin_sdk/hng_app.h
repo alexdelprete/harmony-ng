@@ -41,7 +41,7 @@
 enum {
     HNG_EV_NONE = 0,
     HNG_EV_KEY,     /* action HNG_KEY_*, code (Linux), rf (Harmony) */
-    HNG_EV_TOUCH,   /* action HNG_TOUCH_*, x, y */
+    HNG_EV_TOUCH,   /* action HNG_TOUCH_*, x, y; HNG_TOUCH_UP: x0, y0 where the finger went down */
     HNG_EV_HUB,     /* json, len: a gateway answer or event */
     HNG_EV_PAUSE,   /* the screen goes off: the app is stopped right after */
     HNG_EV_RESUME,  /* the screen is back: draw a frame */
@@ -54,6 +54,7 @@ typedef struct {
     int action;
     int code, rf;
     int x, y;
+    int x0, y0;       /* -1: older software does not tell */
     const char *json; /* valid until the next hng_poll() */
     size_t len;
 } hng_event_t;
@@ -110,12 +111,19 @@ static inline int hng_open(hng_app_t *a) {
     return hng_send(a, hello, sizeof(hello));
 }
 
-static inline void hng_close(hng_app_t *a) {
-    uint8_t bye = HNG_APP_EXIT;
-    hng_send(a, &bye, 1);
+/* Opened as one of the remote's main pages ("page": true in the manifest)? Such an app ends with
+ * hng_close_to() when the user goes on past its first or last screen */
+static inline bool hng_is_page(const hng_app_t *a) { return a->entry && strcmp(a->entry, "page") == 0; }
+
+/* where: HNG_EXIT_BACK, or HNG_EXIT_NEXT to go to the main page after it */
+static inline void hng_close_to(hng_app_t *a, int where) {
+    uint8_t bye[2] = { HNG_APP_EXIT, (uint8_t)where };
+    hng_send(a, bye, where == HNG_EXIT_BACK ? 1 : 2);
     if (a->canvas) munmap(a->canvas, HNG_CANVAS_BYTES);
     a->canvas = NULL;
 }
+
+static inline void hng_close(hng_app_t *a) { hng_close_to(a, HNG_EXIT_BACK); }
 
 /* The buffer to draw the next frame in, NULL while remote_ui still copies both */
 static inline uint16_t *hng_canvas(hng_app_t *a) {
@@ -193,6 +201,8 @@ static inline int hng_poll(hng_app_t *a, hng_event_t *ev, int timeout_ms) {
                         ev->action = b[1];
                         ev->x = b[2] | b[3] << 8;
                         ev->y = b[4] | b[5] << 8;
+                        ev->x0 = n >= 10 ? b[6] | b[7] << 8 : -1;
+                        ev->y0 = n >= 10 ? b[8] | b[9] << 8 : -1;
                         return 1;
                     }
                     break;

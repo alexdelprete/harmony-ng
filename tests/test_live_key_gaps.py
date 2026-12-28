@@ -21,6 +21,11 @@ Checks:
 2. The same commands through POST /api/ir-send keep the gaps.
 3. A press that is 500 ms old is sent, one that is 1500 ms old is skipped (HUB_KEY_STALE_MS is
    1000; it was 300), and an old release always runs.
+4. While a client's command waits its gap (#1212): a key of the remote goes out at once and the
+   command after it still gets its gap; the client's release does not pass its own press; the same
+   key pressed on the remote does not swallow the client's tap, unless they are one press (90 ms),
+   and then the remote's goes out; a key held on the remote does not
+   keep the command waiting until it is let go.
 """
 
 import json
@@ -28,6 +33,7 @@ import os
 import socket
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -78,6 +84,14 @@ def send_key(path, seq, device, command, action, age_ms=0):
                              "action": action, "deviceId": device, "command": command}).encode(), path)
     finally:
         s.close()
+
+
+def post_later(hub, device, command, **fields):
+    """POST /api/ir-send on a thread of its own (it answers when the command went out)"""
+    body = dict({"deviceId": device, "command": command}, **fields)
+    t = threading.Thread(target=hub.http_post, args=("/api/ir-send", body), kwargs={"timeout": 30})
+    t.start()
+    return t
 
 
 def gaps(cmds):
@@ -170,6 +184,122 @@ def main():
                   "a press 1500 ms old is skipped and logged", str(got))
             check(got[-1:] == ["RELEASE"] and "#8 DirectionUp release skipped" not in text,
                   "a release 5000 ms old still runs", str(got))
+
+            print("[*] a client's command waits its gap (500 ms, another device)")
+            seq = [20]
+
+            def key(device, command, action):
+                seq[0] += 1
+                send_key(sock_path, seq[0], device, command, action)
+
+            def first(device, command):
+                time.sleep(1.0)
+                pipe.clear()
+                hub.http_post("/api/ir-send", {"deviceId": device, "command": command})
+                return time.monotonic() * 1000
+
+            t0 = first("7", "DirectionUp")
+            tap = post_later(hub, "8", "Home")
+            time.sleep(0.1)
+            key("7", "Select", "press")
+            key("7", "Select", "release")
+            tap.join()
+            cmds = pipe.wait(4)
+            check([c["command"] for c in cmds] == ["KBD 52", "KBD_DOWN 28", "RELEASE", "CONSUMER 223"],
+                  "a key of the remote passes the waiting command", str([c["command"] for c in cmds]))
+            if len(cmds) == 4:
+                check(cmds[1]["ms"] - t0 < 300, "it does not wait the client's gap", "%.0f ms" % (cmds[1]["ms"] - t0))
+                check(cmds[3]["ms"] - cmds[2]["ms"] >= 490, "the client's command keeps its gap after that key",
+                      "gap %.1f ms" % (cmds[3]["ms"] - cmds[2]["ms"]))
+
+            first("8", "Home")
+            press = post_later(hub, "7", "DirectionUp", action="press")
+            time.sleep(0.1)
+            release = post_later(hub, "7", "DirectionUp", action="release")
+            press.join()
+            release.join()
+            got = [c["command"] for c in pipe.wait(3)]
+            check(got == ["CONSUMER 223", "KBD_DOWN 52", "RELEASE"], "a client's release does not pass its press", str(got))
+
+            first("8", "Home")
+            tap = post_later(hub, "7", "DirectionUp")
+            time.sleep(0.25)
+            key("7", "DirectionUp", "press")
+            key("7", "DirectionUp", "release")
+            tap.join()
+            got = [c["command"] for c in pipe.wait(4)]
+            check(sorted(got) == ["CONSUMER 223", "KBD 52", "KBD_DOWN 52", "RELEASE"],
+                  "the same key pressed on the remote 250 ms later does not swallow the client's tap", str(got))
+
+            first("7", "DirectionUp")
+            taps = [post_later(hub, "8", "Home")]  # waits its gap, the next one its turn
+            time.sleep(0.05)
+            taps.append(post_later(hub, "7", "Select"))
+            time.sleep(0.25)
+            key("7", "Select", "press")
+            key("7", "Select", "release")
+            for x in taps:
+                x.join()
+            got = [c["command"] for c in pipe.wait(5)]
+            check(got == ["KBD 52", "KBD_DOWN 28", "RELEASE", "CONSUMER 223", "KBD 28"],
+                  "nor a tap that still waits its turn", str(got))
+
+            first("8", "Home")
+            taps = [post_later(hub, "7", "DirectionUp")]
+            time.sleep(0.03)
+            taps.append(post_later(hub, "7", "DirectionUp"))
+            for x in taps:
+                x.join()
+            time.sleep(0.5)
+            got = [c["command"] for c in pipe.wait(2)]
+            check(got == ["CONSUMER 223", "KBD 52"], "the same tap twice, 30 ms apart, goes out once", str(got))
+
+            first("8", "Home")
+            sent = [post_later(hub, "7", "DirectionUp")]
+            for command, fields in (("DirectionUp", {"action": "press"}), ("DirectionUp", {"action": "release"})):
+                time.sleep(0.12)
+                sent.append(post_later(hub, "7", command, **fields))
+            for x in sent:
+                x.join()
+            got = [c["command"] for c in pipe.wait(4)]
+            check(got == ["CONSUMER 223", "KBD 52", "KBD_DOWN 52", "RELEASE"],
+                  "a second press of a waiting command: its release does not pass it", str(got))
+
+            first("8", "Home")
+            sent = []
+            for command in ("DirectionUp", "DirectionUp", "DirectionDown"):
+                sent.append(post_later(hub, "7", command))
+                time.sleep(0.12)
+            for x in sent:
+                x.join()
+            got = [c["command"] for c in pipe.wait(4)]
+            check(got == ["CONSUMER 223", "KBD 52", "KBD 52", "KBD 51"],
+                  "nor does a command that came after it", str(got))
+
+            t0 = first("8", "Home")
+            tap = post_later(hub, "7", "DirectionUp")
+            time.sleep(0.04)
+            key("7", "DirectionUp", "press")
+            key("7", "DirectionUp", "release")
+            tap.join()
+            time.sleep(0.5)
+            cmds = pipe.wait(3)
+            got = [c["command"] for c in cmds]
+            check(got == ["CONSUMER 223", "KBD_DOWN 52", "RELEASE"] and cmds[1]["ms"] - t0 < 300,
+                  "the same key 40 ms after a waiting tap: the remote's goes out, at once, and only that", str(got))
+
+            time.sleep(1.0)
+            pipe.clear()
+            key("7", "DirectionUp", "press")
+            t0 = time.monotonic() * 1000
+            tap = post_later(hub, "8", "Home")
+            for _ in range(12):  # held for 3.6 s, a hold every 300 ms as a remote sends them
+                time.sleep(0.3)
+                key("7", "DirectionUp", "hold")
+            key("7", "DirectionUp", "release")
+            tap.join()
+            at = [c["ms"] - t0 for c in pipe.wait(2) if c["command"] == "CONSUMER 223"]
+            check(at and at[0] < 2000, "a key held on the remote does not keep a client's command waiting", str(at))
     return finish()
 
 

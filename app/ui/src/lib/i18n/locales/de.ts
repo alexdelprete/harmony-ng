@@ -201,6 +201,17 @@ const de: Catalog = {
       'Eine Zahl von {low} bis {high}. Bis dahin wird ohne Wert gespeichert, und der Hub sendet nichts.',
     not_an_option:
       '{value} wird gerade nicht angeboten. Der Wert bleibt gespeichert, und der Hub sendet nichts, bis das Gerät ihn wieder anbietet.',
+    way: 'Was ein Tastendruck tut',
+    set: 'Setzen auf',
+    increase: 'Erhöhen um',
+    decrease: 'Verringern um',
+    amount: 'Betrag ({unit})',
+    amount_hint:
+      'In Schritten von {step}, bis {max} {unit}, ausgehend vom Wert, den das Gerät dann hat.',
+    by_range:
+      'Eine Zahl bis {max} {unit}, größer als 0. Bis dahin wird ohne Wert gespeichert, und der Hub sendet nichts.',
+    no_by:
+      'Home Assistant bietet für diesen Befehl gerade keine Schritte an. Der Hub sendet nichts, bis es das tut.',
   },
   device_new: {
     add: 'Gerät hinzufügen',
@@ -379,6 +390,7 @@ const de: Catalog = {
     title: 'Treiber',
     usb_storage: 'USB-Speicher',
     usb_wifi: 'USB-WLAN-Adapter',
+    usb_wifi6: 'USB-WLAN-6/7-Adapter',
     installing: 'Wird von der Update-Quelle installiert…',
     installed: 'Installiert',
     restart: 'Installiert: Hub neu starten, um den Adapter zu nutzen',
@@ -390,6 +402,8 @@ const de: Catalog = {
     install: 'Installieren',
     remove: 'Entfernen',
     update: 'Hub aktualisieren',
+    usb_bluetooth: 'USB-Bluetooth-Adapter',
+    needed_bt: 'Ein USB-Bluetooth-Adapter ist eingerichtet: Treiber installieren',
   },
   session: {
     title: 'Anmelden',
@@ -1010,6 +1024,7 @@ const de: Catalog = {
     stage_double: 'Doppelklick',
     action_type: 'Aktionstyp',
     action_none: 'Nicht belegt',
+    action_event_only: 'Nur Ereignis (kein Befehl)',
     action_command: 'Gerätebefehl',
     action_activity_start: 'Aktion starten',
     action_activity_stop: 'Aktion beenden (Aus)',
@@ -1053,7 +1068,6 @@ const de: Catalog = {
     changed_elsewhere:
       'Die Tastenbelegung wurde auf dem Hub geändert. Neu laden, um die Änderung zu sehen; nicht gespeicherte Änderungen gehen dabei verloren.',
     reload: 'Neu laden',
-    copy: 'Von einem Platz kopieren',
     copy_title: 'In Platz {slot} kopieren',
     copy_message:
       'Der Hub ersetzt die gespeicherte Tastenbelegung dieses Platzes durch die des anderen.',
@@ -1074,6 +1088,27 @@ const de: Catalog = {
     copy_empty:
       'Nichts kopiert. Die Quelle enthält keine für diese Fernbedienung nutzbaren Tastenbelegungen.',
     copy_failed: 'Der Hub hat den Platz nicht kopiert: {error}',
+    copy_web: 'Web-Fernbedienung · {activity}',
+    copy_web_title: 'In die Web-Fernbedienung kopieren',
+    copy_keys_message:
+      'Kopiert die Gerätebefehle der Tasten, die beide Fernbedienungen haben, nur in dieser Aktivität. Vor dem Speichern wird nichts an den Hub gesendet.',
+    copy_keys_none: 'Nichts zu kopieren: Keine Taste würde sich ändern.',
+    copy_keys_changed: {
+      one: '{count} Taste wird geändert: {keys}',
+      other: '{count} Tasten werden geändert: {keys}',
+    },
+    copy_keys_same: {
+      one: '{count} Taste sendet bereits dasselbe: {keys}',
+      other: '{count} Tasten senden bereits dasselbe: {keys}',
+    },
+    copy_skipped_source: 'Übersprungen, kein Gerätebefehl in der Quelle: {keys}',
+    copy_skipped_kept: 'Übersprungen, auf dieser Fernbedienung anders verwendet: {keys}',
+    copy_skipped_absent: 'Übersprungen, auf der Web-Fernbedienung nicht angezeigt: {keys}',
+    keys_copied: {
+      one: '{count} Taste kopiert. Zum Behalten speichern.',
+      other: '{count} Tasten kopiert. Zum Behalten speichern.',
+    },
+    copy_web_failed: 'Die Web-Fernbedienung konnte nicht gelesen werden: {error}',
     picture_label: 'Tasten der Fernbedienung',
     live_hint: 'Drücke eine Taste auf der Fernbedienung, um sie hier zu finden.',
     live_last: 'Zuletzt auf der Fernbedienung gedrückt: {key}',
@@ -1449,6 +1484,7 @@ const de: Catalog = {
     state_stopped: 'Gestoppt',
     state_disabled: 'Deaktiviert',
     state_incompatible: 'Update nötig',
+    state_on_demand: 'Bei Bedarf',
     version: 'Version {version}',
     restarts: {
       one: '{count}-mal neu gestartet',
@@ -1888,6 +1924,10 @@ const de: Catalog = {
     debug_detail: 'Wird auf der Fernbedienung in /tmp/power_debug.log geschrieben',
     saved:
       'Gespeichert. Eine Fernbedienung im Ruhezustand erhält die Einstellungen beim Aufwachen.',
+    theme_missing_after_save:
+      'Gespeichert, aber die Fernbedienung hat das Design {theme} nicht und hat {current} behalten.',
+    theme_missing_after_save_unknown:
+      'Gespeichert, aber die Fernbedienung hat das Design {theme} nicht und hat das bisherige behalten.',
     save_failed: 'Die Einstellungen wurden nicht gespeichert: {error}',
   },
   equipment: {
@@ -1985,6 +2025,7 @@ const de: Catalog = {
     keypad_hint:
       'Pfeiltasten bewegen, Eingabe ist OK, Rücktaste ist Zurück; Medientasten spielen, pausieren und spulen.',
     volume_overline: 'Laut',
+    below_arrows: 'Unter den Pfeilen',
     modes: 'Fernbedienungsmodus',
     mode_buttons: 'Tasten',
     mode_keyboard: 'Tastatur',
@@ -2730,6 +2771,8 @@ const de: Catalog = {
     problem_step_command_missing: '{sequence}, Schritt {step}: wähle einen Befehl.',
     problem_step_command_unknown:
       '{sequence}, Schritt {step}: {device} hat keinen Befehl {command}.',
+    problem_step_value_missing:
+      '{sequence}, Schritt {step}: {command} von {device} hat noch keinen Wert, der Hub sendet also nichts. Im Schritt einen wählen.',
     problem_step_device_outside:
       '{sequence}, Schritt {step}: {device} gehört nicht zu den Geräten der Aktion, der Hub schaltet es also nicht ein.',
     problem_step_unconfirmed:
@@ -3158,9 +3201,10 @@ const de: Catalog = {
       'Ein Computer am USB-Anschluss des Hubs kann sein WLAN lesen und festlegen. Schalten Sie das aus, wenn andere ein Kabel einstecken können.',
     usb_adapter: 'USB-WLAN-Adapter',
     usb_adapter_hint:
-      'Ein USB-WLAN-Adapter mit Wi-Fi 5, der beim Start eingesteckt ist, wird das WLAN des Hubs, mit Netzen auf 5 GHz.',
+      'Ein USB-WLAN-Adapter mit Wi-Fi 5, 6 oder 7, der beim Start eingesteckt ist, wird das WLAN des Hubs, mit Netzen auf 5 GHz. Wi-Fi 6 und 7 gehen nur, wenn das System auf einem USB-Stick ist.',
     usb_adapter_in_use: 'Der Adapter ist jetzt das WLAN des Hubs.',
-    usb_adapter_not_found: 'Ein, aber beim letzten Start wurde kein Adapter gefunden.',
+    usb_adapter_not_found:
+      'Ein, aber beim letzten Start wurde kein Adapter übernommen. Wi-Fi-6- und -7-Adapter funktionieren nur, wenn das System auf einem USB-Stick läuft.',
     save_apply: 'Speichern und anwenden',
     save_reboot: 'Speichern und neu starten',
     ethernet_saved: 'Gespeichert: gilt ab dem nächsten Start des Hubs.',
@@ -3439,6 +3483,42 @@ const de: Catalog = {
     theme_system: 'Systemdesign',
     theme_dark: 'Dunkel',
     theme_light: 'Hell',
+  },
+  bt_adapters: {
+    title: 'Bluetooth-Adapter',
+    intro:
+      'Mit einem zweiten Adapter (einem USB-Dongle) kann jede Aufgabe ihr eigenes Funkmodul nutzen. Speichern startet Bluetooth neu.',
+    running: 'Läuft',
+    stopped: 'Läuft nicht',
+    default_label: 'Eingebaut',
+    label: 'Name',
+    found: 'Angeschlossen: {hci} ({bus})',
+    add: 'Hinzufügen',
+    remove: 'Entfernen',
+    roles: 'Aufgaben',
+    role_ble_remote: 'Bluetooth-Fernbedienung',
+    role_hid_host: 'Tastatur und Maus für Hosts',
+    role_page: 'Konsole aufwecken',
+    role_adv: 'Advertising für Plugins',
+    page_unsupported:
+      'Dieser Adapter kann seine Adresse nicht ändern: Konsole aufwecken funktioniert mit ihm nicht.',
+    save: 'Adapter speichern',
+    saved: 'Adapter gespeichert: Bluetooth startet neu.',
+    failed: 'Adapter nicht gespeichert: {error}',
+    device_adapter: 'Bluetooth-Adapter',
+    device_adapter_default: 'Standard ({name})',
+    device_adapter_hint:
+      'Ein gekoppelter Host, der zu einem anderen Adapter wechselt, muss neu gekoppelt werden.',
+    repair:
+      'Gespeichert. Dieses Gerät nutzt jetzt einen anderen Bluetooth-Adapter: Koppeln Sie seinen Host neu.',
+    usb: 'USB-Bluetooth-Adapter',
+    usb_hint: 'Einen USB-Dongle neben dem eingebauten Funkmodul einrichten',
+    waiting: 'Wartet auf den USB-Adapter',
+    waiting_help:
+      'Speichern Sie, lassen Sie die Treiber installieren, starten Sie dann den Hub mit eingestecktem Adapter neu und fügen Sie ihn hier hinzu. Ab diesem Neustart bleibt der USB-Anschluss im Host-Modus: keine USB-Verbindung zu einem Computer.',
+    hid_host_moved: 'Gekoppelte Hosts ohne eigenen Adapter wechseln mit: Koppeln Sie sie neu.',
+    saved_restart:
+      'Adapter gespeichert. Starten Sie den Hub neu, wenn die Treiber installiert sind: Danach funktioniert der USB-Adapter.',
   },
   bt: {
     status: 'Status',
@@ -3776,6 +3856,27 @@ const de: Catalog = {
     copied: 'Zeiten kopiert',
     copy_failed: 'Die Zeiten konnten nicht kopiert werden',
   },
+  usb_boot: {
+    legacy_uboot_ng:
+      'Die Daten liegen auf einem USB-Stick der alten Art. Installieren Sie U-Boot-NG (tools/install_kernel6.py --uboot-ng): Der nächste Start macht den Stick zu einem System, das davon startet.',
+    legacy_pending:
+      'Die Daten liegen auf einem USB-Stick der alten Art: Der Hub macht den Stick einige Minuten nach dem Start zu einem System und startet davon neu.',
+    legacy_held:
+      'Die Daten liegen auf einem USB-Stick der alten Art: Ein Werkzeug oder ein Update läuft, daher wird der Stick beim nächsten Start zum System.',
+    legacy_failed:
+      'Die Daten liegen auf einem USB-Stick der alten Art: Den Stick zum System zu machen ist fehlgeschlagen (/tmp/stick_convert.log). Der nächste Start versucht es erneut.',
+    legacy_not_started:
+      'Das System auf dem USB-Stick ist nicht gestartet: Der Hub läuft wie bisher mit den Daten auf dem Stick. Siehe docs/USB_BOOT.md.',
+    title: 'Vom USB-Stick starten',
+    running: 'Läuft vom USB-Stick: {name}',
+    boots_next: 'Startet als Nächstes',
+    boot_next: 'Als Nächstes starten',
+    flash: 'Flash-Speicher des Hubs',
+    flash_note: 'Startet, wenn der Stick fehlt oder kein System gewählt ist',
+    use_flash: 'Flash verwenden',
+    note: 'Die Wahl gilt ab dem nächsten Neustart. Startet ein System nicht, startet stattdessen der Flash. Der Stick wird nach dem nächsten erfolgreichen Start des Flash und nach einem Stromausfall wieder versucht.',
+    action_failed: 'Der Hub hat abgelehnt: {error}',
+  },
   combine: {
     intro:
       'Mache aus zwei oder mehr Geräten ein Gerät, das jeden Befehl auf seinem eigenen Weg sendet: Infrarot, Bluetooth, Netzwerk oder Plugin. Aktivitäten, Fernbedienungstasten, Favoriten und Layouts wechseln zu ihm, und die alten Geräte werden gelöscht.',
@@ -3806,32 +3907,6 @@ const de: Catalog = {
     input_renamed: 'Eingang „{from}“ wird zu „{to}“',
     input_steps: 'Aktivitäten, in denen ein Eingang zu einem Startschritt wird: {count}',
     power_steps: 'Aktivitäten, deren Ein-/Aus-Schritte sich ändern: {count}',
-  },
-  usb: {
-    title: 'USB-Speicher',
-    data_on: 'Daten, Symbole und Plugins',
-    busy: 'Auf dem Hub läuft eine Aktion…',
-    on_stick: 'Auf dem USB-Stick {device}: {free} frei von {total}',
-    stick_missing:
-      'Auf einem USB-Stick eingerichtet, der beim Start fehlte: Der Hub läuft im Rettungsmodus',
-    on_flash: 'Im Flash-Speicher des Hubs',
-    scan: 'Suchen',
-    scan_title: 'Nach USB-Sticks suchen?',
-    scan_message:
-      'Der USB-Anschluss wechselt bis zum nächsten Neustart in den Host-Modus: Ein USB-Netzwerk zu einem Computer endet.',
-    scan_note:
-      'Ein Stick am USB-Anschluss des Hubs, über ein USB-Hub-Kabel, erscheint hier nach einer Suche.',
-    drivers_missing: 'Die USB-Speichertreiber werden zuerst heruntergeladen.',
-    setup: 'Einrichten',
-    setup_title: '{device} ({size}) löschen?',
-    setup_message:
-      'Alles auf dem Datenträger wird gelöscht. Der Hub stoppt seine Dienste, formatiert den Datenträger, kopiert seine Daten und seinen Cache darauf und startet davon neu. Ohne den Stick beim Start läuft er im Rettungsmodus.',
-    disable: 'Flash verwenden',
-    disable_title: 'Zurück zum Flash-Speicher?',
-    disable_message:
-      'Ab dem nächsten Neustart nutzt der Hub wieder seinen Flash-Speicher, mit den Daten vom Zeitpunkt der Einrichtung. Spätere Änderungen bleiben auf dem Stick.',
-    load_failed: 'Der USB-Speicher konnte nicht gelesen werden: {error}',
-    action_failed: 'Der Hub hat abgelehnt: {error}',
   },
   connection: {
     connected: '{name} · verbunden',
@@ -3898,12 +3973,32 @@ const de: Catalog = {
     source_picons: 'Picons',
     search_placeholder: 'Marken oder Sender suchen…',
     country_all: 'Alle Länder',
-    online_notice:
-      'Die Online-Symbolsuche verbindet sich mit Harmony-NG/icon-catalog und externen Hosts im Internet. Logos gehören den jeweiligen Markeninhabern.',
     online_enable: 'Online-Symbole suchen',
     online_loading: 'Symbolkatalog wird geladen…',
     online_empty: 'Keine passenden Symbole gefunden.',
     online_error: 'Symbolkatalog konnte nicht geladen werden: {error}',
+    match_open: 'Symbole aus dem Katalog',
+    match_subtitle: 'Bilder für Einträge ohne eigenes Bild',
+    match_title: 'Symbole aus dem Katalog',
+    match_intro:
+      'Die Bilder des Online-Symbolkatalogs für Einträge ohne eigenes Bild. Jedes angehakte wird auf den Hub hochgeladen und in der App und auf den Fernbedienungen gezeigt.',
+    match_none: 'Der Katalog hat kein Bild für die Einträge ohne eigenes Bild.',
+    match_unreadable: '{name}: konnte nicht gelesen werden',
+    match_apply: {
+      one: '{count} Bild verwenden',
+      other: '{count} Bilder verwenden',
+    },
+    match_failed: {
+      one: '{count} Bild wurde nicht gesetzt: {error}',
+      other: '{count} Bilder wurden nicht gesetzt: {error}',
+    },
+    archive_title: 'Logitech-Symbolarchiv',
+    archive_installed: 'Auf dem Hub ({size} MB).',
+    archive_absent:
+      'Nicht auf dem Hub: Die verwendeten Symbole sind als Dateien erhalten, neue Symbole kommen aus dem Online-Katalog.',
+    archive_keep: 'Archiv behalten',
+    archive_keep_hint:
+      'Aus: Der Hub behält die verwendeten Symbole als Dateien und entfernt das Archiv, um Flash-Speicher freizugeben. Zurück holen lässt es sich von einem PC mit deploy_hub.py --icon-archive.',
     upload_file: 'Bilddatei wählen',
     upload_url_label: 'Bild-URL',
     upload_url_placeholder: 'https://…',

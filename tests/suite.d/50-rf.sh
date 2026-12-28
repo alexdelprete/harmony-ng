@@ -9,6 +9,12 @@ RF50_MOCK=$(mktemp -d /tmp/hng_rf50.XXXXXX)
 build_test -Wall -O2 -include sys/stat.h -include time.h -Dmain=hub_rf_main -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_ack_match" "$SCRIPT_DIR/test_rf_ack_match.c" \
     $RF50_SRCS "$REPO_ROOT/payload/source/cJSON.c" -lpthread -lm && "$BUILD_DIR/test_rf_ack_match"
 
+# A remote system update (kernel + root file system) cut at any step, unconfirmed, refused
+python3 "$SCRIPT_DIR/test_remote_system_update.py"
+# The windowed sender: paced by the radio's delivery reports, a lost frame, more than 65535 chunks
+build_test -Wall -O2 -include sys/stat.h -include time.h -Dmain=hub_rf_main -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_window" "$SCRIPT_DIR/test_rf_window.c" \
+    $RF50_SRCS "$REPO_ROOT/payload/source/cJSON.c" -lpthread -lm && "$BUILD_DIR/test_rf_window"
+
 # Streamed config push: a remote that loses frames and ACKs still gets every frame once, in order
 # hub_rf's remote plugin requests: control ACKs, the plugin list with the remote's free space, app state
 build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_plugin" "$SCRIPT_DIR/test_rf_plugin.c" \
@@ -87,6 +93,10 @@ rm -rf "$RF50_MOCK"
 build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_sleep" "$SCRIPT_DIR/test_rf_sleep.c" \
     "$REPO_ROOT/payload/source/rf_sleep.c" "$REPO_ROOT/payload/source/cJSON.c" -lpthread -lm && "$BUILD_DIR/test_rf_sleep"
 
+# The reported state of commands on the remotes' buttons (RF_MSG_UI_STATE): the daemon's state
+# file to the buttons and device rows of each remote's config, acknowledged, again when heard
+build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_cmdstate" "$SCRIPT_DIR/test_rf_cmdstate.c" \
+    "$REPO_ROOT/payload/source/rf_cmdstate.c" -lpthread && "$BUILD_DIR/test_rf_cmdstate"
 # The step of a running switch for the remotes' switch screen: hub_daemon's file, and the
 # RF_MSG_STEP_STATE frames hub_rf makes of it (who gets one, when, and what it says)
 build_test -Wall -Wextra -O2 -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_step_state" \

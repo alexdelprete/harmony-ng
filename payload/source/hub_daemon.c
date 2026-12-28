@@ -9,6 +9,7 @@
 #include "hw_macro.h"
 #include "bt_script.h"
 #include "http_server.h"
+#include "plugin_events.h"
 #include "plugin_mgr.h"
 #include "plugin_ipc.h"
 #include "ws_server.h"
@@ -27,6 +28,7 @@
 #include "sleep_timer.h"
 #include "hub_mqtt.h"
 #include "hub_led.h"
+#include "icon_trim.h"
 #include "hub_cmd.h"
 #include "hub_ntp.h"
 #include "http_api_system.h"
@@ -40,6 +42,7 @@
 #include "key_latency.h"
 #include "net_action.h"
 #include "bt_ack.h"
+#include "bt_route.h"
 #include "harmony_version.h"
 #include "wifi_config.h"
 #include "http_util.h"
@@ -339,7 +342,7 @@ int main(int argc, char **argv) {
     hub_events_init();
     orch_init();
     hw_set_macro_handler(hw_macro_start);
-    hw_set_bt_script_handler(bt_script_start);
+    hw_set_bt_script_handler(bt_script_start_to);
     hw_set_remote_ir_handler(hub_cmd_remote_ir_send); /* "RF remote" commands (IR_PORT_REMOTE) */
     hw_macro_set_mqtt_login(hub_mqtt_broker_has_login);
     orch_set_mqtt_login(hub_mqtt_broker_has_login);
@@ -363,6 +366,10 @@ int main(int argc, char **argv) {
     if (hub_events_subscribe(hbus_event_sink, NULL) != 0) {
         fprintf(stderr, "[-] Could not subscribe the Logitech shim sink to the event bus\n");
     }
+    /* Events for the plugins that ask for them in their manifest */
+    if (plugin_events_init() != 0) {
+        fprintf(stderr, "[-] Could not subscribe the plugin events to the event bus\n");
+    }
     /* A timer does not survive a restart: no state left for hub_rf to show on the remotes */
     unlink(SLEEP_TIMER_STATE_FILE);
     /* The sleep timer ends with its activity (a stop, or another activity started) */
@@ -378,6 +385,10 @@ int main(int argc, char **argv) {
     /* hub_btstack's replies and link events (bt_ack.h, roadmap 3.3): its links drive the
      * bt_link device state from here on; without it the state watcher reads its status file */
     bt_ack_set_links_listener(device_state_feed_bt_links);
+    /* one hub_btstack per Bluetooth adapter (bt_route.h, docs/API.md 6.10): link_sync to each
+     * configured instance, before the reader starts asking */
+    bt_route_set_instances_listener(bt_ack_set_instances);
+    bt_route_reload();
     hw_bt_events_init();
     if (bt_reply_sock && bt_ack_start(bt_reply_sock) != 0) {
         fprintf(stderr, "[-] Bluetooth reply socket not started: Bluetooth commands go unacknowledged\n");
@@ -411,6 +422,14 @@ int main(int argc, char **argv) {
 
     /* 3. MQTT Client */
     hub_mqtt_init();
+    /* The Logitech icon archive: only the icons the configuration uses stay (icon_trim.h), a
+     * minute after the start so it does not slow the first requests */
+#ifdef TEST_HARNESS
+    /* only in the tests that ask for it (tests/test_icon_trim.py): others keep their archive */
+    if (getenv("HARMONY_TEST_ICON_TRIM_DELAY")) icon_trim_start(atoi(getenv("HARMONY_TEST_ICON_TRIM_DELAY")));
+#else
+    icon_trim_start(60);
+#endif
 
     /* 4. Plugin IPC & Lifecycle Manager */
     if (plugin_ipc_init() != 0) {
@@ -552,6 +571,7 @@ int main(int argc, char **argv) {
     }
 
     HUB_LOG_NOTICE("Shutting down hub_daemon...");
+    plugin_events_shutdown();
     plugin_mgr_shutdown();
     plugin_ipc_shutdown();
     hw_macro_cancel_all();

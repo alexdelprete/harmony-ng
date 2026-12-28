@@ -1,17 +1,20 @@
 import type { HubHttpClient } from './http';
 import type { KernelPackage, KernelPackagesStatus } from './types';
 
+type PackagesHttp = Pick<HubHttpClient, 'get' | 'post'>;
+
 /**
  * Kernel module packages (docs/KERNEL_PACKAGES.md, docs/API.md 1.5): drivers the Hub downloads
- * from its update source when it needs them (USB storage, USB Wi-Fi adapters). The Hub installs
- * them by itself; the UI shows the state and offers the action that resolves a stuck one.
+ * from its update source when it needs them (USB storage, USB Wi-Fi and Bluetooth
+ * adapters). The Hub installs them by itself; the UI shows the state and offers the action that
+ * resolves a stuck one.
  */
-export function getKernelPackages(http: HubHttpClient): Promise<KernelPackagesStatus> {
+export function getKernelPackages(http: PackagesHttp): Promise<KernelPackagesStatus> {
   return http.get<KernelPackagesStatus>('/api/kernel-packages');
 }
 
 export function kernelPackageAction(
-  http: HubHttpClient,
+  http: PackagesHttp,
   action: 'install' | 'remove',
   name: string,
 ): Promise<unknown> {

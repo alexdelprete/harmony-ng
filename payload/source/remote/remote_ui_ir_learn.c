@@ -268,6 +268,7 @@ void ui_ir_learn_tick(uint64_t now) {
 }
 
 void ui_ir_learn_action(int idx) {
+    ui_press_drop_tap();
     ir_learn_stage_t st = s_stage;
     if (st == IR_LEARN_RESULT) {
         if (idx == 0) {

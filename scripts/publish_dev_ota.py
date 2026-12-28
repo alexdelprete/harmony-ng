@@ -73,11 +73,15 @@ ALLOWED = {
     # the shared-library remote image (rf_ota.h RF_OTA_SHARED_IMAGE): v4-time64 builds only
     "bin/arm/remote_ui-shared.ota.gz": False,
     "kernel6/harmony-hub-flash.uImage": True,
+    # the kernel of a system on a USB stick (docs/USB_BOOT.md): optional, a build from before it has none
+    "kernel6/harmony-hub-usb.uImage": False,
     "kernel6/harmony-hub-rootfs.sqfs": True,
     # the kernel module packages of that system (docs/KERNEL_PACKAGES.md, build/kernel6/packages.list):
     # optional, a build from before them has none
     "kernel6/pkg/usb-storage.tar.gz": False,
     "kernel6/pkg/usb-wifi.tar.gz": False,
+    "kernel6/pkg/usb-wifi6.tar.gz": False,
+    "kernel6/pkg/usb-bluetooth.tar.gz": False,
     # the kernel build they fit (update.sh finds the release of the running system by it)
     "kernel6/kbuild-id": False,
 }

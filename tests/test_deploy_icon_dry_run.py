@@ -68,7 +68,7 @@ def main():
         spec.loader.exec_module(dh)
         for name in dh.REQUIRED_HUB_BINARIES:
             (b / "bin" / name).write_bytes(b"")
-        d = dh.HubDeployer(hub_host="hub.invalid", ssh_key="/nonexistent", ui_choice="legacy", no_backup=True, dry_run=True)
+        d = dh.HubDeployer(hub_host="hub.invalid", ssh_key="/nonexistent", no_backup=True, dry_run=True)
 
         def fake_ssh(cmd):
             if cmd == "uname -m":
@@ -77,6 +77,9 @@ def main():
                 return subprocess.CompletedProcess(cmd, 0, "6.18.65-harmony\n", "")
             if cmd.startswith("pidof"):
                 return subprocess.CompletedProcess(cmd, 0, "101 102 103", "")
+            if cmd == dh.HubDeployer.ICONS_NEEDED_CHECK:
+                # the Hub names icons it has no copy of: the archive goes up (deploy_icon_archive)
+                return subprocess.CompletedProcess(cmd, 0, "needed\n", "")
             if "devices.json ] && echo 1" in cmd:
                 return subprocess.CompletedProcess(cmd, 0, "1\n", "")
             return subprocess.CompletedProcess(cmd, 0, "", "")

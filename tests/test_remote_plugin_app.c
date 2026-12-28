@@ -15,6 +15,9 @@
  *     error is "crashed"; an app that says exit is stopped
  *   - one app at a time, and an unknown id is refused
  *   - a child of the app that left its process group (setsid()) ends with the app
+ *   - the app page: the setting offers an app whose manifest says so, a swipe opens it between the
+ *     activities and the running activity, it starts and stops with the page, the app hands over to
+ *     the main page before or after it, a long sleep starts it again, a crash or a stop goes back
  *   - every app its own uid: ids that shared one under the old hash ("a34", "qay") do not
  *   - an app that leaves too little room on /data or /tmp is stopped
  *   - its limits as the app sees them (oom_score_adj 1000, RLIMIT_AS), a process of its uid left
@@ -56,6 +59,11 @@ static int failed;
 #define CHECK(c, what) do { if (c) printf("  PASS %s\n", what); else { printf("  FAIL %s (line %d)\n", what, __LINE__); failed++; } } while (0)
 
 /* ---------------------------------------------------------------- wraps */
+
+/* the remote's clock, set forward by the test */
+static uint64_t s_clock_ms;
+uint64_t __real_get_monotonic_ms(void);
+uint64_t __wrap_get_monotonic_ms(void) { return __real_get_monotonic_ms() + s_clock_ms; }
 
 int __real_uname(struct utsname *u);
 int __wrap_uname(struct utsname *u) {
@@ -228,6 +236,8 @@ static int app_main(void) {
     uint8_t hello[2] = { HNG_APP_HELLO, HNG_APP_PROTO };
     send(HNG_APP_FD, hello, 2, MSG_NOSIGNAL);
     if (args && strcmp(args, "crash") == 0) { usleep(300000); return 3; }
+    bool page = strcmp(getenv("HNG_ENTRY"), "page") == 0;
+    if (page && access(TEST_ROOT "/page-crash", F_OK) == 0) return 3;
     if (args && strcmp(args, "escape") == 0) {
         /* a child that leaves the app's process group and stays */
         pid_t c = fork();
@@ -262,9 +272,17 @@ static int app_main(void) {
         ssize_t n = recv(HNG_APP_FD, m, sizeof(m), 0);
         if (n <= 0) return 0;
         int o = snprintf(line, sizeof(line), "msg");
-        for (ssize_t i = 0; i < n && i < 8; i++) o += snprintf(line + o, sizeof(line) - (size_t)o, " %02x", m[i]);
+        for (ssize_t i = 0; i < n && i < 10; i++) o += snprintf(line + o, sizeof(line) - (size_t)o, " %02x", m[i]);
         app_log(line);
-        if (m[0] == HNG_UI_STOP) return 0;
+        if (m[0] == HNG_UI_STOP) { /* says so, as the loop of hng_app.h does */
+            uint8_t bye[2] = { HNG_APP_EXIT, HNG_EXIT_BACK };
+            send(HNG_APP_FD, bye, 2, MSG_NOSIGNAL);
+            return 0;
+        }
+        if (page && m[0] == HNG_UI_KEY && m[1] == HNG_KEY_PRESS && (m[2] == KEY_RIGHT || m[2] == KEY_LEFT)) {
+            uint8_t bye[2] = { HNG_APP_EXIT, m[2] == KEY_RIGHT ? HNG_EXIT_NEXT : HNG_EXIT_BACK };
+            send(HNG_APP_FD, bye, 2, MSG_NOSIGNAL);
+        }
     }
 }
 
@@ -324,13 +342,15 @@ static int last_state(const char *id) {
     return -1;
 }
 
+static const char *s_more = ""; /* more keys of the manifest */
+
 static void manifest(const char *keys) {
     char m[700], self[512];
     snprintf(m, sizeof(m),
              "{\"target\":\"remote\",\"type\":\"app\",\"api\":1,\"id\":\"game\",\"name\":\"Game\",\"version\":\"1.0.0\","
              "\"platform\":\"v4-time64\",\"libc\":\"static\",\"entrypoint\":\"bin/app\",\"draw\":\"canvas\","
-             "\"entries\":[\"apps\"],\"keys\":[%s],\"memory_kb\":16384,\"permissions\":[]}",
-             keys);
+             "\"entries\":[\"apps\"],\"keys\":[%s],%s\"memory_kb\":16384,\"permissions\":[]}",
+             keys, s_more);
     put(RPLUGIN_APP_DIR "/game/manifest.json", m);
     ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
     if (n <= 0) { perror("readlink"); exit(2); }
@@ -350,6 +370,170 @@ static uid_t s_child_uid_seen(void) {
     int ok = fscanf(f, "%u", &u);
     fclose(f);
     return ok == 1 ? (uid_t)u : (uid_t)-1;
+}
+
+/* ---------------------------------------------------------------- the app page */
+
+void handle_screen_touch_tap(int x, int y);
+void handle_navigation_key(int code, int value);
+
+static void finger(int x0, int x) {
+    g_touch_down_x = x0;
+    g_touch_down_y = 150;
+    g_touch_down_ms = get_monotonic_ms();
+    handle_screen_touch_tap(x, 150);
+}
+
+static bool page_runs(void) { return g_current_view == VIEW_APP && remote_plugin_app_running("game") && has("msg 81"); }
+
+/* the page on screen with its app started */
+static bool open_page(void) {
+    RUN_UNTIL(!remote_plugin_app_running(NULL), 4000);
+    clear_events();
+    CHECK(app_page_open(), "the page opens");
+    RUN_UNTIL(page_runs(), 3000);
+    return page_runs();
+}
+
+static void test_page(void) {
+    ui_view_t pages[8];
+    int cur = 0;
+    g_rf_link_connected = true;
+    g_home_layout = HOME_LAYOUT_LIST;
+    g_key_hint_pending = false; /* the first start's hint takes the first touch */
+    g_activity_count = 1;
+    snprintf(g_activities[0].id, sizeof(g_activities[0].id), "5");
+    snprintf(g_activities[0].name, sizeof(g_activities[0].name), "TV");
+    g_selected_activity = 0;
+
+    /* the setting: only with an app that can be a page */
+    g_current_view = VIEW_SETTINGS;
+    g_settings_subview = SETTINGS_VIEW_ACTIVITIES;
+    CHECK(app_page_name() == NULL && get_settings_sub_count() == 7, "no app can be a page: Preferences has no row for it");
+    snprintf(g_app_page, sizeof(g_app_page), "game");
+    CHECK(!app_page_id() && !app_page_open() && ui_top_nav_pages(NULL, 0, NULL) == 3, "an app that cannot be a page is none");
+    g_app_page[0] = '\0';
+    s_more = "\"page\":true,";
+    manifest("\"dpad\",\"touch\"");
+    s_clock_ms += 5100;
+    CHECK(app_page_name() && strcmp(app_page_name(), "Game") == 0 && get_settings_sub_count() == 8, "with such an app Preferences has a row");
+    CHECK(!app_page_id() && ui_top_nav_pages(NULL, 0, NULL) == 3, "which is off at first");
+    execute_settings_action(7);
+    CHECK(app_page_id() && strcmp(app_page_id(), "game") == 0, "the row turns the page on");
+    execute_settings_action(7);
+    CHECK(!app_page_id() && g_app_page[0] == '\0', "and off");
+    execute_settings_action(7);
+
+    /* where it is */
+    g_current_view = VIEW_ACTIVITIES;
+    CHECK(ui_top_nav_pages(pages, 8, &cur) == 4 && cur == 0 && pages[1] == VIEW_APP && pages[2] == VIEW_DEVICE_BROWSER, "the page is right after the activities");
+    snprintf(g_active_activity_id, sizeof(g_active_activity_id), "5");
+    CHECK(ui_top_nav_pages(pages, 8, NULL) >= 5 && pages[1] == VIEW_APP && pages[2] == VIEW_DEVICES, "and before the running activity's commands");
+    g_active_activity_id[0] = '\0';
+
+    /* a swipe opens it, and only then its app starts */
+    clear_events();
+    remote_plugin_app_tick();
+    CHECK(!remote_plugin_app_running(NULL), "its app does not run while another page shows");
+    finger(200, 60);
+    CHECK(g_current_view == VIEW_APP && ui_page_title() && strcmp(ui_page_title(), "Game") == 0, "a swipe from the activities opens the page");
+    RUN_UNTIL(page_runs(), 3000);
+    CHECK(page_runs() && remote_plugin_app_foreground() && has("entry=page"), "its app starts, and knows it is the page");
+    remote_plugin_app_touch_up(300, 20, 60, 150);
+    RUN_UNTIL(has("msg 83"), 2000);
+    CHECK(has("msg 83 00 3c 00 96 00 2c 01 14 00"), "a lift tells the app where the finger went down");
+
+    /* the app hands over to the pages beside it */
+    remote_plugin_app_key(KEY_LEFT, HNG_KEY_PRESS);
+    RUN_UNTIL(g_current_view != VIEW_APP, 2000);
+    CHECK(g_current_view == VIEW_ACTIVITIES, "back from its first page: the activities");
+    remote_plugin_app_key(KEY_LEFT, HNG_KEY_RELEASE);
+    open_page();
+    remote_plugin_app_key(KEY_RIGHT, HNG_KEY_PRESS);
+    RUN_UNTIL(g_current_view != VIEW_APP, 2000);
+    CHECK(g_current_view == VIEW_DEVICE_BROWSER, "on from its last page: the devices when nothing runs");
+    remote_plugin_app_key(KEY_RIGHT, HNG_KEY_RELEASE);
+    finger(60, 200);
+    CHECK(g_current_view == VIEW_APP, "a swipe back from the devices opens it");
+    snprintf(g_active_activity_id, sizeof(g_active_activity_id), "5");
+    RUN_UNTIL(!remote_plugin_app_running(NULL), 4000);
+    open_page();
+    remote_plugin_app_key(KEY_RIGHT, HNG_KEY_PRESS);
+    RUN_UNTIL(g_current_view != VIEW_APP, 2000);
+    CHECK(g_current_view == VIEW_DEVICES, "with an activity running: its commands");
+    remote_plugin_app_key(KEY_RIGHT, HNG_KEY_RELEASE);
+    finger(60, 200);
+    CHECK(g_current_view == VIEW_APP, "a swipe back from the commands opens it");
+    g_active_activity_id[0] = '\0';
+
+    /* the keys that change pages with touch off, before the app is up */
+    bool touch = g_touch_enabled;
+    g_touch_enabled = false;
+    g_current_view = VIEW_ACTIVITIES;
+    handle_navigation_key(203, 1);
+    CHECK(g_current_view == VIEW_APP, "Next Tab goes from the activities to it");
+    handle_navigation_key(203, 1);
+    CHECK(g_current_view == VIEW_DEVICE_BROWSER, "and on");
+    handle_navigation_key(149, 1);
+    CHECK(g_current_view == VIEW_APP, "Previous Tab goes back to it");
+    handle_navigation_key(149, 1);
+    CHECK(g_current_view == VIEW_ACTIVITIES, "and to the activities");
+    g_touch_enabled = touch;
+
+    /* leaving it any other way stops the app, coming back at once starts it again */
+    open_page();
+    handle_navigation_key(364, 1);
+    handle_navigation_key(364, 0);
+    CHECK(g_current_view == VIEW_ACTIVITIES && !remote_plugin_app_foreground(), "the Activities key leaves it");
+    clear_events();
+    CHECK(app_page_open(), "back while the app is still ending");
+    RUN_UNTIL(page_runs(), 4000);
+    CHECK(page_runs(), "it starts again");
+    g_current_view = VIEW_DEVICES;
+    remote_plugin_app_tick();
+    CHECK(!remote_plugin_app_foreground(), "whatever else changes the page ends the app");
+
+    /* asleep for long: the app is stopped, the page is still there and starts it again */
+    open_page();
+    g_screen_on = false;
+    remote_plugin_app_tick();
+    s_clock_ms += HNG_PAUSED_MAX_MS + 1000;
+    RUN_UNTIL(!remote_plugin_app_running(NULL), 4000);
+    clear_events();
+    for (int i = 0; i < 10; i++) remote_plugin_app_tick();
+    CHECK(!remote_plugin_app_running(NULL) && g_current_view == VIEW_APP, "a long sleep stops the app, not the page");
+    g_screen_on = true;
+    RUN_UNTIL(page_runs(), 3000);
+    CHECK(page_runs(), "the screen back on: the app starts again");
+
+    /* a stop from the Hub, a crash and a removal do not end in a loop */
+    CHECK(remote_plugin_app_stop_id("game") == 0, "the Hub stops it");
+    RUN_UNTIL(!remote_plugin_app_running(NULL), 4000);
+    CHECK(g_current_view == VIEW_ACTIVITIES, "that goes back to the activities");
+    put(TEST_ROOT "/page-crash", "x");
+    s_nsent = 0;
+    CHECK(app_page_open(), "the page of an app that fails opens");
+    RUN_UNTIL(g_current_view != VIEW_APP, 4000);
+    CHECK(g_current_view == VIEW_ACTIVITIES && last_state("game") == RF_APP_STATE_CRASHED && !remote_plugin_app_running(NULL),
+          "a crash goes back to the activities, once");
+    unlink(TEST_ROOT "/page-crash");
+    unlink(RPLUGIN_APP_DIR "/game/bin/app");
+    if (symlink("/nothing", RPLUGIN_APP_DIR "/game/bin/app") != 0) perror("symlink");
+    app_page_open();
+    RUN_UNTIL(g_current_view != VIEW_APP, 4000);
+    CHECK(g_current_view == VIEW_ACTIVITIES, "so does a program that does not start");
+    open_page();
+    RUN_UNTIL(!remote_plugin_app_running(NULL), 4000);
+    rename(RPLUGIN_APP_DIR "/game", RPLUGIN_APP_DIR "/gone");
+    g_current_view = VIEW_APP;
+    s_clock_ms += 5100;
+    remote_plugin_app_tick();
+    CHECK(g_current_view == VIEW_ACTIVITIES && ui_top_nav_pages(NULL, 0, NULL) == 3, "a removed app is no page any more");
+    rename(RPLUGIN_APP_DIR "/gone", RPLUGIN_APP_DIR "/game");
+    g_app_page[0] = '\0';
+    s_more = "";
+    manifest("\"dpad\",\"back\",\"touch\"");
+    RUN_UNTIL(!remote_plugin_app_running(NULL), 4000);
 }
 
 int main(void) {
@@ -461,6 +645,8 @@ int main(void) {
     CHECK(remote_plugin_app_launch("game", 0, "exit", true) == 0, "an app that will say exit starts");
     RUN_UNTIL(!remote_plugin_app_running("game"), 4000);
     CHECK(!remote_plugin_app_running("game") && last_state("game") == RF_APP_STATE_STOPPED, "it is stopped, not crashed");
+
+    test_page();
 
     /* a child that left the app's process group ends with the app */
     unlink(TEST_ROOT "/escaped.pid");

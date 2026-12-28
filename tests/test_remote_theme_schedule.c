@@ -248,6 +248,9 @@ int main(void) {
     assert(g_theme.font_main != g_theme.font_main_base && g_theme.font_main->height > g_theme.font_main_base->height);
     theme_select_fonts(VIEW_ACTIVITIES, false);
     assert(g_theme.font_main == g_theme.font_main_base);   /* no fonts_large: the theme's base font */
+    theme_select_fonts(VIEW_SETTINGS, false);
+    theme_select_fonts(VIEW_MUSIC, false);
+    assert(g_theme.font_main == g_theme.font_main_base);   /* the Music page of the activities: the same */
     {   /* A slide into Activities draws it in its own fonts, as the page is drawn when it lands:
            the labels must not change size or move at the end of the slide */
         static uint16_t landed[FB_WIDTH * FB_HEIGHT];

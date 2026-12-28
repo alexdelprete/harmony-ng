@@ -6,7 +6,7 @@
   import SectionLabel from '../../lib/components/SectionLabel.svelte';
   import { t, type MessageKey } from '../../lib/i18n/index.svelte';
   import { appHubHttp } from '../../lib/services/app-hub';
-  import type { HubHttpClient } from '../../lib/services/http';
+  import { HubError, type HubHttpClient } from '../../lib/services/http';
   import {
     getKernelPackages,
     kernelPackageAction,
@@ -20,7 +20,7 @@
   interface Props {
     /** The packages this page shows, in this order. */
     names: string[];
-    http?: HubHttpClient;
+    http?: Pick<HubHttpClient, 'get' | 'post'>;
     /** The app's update: packages that come with a newer system wait for it. */
     update?: Pick<HubUpdate, 'following'>;
     /** Polling interval while an install runs. */
@@ -33,6 +33,7 @@
   let acting = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let destroyed = false;
+  let asked = false; // the Hub took an install or remove, and no status has answered since
 
   const shown = $derived(
     status && status.build
@@ -46,17 +47,22 @@
     clearTimeout(timer);
     try {
       status = await getKernelPackages(http);
-    } catch {
-      status = null; // an older Hub: no packages
-      return;
+      asked = false;
+    } catch (error) {
+      // one failed request ends neither the polling of an install nor the rows
+      if (!status || (error instanceof HubError && error.status === 404)) {
+        status = null; // an older Hub: no packages
+        return;
+      }
     }
-    if (status.busy && !destroyed) timer = setTimeout(() => void load(), pollMs);
+    if ((status.busy || asked) && !destroyed) timer = setTimeout(() => void load(), pollMs);
   }
 
   async function act(run: () => Promise<unknown>): Promise<void> {
     acting = true;
     try {
       await run();
+      asked = true;
     } catch {
       // the next state shows what happened
     }
@@ -72,8 +78,12 @@
     wasFollowing = following;
   });
 
-  const titleKey = (name: string): MessageKey =>
-    name === 'usb-storage' ? 'kpkg.usb_storage' : 'kpkg.usb_wifi';
+  const TITLES: Record<string, MessageKey> = {
+    'usb-storage': 'kpkg.usb_storage',
+    'usb-wifi6': 'kpkg.usb_wifi6',
+    'usb-bluetooth': 'kpkg.usb_bluetooth',
+  };
+  const titleKey = (name: string): MessageKey => TITLES[name] ?? 'kpkg.usb_wifi';
 
   function subtitle(pkg: KernelPackage): string {
     const st = status!;
@@ -82,7 +92,8 @@
         return t('kpkg.installing');
       case 'installed':
         // a refused Remove (a driver of it is loaded)
-        return st.failed && st.message.includes(pkg.name)
+        // the whole name: "usb-wifi6" holds "usb-wifi"
+        return st.failed && new RegExp(`\\b${pkg.name}(?![\\w-])`).test(st.message)
           ? t('kpkg.installed') + '. ' + t('kpkg.failed', { message: st.message })
           : t('kpkg.installed');
       case 'restart':
@@ -93,7 +104,7 @@
         let text = pkg.needed
           ? pkg.reason === 'adapter'
             ? t('kpkg.needed_adapter', { driver: pkg.driver ?? '' })
-            : t('kpkg.needed_usb_data')
+            : t(pkg.reason === 'bt-adapter' ? 'kpkg.needed_bt' : 'kpkg.needed_usb_data')
           : t('kpkg.missing');
         if (st.failed && st.message) text += ' ' + t('kpkg.failed', { message: st.message });
         return text;

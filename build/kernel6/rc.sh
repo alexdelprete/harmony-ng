@@ -14,7 +14,9 @@
 # harmony.serial=1 on the kernel command line: the same for this boot only, from U-Boot without
 #                                writing flash ("setenv bootargs console=ttyATH0,115200
 #                                harmony.serial=1" then "bootm 0x9f010000")
-# Pair button held at boot for 5 s: factory reset (data and cache erased by init at the reboot)
+# Pair button held at boot for 5 s: factory reset (data and cache erased by init at the reboot).
+#                                Not when U-Boot-NG booted the Hub: there Pair at power on starts
+#                                fastboot (USB recovery) instead.
 
 if grep -q '^overlay / overlay' /proc/mounts; then
     # root file system: everything at its place in the squashfs, the stock layout in the overlay
@@ -182,9 +184,10 @@ if [ $ROOTFS = 1 ]; then
 fi
 # 0 when package $1 can load: installed, or its modules are in this root file system
 kpkg_ok() { ! grep -q "^$1 " $K/kpkg.index 2>/dev/null || { [ -n "$KP" ] && [ -f "$KP/$1/PACKAGE" ]; }; }
-# kpkg_bg_install NAME: one background run of update.sh kpkg-install once a default route is up
-# (at most 3 minutes), as the web API's job kernel_pkg (/tmp/kernel_pkg_running, .log, .rc: its
-# state in GET /api/kernel-packages). It ends with the install: nothing stays resident.
+# kpkg_bg_install NAME...: one background run of update.sh kpkg-install for each, in turn (it does
+# not wait for another one's lock), once a default route is up (at most 3 minutes), as the web
+# API's job kernel_pkg (/tmp/kernel_pkg_running, .log, .rc: its state in GET /api/kernel-packages).
+# It ends with the install: nothing stays resident.
 kpkg_bg_install() {
     U=/data/harmony/update.sh
     [ -f $U ] && grep -q 'kpkg-install' $U || return 1
@@ -192,8 +195,15 @@ kpkg_bg_install() {
     rm -f /tmp/kernel_pkg.rc
     (n=0
      while [ $n -lt 90 ] && ! ip route 2>/dev/null | grep -q '^default'; do sleep 2; n=$((n + 1)); done
-     sh $U kpkg-install "$1" > /tmp/kernel_pkg.log 2>&1
-     echo $? > /tmp/kernel_pkg.rc
+     rc=0
+     for p; do
+         sh $U kpkg-install "$p" > /tmp/kernel_pkg.log 2>&1
+         r=$?
+         [ $r = 0 ] || { rc=$r; cp /tmp/kernel_pkg.log /tmp/kernel_pkg.failed; }
+     done
+     # one failed: the job ends with its code and log, also when a later one was installed
+     [ $rc = 0 ] || mv -f /tmp/kernel_pkg.failed /tmp/kernel_pkg.log
+     echo $rc > /tmp/kernel_pkg.rc
      rm -f /tmp/kernel_pkg_running) < /dev/null > /dev/null 2>&1 &
     return 0
 }
@@ -266,27 +276,35 @@ fi
 [ $USBDATA = 1 ] && echo host > /tmp/harmony_usb_port_mode   # init.sh: no USB device side
 # The root file system's firmware first (regulatory.db for cfg80211, which loads it with the
 # Wi-Fi driver) and the installed packages' (the USB Wi-Fi adapters' firmware: one path only, so
-# links to both in RAM); /lib/firmware (the data partition: PSKEY files) stays the fallback
+# links to both in RAM); /lib/firmware (the data partition: PSKEY files) stays the fallback.
+# Files, not folders: two packages can have the same folder (mediatek/ in usb-wifi and usb-wifi6),
+# and a link to the first one's would hide the other's files.
 FW=/usr/lib/kernel6/firmware
 if [ -n "$KP" ] && ls -d $KP/*/firmware > /dev/null 2>&1; then
     FW=/var/volatile/firmware
     mkdir -p $FW
-    for e in /usr/lib/kernel6/firmware/* $KP/*/firmware/*; do
-        [ -e "$e" ] && [ ! -e "$FW/${e##*/}" ] && ln -s "$e" "$FW/${e##*/}"
+    for p in /usr/lib/kernel6/firmware $KP/*/firmware; do
+        for e in $p/* $p/*/* $p/*/*/*; do
+            [ -f "$e" ] || continue
+            l=$FW/${e#$p/}
+            [ -e "$l" ] || { mkdir -p "${l%/*}" && ln -s "$e" "$l"; }
+        done
     done
 fi
 [ -f /usr/lib/kernel6/firmware/regulatory.db ] &&
     echo $FW > /sys/module/firmware_class/parameters/path
 
-# USB Wi-Fi adapter (MediaTek MT7610U, MT7612U: mt76x0u, mt76x2u; Realtek RTL8821CU/8811CU,
-# RTL8821AU/8811AU, RTL8812AU, RTL8812BU/8822BU: rtw88_8821cu, rtw88_8821au, rtw88_8812au,
-# rtw88_8822bu), looked for only when turned on in the web UI (USB_WIFI_ADAPTER=1 in
+# USB Wi-Fi adapter (Wi-Fi 5, package usb-wifi: MediaTek MT7610U, MT7612U: mt76x0u, mt76x2u;
+# Realtek RTL8821CU/8811CU, RTL8821AU/8811AU, RTL8812AU, RTL8812BU/8822BU, RTL8822CU:
+# rtw88_8821cu, rtw88_8821au, rtw88_8812au, rtw88_8822bu, rtw88_8822cu. Wi-Fi 6/7, package
+# usb-wifi6: MediaTek MT7921AU, MT7925: mt7921u, mt7925u; Realtek RTL8851BU, RTL8852BU:
+# rtw89_8851bu, rtw89_8852bu), looked for only when turned on in the web UI (USB_WIFI_ADAPTER=1 in
 # ethernet.conf; off by default, then the boot does not touch the USB port for it). One plugged
 # in at boot is the Hub's Wi-Fi in place of the built-in radio (ath9k not loaded), under the same
 # name ath0. The port stays in host mode for the boot then: no USB device side (Wi-Fi setup and
 # network over USB), USB Ethernet and sticks through a USB hub. /tmp/harmony_wifi_adapter names
 # its driver (network_manager.sh keeps host mode for it). Root file system boot only, and only
-# with the usb-wifi package installed (drivers and firmware; without it the adapter's driver goes
+# with the package of its driver installed (kpkg_of: drivers and firmware; without it the driver goes
 # to /tmp/harmony_usb_wifi_pkg_missing for the web UI, and the built-in radio stays); the rescue
 # keeps the built-in radio and the USB device side.
 # The driver for a plugged-in adapter: the interfaces' modaliases against these drivers' aliases.
@@ -297,16 +315,23 @@ usb_wifi_driver() {
         [ -e "$f" ] || continue
         m=$(cat "$f")
         grep "^alias ${m%%d*}" "/lib/modules/$(uname -r)/modules.alias" |
-            grep -e ' mt76x[02]u$' -e ' rtw88_88[0-9][0-9][abc]u$' | while read -r a pat d; do
+            grep -e ' mt76x[02]u$' -e ' rtw88_88[0-9][0-9][abc]u$' -e ' mt79[0-9][0-9]u$' -e ' rtw89_88[0-9][0-9][a-z]u$' |
+            while read -r a pat d; do
                 case "$m" in $pat) echo "$d"; break ;; esac
             done | grep . && return 0
     done
     return 1
 }
+# kpkg_of DRIVER: the kernel module package that holds it (kpkg.index; usb-wifi when none names it)
+kpkg_of() {
+    p=$(awk -v m="/$1.ko" 'substr($2, length($2) - length(m) + 1) == m { print $1; exit }' $K/kpkg.index 2>/dev/null)
+    echo "${p:-usb-wifi}"
+}
 # USB interfaces of plugged-in devices (the root hub's 1-0:1.0 not counted)
 usb_interfaces() { ls -d /sys/bus/usb/devices/*-[1-9]*:* 2>/dev/null | wc -l; }
 uptime_ds() { sed 's/^\([0-9]*\)\.\([0-9]\).*/\1\2/' /proc/uptime; }
 WIFI_DRV=""
+KPKG_BG=""   # packages to install in the background, in one job
 if [ $ROOTFS = 1 ] && [ $RESCUE = 0 ] &&
    tr -d '\r"' < /data/harmony/ethernet.conf 2>/dev/null | grep -qx 'USB_WIFI_ADAPTER=1'; then
     if [ $USBDATA = 1 ]; then
@@ -333,10 +358,16 @@ if [ $ROOTFS = 1 ] && [ $RESCUE = 0 ] &&
         up "USB Wi-Fi adapter search: ${WIFI_DRV:-none} ($(( $(uptime_ds) - t0 ))00 ms, $(usb_interfaces) USB interfaces)"
     fi
     rm -f /tmp/harmony_usb_wifi_pkg_missing
-    if [ -n "$WIFI_DRV" ] && ! kpkg_ok usb-wifi; then
+    WIFI_PKG=$(kpkg_of "$WIFI_DRV")
+    if [ -n "$WIFI_DRV" ] && ! kpkg_ok "$WIFI_PKG"; then
         echo "$WIFI_DRV" > /tmp/harmony_usb_wifi_pkg_missing
-        up "USB Wi-Fi adapter ($WIFI_DRV): the usb-wifi package is not installed: built-in Wi-Fi, installing it (the adapter at the next restart)"
-        kpkg_bg_install usb-wifi
+        if [ "$WIFI_PKG" = usb-wifi6 ] && ! grep -q 'harmony\.usb=' /proc/cmdline; then
+            # update.sh kpkg_here: too large for the flash
+            up "USB Wi-Fi adapter ($WIFI_DRV): only for a system on a USB stick: built-in Wi-Fi"
+        else
+            up "USB Wi-Fi adapter ($WIFI_DRV): the $WIFI_PKG package is not installed: built-in Wi-Fi, installing it (the adapter at the next restart)"
+            KPKG_BG=$WIFI_PKG
+        fi
         WIFI_DRV=""
     fi
     if [ -n "$WIFI_DRV" ] && modprobe "$WIFI_DRV"; then
@@ -358,7 +389,34 @@ if [ $ROOTFS = 1 ] && [ $RESCUE = 0 ] &&
         WIFI_DRV=""
     fi
 fi
-if [ $USBDATA = 0 ] && [ -z "$WIFI_DRV" ] && [ "$skin" != 115 ]; then
+# USB Bluetooth adapter: bt_adapters.json names an adapter besides "default" (docs/API.md 6.10).
+# The port stays in host mode for the boot, as for a USB Wi-Fi adapter (no USB device side;
+# /tmp/harmony_bt_adapter tells network_manager.sh), and btusb comes from the usb-bluetooth
+# package (installed in the background when it is missing: the adapter at the next restart).
+# Not with Bluetooth turned off (bt_disabled.conf). Root file system boot only; init.sh starts each
+# adapter's hub_btstack.
+BT_USB=0
+if [ $ROOTFS = 1 ] && [ $RESCUE = 0 ] && [ ! -f /data/harmony/bt_disabled.conf ] &&
+   grep -o '"id"[[:space:]]*:[[:space:]]*"[a-z0-9]*"' /data/harmony/config/bt_adapters.json 2>/dev/null |
+   grep -qv '"default"'; then
+    if ! kpkg_ok usb-bluetooth; then
+        up "USB Bluetooth adapter: the usb-bluetooth package is not installed: installing it (the adapter at the next restart)"
+        KPKG_BG="$KPKG_BG usb-bluetooth"
+    else
+        [ $USBDATA = 1 ] || [ -n "$WIFI_DRV" ] || echo host > $R 2>/dev/null
+        if modprobe btusb; then
+            BT_USB=1
+            echo btusb > /tmp/harmony_bt_adapter
+            echo host > /tmp/harmony_usb_port_mode
+            up "USB Bluetooth adapter: btusb loaded, USB port in host mode"
+        else
+            up "USB Bluetooth adapter: btusb did not load"
+        fi
+    fi
+fi
+# shellcheck disable=SC2086
+[ -n "$KPKG_BG" ] && kpkg_bg_install $KPKG_BG
+if [ $USBDATA = 0 ] && [ -z "$WIFI_DRV" ] && [ $BT_USB = 0 ] && [ "$skin" != 115 ]; then
     echo gadget > $R 2>/dev/null || echo "rc.sh: cannot set the USB role"
 fi
 
@@ -375,7 +433,7 @@ up "Wi-Fi driver"
 # Hub hardware with the stock interfaces (build/kernel6/drivers): Pair button and light
 # (input0), RF (/dev/rfspi), IR (/dev/i2s). harmony_pimento first: it disables JTAG, whose pins
 # are the RF ready line and chip select and the Pair button.
-for m in harmony_pimento evdev harmony_cc2544 harmony_i2s; do
+for m in harmony_pimento evdev harmony_cc2544 harmony_i2s harmony_bootstate; do
     if [ "$m" = harmony_cc2544 ] && [ $SERIAL = 1 ]; then
         echo "rc.sh: skipping harmony_cc2544 on serial console (keeps GPIO 15 / UART RX free)"
         continue
@@ -389,9 +447,14 @@ echo 12 > /sys/class/input/input0/led 2>/dev/null
 
 # Factory reset: the Pair button (harmony_pimento's button attribute) held from power on until
 # here and for 5 s more. The light flashes red fast, init erases the data partition at the
-# reboot.
+# reboot. Not under U-Boot-NG (its partition in /proc/mtd): Pair at power on is its fastboot,
+# and a press that only starts during the boot must not wipe the Hub.
 pressed() { [ "$(cat /sys/class/input/input0/button 2>/dev/null)" = 1 ]; }
-if pressed; then
+UBOOTNG=0
+grep -q '"u-boot-ng"' /proc/mtd 2>/dev/null && UBOOTNG=1
+# booted from a USB stick by U-Boot-NG (its flash partitions read-only, no "u-boot-ng" among them)
+grep -q 'harmony.usb=' /proc/cmdline && UBOOTNG=1
+if [ $UBOOTNG = 0 ] && pressed; then
     i=0
     while [ $i -lt 10 ] && pressed; do sleep 0.5; i=$((i + 1)); done
     if [ $i = 10 ]; then
@@ -511,7 +574,7 @@ up "syslog, watchdog, crash records, zram"
 if [ "$skin" = 115 ]; then
     echo none > /tmp/harmony_usb_port_mode
     echo "rc.sh: Pro 2400 (skin 115): skipping USB gadget"
-elif [ $USBDATA = 0 ] && [ -z "$WIFI_DRV" ] && HUB_UTIL=$T/hub_util sh $K/usb_gadget.sh start; then
+elif [ $USBDATA = 0 ] && [ -z "$WIFI_DRV" ] && [ $BT_USB = 0 ] && HUB_UTIL=$T/hub_util sh $K/usb_gadget.sh start; then
     :
 else
     echo "rc.sh: no USB device side"
@@ -603,6 +666,50 @@ else
     done
 fi
 
+# A healthy boot (the network and SSH are up): U-Boot-NG's boot count starts over. Seven starts
+# in a row that never get here make it start fastboot instead (harmony_bootstate).
+echo 0 > /sys/devices/platform/bootstate/count 2>/dev/null
+# The old data-on-stick mode (usb_storage.sh) is kept only until the stick is a system that
+# U-Boot-NG boots (docs/USB_BOOT.md): with U-Boot-NG, update.sh stick-convert fetches the USB
+# kernel of this release, makes the stick that system, and the Hub restarts onto it (after this
+# healthy boot U-Boot-NG tries the stick). Without U-Boot-NG the old mode keeps running. The flash
+# keeps its flag until the stick system has started (usb_storage.sh boot ends the old mode then):
+# a flash boot with the system made and its data not moved yet is one whose stick did not start.
+# Held off while a tool works (services stopped, an update, the installer's mark): no restart in
+# the middle of a deploy; the installer converts as its last step. /tmp/harmony_stick_convert
+# names the state for GET /api/usb-storage: uboot-ng, pending, held, failed or not-started.
+if [ $ROOTFS = 1 ] && [ $RESCUE = 0 ] && [ -s $F/usb-storage ] && grep -q ' /usb ' /proc/mounts &&
+   ! grep -q 'harmony.usb=' /proc/cmdline; then
+    SC=/tmp/harmony_stick_convert
+    if ! grep -q '"u-boot-ng"' /proc/mtd 2>/dev/null; then
+        echo uboot-ng > $SC
+        echo "rc.sh: data on a USB stick need U-Boot-NG: install it (tools/install_kernel6.py --uboot-ng), the next boot moves them" > /dev/kmsg
+    elif [ -d /usb/harmony/main/.convert ] && grep -qx 'hng_system=main' /usb/harmony/boot.env 2>/dev/null; then
+        echo not-started > $SC
+        echo "rc.sh: the USB stick system (main) did not start: the data stay on the stick as before (docs/USB_BOOT.md)" > /dev/kmsg
+    else
+        echo pending > $SC
+        echo "rc.sh: data on a USB stick of the old kind: making the stick a U-Boot-NG system"
+        (held() { [ -e /tmp/harmony_stop ] || [ -e /tmp/harmony_hold_stick_convert ] || [ -e /tmp/ota_update.lock ]; }
+         n=0
+         while [ $n -lt 90 ] && ! ip route 2>/dev/null | grep -q '^default'; do sleep 2; n=$((n + 1)); done
+         if held; then
+             echo held > $SC
+             echo "rc.sh: a tool or an update runs: the stick is made a U-Boot-NG system at the next boot" > /dev/kmsg
+         elif HARMONY_HUB_UTIL=$T/hub_util sh $K/update.sh stick-convert > /tmp/stick_convert.log 2>&1; then
+             if held; then
+                 echo held > $SC
+                 echo "rc.sh: the stick is a U-Boot-NG system now; a tool runs: the next restart starts it" > /dev/kmsg
+             else
+                 echo "rc.sh: the stick is a U-Boot-NG system now: restarting onto it" > /dev/kmsg
+                 /data/harmony/safe_reboot.sh > /dev/null 2>&1
+             fi
+         else
+             echo failed > $SC
+             echo "rc.sh: the stick could not be made a U-Boot-NG system (/tmp/stick_convert.log); the old mode stays" > /dev/kmsg
+         fi) &
+    fi
+fi
 up "done (rcS.local returned)"
 if [ $SERIAL = 1 ]; then
     # Only plain sh: the BusyBox on a Hub's /cache may lack setsid and cttyhack. The sleep keeps

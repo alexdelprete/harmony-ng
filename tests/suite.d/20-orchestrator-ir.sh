@@ -19,3 +19,7 @@ python3 "$SCRIPT_DIR/test_activity_macro_steps.py"
 # state (tests/sim_devices.py, roadmap 3.12; port 9700)
 echo "[-] Running test_activity_sim_devices.py..."
 python3 "$SCRIPT_DIR/test_activity_sim_devices.py"
+# Steps whose devices do not follow: on_fail, a request during a wait, If steps, against the same simulated
+# devices (roadmap 3.12; port 9710)
+echo "[-] Running test_activity_sim_steps.py..."
+python3 "$SCRIPT_DIR/test_activity_sim_steps.py"

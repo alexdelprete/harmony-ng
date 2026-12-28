@@ -240,7 +240,7 @@ paths:
               started it: one event per tap, press and release, none for the holds between. origin is remote, bt_remote,
               activity, repair, api, mqtt or legacy, with slot, button, activity, step or requestId as it has them.
               result is sent, acked, verified (a verified step of an activity: the device state shows it), skipped or failed
-              (take a value you do not know like sent). reason is for people. Absent when there is nothing to say: commandId, transport, plugin, value, reason, heldMs (a release only).
+              (take a value you do not know like sent). reason is for people. Absent when there is nothing to say: commandId, transport, plugin, value, by, reason, heldMs (a release only).
               MQTT <base>/device_command carries the same object, not retained.
             example: {type: device_command, seq: 120, ts: 1764770100, device: "3", deviceName: TV, command: VolumeUp, commandId: c_1a2b3c4d, transport: ir, action: release, origin: remote, slot: 1, button: VolumeUp, result: sent, heldMs: 1840}
           sleep_timer:
@@ -253,7 +253,7 @@ paths:
             description: First frame after the upgrade and the reply to get_snapshot
             example:
               type: snapshot
-              hub: {hub_id: "20140101120000-000001", hub_name: Living Room Hub, version: 2.2.0, api_version: 2, capabilities: [events, snapshot, ws_auth, ws_keepalive, ir_raw, ir_capture, mdns, legacy, mqtt_v2, rf_wake, update_state, sleep_timer, device_state, device_state_reports, input_switching, plugin_reply, plugin_state, bt_ack, device_inputs, device_power, activity_help_fix, activity_keys, favorites, ha_bridge, sleep_timer_actions, device_command, device_state_media, fsm, step_conditions, ha_light_color, ha_climate], ir_outputs: 3, auth_enabled: false, uptime_sec: 34821, boot_time: 1762352379, legacy_enabled: false, mdns_enabled: false, ir_capture: false, updating: false, update_state: idle, update_available: false, remote_version: v2.2.0, last_check: 1762380000}
+              hub: {hub_id: "20140101120000-000001", hub_name: Living Room Hub, version: 2.2.0, api_version: 2, capabilities: [events, snapshot, ws_auth, ws_keepalive, ir_raw, ir_capture, mdns, legacy, mqtt_v2, rf_wake, update_state, sleep_timer, device_state, device_state_reports, input_switching, plugin_reply, plugin_state, bt_ack, device_inputs, device_power, activity_help_fix, activity_keys, favorites, ha_bridge, sleep_timer_actions, device_command, device_state_media, fsm, step_conditions, ha_light_color, ha_climate, plugin_events, linked_devices, activity_target, ha_value_by], ir_outputs: 3, auth_enabled: false, uptime_sec: 34821, boot_time: 1762352379, legacy_enabled: false, mdns_enabled: false, ir_capture: false, updating: false, update_state: idle, update_available: false, remote_version: v2.2.0, last_check: 1762380000}
               activity_state: {type: activity_state, activity: "-1", state: 0, stateName: idle, busy: false, sending: false, queued: null, seq: 3, ts: 1762387100}
               bt_status: null
               rf_status: null
@@ -294,7 +294,7 @@ paths:
                 version: 2.2.0
                 commit: abc1234
                 api_version: 2
-                capabilities: [events, snapshot, ws_auth, ws_keepalive, ir_raw, ir_capture, mdns, legacy, mqtt_v2, rf_wake, update_state, sleep_timer, device_state, device_state_reports, input_switching, plugin_reply, plugin_state, bt_ack, device_inputs, device_power, activity_help_fix, activity_keys, favorites, ha_bridge, sleep_timer_actions, device_command, device_state_media, fsm, step_conditions, ha_light_color, ha_climate]
+                capabilities: [events, snapshot, ws_auth, ws_keepalive, ir_raw, ir_capture, mdns, legacy, mqtt_v2, rf_wake, update_state, sleep_timer, device_state, device_state_reports, input_switching, plugin_reply, plugin_state, bt_ack, device_inputs, device_power, activity_help_fix, activity_keys, favorites, ha_bridge, sleep_timer_actions, device_command, device_state_media, fsm, step_conditions, ha_light_color, ha_climate, plugin_events, linked_devices, activity_target, ha_value_by]
                 legacy_enabled: false
                 mdns_enabled: true
                 ir_capture: false
@@ -601,7 +601,7 @@ paths:
       tags:
         - Custom Icons
       summary: Download full icon archive (tar.gz)
-      description: Returns the stock icon archive as it is stored on the Hub (also served as /assets/icons.tar.gz). Custom icons are not in it. HEAD is answered too.
+      description: Returns the stock icon archive as it is stored on the Hub (also served as /assets/icons.tar.gz). Custom icons are not in it. HEAD is answered too. 404 when the Hub has none, which is the default; the stock icons in use are then kept as files in /data/harmony/stock_icons (docs/API.md 1.8).
       responses:
         '200':
           description: Icons tarball stream
@@ -1478,6 +1478,9 @@ paths:
                 custom_icon_max_bytes: 16384
                 custom_icon_max_count: 128
                 custom_icon_max_total_bytes: 524288
+                icon_archive_installed: false
+                icon_archive_bytes: 0
+                icon_archive_keep: false
     post:
       tags:
         - System & Status
@@ -1510,6 +1513,7 @@ paths:
                 custom_icon_max_bytes: {type: integer, default: 16384, minimum: 4096, maximum: 262144, description: "Max bytes per uploaded custom icon (0 resets to 16384). Values above 16384 require active USB storage; RF remotes only accept icons up to 16384 bytes."}
                 custom_icon_max_count: {type: integer, default: 128, minimum: 16, maximum: 2048, description: "Max number of uploaded custom icons (0 resets to 128). Values above 128 require active USB storage."}
                 custom_icon_max_total_bytes: {type: integer, default: 524288, minimum: 131072, maximum: 67108864, description: "Max total bytes for uploaded custom icons (0 resets to 524288). Values above 524288 require active USB storage."}
+                icon_archive_keep: {type: boolean, default: false, description: "Keep the Logitech icon archive (writes /data/harmony/icons_keep). false removes the mark and starts the trim at once: the stock icons in use are kept as files in /data/harmony/stock_icons and the archive is removed (docs/API.md 1.8). The replies also report icon_archive_installed and icon_archive_bytes, which a save ignores."}
             example:
               hub_name: Living Room Hub
               dry_run: false
@@ -1548,6 +1552,9 @@ paths:
                 custom_icon_max_bytes: 16384
                 custom_icon_max_count: 128
                 custom_icon_max_total_bytes: 524288
+                icon_archive_installed: false
+                icon_archive_bytes: 0
+                icon_archive_keep: false
         '400':
           description: "Unknown timezone (use a name from the list or a POSIX TZ string), an update_repo that is not a usable URL, or custom icon limits above flash defaults without USB storage (nothing is saved)"
         '500':
@@ -1782,7 +1789,7 @@ paths:
                 http: {oneOf: [{type: object}, {type: "null"}], description: "Combined devices: the HTTP connection, with the fields of an HTTP device (netHost, netPort, netTls, httpHeaders, httpAuthType, ...). null removes it once no transport lists http and no command names it (else 400)"}
                 tcp: {oneOf: [{type: object}, {type: "null"}], description: "Combined devices: the TCP connection, as http (with tcpCloseDelayMs instead of the HTTP fields)"}
                 tcpCloseDelayMs: {type: integer, minimum: 0, maximum: 1000, default: 0, description: "TCP devices (plain TCP, not netTls): the connection stays open this many ms after the write, or until the device answers or closes, before it is closed (docs/API.md 3.9). 0 closes at once and is not stored; out of range or not a whole number answers 400"}
-                linkedDevices: {oneOf: [{type: array, maxItems: 16, uniqueItems: true, items: {oneOf: [{type: string}, {type: integer}]}}, {type: "null"}], description: "Specified, not implemented yet (capability linked_devices). Ids of the devices that work together with this one (docs/API.md 3.12): the whole list, the Hub keeps the other devices' lists in step. null or [] removes all links; left out, they are kept. 400 for the device's own id, an unknown id, one given twice or more than 16 links on either device"}
+                linkedDevices: {oneOf: [{type: array, maxItems: 16, uniqueItems: true, items: {oneOf: [{type: string}, {type: integer}]}}, {type: "null"}], description: "Capability linked_devices. Ids of the devices that work together with this one (docs/API.md 3.12): the whole list, the Hub keeps the other devices' lists in step. null or [] removes all links; left out, they are kept. 400 for the device's own id, an unknown id, one given twice or more than 16 links on either device"}
                 stateSource: {oneOf: [{type: string, enum: [bt_link, probe, ha, plugin, assumed, ""]}, {type: "null"}], description: "How the Hub knows the device's state (docs/API.md section 13). null, an empty string or assumed removes it; left out, the stored value is kept. bt_link needs a bdaddr, plugin a plugin, probe a target (stateProbe, or the device's own netHost and netPort). Checked against the device after the save when the save names stateSource or stateProbe, or when it makes usable settings unusable (a save that removes what the source needs is refused); a device whose settings stopped being usable outside a save can still be saved without naming them; 400 naming the field"}
                 stateProbe: {oneOf: [{type: object, properties: {host: {type: string}, port: {type: integer, minimum: 1, maximum: 65535}}, required: [host, port]}, {type: object, properties: {url: {type: string, description: "http:// only, at most 255 bytes"}}, required: [url]}, {type: "null"}], description: "Target of the probe source (docs/API.md 13.3), checked whatever the source: a TCP connection to host and port, or one HTTP GET of url (200 to 299 counts as on). An address on the Hub is refused, and a host with a ':' (an IPv6 address or a port in the host: the probe resolves IPv4 only); a device's own netHost with a ':' is no default target. At most 32 devices can have a probe, and at most 32 non-HomeAssistant devices a source other than assumed (64 places in the 96-entry table are reserved for HomeAssistant devices). null removes it"}
                 inputs: {oneOf: [{type: array, maxItems: 32, items: {type: object, properties: {name: {type: string, description: "1 to 63 bytes of UTF-8 text without control characters, not starting or ending with a space, unique without case"}, command: {type: string, description: "a command of the device (matched without case, stored as its saved name)"}}, required: [name, command]}}, {type: string, description: "the list as JSON text (a form post)"}, {type: "null"}], description: "The device's inputs (docs/API.md 3.2), checked against the device after the save: 400 naming the entry. null, an empty string or [] removes it; left out, the stored list is kept. A renamed command keeps its entries (they follow its id), a deleted one takes them. A HomeAssistant device's list is the options of its input select: a save may send it back unchanged, another one is 400"}
@@ -1989,6 +1996,8 @@ paths:
                 transport: {type: string, enum: [ir, bt, http, tcp, mqtt, plugin, macro], description: "Combined devices (API.md 3.10): the command's transport, one the device lists or the command's own while it is off the list (else 400); or 'macro' for a same-device command sequence. Left out, the code decides when it plainly belongs to a listed transport, else the stored command's, else the device's first"}
                 plugin: {type: string, description: "Optional plugin ID for a plugin command on a multi-plugin Combined device"}
                 commandClass: {type: string, enum: [auto, repeatable, fire_once], description: "Hold behavior override (auto uses protocol default)"}
+                holdRepeatMs: {type: integer, description: "HTTP and TCP commands with commandClass repeatable: while the key is held, the Hub sends the command every this many ms (100..5000; a value outside is clamped) instead of once per hold beat. 0 removes it; left out, the stored one is kept"}
+                holdMaxSteps: {type: integer, description: "With holdRepeatMs only: the most requests one hold sends, the first included (1..1000; a higher value is clamped). 0 removes it; left out, the stored one is kept"}
                 icon: {type: [string, "null"], maxLength: 63, pattern: '^$|^(?!\.)(?!.*\.\.)[A-Za-z0-9._-]{1,63}$', description: "Optional stock or uploaded icon name ([A-Za-z0-9._-], no leading '.' or '..'). null or empty removes it; left out, the stored one is kept"}
                 class: {type: [string, "null"], enum: [power_on, power_off, power_toggle, input, wake, toggle, step, action, "", null], description: "What the command does to its device (docs/API.md 3.5): which command powers it, and whether a failed step may send it again. Left out, it follows from the name; null or empty removes it"}
                 macroSteps:
@@ -2149,7 +2158,7 @@ paths:
       tags:
         - Activities
       summary: Current activity and state
-      description: Returns active activity ID, state, busy status (interlock held), sending flag (pending command transmission) and the request that waits for the next step boundary (null when none). While state is 1 or 3, a Hub with the capability activity_target (specified, not implemented yet) also gives target, the activity it is going to ("-1" for a power off). A step that waits for an answer is in ask, one that ended the last transition in failed (docs/API.md 4.3a). Also available under /api/current_activity.
+      description: Returns active activity ID, state, busy status (interlock held), sending flag (pending command transmission) and the request that waits for the next step boundary (null when none). While state is 1 or 3, a Hub with the capability activity_target also gives target, the activity it is going to ("-1" for a power off). A step that waits for an answer is in ask, one that ended the last transition in failed (docs/API.md 4.3a). Also available under /api/current_activity.
       responses:
         '200':
           description: Current activity ID and orchestrator state
@@ -2162,6 +2171,7 @@ paths:
                   value:
                     activity: "-1"
                     state: 1
+                    target: "123456"
                     busy: true
                     queued: null
                     sending: true
@@ -2926,7 +2936,7 @@ paths:
         - Devices & Commands
       summary: Device state
       description: |
-        The state the Hub keeps for each device that has a state source (docs/API.md section 13): whether it is on (power on, off or unknown), whether the source can see it (available), when that last changed (since, Hub clock seconds, null before the clock is set) and how old the last value is (age, seconds, null before the first one). Only devices whose stateSource is not assumed are listed. Display fields (volume, muted, playing, app, level, color_temp, hue, mode, fan_mode, temperature, title, artist, album, elapsed, elapsedAt, duration) are present for the ha and plugin sources only, always all sixteen. Open to the user role. Also pushed as the device_state WebSocket event and the retained MQTT <base>/device_state. A ha device is unknown until its reporter sends a report (POST below); a plugin device stays unknown until the plugin protocol has a state datagram.
+        The state the Hub keeps for each device that has a state source (docs/API.md section 13): whether it is on (power on, off or unknown), whether the source can see it (available), when that last changed (since, Hub clock seconds, null before the clock is set) and how old the last value is (age, seconds, null before the first one). Only devices whose stateSource is not assumed are listed. Display fields (volume, muted, playing, app, level, color_temp, hue, mode, fan_mode, temperature, title, artist, album, elapsed, elapsedAt, duration) are present for the ha and plugin sources only, always all sixteen; commands (the state of single commands, power and level each) only when the reporter gave some. Open to the user role. Also pushed as the device_state WebSocket event and the retained MQTT <base>/device_state. A ha device is unknown until its reporter sends a report (POST below); a plugin device stays unknown until the plugin protocol has a state datagram.
       parameters:
         - name: device
           in: query
@@ -2987,6 +2997,18 @@ paths:
                       album: {type: [string, "null"], maxLength: 127, description: "UTF-8 text without control characters; maxLength in bytes"}
                       elapsed: {type: [integer, "null"], minimum: 0, maximum: 2147483647, description: "Playback position in seconds; Hub stamps output-only elapsedAt (wall-clock ms) and suppresses events for smooth progression (<= 2 s drift)"}
                       duration: {type: [integer, "null"], minimum: 0, maximum: 2147483647, description: "Total duration in seconds, or null for live streams/radio"}
+                      commands:
+                        type: [object, "null"]
+                        maxProperties: 24
+                        description: "The state of single commands of the device by command name (capability device_state_commands); names are 1 to 63 bytes of UTF-8 text without control characters. What cannot be kept is left out and listed in commands_dropped, the entry is applied"
+                        additionalProperties:
+                          oneOf:
+                            - {type: string, enum: ["on", "off", unknown]}
+                            - type: object
+                              required: [power]
+                              properties:
+                                power: {type: string, enum: ["on", "off", unknown]}
+                                level: {type: [number, "null"], minimum: 0, maximum: 1}
             example:
               reporter: ha
               session: 1764769912000
@@ -2996,10 +3018,10 @@ paths:
                 - {device: "12", available: true, power: "on", level: 0.5}
       responses:
         '200':
-          description: Accepted; the entries that could not be applied are listed with the reason in rejected. An entry whose input is not one of the names of a device with an input list is applied with input null and listed in inputs_dropped, which is left out when no input was dropped.
+          description: Accepted; the entries that could not be applied are listed with the reason in rejected. An entry whose input is not one of the names of a device with an input list is applied with input null and listed in inputs_dropped, which is left out when no input was dropped. Command states that cannot be kept are left out of the entry and listed with their names in commands_dropped, which is left out when there are none.
           content:
             application/json:
-              example: {ok: true, accepted: 1, rejected: [{device: "12", error: state source is probe}], inputs_dropped: [{device: "3", error: "input is not one of the device's inputs"}]}
+              example: {ok: true, accepted: 1, rejected: [{device: "12", error: state source is probe}], inputs_dropped: [{device: "3", error: "input is not one of the device's inputs"}], commands_dropped: [{device: "3", commands: [Lamp 2], error: "a command's power must be on, off or unknown"}]}
         '400':
           description: Not valid JSON, reporter, session or seq missing or out of range, a reporter other than ha ("plugins report through the plugin protocol"), states not an array, an entry without a device id, a device named twice, more entries than the device limit
           content:
@@ -3446,6 +3468,12 @@ paths:
                     - type: number
                     - type: string
                   description: Numeric argument of a plugin command (a slider, a level), sent as the datagram's value; an integer, or a string holding one. A command with a range refuses a value outside it with 400. For a HomeAssistant command (API.md 12.4) a number from 0 to 1 for a slider, one of the options (a string) for a select, ignored for a button or switch.
+                by:
+                  type: number
+                  minimum: -65535
+                  maximum: 65535
+                  not: {const: 0}
+                  description: "Instead of value, for a HomeAssistant slider its catalog marks with by (API.md 12.4, capability ha_value_by): how much to change it, in its own unit (percent, or the unit of its range). 400 for 0, a number out of range, both by and value, a select, or a slider without that mark; ignored for a button or switch"
                 origin:
                   type: string
                   enum: [remote, bt_remote]
@@ -5352,12 +5380,48 @@ paths:
                     error: 'This remote does not report the Linux 6.18 system: switch it over USB first (tools/install_remote_kernel6.py). A remote already on 6.18 needs one install over USB (remote/deploy_remote.py), then it can be updated over RF'
                     ok: false
 
+  /api/rf/system-ota-start:
+    post:
+      tags:
+        - RF & Remote
+      summary: Update a screen remote's Linux 6.18 system over RF
+      description: >-
+        Sends the remote's kernel and root file system together (bin/arm/remote_system.tar, from
+        build/build_remote_system.sh): /tmp/remote_system.tar when it is staged there, else downloaded
+        with the signed manifest as for /api/rf/ota-start. The remote must be on its cradle or a
+        charger. Answers and progress are those of /api/rf/ota-start and GET /api/rf/ota-status
+        (image: system). A failed transfer goes on where it stopped at the next call. The remote
+        restarts at the end and goes back to its previous system when it does not hear the Hub within
+        10 minutes.
+      parameters:
+        - name: slot
+          in: query
+          required: false
+          schema:
+            type: integer
+            enum: [1, 2, 3, 4, 5, 6]
+            default: 1
+      responses:
+        '200':
+          description: System update started
+          content:
+            application/json:
+              example:
+                status: started
+                slot: 1
+                ok: true
+        '400':
+          description: Companion remotes do not support OTA
+        '409':
+          description: >-
+            Update or download already in progress, a config push is running, or the remote needs a
+            USB install first (statuses as for /api/rf/ota-start).
   /api/ui-remote-layout:
     get:
       tags:
         - UI Remote Layout
       summary: Get customized web and touch UI remote button layouts
-      description: 'Retrieves layout definitions stored in /data/harmony/web_remote_layouts.json: activity_<id> and device_<id> (legacy, 40 places) and web_activity_<id> (the new web app: a block and sections; web_device_<id> is reserved). Their format is in docs/API.md 7.6.'
+      description: 'Retrieves layout definitions stored in /data/harmony/web_remote_layouts.json: activity_<id> and device_<id> (legacy, 40 places) and web_activity_<id> (the new web app: a block, with three places below its arrows, and sections; web_device_<id> is reserved). Their format is in docs/API.md 7.6.'
       responses:
         '200':
           description: 'The stored file, as it was saved (no ok field is added). While no file is stored: {"ok": true, "layouts": {}}.'
@@ -5385,7 +5449,9 @@ paths:
                 activity_123456:
                   grid: []
                 web_activity_123456:
-                  block: {hidden: false}
+                  block:
+                    hidden: false
+                    below: [{key: home}, {key: back}, null]
                   sections:
                     - preset: playback
                       keys: [{key: rewind}, {key: play}, null, {key: stop}]
@@ -5870,12 +5936,16 @@ paths:
       description: |
         Linux 6.18 system (docs/KERNEL_PACKAGES.md): drivers the root file system leaves out,
         downloaded from the update source and checked against the signed release manifest:
-        usb-storage (USB sticks, with mke2fs) and usb-wifi (USB Wi-Fi 5 adapters, with firmware).
+        usb-storage (USB sticks, with mke2fs), usb-wifi (USB Wi-Fi 5 adapters, with firmware),
+        usb-wifi6 (USB Wi-Fi 6/7 adapters, with firmware; only on a system on a USB stick) and
+        usb-bluetooth (a USB Bluetooth adapter next to the Hub's own radio, docs/API.md 6.10).
         build is the system's kernel build (empty, and no packages, when the root file system
         has every driver). needed: the Hub uses the package and it is missing, reason usb-data
-        (the data are on a USB stick) or adapter (a USB Wi-Fi adapter at boot, driver its driver);
-        used: the Hub cannot do without it (the data on a stick, the adapter switch on), so it
-        cannot be removed; restart_needed: installed after the boot found the adapter.
+        (the data are on a USB stick), adapter (a USB Wi-Fi adapter at boot, driver its driver) or
+        bt-adapter (bt_adapters.json names a USB Bluetooth adapter);
+        used: the Hub uses it (the data on a stick, the adapter switch on and it holds the
+        adapter's driver, a USB Bluetooth adapter in bt_adapters.json), so it cannot be removed;
+        restart_needed: installed after the boot found the adapter.
         update_required: the last install found only a newer system on the update source, whose
         update installs the package.
         The Hub installs packages itself (adapter switch on, adapter at boot, USB storage scan or
@@ -5885,7 +5955,7 @@ paths:
           description: Packages and the last install or remove
           content:
             application/json:
-              example: {ok: true, build: 5d939b7ffad8d448, packages: [{name: usb-storage, installed: true, needed: false, used: false}, {name: usb-wifi, installed: true, needed: false, used: true, restart_needed: true}], busy: false, message: ""}
+              example: {ok: true, build: 5d939b7ffad8d448, packages: [{name: usb-storage, installed: true, needed: false, used: false}, {name: usb-wifi, installed: true, needed: false, used: true, restart_needed: true}, {name: usb-bluetooth, installed: false, needed: false, used: false}], busy: false, message: ""}
     post:
       tags:
         - System & Status
@@ -5894,8 +5964,8 @@ paths:
         install downloads the package of the running system (update.sh kpkg-install), checks it
         against the signed manifest and unpacks it to /cache/kernel6/pkg (refused without room in
         RAM or on flash; a newer release on the source: update_required). remove is refused for
-        usb-storage while the data are on a stick, usb-wifi while the adapter switch is on, and a
-        package whose driver is loaded.
+        usb-storage while the data are on a stick, the adapter's package (usb-wifi or usb-wifi6)
+        while the adapter switch is on, and a package whose driver is loaded.
         Runs in the background; GET shows busy until it ends.
       requestBody:
         required: true
@@ -5923,30 +5993,45 @@ paths:
     get:
       tags:
         - System & Status
-      summary: Data and cache on a USB stick
+      summary: Whether the data are on a USB stick
       description: |
-        Linux 6.18 system: an ext4 USB stick (Hub USB port in host mode) holds the Hub's data and
-        cache; the flash keeps the boot state and the data as at the set-up. mode is flash, usb
-        (device, total_kb and free_kb describe the stick) or usb-missing (set up, stick not there
-        at boot: rescue mode, no Harmony-NG). disks lists the USB disks the Hub sees (host mode
-        only, see scan). package: the USB storage drivers installed (kernel module package),
-        missing (scan and setup install it first) or builtin; update_required: a software update
-        installs it.
+        Linux 6.18 system. Stick storage is a system on the stick that U-Boot-NG boots (see
+        /api/usb-boot); the old mode (only the flash system's data and cache on a stick) can no
+        longer be set up and is converted at the next healthy boot with U-Boot-NG. mode is flash,
+        usb (a stick system or the old mode; device, total_kb and free_kb describe the stick) or
+        usb-missing (old mode, stick not there at boot: rescue mode, no Harmony-NG). package: the
+        USB storage drivers installed (kernel module package), missing or builtin. legacy and convert
+        (old mode only): uboot-ng, pending, held, failed or not-started. disks: always empty.
       responses:
         '200':
           description: USB storage state
           content:
             application/json:
-              example: {ok: true, mode: usb, device: /dev/sda1, total_kb: 7800000, free_kb: 7700000, disks: [], busy: false, message: ""}
+              example: {ok: true, mode: usb, device: /dev/sda1, total_kb: 7800000, free_kb: 7700000, package: installed, disks: []}
+
+  /api/usb-boot:
+    get:
+      tags:
+        - System & Status
+      summary: Systems on a USB stick that U-Boot-NG boots
+      description: |
+        Kernel, root file system, data and cache on the stick, the flash read-only
+        (docs/USB_BOOT.md). running is the stick system this boot runs, empty when the Hub runs
+        from its flash; systems is empty then, as reading the stick would take the USB port to
+        host mode. default is the system U-Boot-NG boots at the next start, empty for the flash.
+      responses:
+        '200':
+          description: Stick systems
+          content:
+            application/json:
+              example: {ok: true, running: main, systems: [{name: main, size_kb: 9760}, {name: test, size_kb: 9700}], default: main}
     post:
       tags:
         - System & Status
-      summary: Run a USB storage action
+      summary: Pick the system that boots at the next start
       description: |
-        scan (USB host mode, the USB device side goes; lists the disks), setup (device from disks
-        and confirm true: erases that disk, formats it ext4, copies data and cache to it, restarts
-        onto it), disable (the flash again from the next restart, with the data as at the
-        set-up). Runs in the background; GET shows busy until it ends.
+        default (that stick system boots from the next start) or off (the flash boots; the systems
+        stay on the stick). Only while the Hub runs from the stick.
       requestBody:
         required: true
         content:
@@ -5955,20 +6040,19 @@ paths:
               type: object
               required: [action]
               properties:
-                action: {type: string, enum: [scan, setup, disable]}
-                device: {type: string, pattern: "^/dev/sd[a-z][1-9]?$", description: "setup: a disk from disks"}
-                confirm: {type: boolean, description: "setup: must be true (the disk is erased)"}
-            example: {action: setup, device: /dev/sda, confirm: true}
+                action: {type: string, enum: [default, 'off']}
+                system: {type: string, maxLength: 32, pattern: "^[A-Za-z0-9_-][A-Za-z0-9._-]*$", description: "default: a system of the stick"}
+            example: {action: default, system: test}
       responses:
-        '202':
-          description: Action started
+        '200':
+          description: Changed; the answer of GET /api/usb-boot
           content:
             application/json:
-              example: {ok: true, status: running, action: setup}
+              example: {ok: true, running: main, systems: [{name: main, size_kb: 9760}, {name: test, size_kb: 9700}], default: test}
         '400':
-          description: Unknown action, or setup without a listed disk or without confirm true
+          description: Unknown action, a bad or unknown system name, or the stick could not be written
         '409':
-          description: An action is already running
+          description: The Hub runs from its flash (pick from a PC with tools/install_usb_boot.py --use)
 
   /api/ethernet-save:
     post:
@@ -6057,7 +6141,7 @@ paths:
                     description: When the last update check got an answer (Unix time), the Hub's own or a client's; null when none did since the Hub started (kept in RAM, never on flash). Absent from a Hub older than its own daily check (see docs/API.md 2.1, 2.2)
                   kernel_incomplete:
                     type: boolean
-                    description: The last update could not write the Linux 6.18 kernel and the kernel partition holds no bootable kernel; update_available stays true and the routes that reboot answer 409 (system-action reboot and factory_reset, wifi-save with apply reboot, usb-storage setup) until an update writes it (see docs/API.md 2.1)
+                    description: The last update could not write the Linux 6.18 kernel and the kernel partition holds no bootable kernel; update_available stays true and the routes that reboot answer 409 (system-action reboot and factory_reset, wifi-save with apply reboot) until an update writes it (see docs/API.md 2.1)
                   updating:
                     type: boolean
                     description: true while update_state is running or restarting
@@ -6608,7 +6692,7 @@ paths:
       tags:
         - Plugins
       summary: List installed plugins and plugin storage
-      description: 'Every plugin in /data/harmony/plugins with its manifest, state and size, plus the free space of /data. Admin role only. kind is "device", "remote" or "app-theme" (an app theme, docs/PLUGINS.md App themes). Data-only remote input, output and app theme plugins report running without a pid. pid (of the process hub_daemon started) is present only while an executable plugin runs. stopped is true after a stop request (the watchdog does not restart it). storage.reserve_bytes is the space an install keeps free, storage.reuse_unchanged tells that identical files can be shared with the installed version, and storage.update_window_bytes (optional) is present only when an update can check the space in batches (JFFS2). docs/PLUGINS.md.'
+      description: 'Every plugin in /data/harmony/plugins with its manifest, state and size, plus the free space of /data. Admin role only. kind is "device", "remote" or "app-theme" (an app theme, docs/PLUGINS.md App themes). Data-only remote input, output and app theme plugins report running without a pid. pid (of the process hub_daemon started) is present only while an executable plugin runs. stopped is true after a stop request (the watchdog does not restart it). on_demand is true for a plugin the Hub starts only for a command or a pairing: running false is its normal state (docs/PLUGINS.md, On-Demand Lifecycle). storage.reserve_bytes is the space an install keeps free, storage.reuse_unchanged tells that identical files can be shared with the installed version, and storage.update_window_bytes (optional) is present only when an update can check the space in batches (JFFS2). docs/PLUGINS.md.'
       responses:
         '200':
           description: Installed plugins
@@ -6623,6 +6707,7 @@ paths:
                     description: Roku External Control Protocol driver
                     enabled: true
                     running: true
+                    on_demand: false
                     stopped: false
                     restarts: 0
                     pid: 1234
@@ -6845,7 +6930,7 @@ paths:
         - Remote Plugins
       summary: Install a theme or an app on a remote
       description: |
-        Admin only; an app also needs authentication on. Give `archive_base64` (a .tar.gz of at most 1 MB) with `sha256` or `dev: true`, or `catalog_id` (checked against the signed catalog). The Hub checks the package as the remote will, stages it and hub_rf sends it over the radio; follow it with GET /api/remote-plugins/progress. An app that asks for permissions is refused with 409 `needs_acceptance` until `accept_permissions` is true.
+        Admin only; an app also needs authentication on. Give `archive_base64` (a .tar.gz; the request body takes 2 MB at most, about 1.5 MB of package) with `sha256` or `dev: true`, or `catalog_id` (checked against the signed catalog). The Hub checks the package as the remote will, stages it and hub_rf sends it over the radio; follow it with GET /api/remote-plugins/progress. An app that asks for permissions is refused with 409 `needs_acceptance` until `accept_permissions` is true.
       requestBody:
         required: true
         content:
@@ -6879,7 +6964,7 @@ paths:
         '409':
           description: The remote takes no such plugin, another transfer runs, or the permissions need acceptance (status needs_acceptance, permissions, sensitive)
         '413':
-          description: Larger than 1 MB
+          description: Larger than 4 MB (an upload whose body is over 2 MB is refused before)
         '503':
           description: hub_rf does not answer
   /api/remote-plugins/progress:
@@ -7124,7 +7209,8 @@ paths:
         Starts the plugin daemon if needed, sends the pairing step to it and waits for its answer: 15 s at most
         for a start or PIN step (whatever `pairing.timeout_s` says), 1 s for a listen or confirm pairing (which
         then runs for `timeout_s`). A plugin that cannot take the step (not running, no socket) answers `ok: false`
-        with `stage: error` after about 3 s.
+        with `stage: error` after about 3 s. An on-demand plugin busy with a command takes the step after it,
+        up to 10 s later (an earlier pairing of it is ended instead); 18 s in all at most.
         `action` `start` (default) asks the device to show a code; `pin` (or `finish_pair`) sends the code the user read from the device;
         `status` returns the plugin's current status and sends nothing.
         A plugin whose manifest has `pairing.type: listen` hears its device itself: no `host` is needed, `start` answers

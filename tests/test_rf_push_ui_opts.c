@@ -20,6 +20,7 @@
  *   64, each code once per context, a key's codes all or none (the cut falls on the Back of
  *   activity 11: none of its three go). Device 16 (the last an older remote has) as the only
  *   warm-up device of activity 1: the older remote gets that Warmup step.
+ * A fourth push: which activities are music (RF_ACT_FLAG_MUSIC), with and without a map.
  * Same harness as test_rf_push_button_icons.c: the real hub_rf sources, /dev/rfspi a socket pair,
  * a radio thread that ACKs every frame. */
 #undef main
@@ -393,6 +394,33 @@ int main(void) {
               "startPage wins over the numpadFirst of a map saved before it");
         CHECK(act_flags_of(1, "3") == -1 && act_flags_of(1, "5") == -1,
               "an unknown or empty startPage is the commands: no flags to send");
+    }
+
+    /* fourth push: the kinds of the activities. Music goes out with an activity's options, for one the
+       map does not list, and to a slot without a map; the older remote gets no such frame */
+    {
+        write_file("/data/harmony/config/activities.json",
+                   "{\"activities\": [{\"id\": \"4\", \"name\": \"Radio\", \"type\": \"ListenToMusic\", \"deviceIds\": []},"
+                   " {\"id\": \"1\", \"name\": \"Watch TV\", \"type\": \"WatchTV\", \"deviceIds\": []},"
+                   " {\"id\": \"2\", \"name\": \"Vinyl\", \"type\": \"ListenToMusic\", \"deviceIds\": []},"
+                   " {\"id\": \"3\", \"name\": \"Player\", \"type\": \"ListenToMusic\", \"deviceIds\": []}]}");
+        static const char map4[] = "{\"activities\": {\"1\": {\"numpadDisabled\": true}, \"2\": {\"numpadDisabled\": true}}}";
+        write_file("/data/harmony/remote_slot1_map.json", map4);
+        write_file("/data/harmony/remote_slot2_map.json", map4);
+        g_config_version = 10;
+        run_push();
+        CHECK(act_flags_of(1, "1") == RF_ACT_FLAG_NUMPAD_DISABLED, "an activity for watching: its options only");
+        CHECK(act_flags_of(1, "2") == (RF_ACT_FLAG_NUMPAD_DISABLED | RF_ACT_FLAG_MUSIC), "music goes with the activity's options");
+        CHECK(act_flags_of(1, "3") == RF_ACT_FLAG_MUSIC, "music that the slot's map does not list");
+        CHECK(act_flags_of(1, "4") == RF_ACT_FLAG_MUSIC, "music that is the first activity");
+        CHECK(act_flags_of(1, "-1") == -1, "Off has no kind");
+        CHECK(count_type(2, RF_MSG_ACT_FLAGS) == 0, "older remote: no kinds");
+
+        unlink("/data/harmony/remote_slot1_map.json");
+        g_config_version = 11;
+        run_push();
+        CHECK(act_flags_of(1, "2") == RF_ACT_FLAG_MUSIC && act_flags_of(1, "3") == RF_ACT_FLAG_MUSIC && act_flags_of(1, "1") == -1,
+              "a slot without a map still learns what is music");
     }
 
     if (s_fail) {

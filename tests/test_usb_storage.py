@@ -1,24 +1,19 @@
 #!/usr/bin/env python3
-"""Data and cache on a USB stick (Linux 6.18 system).
+"""USB stick helpers and the old data-on-stick mode's boot (Linux 6.18 system).
 
 build/kernel6/usb_storage.sh in a host sandbox (its /cache, /proc and /sys paths moved into a
 temporary root, df stubbed):
-- status: flash without the flag; usb with the flag and the stick on /usb (device and space);
-  usb-missing with the flag and no stick;
+- status: flash without the flag; usb with the flag and the stick on /usb (device and space),
+  and on a stick system (harmony.usb=); usb-missing with the flag and no stick;
 - devices: the sd* disks of /sys/block with their size in KB;
-- setup refuses without --yes, a name that is not a USB disk, and a Hub that is not on a root
-  file system boot; nothing is written then;
-- disable removes the flag and the missing marker;
+- setup and disable are gone: stick storage is a U-Boot-NG stick system (usb_boot.sh);
 - the usb-storage kernel module package (docs/KERNEL_PACKAGES.md): status reports it builtin (no
   package in this root file system), missing or installed; boot without it fails before USB host
   mode and names the build in usb-pkg-missing; scan refuses without it.
 
-GET/POST /api/usb-storage on the host test daemon (HARMONY_USB_STORAGE_SH: a fake script):
-- the mode, the stick and its space, and the disks are reported;
-- the package state from status is reported;
-- only scan, setup and disable are accepted; setup needs a disk the Hub lists and confirm: true
-  (400 otherwise); an accepted action starts a background job (202), a second one while it runs
-  answers 409; a failed job and its last output line are reported.
+GET /api/usb-storage on the host test daemon (HARMONY_USB_STORAGE_SH: a fake script):
+- the mode, the stick and its space, and the package state from status are reported;
+- POST is gone (no route: the old setup and disable cannot be started).
 """
 
 import os
@@ -43,6 +38,7 @@ class UsbStorageScript(unittest.TestCase):
         for d in ("cache/kernel6", "proc", "sys/block", "stub", "usr/lib/kernel6"):
             (r / d).mkdir(parents=True)
         (r / "proc" / "mounts").write_text("rootfs / rootfs rw 0 0\n")
+        (r / "proc" / "cmdline").write_text("console=ttyS0,115200\n")
         df = r / "stub" / "df"
         df.write_text('#!/bin/sh\necho "Filesystem 1K-blocks Used Available"\necho "/dev/sda1 7800000 1000 7799000"\n')
         df.chmod(0o755)
@@ -69,11 +65,21 @@ class UsbStorageScript(unittest.TestCase):
     def test_status(self):
         self.assertEqual(self.status(), {"mode": "flash", "package": "builtin"})
         (self.root / "cache/kernel6/usb-storage").write_text("1234-abcd\n")
-        self.assertEqual(self.status(), {"mode": "usb-missing", "uuid": "1234-abcd", "package": "builtin"})
+        self.assertEqual(self.status(), {"mode": "usb-missing", "uuid": "1234-abcd", "package": "builtin",
+                                         "legacy": "1"})
         (self.root / "proc/mounts").write_text("/dev/sda1 /usb ext4 rw,noatime 0 0\n")
         st = self.status()
         self.assertEqual((st["mode"], st["device"], st["total_kb"], st["free_kb"]),
                          ("usb", "/dev/sda1", "7800000", "7799000"))
+        self.assertEqual(st["legacy"], "1", "the old mode, which rc.sh converts")
+        # a stick system U-Boot-NG booted: no flag, the data on the stick too
+        (self.root / "cache/kernel6/usb-storage").unlink()
+        self.assertEqual(self.status()["mode"], "flash")
+        (self.root / "proc/cmdline").write_text("console=ttyS0,115200 harmony.usb=main\n")
+        st = self.status()
+        self.assertEqual((st["mode"], st["device"]), ("usb", "/dev/sda1"))
+        self.assertNotIn("uuid", st)
+        self.assertNotIn("legacy", st)
 
     def test_devices(self):
         for name, sectors in (("sda", 15600000), ("sdb", 2048)):
@@ -81,23 +87,6 @@ class UsbStorageScript(unittest.TestCase):
             (self.root / "sys/block" / name / "size").write_text(f"{sectors}\n")
         (self.root / "sys/block/mtdblock3").mkdir()
         self.assertEqual(self.run_it("devices").stdout.split("\n")[:2], ["/dev/sda 7800000", "/dev/sdb 1024"])
-
-    def test_setup_guards(self):
-        for args, why in ((("setup", "/dev/sda1"), "--yes"), (("setup", "/dev/mtdblock3", "--yes"), "not a USB disk"),
-                          (("setup", "/dev/sda1;reboot", "--yes"), "not a USB disk"),
-                          # a disk no build machine has (a CI runner has a real /dev/sda1)
-                          (("setup", "/dev/sdz9", "--yes"), "not found")):
-            res = self.run_it(*args)
-            self.assertNotEqual(res.returncode, 0, args)
-            self.assertIn(why, res.stderr, args)
-        self.assertFalse((self.root / "cache/kernel6/usb-storage").exists())
-
-    def test_disable(self):
-        self.assertNotEqual(self.run_it("disable").returncode, 0)
-        (self.root / "cache/kernel6/usb-storage").write_text("1234-abcd\n")
-        (self.root / "cache/kernel6/usb-missing").write_text("")
-        self.assertEqual(self.run_it("disable").returncode, 0)
-        self.assertEqual(list((self.root / "cache/kernel6").iterdir()), [])
 
     def packaged_system(self, build="0123456789abcdef"):
         """a root file system whose USB storage drivers are the usb-storage package"""
@@ -151,13 +140,6 @@ class UsbStorageScript(unittest.TestCase):
         self.assertIn("update_required", res.stderr)
         self.assertFalse(self.loaded.exists())
 
-    def test_disable_clears_the_package_note(self):
-        self.packaged_system()
-        (self.root / "cache/kernel6/usb-storage").write_text("1234-abcd\n")
-        (self.root / "cache/kernel6/usb-pkg-missing").write_text("0123456789abcdef\n")
-        self.assertEqual(self.run_it("disable").returncode, 0)
-        self.assertFalse((self.root / "cache/kernel6/usb-pkg-missing").exists())
-
     def host_mode_stubs(self, ready_s=None):
         """Host mode in the sandbox. Time is what the script sleeps; rmmod of the controller starts
         the stick again from zero, which is ready (findfs) after ready_s seconds in host mode."""
@@ -198,19 +180,6 @@ class UsbStorageScript(unittest.TestCase):
         self.assertNotIn("rmmod ci_hdrc_usb2", self.calls())
         self.assertIn(f"mount -t ext4 -o noatime /dev/sda1 {self.root}/mnt", self.calls())
 
-    def test_disable_removes_usb_storage_from_kpkg_wanted(self):
-        (self.root / "cache/kernel6/usb-storage").write_text("1234-abcd\n")
-        (self.root / "cache/kernel6/kpkg-wanted").write_text("usb-storage\nusb-wifi\n")
-        res = self.run_it("disable")
-        self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertFalse((self.root / "cache/kernel6/usb-storage").exists())
-        self.assertEqual((self.root / "cache/kernel6/kpkg-wanted").read_text(), "usb-wifi\n")
-        # Removing the last entry deletes kpkg-wanted
-        (self.root / "cache/kernel6/usb-storage").write_text("1234-abcd\n")
-        (self.root / "cache/kernel6/kpkg-wanted").write_text("usb-storage\n")
-        self.assertEqual(self.run_it("disable").returncode, 0)
-        self.assertFalse((self.root / "cache/kernel6/kpkg-wanted").exists())
-
     def test_boot_looks_again_before_the_reset(self):
         """A stick that is there at the end of the 6 s is not reset"""
         self.host_mode_stubs(ready_s=6)
@@ -243,6 +212,48 @@ class UsbStorageScript(unittest.TestCase):
                 res = self.run_it("boot", "1234-abcd")
                 self.assertEqual(res.returncode, 0, res.stderr)
                 self.assertNotIn("rmmod ci_hdrc_usb2", self.calls())
+
+    def test_boot_on_a_converted_stick_ends_the_old_mode(self):
+        """the stick is a U-Boot-NG system that has started (its data moved in): the flag goes and
+        exit 3 tells init to boot the flash with its own data right away (not the rescue)"""
+        self.host_mode_stubs(ready_s=0)
+        import shutil
+        shutil.rmtree(self.root / "mnt/data")
+        (self.root / "mnt/harmony/main/data/upper").mkdir(parents=True)
+        (self.root / "cache/kernel6/usb-storage").write_text("1234-abcd\n")
+        (self.root / "cache/kernel6/usb-missing").write_text("")
+        res = self.run_it("boot", "1234-abcd")
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("U-Boot-NG stick system now", res.stderr)
+        self.assertEqual(list((self.root / "cache/kernel6").iterdir()), [])
+
+    def test_boot_on_a_stick_not_started_keeps_the_old_mode(self):
+        """made a system, not started yet: its data are still at the top, the old mode boots"""
+        self.host_mode_stubs(ready_s=0)
+        (self.root / "mnt/harmony/main/.convert").mkdir(parents=True)
+        (self.root / "cache/kernel6/usb-storage").write_text("1234-abcd\n")
+        self.assertEqual(self.run_it("boot", "1234-abcd").returncode, 0)
+        self.assertTrue((self.root / "cache/kernel6/usb-storage").exists())
+
+    def test_disable(self):
+        """the way out of the rescue when the old mode's stick is dead or lost"""
+        self.assertNotEqual(self.run_it("disable").returncode, 0)
+        (self.root / "cache/kernel6/usb-storage").write_text("1234-abcd\n")
+        (self.root / "cache/kernel6/usb-missing").write_text("")
+        (self.root / "cache/kernel6/usb-pkg-missing").write_text("0123456789abcdef\n")
+        self.assertEqual(self.run_it("disable").returncode, 0)
+        self.assertEqual(list((self.root / "cache/kernel6").iterdir()), [])
+
+    def test_disable_removes_usb_storage_from_kpkg_wanted(self):
+        (self.root / "cache/kernel6/usb-storage").write_text("1234-abcd\n")
+        (self.root / "cache/kernel6/kpkg-wanted").write_text("usb-storage\nusb-wifi\n")
+        res = self.run_it("disable")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual((self.root / "cache/kernel6/kpkg-wanted").read_text(), "usb-wifi\n")
+        (self.root / "cache/kernel6/usb-storage").write_text("1234-abcd\n")
+        (self.root / "cache/kernel6/kpkg-wanted").write_text("usb-storage\n")
+        self.assertEqual(self.run_it("disable").returncode, 0)
+        self.assertFalse((self.root / "cache/kernel6/kpkg-wanted").exists())
 
     def test_boot_no_stick(self):
         self.host_mode_stubs()
@@ -278,7 +289,6 @@ class UsbStorageScript(unittest.TestCase):
 FAKE = """#!/bin/sh
 case "$1" in
   status) cat "$FAKE_DIR/status" 2>/dev/null || echo mode=flash ;;
-  devices) cat "$FAKE_DIR/devices" 2>/dev/null ;;
 esac
 """
 
@@ -297,51 +307,30 @@ class UsbStorageApi(unittest.TestCase):
             with HubHarness(port=PORT, env=env) as hub:
                 st, r = hub.http_get("/api/usb-storage")
                 self.assertEqual(st, 200)
-                self.assertEqual((r["mode"], r["disks"], r["busy"]), ("flash", [], False))
+                # disks stays (always empty): apps from before the set-up was removed read it
+                self.assertEqual(r, {"ok": True, "mode": "flash", "disks": []})
 
-                with open(os.path.join(tmp, "devices"), "w") as f:
-                    f.write("/dev/sda 7800000\n/dev/mtdblock3 4096\n")
-                st, r = hub.http_get("/api/usb-storage")
-                self.assertEqual(r["disks"], [{"device": "/dev/sda", "size_kb": 7800000}])
-
-                for body in ({"action": "format"}, {"action": "eject;reboot"}, {},
-                             {"action": "setup", "device": "/dev/sda"},
-                             {"action": "setup", "device": "/dev/sdb", "confirm": True},
-                             {"action": "setup", "device": "/dev/sda;reboot", "confirm": True}):
-                    st, r = hub.http_post("/api/usb-storage", body)
-                    self.assertEqual(st, 400, body)
-                st, r = hub.http_post("/api/usb-storage", {"action": "setup", "device": "/dev/sda", "confirm": True})
-                self.assertEqual((st, r.get("action")), (202, "setup"))
-                st, r = hub.http_get("/api/usb-storage")
-                self.assertTrue(r["busy"])
-                st, r = hub.http_post("/api/usb-storage", {"action": "disable"})
-                self.assertEqual(st, 409)
-
-                os.unlink(os.path.join(tmp, "usb_storage_running"))
-                with open(os.path.join(tmp, "usb_storage.rc"), "w") as f:
-                    f.write("1\n")
-                with open(os.path.join(tmp, "usb_storage.log"), "w") as f:
-                    f.write("usb_storage: /dev/sda is too small\n\n")
                 with open(os.path.join(tmp, "status"), "w") as f:
                     f.write("mode=usb\nuuid=1234\ndevice=/dev/sda1\ntotal_kb=7800000\nfree_kb=7799000\npackage=installed\n")
                 st, r = hub.http_get("/api/usb-storage")
-                self.assertFalse(r["busy"])
-                self.assertTrue(r.get("failed"))
-                self.assertEqual(r["message"], "usb_storage: /dev/sda is too small")
                 self.assertEqual((r["mode"], r["device"], r["total_kb"], r["free_kb"], r["package"]),
                                  ("usb", "/dev/sda1", 7800000, 7799000, "installed"))
-                self.assertNotIn("update_required", r)
+                for key in ("busy", "message", "failed", "legacy", "convert"):
+                    self.assertNotIn(key, r)
 
-                # a scan that needed the package of a newer system; over once the package is there
-                with open(os.path.join(tmp, "usb_storage.log"), "w") as f:
-                    f.write("usb_storage: [-] update_required: the update source holds a newer system\n")
-                for package in ("missing", "installed"):
-                    with open(os.path.join(tmp, "status"), "w") as f:
-                        f.write(f"mode=flash\npackage={package}\n")
-                    st, r = hub.http_get("/api/usb-storage")
-                    self.assertEqual((r["package"], r.get("failed", False), r.get("update_required", False)),
-                                     (package, package == "missing", package == "missing"))
+                # the old mode: what rc.sh does with it
+                with open(os.path.join(tmp, "status"), "a") as f:
+                    f.write("legacy=1\n")
+                with open(os.path.join(tmp, "harmony_stick_convert"), "w") as f:
+                    f.write("not-started\n")
+                st, r = hub.http_get("/api/usb-storage")
+                self.assertEqual((r["legacy"], r["convert"]), (True, "not-started"))
 
+                for body in ({"action": "scan"}, {"action": "setup", "device": "/dev/sda", "confirm": True},
+                             {"action": "disable"}):
+                    st, r = hub.http_post("/api/usb-storage", body)
+                    self.assertNotIn(st, (200, 202), body)
+                self.assertFalse(os.path.exists(os.path.join(tmp, "usb_storage_running")))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

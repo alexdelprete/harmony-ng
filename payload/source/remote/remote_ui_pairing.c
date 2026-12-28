@@ -12,6 +12,7 @@ int pair_opt_count(void) {
 }
 
 void execute_pairing_menu_opt(int idx) {
+    ui_press_drop_tap();
     /* is_remote_paired() also counts the saved pairing: out of range after a boot the Hub's
      * address is not known yet */
     bool is_paired = is_remote_paired();
@@ -78,9 +79,9 @@ void render_pairing_screen(void) {
                          g_pairing_state == 3 ? RGB_RED : RGB_WHITE;
         ui_label(12, 43, FB_WIDTH - 24, 54, tr(status), &g_font_title, color, true);
         char fallback[32], protocol[48];
-        if (g_rf_open_errno) snprintf(fallback, sizeof(fallback), "RF error %d", g_rf_open_errno);
+        if (g_rf_open_errno) snprintf(fallback, sizeof(fallback), tr(STR_PAIR_RF_ERROR_FMT), g_rf_open_errno);
         else snprintf(fallback, sizeof(fallback), "...");
-        radio_address(106, "Remote RF", g_remote_own_addr, fallback);
+        radio_address(106, tr(STR_PAIR_REMOTE_RF), g_remote_own_addr, fallback);
         radio_address(151, "Hub", g_paired_hub_addr, searching || paired ? "..." : "-");
         snprintf(protocol, sizeof(protocol), "eQuad / CC2544    Slot %u", g_remote_slot);
         ui_label(12, 198, FB_WIDTH - 24, 28, protocol, g_theme.font_main_base, RGB_TEXT_MUTED, true);

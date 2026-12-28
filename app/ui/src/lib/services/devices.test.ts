@@ -115,6 +115,21 @@ describe('sendDeviceCommand', () => {
     ]);
   });
 
+  it('sends the step a slider changes by, also as the key is held', async () => {
+    const http = { post: vi.fn(async () => ({ ok: true })) };
+    const client = http as unknown as HubHttpClient;
+
+    await sendDeviceCommand(client, '23', { name: 'Brightness' }, { action: 'press', by: -5 });
+
+    expect(http.post).toHaveBeenCalledWith('/api/ir-send', {
+      deviceId: '23',
+      command: 'Brightness',
+      by: -5,
+      action: 'press',
+      live: true,
+    });
+  });
+
   it('keeps to the name for the command of a single-transport device', async () => {
     const http = { post: vi.fn(async () => ({ ok: true })) };
     const client = http as unknown as HubHttpClient;
@@ -198,6 +213,19 @@ describe('commandIndex', () => {
     expect(commandIndex(commands, { command: 'PLAY', transport: 'http' })).toBe(2);
     expect(commandIndex(commands, { command: 'Stop' })).toBe(-1);
     expect(commandIndex(commands, {})).toBe(-1);
+  });
+
+  it('tells one name of two plugins apart', () => {
+    const plugins = ['kodi', 'cec'].map((plugin) => ({
+      name: 'Play',
+      transport: 'plugin',
+      plugin,
+    }));
+    const play = { command: 'Play', transport: 'plugin' };
+    expect(commandIndex(plugins, { ...play, plugin: 'cec' })).toBe(1);
+    expect(commandIndex(plugins, { ...play, command: 'play', plugin: 'cec' })).toBe(1);
+    // A plugin that is gone leaves the name.
+    expect(commandIndex(plugins, { ...play, plugin: 'other' })).toBe(0);
   });
 });
 
@@ -288,6 +316,12 @@ describe('saveDevice', () => {
     const http = mockHubHttp(vi.fn(), async () => ({ ok: false }));
 
     await expect(saveDevice(http, '7', { name: 'TV' })).rejects.toBeInstanceOf(HubError);
+  });
+  it('says when the host has to pair again with its new adapter', async () => {
+    const moved = mockHubHttp(vi.fn(), async () => ({ ok: true, repair: true }));
+    await expect(saveDevice(moved, '7', { btAdapter: 'usb1' })).resolves.toEqual({ repair: true });
+    const kept = mockHubHttp(vi.fn(), async () => ({ ok: true }));
+    await expect(saveDevice(kept, '7', { name: 'TV' })).resolves.toEqual({ repair: false });
   });
 });
 

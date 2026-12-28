@@ -24,9 +24,9 @@ python3 "$SCRIPT_DIR/test_run_tests_script.py"
 
 # Bluetooth reconnect trigger of hw_action.c on the daemon (was a copy of the function in a C test)
 python3 "$SCRIPT_DIR/test_bt_reconnect_trigger.py"
-# Model search of both web UIs skips entries without a model name (Node, offline)
+# Model search of the web UI skips entries without a model name (Node, offline)
 if command -v node >/dev/null 2>&1; then node "$SCRIPT_DIR/test_harmony_search_null_model.js"; else echo "    (node not found, test_harmony_search_null_model.js skipped)"; fi
-# SmartIR import of both web UIs: Broadlink timings, rows that cannot be sent, catalog, batch pieces (Node, offline)
+# SmartIR import of the web UI: Broadlink timings, rows that cannot be sent, catalog, batch pieces (Node, offline)
 if command -v node >/dev/null 2>&1; then node "$SCRIPT_DIR/test_smartir_import.mjs"; else echo "    (node not found, test_smartir_import.mjs skipped)"; fi
 
 # MQTT send_command sequencer: what it sends, in which order and when (daemon log, dry run)

@@ -8,6 +8,10 @@
 extern "C" {
 #endif
 
+/* Raise it when a push says something new about the same settings: the remotes then ask for one push
+ * after the update (rf_config_version_load()). 1: RF_ACT_FLAG_MUSIC. */
+#define RF_PUSH_REVISION 1
+
 void *config_push_worker(void *arg);
 /* A push runs, or the one that ran is about to run again (POST /api/rf/restart waits) */
 bool rf_config_push_active(void);

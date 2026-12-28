@@ -20,6 +20,11 @@
 int net_action_send(const cJSON *dev, const cJSON *cmd, const char *dev_id, const char *dev_name,
                     const char *command, int live_key, key_trace_t *trace);
 
+/* Like net_action_send, with press/repeat/release pacing when cmd sets holdRepeatMs (>= 100 ms,
+ * #1219). action uses HW_BTN_ACTION_* values (0=tap, 1=press, 2=repeat, 3=release). */
+int net_action_send_action(const cJSON *dev, const cJSON *cmd, const char *dev_id, const char *dev_name,
+                           const char *command, int action, int live_key, key_trace_t *trace);
+
 /* The hook that gets a traced key when its request starts (GET /api/latency); NULL: none */
 void net_action_set_key_start_hook(key_trace_hook_t hook);
 

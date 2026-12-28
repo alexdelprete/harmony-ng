@@ -21,8 +21,6 @@ interface Hub {
   /** `POST` bodies by route, in order. */
   readonly posts: Record<string, unknown[]>;
   push(frame: object): void;
-  /** What `GET /api/usb-storage` answers next. */
-  usb: object;
 }
 
 /** A Hub with sign-in off, its socket and the routes these tools call. */
@@ -33,7 +31,6 @@ async function fakeHub(page: Page): Promise<Hub> {
   const hub: Hub = {
     posts,
     push: (frame) => socket?.send(JSON.stringify({ ...frame, seq: (seq += 1) })),
-    usb: { ok: true, mode: 'flash', disks: [], busy: false, message: '' },
   };
   const record = (path: string, body: unknown) => (posts[path] ??= []).push(body);
 
@@ -53,13 +50,6 @@ async function fakeHub(page: Page): Promise<Hub> {
     record('ir-capture', body);
     await route.fulfill({ json: { ok: true, ir_capture: body.enabled } });
     hub.push({ type: 'ir_capture', ts: 2, ir_capture: body.enabled });
-  });
-  await page.route('**/api/usb-storage', async (route) => {
-    if (route.request().method() === 'POST') {
-      record('usb-storage', route.request().postDataJSON());
-      return route.fulfill({ status: 202, json: { ok: true, status: 'running' } });
-    }
-    return route.fulfill({ json: hub.usb });
   });
   await page.routeWebSocket('**/ws', (ws) => {
     socket = ws;
@@ -147,34 +137,4 @@ test('the capture monitor lists the presses and turns the mode off when left', a
 
   await expect(page.getByRole('heading', { name: 'Devices' })).toBeVisible();
   await expect.poll(() => hub.posts['ir-capture']).toEqual([{ enabled: true }, { enabled: false }]);
-});
-
-test('USB storage scans for a stick and sets it up after the warning', async ({ page }) => {
-  const hub = await fakeHub(page);
-  await page.goto('/#/settings/system');
-
-  await expect(page.getByText("On the Hub's flash")).toBeVisible();
-  await page.getByRole('button', { name: 'Scan' }).click();
-  hub.usb = {
-    ok: true,
-    mode: 'flash',
-    disks: [{ device: '/dev/sda', size_kb: 7800000 }],
-    busy: false,
-    message: '',
-  };
-  await page
-    .getByRole('dialog', { name: 'Look for USB sticks?' })
-    .getByRole('button', {
-      name: 'Scan',
-    })
-    .click();
-  await page.getByRole('button', { name: 'Set up' }).click();
-  await page
-    .getByRole('alertdialog', { name: /Erase \/dev\/sda/ })
-    .getByRole('button', { name: 'Set up' })
-    .click();
-
-  await expect
-    .poll(() => hub.posts['usb-storage'])
-    .toEqual([{ action: 'scan' }, { action: 'setup', device: '/dev/sda', confirm: true }]);
 });

@@ -6,6 +6,7 @@
 #include "remote_ui.h"
 #include "remote_rf.h"
 #include "remote_transition.h"
+#include "remote_plugin_app.h"
 
 #include <string.h>
 
@@ -16,7 +17,7 @@ static bool previous_page(void) {
     int cur = 0;
     if (ui_top_nav_pages(pages, 8, &cur) == 0) return false;
     if (cur <= 0) {
-        if (pages[0] == g_current_view) return false;
+        if (pages[0] == ui_current_page()) return false;
         cur = 1;
     }
     switch (pages[cur - 1]) {
@@ -24,9 +25,7 @@ static bool previous_page(void) {
         case VIEW_FAVORITES:      favorites_open(); break;
         case VIEW_NUMPAD:         numpad_open(); break;
         case VIEW_ACTIVITIES:
-            g_current_view = VIEW_ACTIVITIES;
-            home_select_running();
-            break;
+        case VIEW_MUSIC:          home_open_page(pages[cur - 1]); break;
         default: g_current_view = pages[cur - 1]; break;
     }
     return true;
@@ -34,13 +33,16 @@ static bool previous_page(void) {
 
 static bool go_back(void) {
     switch (g_current_view) {
+        case VIEW_ACTIVITIES:
+            return ui_current_page() == VIEW_MUSIC && previous_page();
+        case VIEW_APP:
+            return previous_page();
         case VIEW_DEVICE_BROWSER:
             if (!device_browser_in_sub()) return previous_page();
             device_browser_back();
             return true;
         case VIEW_DEVICES:
-            g_current_view = VIEW_ACTIVITIES;
-            home_select_running();
+            if (!app_page_open()) home_open_page(home_last_page());
             return true;
         case VIEW_FAVORITES:
             if (!numpad_open()) g_current_view = VIEW_DEVICES;

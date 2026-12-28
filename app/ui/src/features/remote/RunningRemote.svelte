@@ -10,6 +10,7 @@
   import Dialog from '../../lib/components/Dialog.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import IconButton from '../../lib/components/IconButton.svelte';
+  import ItemIcon from '../../lib/components/ItemIcon.svelte';
   import Sheet from '../../lib/components/Sheet.svelte';
   import StatusDot from '../../lib/components/StatusDot.svelte';
   import { t } from '../../lib/i18n/index.svelte';
@@ -27,7 +28,7 @@
   import ActivityStates from './ActivityStates.svelte';
   import EditRemotes from './EditRemotes.svelte';
   import FixIt from './FixIt.svelte';
-  import { activityKeys, readRemoteMaps } from './mapped-keys';
+  import { activityKeys, readRemotes } from './mapped-keys';
   import RemoteControls from './RemoteControls.svelte';
   import SwitchActivitySheet from './SwitchActivitySheet.svelte';
   import { activityBarWindow, expandedWindow } from './wide-window.svelte';
@@ -100,7 +101,7 @@
   // 7.4) over the devices' guess, which is all there is when they cannot be read.
   let maps = $state.raw<readonly RemoteSlotMap[] | null>(null);
   async function loadMaps(): Promise<void> {
-    maps = await readRemoteMaps(http);
+    maps = (await readRemotes(http)).map(({ map }) => map);
   }
   void loadMaps();
   const keys = $derived(activityKeys(activity, inventory, maps ?? []));
@@ -157,7 +158,7 @@
             aria-describedby={`${uid}-switch`}
             onclick={() => (switchOpen = true)}
           >
-            <Icon paths={activityIconPaths(activity)} />
+            <ItemIcon icon={activity.icon} paths={activityIconPaths(activity)} />
             <span>{activity.name}</span>
             <Icon paths={chevronPaths} size={20} />
           </button>
@@ -203,7 +204,7 @@
     <div class="access" role="group" aria-label={t('nav.devices')}>
       {#each visibleDevices as item (item.id)}
         <a href={'#' + fillPattern('/devices/:id', { id: item.id })}>
-          <Icon paths={deviceIconPaths(item)} size={20} />{item.name}
+          <ItemIcon icon={item.icon} paths={deviceIconPaths(item)} size={20} />{item.name}
         </a>
       {/each}
     </div>

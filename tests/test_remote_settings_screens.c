@@ -8,7 +8,8 @@
  *     and tapping a gap must never activate a neighbouring item.
  *  3. Back and Cancel return focus to the row that opened the child page.
  *  4. The navigation keys are set per activity at the Hub: the TOUCH page has no switch for them,
- *     and the prompt that names the Select key fits on the notice's one line in every language.
+ *     and the prompt that names the Select key fits on the notice's one line in every language;
+ *     so does every other text that goes to show_notice(), in its buffer too.
  *  5. The Restart remote page says on battery that the restart is not a full one, on external power
  *     (a wall charger too) that it takes a few seconds; both fit in every language.
  *
@@ -418,6 +419,33 @@ int main(void) {
             printf("[-] %s: \"%s\" is %d px, %zu bytes (%d px, %zu bytes fit)\n", remote_lang_code((remote_lang_t)lang),
                    prompt, w, strlen(prompt), FB_WIDTH - 8, sizeof(g_notice_msg) - 1);
             keys_fit = false;
+        }
+    }
+    /* Every text that goes to show_notice() fits its buffer and, in the base face the notice steps
+     * down to, its one line. */
+    static const remote_str_id_t notices[] = {
+        STR_APP_FAILED, STR_DETAIL_BUSY_SUSPEND_AFTER_THE_TRANSFER, STR_DETAIL_SUSPENDING_SYSTEM,
+        STR_DETAIL_UNPLUG_USB_FIRST, STR_EDIT_WEBUI_NOTICE, STR_HA_AWAY, STR_HA_NOT_SENT,
+        STR_IR_LEARN_SEND_FAILED, STR_IR_LEARN_UNAVAILABLE, STR_NOTICE_ALREADY_ACTIVE,
+        STR_NOTICE_CHECKING_UPDATES, STR_NOTICE_DEBUG_OFF, STR_NOTICE_DEBUG_ON, STR_NOTICE_HUB_NOT_CONNECTED,
+        STR_NOTICE_HUB_UNPAIRED, STR_NOTICE_LANG_CHANGED, STR_NOTICE_LAYOUT_LOCKED, STR_NOTICE_LOW_BATTERY_OTA,
+        STR_NOTICE_NAV_MOVED, STR_NOTICE_NOT_PAIRED_FIRST, STR_NOTICE_NO_STOCK_KERNEL, STR_NOTICE_REQUESTING_OTA,
+        STR_NOTICE_RESET_MISSING, STR_NOTICE_RESTORING, STR_NOTICE_RF_UNAVAILABLE, STR_NOTICE_SYNCING,
+        STR_NOTICE_REBOOTING, STR_NOTICE_RESTARTING, STR_NO_GESTURES, STR_PRESS_AGAIN_TO_CONFIRM,
+        STR_PRESS_AGAIN_TO_RESEND_OFF, STR_RESTARTING_ACTIVITY, STR_SENDING_POWER_OFF_AGAIN,
+        STR_TAP_AGAIN_TO_CONFIRM, STR_OTA_CHECK_FAILED, STR_OTA_INSTALL_FAILED, STR_OTA_INTERRUPTED,
+    };
+    const font_aa_t *base = g_theme.font_main_base ? g_theme.font_main_base : &g_font_main;
+    for (size_t n = 0; n < sizeof(notices) / sizeof(notices[0]); n++) {
+        for (int lang = 0; lang < REMOTE_LANG_COUNT; lang++) {
+            const char *text = tr_lang(notices[n], (remote_lang_t)lang);
+            int w = fb_text_width_aa(text, base);
+            if (w > FB_WIDTH - 26 || strlen(text) >= sizeof(g_notice_msg)) {
+                printf("[-] notice %s: \"%s\" is %d px, %zu bytes (%d px, %zu bytes fit)\n",
+                       remote_lang_code((remote_lang_t)lang), text, w, strlen(text), FB_WIDTH - 26,
+                       sizeof(g_notice_msg) - 1);
+                keys_fit = false;
+            }
         }
     }
     g_current_view = VIEW_SETTINGS;

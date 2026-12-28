@@ -30,7 +30,11 @@ static cJSON *s_last_req;       /* the last request given to hub_cmd_execute */
 static char s_published[256];
 static cJSON *s_bt_in;
 
+static bool s_rf_busy; /* hub_rf does not answer */
+static int s_rf_asked;
 bool remote_plugins_slot_key(int slot, char *out, size_t sz) {
+    s_rf_asked++;
+    if (s_rf_busy) return false;
     snprintf(out, sz, "unit%d", slot);
     return true;
 }
@@ -71,6 +75,12 @@ static cJSON *s_devices;
 const cJSON *config_store_devices_acquire(cfg_snap_t **snap) { *snap = NULL; return s_devices; }
 const cJSON *config_store_activities_acquire(cfg_snap_t **snap) { *snap = NULL; return NULL; }
 void config_store_release(cfg_snap_t **snap) { *snap = NULL; }
+
+/* bt_route.c: no hub_btstack status here */
+cJSON *bt_route_status_merged(int *missing) {
+    if (missing) *missing = 1;
+    return NULL;
+}
 
 int bt_pairing_request(const cJSON *in, cJSON **out) {
     cJSON_Delete(s_bt_in);
@@ -170,6 +180,31 @@ static void test_unknown_app(void) {
     CHECK(s_sent[0] == '\0');
 }
 
+/* While hub_rf does not answer, the Hub cannot tell which remote asks: no call goes through, and none is
+ * told that the app is not installed or not permitted */
+static void test_rf_busy(void) {
+    app(true, "activity");
+    memset(s_keys, 0, sizeof(s_keys));
+    s_rf_busy = true;
+    cJSON_Delete(s_last_req);
+    s_last_req = NULL;
+    CHECK(call("{\"id\":1,\"call\":\"activity.start\",\"args\":{\"activity\":\"7\"}}") == 503);
+    CHECK(strstr(s_sent, "busy") && !strstr(s_sent, "install") && !strstr(s_sent, "permission"));
+    CHECK(!s_last_req);
+    CHECK(call("{\"id\":2,\"call\":\"hub.info\"}") == 503);
+    CHECK(!strstr(s_sent, "\"known\""));
+    CHECK(call("{\"id\":3,\"call\":\"no.such\"}") == 404);
+    s_rf_busy = false;
+    CHECK(call("{\"id\":4,\"call\":\"activity.start\",\"args\":{\"activity\":\"7\"}}") == 200);
+    s_rf_busy = true; /* the key is kept for a while */
+    CHECK(call("{\"id\":5,\"call\":\"activity.start\",\"args\":{\"activity\":\"7\"}}") == 200);
+    s_keys[2].at -= GW_KEY_CACHE_S;
+    CHECK(call("{\"id\":6,\"call\":\"activity.start\",\"args\":{\"activity\":\"7\"}}") == 503);
+    s_rf_busy = false;
+    unknown_app();
+    CHECK(call("{\"id\":7,\"call\":\"activity.start\",\"args\":{\"activity\":\"7\"}}") == 403);
+}
+
 static void test_permissions(void) {
     app(false, "activity");
     CHECK(call("{\"id\":1,\"call\":\"activity.start\",\"args\":{\"activity\":\"1\"}}") == 403);
@@ -205,6 +240,8 @@ static void test_devices_and_bt(void) {
     CHECK(call("{\"id\":1,\"call\":\"devices.list\",\"args\":{\"device\":\"9\"}}") == 404);
     CHECK(call("{\"id\":1,\"call\":\"devices.command\",\"args\":{\"deviceId\":\"5\",\"command\":\"PowerOn\",\"transport\":\"ip\"}}") == 200);
     CHECK(!cJSON_GetObjectItemCaseSensitive(s_last_req, "transport"));
+    CHECK(call("{\"id\":1,\"call\":\"devices.command\",\"args\":{\"deviceId\":\"5\",\"command\":\"Level\",\"by\":-5}}") == 200);
+    CHECK(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(s_last_req, "by")) == -5);
     CHECK(call("{\"id\":1,\"call\":\"devices.command\",\"args\":{\"deviceId\":\"huge\",\"command\":\"x\"}}") == 413);
     CHECK(call("{\"id\":1,\"call\":\"bt.pair.start\",\"args\":{\"deviceId\":\"5\",\"enable\":false}}") == 200);
     CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s_bt_in, "enable")));
@@ -254,6 +291,16 @@ static void test_rate_limit(void) {
     }
     CHECK(ok == GW_BURST);
     CHECK(limited == 3);
+    /* the limit counts before hub_rf is asked: an app that tries again while the radio is busy cannot
+     * hold the gateway's thread for each try */
+    app(true, "");
+    memset(s_keys, 0, sizeof(s_keys));
+    s_rf_busy = true;
+    for (int i = 0; i < GW_BURST; i++) CHECK(call("{\"id\":1,\"call\":\"hub.info\"}") == 503);
+    int asked = s_rf_asked;
+    CHECK(call("{\"id\":1,\"call\":\"hub.info\"}") == 429);
+    CHECK(s_rf_asked == asked);
+    s_rf_busy = false;
 }
 
 static void test_storage(void) {
@@ -324,6 +371,7 @@ int main(void) {
     snprintf(g_storage_dir, sizeof(g_storage_dir), "%s/test_gw_%d", tmp && tmp[0] ? tmp : "/tmp", (int)getpid());
     mkdir(g_storage_dir, 0700);
     test_unknown_app();
+    test_rf_busy();
     test_permissions();
     test_devices_and_bt();
     test_rf_own_slot();

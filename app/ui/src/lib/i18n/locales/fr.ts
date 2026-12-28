@@ -200,6 +200,17 @@ const fr: Catalog = {
       'Un nombre de {low} à {high}. D’ici là, la valeur n’est pas enregistrée et le Hub n’envoie rien.',
     not_an_option:
       '{value} n’est pas proposé pour le moment. La valeur reste enregistrée et le Hub n’envoie rien tant que l’appareil ne la propose pas à nouveau.',
+    way: 'Effet d’un appui',
+    set: 'Régler sur',
+    increase: 'Augmenter de',
+    decrease: 'Diminuer de',
+    amount: 'Quantité ({unit})',
+    amount_hint:
+      'Par pas de {step}, jusqu’à {max} {unit}, à partir de la valeur de l’appareil à ce moment-là.',
+    by_range:
+      'Un nombre jusqu’à {max} {unit}, supérieur à 0. D’ici là, la valeur n’est pas enregistrée et le Hub n’envoie rien.',
+    no_by:
+      'Home Assistant ne propose pas de pas pour cette commande pour le moment. Le Hub n’envoie rien d’ici là.',
   },
   device_new: {
     add: 'Ajouter un appareil',
@@ -375,6 +386,7 @@ const fr: Catalog = {
     title: 'Pilotes',
     usb_storage: 'Stockage USB',
     usb_wifi: 'Adaptateur Wi-Fi USB',
+    usb_wifi6: 'Adaptateur Wi-Fi 6/7 USB',
     installing: 'Installation depuis la source de mise à jour…',
     installed: 'Installé',
     restart: "Installé : redémarrez le Hub pour utiliser l'adaptateur",
@@ -387,6 +399,8 @@ const fr: Catalog = {
     install: 'Installer',
     remove: 'Supprimer',
     update: 'Mettre le Hub à jour',
+    usb_bluetooth: 'Adaptateur Bluetooth USB',
+    needed_bt: 'Un adaptateur Bluetooth USB est configuré : installez ses pilotes',
   },
   session: {
     title: 'Connexion',
@@ -1005,6 +1019,7 @@ const fr: Catalog = {
     stage_double: 'Double appui',
     action_type: "Type d'action",
     action_none: 'Non assigné',
+    action_event_only: 'Événement uniquement (aucune commande)',
     action_command: "Commande d'appareil",
     action_activity_start: "Démarrer l'activité",
     action_activity_stop: "Arrêter l'activité (Éteindre)",
@@ -1048,7 +1063,6 @@ const fr: Catalog = {
     changed_elsewhere:
       'La carte des touches a changé sur le Hub. Rechargez-la pour voir le changement ; vos modifications non enregistrées seront alors perdues.',
     reload: 'Recharger',
-    copy: "Copier d'un emplacement",
     copy_title: "Copier vers l'emplacement {slot}",
     copy_message:
       "Le Hub remplace la carte des touches enregistrée de cet emplacement par celle de l'autre.",
@@ -1069,6 +1083,27 @@ const fr: Catalog = {
     copy_empty:
       'Aucune copie. La source ne contient aucune affectation de touche utilisable par cette télécommande.',
     copy_failed: "Le Hub n'a pas copié l'emplacement : {error}",
+    copy_web: 'Télécommande web · {activity}',
+    copy_web_title: 'Copier vers la télécommande web',
+    copy_keys_message:
+      'Copie les commandes d’appareil des touches que les deux télécommandes ont en commun, dans cette activité seulement. Rien n’est envoyé au Hub avant l’enregistrement.',
+    copy_keys_none: 'Rien à copier : aucune touche ne changerait.',
+    copy_keys_changed: {
+      one: '{count} touche va changer : {keys}',
+      other: '{count} touches vont changer : {keys}',
+    },
+    copy_keys_same: {
+      one: '{count} touche envoie déjà la même commande : {keys}',
+      other: '{count} touches envoient déjà la même commande : {keys}',
+    },
+    copy_skipped_source: 'Ignorées, aucune commande d’appareil sur la source : {keys}',
+    copy_skipped_kept: 'Ignorées, utilisées pour autre chose sur cette télécommande : {keys}',
+    copy_skipped_absent: 'Ignorées, absentes de la télécommande web : {keys}',
+    keys_copied: {
+      one: '{count} touche copiée. Enregistrez pour la conserver.',
+      other: '{count} touches copiées. Enregistrez pour les conserver.',
+    },
+    copy_web_failed: 'La télécommande web n’a pas pu être lue : {error}',
     picture_label: 'Touches de la télécommande',
     live_hint: 'Appuyez sur une touche de la télécommande pour la trouver ici.',
     live_last: 'Dernière touche pressée sur la télécommande : {key}',
@@ -1443,6 +1478,7 @@ const fr: Catalog = {
     state_stopped: 'Arrêté',
     state_disabled: 'Désactivé',
     state_incompatible: 'Mise à jour requise',
+    state_on_demand: 'À la demande',
     version: 'Version {version}',
     restarts: {
       one: 'redémarré {count} fois',
@@ -1876,6 +1912,10 @@ const fr: Catalog = {
     debug: 'Journal de débogage de l’alimentation',
     debug_detail: 'Écrit dans /tmp/power_debug.log sur la télécommande',
     saved: 'Enregistré. Une télécommande en veille reçoit les réglages à son réveil.',
+    theme_missing_after_save:
+      'Enregistré, mais la télécommande n’a pas le thème {theme} et a gardé {current}.',
+    theme_missing_after_save_unknown:
+      'Enregistré, mais la télécommande n’a pas le thème {theme} et a gardé celui qu’elle avait.',
     save_failed: 'Les réglages n’ont pas été enregistrés : {error}',
   },
   equipment: {
@@ -1973,6 +2013,7 @@ const fr: Catalog = {
     keypad_hint:
       'Les flèches déplacent, Entrée vaut OK, Retour arrière vaut Retour ; les touches multimédia lisent, mettent en pause et avancent.',
     volume_overline: 'Vol',
+    below_arrows: 'Sous les flèches',
     modes: 'Mode de la télécommande',
     mode_buttons: 'Boutons',
     mode_keyboard: 'Clavier',
@@ -2717,6 +2758,8 @@ const fr: Catalog = {
     problem_step_command_missing: '{sequence}, étape {step} : choisissez une commande.',
     problem_step_command_unknown:
       '{sequence}, étape {step} : {device} n’a pas de commande {command}.',
+    problem_step_value_missing:
+      '{sequence}, étape {step} : {command} de {device} n’a pas encore de valeur, le Hub n’envoie donc rien. Choisissez-en une dans l’étape.',
     problem_step_device_outside:
       '{sequence}, étape {step} : {device} ne fait pas partie des appareils de l’activité, le Hub ne l’allume donc pas.',
     problem_step_unconfirmed:
@@ -3139,9 +3182,10 @@ const fr: Catalog = {
       'Un ordinateur branché sur le port USB du Hub peut lire et changer son réseau Wi-Fi. Désactivez-la si d’autres peuvent y brancher un câble.',
     usb_adapter: 'Adaptateur Wi-Fi USB',
     usb_adapter_hint:
-      'Un adaptateur Wi-Fi 5 USB branché au démarrage devient le Wi-Fi du Hub, avec les réseaux 5 GHz.',
+      'Un adaptateur USB Wi-Fi 5, 6 ou 7 branché au démarrage devient le Wi-Fi du Hub, avec les réseaux 5 GHz. Le Wi-Fi 6 et 7 ne fonctionne que si le système est sur une clé USB.',
     usb_adapter_in_use: 'L’adaptateur est maintenant le Wi-Fi du Hub.',
-    usb_adapter_not_found: 'Activé, mais aucun adaptateur trouvé au dernier démarrage.',
+    usb_adapter_not_found:
+      'Activé, mais aucun adaptateur pris au dernier démarrage. Les adaptateurs Wi-Fi 6 et 7 fonctionnent uniquement quand le système est sur une clé USB.',
     save_apply: 'Enregistrer et appliquer',
     save_reboot: 'Enregistrer et redémarrer',
     ethernet_saved: 'Enregistré : utilisé dès le prochain démarrage du Hub.',
@@ -3416,6 +3460,43 @@ const fr: Catalog = {
     theme_system: 'Thème du système',
     theme_dark: 'Sombre',
     theme_light: 'Clair',
+  },
+  bt_adapters: {
+    title: 'Adaptateurs Bluetooth',
+    intro:
+      'Avec un second adaptateur (une clé USB), chaque tâche peut utiliser sa propre radio. Enregistrer redémarre le Bluetooth.',
+    running: 'Actif',
+    stopped: 'Arrêté',
+    default_label: 'Intégré',
+    label: 'Nom',
+    found: 'Branché : {hci} ({bus})',
+    add: 'Ajouter',
+    remove: 'Retirer',
+    roles: 'Tâches',
+    role_ble_remote: 'Télécommande Bluetooth',
+    role_hid_host: 'Clavier et souris pour les hôtes',
+    role_page: 'Réveil de la console',
+    role_adv: 'Annonces pour les plugins',
+    page_unsupported:
+      'Cet adaptateur ne peut pas changer son adresse : le réveil de la console ne fonctionne pas avec lui.',
+    save: 'Enregistrer les adaptateurs',
+    saved: 'Adaptateurs enregistrés : le Bluetooth redémarre.',
+    failed: 'Adaptateurs non enregistrés : {error}',
+    device_adapter: 'Adaptateur Bluetooth',
+    device_adapter_default: 'Par défaut ({name})',
+    device_adapter_hint:
+      'Un hôte appairé déplacé vers un autre adaptateur doit être appairé à nouveau.',
+    repair:
+      'Enregistré. Cet appareil utilise maintenant un autre adaptateur Bluetooth : appairez à nouveau son hôte.',
+    usb: 'Adaptateur Bluetooth USB',
+    usb_hint: 'Configurer une clé USB en plus de la radio intégrée',
+    waiting: 'En attente de l’adaptateur USB',
+    waiting_help:
+      'Enregistrez, laissez les pilotes s’installer, puis redémarrez le Hub avec l’adaptateur branché et ajoutez-le ici. Dès ce redémarrage, le port USB reste en mode hôte : pas de connexion USB à un ordinateur.',
+    hid_host_moved:
+      'Les hôtes appairés sans adaptateur propre changent aussi : appairez-les à nouveau.',
+    saved_restart:
+      'Adaptateurs enregistrés. Redémarrez le Hub une fois les pilotes installés : l’adaptateur USB fonctionnera ensuite.',
   },
   bt: {
     status: 'État',
@@ -3754,6 +3835,27 @@ const fr: Catalog = {
     copied: 'Durées copiées',
     copy_failed: 'Impossible de copier les durées',
   },
+  usb_boot: {
+    legacy_uboot_ng:
+      'Les données sont sur une clé USB de l’ancien type. Installez U-Boot-NG (tools/install_kernel6.py --uboot-ng) : le prochain démarrage fait de la clé un système qui démarre dessus.',
+    legacy_pending:
+      'Les données sont sur une clé USB de l’ancien type : le Hub fait de la clé un système et redémarre dessus quelques minutes après son démarrage.',
+    legacy_held:
+      'Les données sont sur une clé USB de l’ancien type : un outil ou une mise à jour est en cours, la clé devient donc un système au prochain démarrage.',
+    legacy_failed:
+      'Les données sont sur une clé USB de l’ancien type : la transformation de la clé en système a échoué (/tmp/stick_convert.log). Le prochain démarrage réessaie.',
+    legacy_not_started:
+      'Le système de la clé USB n’a pas démarré : le Hub fonctionne avec les données sur la clé comme avant. Voir docs/USB_BOOT.md.',
+    title: 'Démarrer depuis l’USB',
+    running: 'Fonctionne depuis la clé USB : {name}',
+    boots_next: 'Démarre ensuite',
+    boot_next: 'Démarrer ensuite',
+    flash: 'La mémoire flash du Hub',
+    flash_note: 'Démarre quand la clé est absente ou qu’aucun système n’est choisi',
+    use_flash: 'Utiliser la flash',
+    note: 'Le choix s’applique au prochain redémarrage. Si un système ne démarre pas, la flash démarre à sa place. La clé USB est réessayée après le prochain démarrage réussi de la flash et après une coupure de courant.',
+    action_failed: 'Le Hub a refusé : {error}',
+  },
   combine: {
     intro:
       'Faites de deux appareils ou plus un seul appareil qui envoie chaque commande par sa propre voie : infrarouge, Bluetooth, réseau ou plugin. Les activités, les touches de la télécommande, les favoris et les dispositions passent sur lui, et les anciens appareils sont supprimés.',
@@ -3784,31 +3886,6 @@ const fr: Catalog = {
     input_renamed: 'L’entrée « {from} » devient « {to} »',
     input_steps: 'Activités où une entrée devient une étape de démarrage : {count}',
     power_steps: 'Activités dont les étapes d’alimentation changent : {count}',
-  },
-  usb: {
-    title: 'Stockage USB',
-    data_on: 'Données, icônes et plugins',
-    busy: 'Une action est en cours sur le Hub…',
-    on_stick: 'Sur la clé USB {device} : {free} libres sur {total}',
-    stick_missing: 'Installé sur une clé USB absente au démarrage : le Hub tourne en mode secours',
-    on_flash: 'Sur la mémoire flash du Hub',
-    scan: 'Rechercher',
-    scan_title: 'Rechercher des clés USB ?',
-    scan_message:
-      "Le port USB passe en mode hôte jusqu'au prochain redémarrage : un réseau USB vers un ordinateur s'arrête.",
-    scan_note:
-      'Une clé sur le port USB du Hub, branchée par un câble hub USB, apparaît ici après une recherche.',
-    drivers_missing: "Les pilotes de stockage USB sont d'abord téléchargés.",
-    setup: 'Installer',
-    setup_title: 'Effacer {device} ({size}) ?',
-    setup_message:
-      'Tout le contenu du disque est effacé. Le Hub arrête ses services, formate le disque, y copie ses données et son cache et redémarre dessus. Sans la clé au démarrage, il tourne en mode secours.',
-    disable: 'Revenir à la flash',
-    disable_title: 'Revenir à la mémoire flash ?',
-    disable_message:
-      "Dès le prochain redémarrage, le Hub utilise de nouveau sa mémoire flash, avec les données telles qu'elles étaient à l'installation. Les changements faits depuis restent sur la clé.",
-    load_failed: 'Impossible de lire le stockage USB : {error}',
-    action_failed: 'Le Hub a refusé : {error}',
   },
   connection: {
     connected: '{name} · connecté',
@@ -3875,12 +3952,32 @@ const fr: Catalog = {
     source_picons: 'Picons',
     search_placeholder: 'Rechercher des marques ou chaînes…',
     country_all: 'Tous les pays',
-    online_notice:
-      'La recherche en ligne contacte Harmony-NG/icon-catalog et des hôtes externes. Les logos appartiennent à leurs propriétaires respectifs.',
     online_enable: 'Rechercher des icônes en ligne',
     online_loading: 'Chargement du catalogue…',
     online_empty: 'Aucune icône ne correspond.',
     online_error: 'Impossible de charger le catalogue : {error}',
+    match_open: 'Icônes du catalogue',
+    match_subtitle: 'Des images pour les éléments sans image propre',
+    match_title: 'Icônes du catalogue',
+    match_intro:
+      'Les images du catalogue d’icônes en ligne pour les éléments sans image propre. Chaque image cochée est envoyée au Hub et affichée dans l’application et sur les télécommandes.',
+    match_none: 'Le catalogue n’a aucune image pour les éléments sans image propre.',
+    match_unreadable: '{name} : lecture impossible',
+    match_apply: {
+      one: 'Utiliser {count} image',
+      other: 'Utiliser {count} images',
+    },
+    match_failed: {
+      one: '{count} image n’a pas été définie : {error}',
+      other: '{count} images n’ont pas été définies : {error}',
+    },
+    archive_title: 'Archive d’icônes Logitech',
+    archive_installed: 'Sur le Hub ({size} Mo).',
+    archive_absent:
+      'Absente du Hub : les icônes utilisées sont conservées comme fichiers, et les nouvelles icônes viennent du catalogue en ligne.',
+    archive_keep: 'Conserver l’archive',
+    archive_keep_hint:
+      'Désactivé, le Hub conserve les icônes utilisées comme fichiers et supprime l’archive pour libérer de la mémoire flash. Pour la remettre, déployez depuis un PC avec deploy_hub.py --icon-archive.',
     upload_file: 'Choisir un fichier image',
     upload_url_label: "URL de l'image",
     upload_url_placeholder: 'https://…',

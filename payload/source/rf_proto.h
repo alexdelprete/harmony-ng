@@ -160,8 +160,8 @@
 #define RF_MSG_CONFIRM_KEY         0x36  /* Hub -> Remote: hard/numpad/gesture key confirm rule (ACK'd) */
 #define RF_CONFIRM_KEY_OFF         0x01  /* RF_MSG_CONFIRM_KEY entry flag: the activity asks no confirm for
                                             the code, though the fallback ("-1") does */
-/* Promised to open work (docs/HARMONY_RF_PROTOCOL.md): 0x37-0x39 remote IR emitter (#351),
- * 0x3F Now Playing (#959), 0x40-0x42 and 0x44-0x45 remote plugins (package transfer, plugin
+/* Promised to open work (docs/HARMONY_RF_PROTOCOL.md): 0x38-0x39 set aside for the remote IR emitter
+ * (#682), 0x3F Now Playing (#959), 0x40-0x42 and 0x44-0x45 remote plugins (package transfer, plugin
  * control and data). */
 /* Hub -> Remote: icons and icon-only/confirm flags for up to 7 consecutive device-page entries
  * (ACK'd, not a config chunk). Sent after the 0x12 chunks of the entries it covers, only for entries
@@ -334,6 +334,7 @@ static inline int rf_ha_icon_index(const char *group) {
 #define RF_PLUGIN_ENTRY_SETTINGS   0x01
 #define RF_PLUGIN_ENTRY_DEVICE     0x02
 #define RF_PLUGIN_ENTRY_ACTIVITY   0x03
+#define RF_PLUGIN_ENTRY_PAGE       0x04  /* on the remote only: opened as one of its main pages */
 #define RF_APP_STATE_STOPPED       0x00
 #define RF_APP_STATE_RUNNING       0x01
 #define RF_APP_STATE_PAUSED        0x02
@@ -373,12 +374,29 @@ static inline int rf_plugin_id_valid(const char *id) {
     return id[n - 1] != '-';
 }
 
+/* Hub -> Remote: the reported state of the commands on the remote's screen (ACK'd), only to
+ * remotes that report RF_CAP_UI_STATE (rf_cmdstate.h). payload[0]: the config version the
+ * indexes belong to (the remote drops a frame of another version), [1]: item count (1..4), then
+ * RF_UI_STATE_ITEM_LEN bytes per item: kind, a, b, state, level. */
+#define RF_MSG_UI_STATE            0x37
+#define RF_UI_STATE_ITEMS_MAX      4
+#define RF_UI_STATE_ITEM_LEN       5
+#define RF_UI_KIND_BUTTON          0x01  /* a: the entry index of an on-screen or favourite button
+                                            (payload[0] of its RF_MSG_BUTTON_LIST_CHUNK), b: 0 */
+#define RF_UI_KIND_DEV_CMD         0x02  /* a: the device index, b: the command index
+                                            (RF_MSG_DEVICE_CMD_CHUNK payload[0], payload[1]) */
+#define RF_UI_STATE_UNKNOWN        0x00  /* nothing drawn */
+#define RF_UI_STATE_OFF            0x01
+#define RF_UI_STATE_ON             0x02
+#define RF_UI_LEVEL_NONE           0xFF  /* level: 0..100 percent, or none */
 /* Blob transfer, for large data (remote plugin packages, plan-remote-plugins.md; the IR protocol
  * table and IR config). Hub -> Remote: RF_MSG_BLOB_START (ACK'd): payload[0] =
  * RF_BLOB_KIND_*, [1] = RF_BLOB_FMT_*, [2..5] = size, [6..9] = CRC32 of the whole blob (both
  * little endian; with the size it names the transfer for a resume). Its ACK: payload[1] =
  * RF_BLOB_* status; a remote that takes the windowed data frames (RF_OTA_HDR_DATA, 26 bytes each,
- * the OTA's) puts RF_OTA_WINDOWED in payload[4] and the chunk to resume from in payload[6..7]. The
+ * the OTA's) puts RF_OTA_WINDOWED in payload[4] and the chunk to resume from in payload[6..7] and,
+ * its bits 16-23, in [8]; its data ACKs have the bits 16-23 of the contiguous count in payload[5]
+ * (both 0 from a remote that takes at most 1 MB: it refuses more with RF_BLOB_TOO_LARGE). The
  * data then comes as RF_OTA_HDR_DATA frames exactly as in an OTA (the remote takes them while a
  * blob is open), or as RF_MSG_BLOB_CHUNK frames (stop-and-wait, payload[0..1] = chunk index, [2] =
  * length, [3..24] = up to 22 bytes). RF_MSG_BLOB_END (ACK'd): payload[0] = 1 (SHA-256), [1..20] =
@@ -392,9 +410,13 @@ static inline int rf_plugin_id_valid(const char *id) {
 #define RF_BLOB_KIND_IR_PROTOCOLS  0x02  /* Hub -> Remote: the IR protocol table (ir_tables.h, "HIRT" 1) */
 #define RF_BLOB_KIND_IR_CONFIG     0x03  /* Hub -> Remote: the codes and bindings the remote sends (ir_remote_config.h) */
 #define RF_BLOB_KIND_IR_LEARNED    0x04  /* Remote -> Hub: a code learned on the remote (raw timings, text) */
+#define RF_BLOB_KIND_SYSTEM        0x05  /* Hub -> Remote: kernel, root file system and their installer (remote_system.h) */
 #define RF_BLOB_FMT_TGZ            0x01  /* tar.gz */
 #define RF_BLOB_FMT_RAW            0x02  /* as it is (the IR kinds: the blob names its own format) */
-#define RF_BLOB_MAX_BYTES          (1024u * 1024u) /* the largest blob either side takes */
+#define RF_BLOB_FMT_TAR            0x03  /* tar, not compressed (what is in it is) */
+#define RF_BLOB_MAX_BYTES          (16u * 1024u * 1024u) /* the largest blob either side takes */
+#define RF_PLUGIN_MAX_BYTES        (4u * 1024u * 1024u)  /* the largest plugin package (received in RAM) */
+#define RF_BLOB_STOP_WAIT_MAX_BYTES (65535u * RF_BLOB_CHUNK_BYTES) /* RF_MSG_BLOB_CHUNK has a 16-bit index */
 #define RF_BLOB_CHUNK_BYTES        22    /* data bytes of one RF_MSG_BLOB_CHUNK */
 #define RF_BLOB_OK                 0x00
 #define RF_BLOB_BUSY               0x01  /* an update or another blob runs */
@@ -404,6 +426,15 @@ static inline int rf_plugin_id_valid(const char *id) {
 #define RF_BLOB_BAD_DIGEST         0x06  /* the same value as the OTA's SHA-256 failure */
 #define RF_BLOB_INSTALL_FAILED     0x07  /* payload[2] says why (RF_PLUGIN_ERR_*) */
 #define RF_BLOB_HAVE               0x08  /* START: the receiver holds this blob (size and CRC32) already: nothing follows */
+#define RF_BLOB_NO_POWER           0x09  /* RF_BLOB_KIND_SYSTEM: only on the cradle or a charger */
+/* RF_BLOB_KIND_SYSTEM, payload[2] of RF_BLOB_INSTALL_FAILED: the exit status of the bundle's
+ * install.sh (build/kernel6_remote/system_install.sh) */
+#define RF_SYS_ERR_BUNDLE          0x01  /* a file is missing or damaged */
+#define RF_SYS_ERR_SYSTEM          0x02  /* no Linux 6.18 system to update */
+#define RF_SYS_ERR_UBOOTNG         0x03  /* the remote has U-Boot-NG, the bundle does not support it */
+#define RF_SYS_ERR_UNCONFIRMED     0x04  /* the last update is not confirmed yet */
+#define RF_SYS_ERR_VOLUME          0x05  /* the kernel does not fit its volume */
+#define RF_SYS_ERR_SPACE           0x06
 /* Hub -> Remote: send a code of the IR config from the remote's own emitter (ACK'd).
  *   [0] the IR config's version, [1..2] the code's index (little endian), [3] RF_IR_ACT_*,
  *   [4] the toggle bit to send (0/1, 0xFF: the remote's own)
@@ -464,6 +495,9 @@ static inline int rf_plugin_id_valid(const char *id) {
  * map). Context "-1" is the one used with no activity running. A remote that predates the bit
  * ignores it and the bytes. */
 #define RF_ACT_FLAG_NAV_KEYS           0x20
+/* Bit 6: a music activity (rf_activity_is_music()), for the Watch and Music pages of the activity
+ * list. A remote that predates it ignores it and keeps one list. */
+#define RF_ACT_FLAG_MUSIC              0x40
 
 /* The screen actions a physical key can do (navKeys in the remote map, RF_ACT_FLAG_NAV_KEYS) */
 #define RF_NAV_ROLE_UP                 0
@@ -574,10 +608,11 @@ static inline const char *rf_nav_legacy_key_name(int role) {
 #define RF_CAP_KEY_ACK             0x4000  /* remote supports RF_FLAG_ACK_REQ + retry on RF_MSG_BUTTON_PRESS */
 #define RF_CAP_BUTTON_LABELS       0x8000  /* NAME_TAIL_CHUNK kind 2: complete UTF-8 button label, offsets from zero */
 /* VERSION_REPORT payload[7]: bits 16 to 23 of the capabilities (docs/HARMONY_RF_PROTOCOL.md 5.1).
- * 0x02 is reserved for the screen state and 0x08 for Now Playing (#959). Older remotes send 7
+ * 0x08 is reserved for Now Playing (#959). Older remotes send 7
  * bytes: the frame is zero-filled. The IR bits are set at run time: the Linux 6.18 kernel and its
  * device opens. */
 #define RF_CAP_IR_TX               0x010000  /* sends IR from its own emitter (/dev/ir): RF_MSG_IR_PLAY, the IR blobs */
+#define RF_CAP_UI_STATE            0x020000  /* stores and ACKs RF_MSG_UI_STATE, draws the state on its buttons */
 #define RF_CAP_HA_DEVICES          0x040000  /* takes HomeAssistant devices and sends their values (5.3) */
 #define RF_CAP_NAV_KEYS            0x100000  /* per-activity navigation keys: RF_ACT_FLAG_NAV_KEYS and
                                                 SETTINGS_PUSH payload[23] = RF_NAV_KEYS_PER_ACTIVITY */
@@ -674,14 +709,14 @@ static inline uint8_t rf_key_counter_next(uint8_t c) {
 #define RF_IS_HUB_SUBID(b) ((b) == RF_SUBID_HUB || (b) == RF_SUBID_HUB_ALT)
 
 /* Helper: validate received frame. A new message type must be added here (the last ones are
-   RF_MSG_STEP_STATE, RF_MSG_FIX_REQUEST and RF_MSG_FIX_STATUS), or the remote drops it before any handler sees it. */
+   RF_MSG_UI_STATE, RF_MSG_STEP_STATE, RF_MSG_FIX_REQUEST and RF_MSG_FIX_STATUS), or the remote drops it before any handler sees it. */
 static inline int rf_is_valid_frame(const uint8_t *raw, size_t len) {
     if (len >= 32 && raw[0] == RF_REPORT_ID && RF_IS_HUB_SUBID(raw[2])) {
         if ((raw[4] & 0xE0) == 0x40 || (raw[4] & 0xE0) == 0x60) {
             uint8_t t = raw[5];
             return (t >= RF_MSG_ACTIVITY_SYNC && t <= RF_MSG_DEVICE_CMD_INDEX) ||
                    (t >= RF_MSG_BUTTON_PRESS && t <= RF_MSG_SLEEP_REQ) ||
-                   (t >= RF_MSG_OTA_START && t <= RF_MSG_CONFIRM_KEY) ||
+                   (t >= RF_MSG_OTA_START && t <= RF_MSG_UI_STATE) ||
                    (t >= RF_MSG_BLOB_START && t <= RF_MSG_PLUGIN_DATA) || /* blobs, IR_PLAY (0x43), plugins */
                    (t == RF_MSG_DEVICE_CMD_ICONS) || (t == RF_MSG_KEY_FEEDBACK) ||
                    (t >= RF_MSG_STEP_STATE && t <= RF_MSG_FIX_STATUS) ||
@@ -695,7 +730,7 @@ static inline int rf_is_valid_frame(const uint8_t *raw, size_t len) {
             uint8_t t = raw[3];
             return (t >= RF_MSG_ACTIVITY_SYNC && t <= RF_MSG_DEVICE_CMD_INDEX) ||
                    (t >= RF_MSG_BUTTON_PRESS && t <= RF_MSG_SLEEP_REQ) ||
-                   (t >= RF_MSG_OTA_START && t <= RF_MSG_CONFIRM_KEY) ||
+                   (t >= RF_MSG_OTA_START && t <= RF_MSG_UI_STATE) ||
                    (t >= RF_MSG_BLOB_START && t <= RF_MSG_PLUGIN_DATA) || /* blobs, IR_PLAY (0x43), plugins */
                    (t == RF_MSG_DEVICE_CMD_ICONS) || (t == RF_MSG_KEY_FEEDBACK) ||
                    (t >= RF_MSG_STEP_STATE && t <= RF_MSG_FIX_STATUS) ||
@@ -754,6 +789,25 @@ static inline int rf_icon_id_valid(const char *id) {
             return 0;
     }
     return 1;
+}
+
+/* The chunk counts of a windowed transfer in an ACK: 24 bits, the high byte apart (0 from older
+ * remotes, whose transfers stay below 65536 chunks) */
+static inline void rf_put_contig(uint8_t *payload, uint32_t c) { /* a data ACK */
+    payload[2] = (uint8_t)c;
+    payload[3] = (uint8_t)(c >> 8);
+    payload[5] = (uint8_t)(c >> 16);
+}
+static inline uint32_t rf_get_contig(const uint8_t *payload) {
+    return (uint32_t)payload[2] | (uint32_t)payload[3] << 8 | (uint32_t)payload[5] << 16;
+}
+static inline void rf_put_resume(uint8_t *payload, uint32_t c) { /* the ACK of a BLOB_START */
+    payload[6] = (uint8_t)c;
+    payload[7] = (uint8_t)(c >> 8);
+    payload[8] = (uint8_t)(c >> 16);
+}
+static inline uint32_t rf_get_resume(const uint8_t *payload) {
+    return (uint32_t)payload[6] | (uint32_t)payload[7] << 8 | (uint32_t)payload[8] << 16;
 }
 
 static inline void rf_build_ack(rf_frame_t *f, uint8_t dev_slot, uint8_t acked_seq, uint8_t status) {
@@ -899,6 +953,36 @@ static inline uint8_t rf_activity_icon_type(const char *icon, const char *name, 
     if (!t) t = rf_activity_icon_match(name);
     if (!t) t = rf_activity_icon_match(type);
     return t ? t : 1;
+}
+
+/* "Music" in the remote's other languages, for an activity's name; rf_activity_icon_match() knows
+   "music", which "musica" holds */
+static inline int rf_names_music(const char *name) {
+    static const char *const words[] = {
+        "musik", "musique", "muziek",
+        "m\xc3\xbasica", "m\xc3\x9asica",                     /* música, with a small and a capital u */
+        "\xd7\x9e\xd7\x95\xd7\x96\xd7\x99\xd7\xa7\xd7\x94", /* Hebrew */
+    };
+    char low[64] = {0};
+    for (int k = 0; name && name[k] && k < 63; k++) low[k] = (char)tolower((unsigned char)name[k]);
+    for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+        if (strstr(low, words[i])) return 1;
+    }
+    return 0;
+}
+
+/* Whether an activity is for listening. Its type decides ("ListenToMusic", the stock "VirtualCdMulti");
+   a type that names no kind (none, "Custom", "VirtualGeneric") leaves it to the icon, and an icon that
+   names none (Custom, an own picture) to the name: music, Sonos or hi-fi. */
+static inline int rf_activity_is_music(const char *icon, const char *name, const char *type) {
+    if (type && strncmp(type, "VirtualCd", 9) == 0) return 1;
+    uint8_t t = rf_activity_icon_match(type);
+    if (!t) t = rf_activity_icon_from_icon(icon);
+    if (!t) {
+        t = rf_activity_icon_match(name);
+        if (t != 21 && rf_names_music(name)) return 1; /* a soundbar stays one, as "Soundbar Music" does */
+    }
+    return t == 3 || t == 14 || t == 22;
 }
 
 /* Short button name mapping (key_code -> 12-byte short name) */

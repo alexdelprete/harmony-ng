@@ -1,4 +1,5 @@
 #include "remote_ir.h"
+#include "remote_system.h"
 #include "remote_blob.h"
 #include "remote_state.h"
 #include "remote_fb.h"
@@ -309,9 +310,9 @@ static void touch_released(void) {
     /* An evdev read burst can include movement and lift. Present the
      * newest pending position while the finger still owns the page. */
     if (s_page_drag && g_screen_dirty) render_screen();
-    /* A tap quicker than the press delay: show the press now, while the finger still counts as
-     * down, so the release ink after the action shows which row or key acted */
-    if (!s_page_drag && !s_touch_swallowed && ui_press_show_for_tap()) render_screen();
+    /* A tap quicker than the press delay: its command goes out first, with no frame in front
+     * of it. The frame after the action draws the press, and the release ink fades it. */
+    if (!s_page_drag && !s_touch_swallowed) ui_press_show_for_tap();
     g_touch_is_down = false;
     g_touch_need_down_latch = false;
     ui_press_cancel();
@@ -324,7 +325,7 @@ static void touch_released(void) {
         reset_idle_timer();
         return;
     }
-    if (remote_plugin_app_touch(HNG_TOUCH_UP, g_touch_cur_x, g_touch_cur_y)) {
+    if (remote_plugin_app_touch_up(g_touch_down_x, g_touch_down_y, g_touch_cur_x, g_touch_cur_y)) {
         reset_idle_timer();
         return;
     }
@@ -706,6 +707,7 @@ int main(int argc, char **argv) {
     pthread_t th_power, th_repeat;
     start_thread(&th_power, power_manager, "power manager"); /* without it: no blank, no suspend */
     start_thread(&th_repeat, key_repeat_thread, "key repeat"); /* without it: held keys do not repeat */
+    remote_system_init();
     remote_ir_init(); /* the IR config the Hub sent before, and the IR worker */
 
     if (!is_remote_paired() && g_current_view != VIEW_PAIRING) {
@@ -901,6 +903,7 @@ int main(int argc, char **argv) {
         ui_sleep_tick(now_ms);
         remote_stream_tick(now_ms);
         remote_blob_tick(now_ms);
+        remote_system_tick(now_ms);
         remote_ir_tick(now_ms);
         ui_ir_learn_tick(now_ms);
         if (g_touch_is_down) screen_btn_touch_tick(now_ms);
@@ -1256,13 +1259,15 @@ int main(int argc, char **argv) {
                         }
                     }
                     /* A lift with the screen off still ends the touch: a swipe's key it held goes
-                     * up (the gesture screen), whatever blanked the screen under the finger */
+                     * up (the gesture screen), or a screen button, whatever blanked the screen
+                     * under the finger */
                     if ((ev.type == EV_KEY && ev.code == 330 && ev.value == 0) ||
                         (ev.type == EV_ABS && ev.code == ABS_PRESSURE && ev.value == 0)) {
                         g_touch_is_down = false;
                         g_touch_need_down_latch = false;
                         ui_press_cancel();
                         ha_slider_touch_cancel();
+                        screen_btn_touch_up();
                         s_touch_swallowed = false;
                         gestures_screen_off_lift();
                     }
@@ -1320,6 +1325,7 @@ int main(int argc, char **argv) {
                         g_touch_need_down_latch = false;
                         printf("[*] Touch DOWN latched on SYN at (%d, %d)\n", g_touch_down_x, g_touch_down_y);
                         ui_press_begin();
+                        screen_btn_touch_up(); /* a plugin app may have taken the last touch's lift */
                         /* The gesture screen and the activity screen's handle take their touches
                          * whole: no list or page scrolls under them */
                         if (!gestures_touch_down(g_touch_down_x, g_touch_down_y)) {

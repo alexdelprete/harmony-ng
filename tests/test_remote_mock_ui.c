@@ -874,7 +874,7 @@ int main(void) {
         assert(g_font_size == old_size);
         /* Row Height is row 5 of Activities: each tap makes list rows and screen buttons taller, then back */
         g_settings_subview = SETTINGS_VIEW_ACTIVITIES;
-        assert(get_settings_sub_count() == 6);
+        assert(get_settings_sub_count() == 7);
         {
             int list_h = ui_list_row_h(), btn_h = ui_screen_btn_row_h();
             assert(g_row_size == ROW_SIZE_NORMAL);

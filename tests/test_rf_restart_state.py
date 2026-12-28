@@ -16,6 +16,8 @@ mock library for /data, a unix socket in place of /dev/rfspi that answers the pi
    garbage collection can. hub_rf arms alarm(5) again after the close, so the move gets its own
    5 s and completes; with one alarm for both, SIGALRM ended the process with the slots half
    moved (slot 2 with slot 4's files, slot 4 never rewritten).
+   The start after the update to this hub_rf raises the config version of the old one once, so every
+   remote asks for a push; the restart does not raise it again.
 4. A remote speaks while hub_rf starts: its frame is there before the slot table was read, and its
    version went into the file of another slot (the pipe's number).
 
@@ -180,6 +182,11 @@ def slots(mock_dir):
     return {s.get("slot"): s for s in json.loads(body).get("slots", [])}
 
 
+def hub_config_version():
+    st, body = api("GET", "/api/rf/status")
+    return json.loads(body).get("hub_config_version") if st == 200 else None
+
+
 def read_json(path):
     if not os.path.exists(path):
         return None
@@ -197,6 +204,8 @@ def setup_swap(md):
     os.makedirs(os.path.join(data, "config"))
     with open(os.path.join(data, "rf_slot_map.txt"), "w") as f:
         f.write("1 2 3 4 5 6\n")
+    with open(os.path.join(data, "config_version"), "w") as f:
+        f.write("8\n")
     now_ms = int(time.monotonic() * 1000) - 1000
     for s in range(1, 5):
         with open(os.path.join(data, "remote_slot%d_version.json" % s), "w") as f:
@@ -249,6 +258,7 @@ def main():
         radio = Radio(md, {1, 2, 3, 4})
         p = start(md, os.path.join(root, "a.log"))
         before = slots(md)
+        check(hub_config_version() == 9, "the first start raises an older hub_rf's config version 8", hub_config_version())
         check(before.get(2, {}).get("remote_id") == "20200101000002-000002", "before: slot 2 is the remote of pipe 2",
               str(before.get(2)))
         with open(os.path.join(data, "rf_slot_map.txt"), "w") as f:
@@ -263,6 +273,7 @@ def main():
         check_moved(data, "")
         p = start(md, os.path.join(root, "b.log"))
         after = slots(md)
+        check(hub_config_version() == 9, "the restart does not raise it again", hub_config_version())
         for new, old in EXPECT.items():
             s = after.get(new, {})
             check(s.get("active") is True and s.get("remote_id") == "2020010100000%d-00000%d" % (old, old)

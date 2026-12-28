@@ -131,8 +131,9 @@
   async function save(): Promise<void> {
     if (!base || !dirty || problem) return;
     saving = true;
+    let repair: boolean;
     try {
-      await saveDevice(http, base.id, changes);
+      repair = (await saveDevice(http, base.id, changes)).repair;
     } catch (error) {
       saving = false;
       // A list the Hub refused (400, docs/API.md 3.2): on the row it names, nothing was saved.
@@ -142,7 +143,9 @@
       return;
     }
     inputsRefusal = null;
-    snackbar.show(t('device_settings.saved'));
+    // a host moved to another Bluetooth adapter has no link key there (docs/API.md 6.10)
+    if (repair) snackbar.show(t('bt_adapters.repair'), { duration: 10000 });
+    else snackbar.show(t('device_settings.saved'));
     // The Hub is the source of truth: the form shows what it stored. A failed read leaves the
     // list as it was before the save: the form keeps what was saved, now the device's own, so the
     // next read takes the stored device in silently.

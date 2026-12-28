@@ -31,20 +31,24 @@
   import type { InventoryStore } from '../../lib/services/inventory.svelte';
   import { LayoutsTooLargeError, type RemoteLayout } from '../../lib/services/remote-layouts';
   import { followStoredLayouts } from '../../lib/services/stored-layouts.svelte';
-  import type { RemoteSlotMap } from '../../lib/services/types';
   import { errorMessage } from '../../lib/util/errors';
   import { CommandSender } from '../devices/command-sender.svelte';
   import InventoryGate from '../devices/InventoryGate.svelte';
+  import { emptyButtonMap } from '../settings/remotes/button-map';
+  import CopySlotSheet from '../settings/remotes/CopySlotSheet.svelte';
+  import BelowKeys from './BelowKeys.svelte';
   import Dpad from './Dpad.svelte';
+  import { copyToWeb, type KeyCopy } from './key-copy';
   import { KeyDrag } from './key-drag.svelte';
   import KeyFace, { type KeyShape } from './KeyFace.svelte';
   import KeyGrid from './KeyGrid.svelte';
   import KeyPanel from './KeyPanel.svelte';
-  import type { RemoteKey } from './keys';
-  import { activityKeys, readRemoteMaps } from './mapped-keys';
+  import { sentName, type RemoteKey } from './keys';
+  import { activityKeys, readEveryRemote, readRemotes, type PairedRemote } from './mapped-keys';
   import RemoteFrame from './RemoteFrame.svelte';
   import VolumeKeys from './VolumeKeys.svelte';
   import {
+    BELOW,
     cellAt,
     placeId,
     samePlace,
@@ -55,7 +59,7 @@
     type Slot,
   } from './web-edit';
   import { recordKey, toStore, WebEditor } from './web-editor.svelte';
-  import { webRemote } from './web-layout';
+  import { webRemote, type WebLayout } from './web-layout';
   import { expandedWindow, panelWindow } from './wide-window.svelte';
 
   /**
@@ -90,11 +94,12 @@
 
   // svelte-ignore state_referenced_locally
   inventory.follow();
-  let maps = $state.raw<RemoteSlotMap[] | null>(null);
-  async function loadMaps(): Promise<void> {
-    maps = await readRemoteMaps(http);
+  let remotes = $state.raw<PairedRemote[] | null>(null);
+  const maps = $derived(remotes?.map(({ map }) => map));
+  async function loadRemotes(): Promise<void> {
+    remotes = await readRemotes(http);
   }
-  void loadMaps();
+  void loadRemotes();
   // svelte-ignore state_referenced_locally
   const stored = followStoredLayouts({ http, hub, edited: () => Object.keys(editor.changed) });
 
@@ -124,11 +129,12 @@
       keys: Array.from({ length: slotCount(keys) }, (_, slot) => keys[slot] ?? null),
     })),
   );
+  const keyIn = ({ section, slot }: Slot): RemoteKey | null =>
+    (section === BELOW ? remote?.below : sections[section]?.keys)?.[slot] ?? null;
   const shown = $derived.by((): RemoteKey | null => {
     const place = editor.selected;
     if (place?.kind === 'key') return remote?.block?.[place.role] ?? null;
-    if (place?.kind === 'slot') return sections[place.section]?.keys[place.slot] ?? null;
-    return null;
+    return place?.kind === 'slot' ? keyIn(place) : null;
   });
 
   let root = $state<HTMLElement>();
@@ -139,8 +145,10 @@
   /** What a move, an undo or a redo did, for screen readers. */
   let announced = $state('');
 
-  const titleOf = (section: number) =>
-    sections[section]?.title ?? t('remote_edit.untitled_section');
+  const titleOf = (section: Slot['section']) =>
+    section === BELOW
+      ? t('remote.below_arrows')
+      : (sections[section]?.title ?? t('remote_edit.untitled_section'));
 
   /** What is at a place: a key's caption, a section's title. */
   function nameOf(place: Place): string {
@@ -154,7 +162,7 @@
 
   function keyName({ label, binding }: RemoteKey): string {
     return binding
-      ? [label, binding.device.name, binding.command.name].join(', ')
+      ? [label, binding.device.name, sentName(binding)].join(', ')
       : `${label}, ${t('remote_edit.key_none')}`;
   }
 
@@ -190,7 +198,7 @@
   $effect(() => () => drag.cancel());
   const dragged = $derived.by(() => {
     const at = drag.dragged;
-    const key = at && sections[at.from.section]?.keys[at.from.slot];
+    const key = at && keyIn(at.from);
     return key ? { ...at, key } : null;
   });
 
@@ -198,6 +206,46 @@
     const place: Place = { kind: 'section', section: editor.layout.sections.length };
     editor.change(withNewSection(editor.layout), place);
     void select(place);
+  }
+
+  /** The paired remotes with keys to copy from. */
+  const sources = $derived((remotes ?? []).filter(({ map }) => !emptyButtonMap(map)));
+  let copying = $state(false);
+  /** Every map is read as the sheet opens: a copy made without one could leave out a key it sets. */
+  let mapsRead = $state(false);
+  let mapsError = $state<string | null>(null);
+  let mapReads = 0;
+
+  async function openCopy(): Promise<void> {
+    const run = ++mapReads;
+    mapsRead = false;
+    mapsError = null;
+    copying = true;
+    try {
+      const read = await readEveryRemote(http);
+      if (run !== mapReads) return;
+      remotes = read;
+      mapsRead = true;
+      if (sources.length === 0) mapsError = t('remote_map.copy_empty');
+    } catch (error) {
+      if (run === mapReads) {
+        mapsError = t('activity_editor.remotes_unreadable', { reason: errorMessage(error) });
+      }
+    }
+  }
+
+  function keyCopy(from: number | null): KeyCopy<WebLayout> | null {
+    if (!mapsRead) return null;
+    const source = sources.find(({ slot }) => slot.slot === from);
+    return source && keys ? copyToWeb(editor.layout, keys, source, editor.activityId) : null;
+  }
+
+  function copyKeys(from: number | null): void {
+    const copy = keyCopy(from);
+    if (!copy) return;
+    editor.change(copy.result);
+    copying = false;
+    snackbar.show(t('remote_map.keys_copied', { count: copy.changed.length }));
   }
 
   function step(redo: boolean): void {
@@ -212,7 +260,7 @@
     const key = event.key.toLowerCase();
     // Ctrl+Y is Redo on Windows; Cmd+Y is the browser's on a Mac.
     const redoKey = key === 'y' && event.ctrlKey;
-    if ((key !== 'z' && !redoKey) || confirmingReplace || router.leavePending) return;
+    if ((key !== 'z' && !redoKey) || confirmingReplace || copying || router.leavePending) return;
     // The text of the command search is not of the remote: its own undo.
     if ((event.target as Element).matches?.('input[type="search"]')) return;
     event.preventDefault();
@@ -331,6 +379,11 @@
                 <Button size="small" variant="tonal" onclick={addSection}>
                   {t('remote_edit.add_section')}
                 </Button>
+                {#if sources.length > 0}
+                  <Button size="small" variant="tonal" onclick={() => void openCopy()}>
+                    {t('remote_map.copy_from')}
+                  </Button>
+                {/if}
                 <Button size="small" variant="text" onclick={() => editor.reset()}>
                   {t('remote_edit.reset')}
                 </Button>
@@ -369,6 +422,17 @@
   >
     {@render panel()}
   </Sheet>
+{/if}
+
+{#if copying}
+  <CopySlotSheet
+    slot={null}
+    slots={sources.map(({ slot }) => slot)}
+    keysError={mapsError}
+    {keyCopy}
+    onkeys={copyKeys}
+    onclose={() => (copying = false)}
+  />
 {/if}
 
 <Dialog
@@ -414,8 +478,9 @@
 
 {#snippet block()}
   {#if remote?.block}
-    <Dpad block={remote.block} {key} />
     <VolumeKeys block={remote.block} {key} />
+    <Dpad block={remote.block} {key} />
+    <BelowKeys keys={remote.below} {key} {empty} />
     {@render blockButton()}
   {/if}
 {/snippet}

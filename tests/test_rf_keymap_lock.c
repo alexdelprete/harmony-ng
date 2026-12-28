@@ -86,6 +86,7 @@ int main(void) {
             "        {\"label\":\"CustomPower\",\"deviceId\":\"dev1\",\"command\":\"PowerToggle\"},\n"
             "        {\"label\":\"HDMI 1\",\"deviceId\":\"dev2\",\"command\":\"InputHdmi1\"},\n"
             "        {\"label\":\"Level\",\"deviceId\":\"dev4\",\"command\":\"Level\",\"value\":0.5},\n"
+            "        {\"label\":\"Dim\",\"deviceId\":\"dev4\",\"command\":\"Level\",\"by\":-5},\n"
             "        {\"label\":\"Entr\xc3\xa9" "e HDMI 2\",\"deviceId\":\"dev2\",\"command\":\"InputHdmi2\"}\n"
             "      ]\n"
             "    },\n"
@@ -113,6 +114,9 @@ int main(void) {
         assert(get_remote_device_screen_button_ref(1, "dev1", 2, "Level", out_dev, sizeof(out_dev), out_cmd, sizeof(out_cmd),
                                                    NULL, 0, NULL, 0, NULL, 0, out_value, sizeof(out_value)) == 1);
         assert(strcmp(out_dev, "dev4") == 0 && strcmp(out_value, "0.5") == 0);
+        assert(get_remote_device_screen_button_ref(1, "dev1", 3, "Dim", out_dev, sizeof(out_dev), out_cmd, sizeof(out_cmd),
+                                                   NULL, 0, NULL, 0, NULL, 0, out_value, sizeof(out_value)) == 1);
+        assert(strcmp(out_dev, "dev4") == 0 && strcmp(out_value, "{\"by\":-5}") == 0);
         strcpy(out_value, "stale");
         assert(get_remote_device_screen_button_ref(1, "dev1", 0, "CustomPower", out_dev, sizeof(out_dev), out_cmd, sizeof(out_cmd),
                                                    NULL, 0, NULL, 0, NULL, 0, out_value, sizeof(out_value)) == 1);

@@ -1,17 +1,15 @@
 # Editing the buttons in place
 
-Design document, version 0.3 (2026-12-25). Status: **steps 1 to 7 of section 5 are on `main`**;
-the three keys below the arrows (step 9) and the copy (step 8) are not built. It covers two requests:
-change a button where it is, on the remote itself (discussion #997), and reach the physical remotes'
-buttons quickly (discussions #997 and #848). What the app and the Hub do today is always introduced
-by "today"; sections 1, 4.1 and 4.2 describe them before step 1. The layout of the pages belongs to
-`UI_DESIGN.md` (version 0.3); this document answers its open question on editing in place (section
-19).
+Design document, version 0.3 (2026-12-26). Status: **every step of section 5 is on `main`**. It covers
+two requests: change a button where it is, on the remote itself (discussion #997), and reach the
+physical remotes' buttons quickly (discussions #997 and #848). What the app and the Hub do today is
+always introduced by "today"; sections 1, 4.1 and 4.2 describe them before step 1. The layout of the
+pages belongs to `UI_DESIGN.md`, whose sections 3.2, 7.3 and 7.6 follow this document.
 
 Version 0.2 follows montezumeflex's proposal in #997, which alexdelprete and iranl agreed to there:
 two buttons on the Remote screen instead of one picker for every remote, one page for the physical
 remotes, and a free grid for every key outside the arrows and volume block. Section 6 lists what is
-agreed and what is still open.
+agreed.
 
 Version 0.3 follows montezumeflex's second proposal in #997, which alexdelprete agreed to there: the
 volume keys go above the arrows, and three keys that the user can change go below them, Home, Back
@@ -63,7 +61,7 @@ Wide window                                       Phone
 
 - **The block:** volume down, mute and volume up, then the arrows with OK. It keeps its shape and its
   place, so it can be used without looking. Each of its eight keys can be given another command and
-  another name. Today the volume keys are under the arrows.
+  another name.
 - **The three places:** one row below the arrows, without a title, as wide as the volume keys. By
   default Home, Back and Exit, so the thumb moves less, in space that is empty today on a wide
   window. Each takes any key, as a slot of the grid does. Their number is fixed: more rows would push
@@ -412,6 +410,33 @@ that says what moves:
 Back and Exit are copied wherever they are, in the three places or in a section. Any other button in
 the three places is one of the web remote's own, and is left alone.
 
+"Copy from" is on a remote's page, where the web remote of the activity shown is one more source, and
+in the web remote's editor, where the sources are the paired remotes whose map binds something. The
+Bluetooth remote (B25), which has a tab on the same page, is no source. In detail:
+
+- **What a key sends is copied,** also when the command is not set on the key itself: a remote's key
+  may take it from the Off entry, a web key from the map it follows or the guess by name.
+- **A key that already sends the same is not written,** so a web key that follows a remote is not
+  copied back to it. The sheet counts these keys apart.
+- **On the web remote,** a key keeps its place, name, colour and hold, as when another command is
+  picked for it. A key it does not show is skipped: one that was removed, or one of the block or the
+  three places while they are hidden.
+- **On a physical remote,** only the activity shown changes. A key bound to something else than a
+  device command stays, also when that comes from the Off entry, and so does a navigation key, which is
+  never sent. A key that took its press from the Off entry keeps the long and double press it had there.
+- **A command that is gone** is not copied, and is replaced on the target. On a combined device the
+  very command is named, by its id, transport and plugin. A command is found as the Hub finds it, by
+  its id first, so a renamed one is copied. The fixed value of a Home Assistant slider or select goes with
+  it, or the step a slider changes by.
+- **An activity without keys of its own keeps its number pad:** the one it had from the Off entry is
+  written with its first key, by a copy or by hand, as the Hub then reads the activity's entry only.
+- **The maps are read as the sheet opens.** When one cannot be read, nothing is copied either way, and
+  the sheet says why: the web remote's keys follow all of them.
+- **Off has no web remote,** so its page offers the other remotes only.
+- **It fills the editor:** Undo in the web remote's, Revert on the remote's page, and nothing reaches
+  the Hub before Save. Pushing to a touch remote stays a step of its own. From one physical remote to
+  another the Hub still copies the whole map at once, as before.
+
 Often no copy is needed: a web key without a command of its own already follows the first paired
 remote that maps it. The panel says where a key's command comes from, as the current list does.
 
@@ -429,22 +454,20 @@ In order, each useful alone. Sizes are estimates, compressed, for the app with i
 | 5 | The block and the grid with its sections, made by default; reads the new record (`API.md`); the release notes and the test of 4.3 | +2 KiB | #1082 |
 | 6 | "Edit web remote": select, panel, sections, empty slots, hide the block, move without dragging, undo, Save closes; the list goes away | +5 KiB | #1085 |
 | 7 | Dragging, with mouse and touch | +2 KiB | #1092 |
-| 8 | Copying between the web remote and a physical one | +2 KiB | no |
-| 9 | The volume keys above the arrows and the three places below them: default, record (`API.md`, `openapi.yaml`), editor, dragging; `UI_DESIGN.md` 7.3; the release notes | +1 KiB | no |
+| 8 | Copying between the web remote and a physical one | +3.6 KiB | #1217 |
+| 9 | The volume keys above the arrows and the three places below them: default, record (`API.md`, `openapi.yaml`), editor, dragging; `UI_DESIGN.md` 7.3; the release notes | +0.7 KiB | #1205 |
 
-Step 9 does not need step 8 and can go first. It changes no Hub code. Its tests start from each row of
+Step 9 does not need step 8 and went first. It changes no Hub code. Its tests start from each row of
 the table in 4.3 and check that no key is lost, shown twice or moved from its slot. One more has the
 app's key in a section and in `below`.
 
-The app measures 782.7 KiB of its 800 KiB budget on `main` (ad457ac80, 2026-12-25), and 797.6 KiB with
-the open #1130, #1140 and #1142 merged into it. Step 9 then fits, with about 1.4 KiB left. Step 8, at
-2 KiB, does not fit after it without a larger budget or savings elsewhere. Each pull request states
-its measured size.
+The app measures 801.6 KiB of its 850 KiB budget on `main` (30d5286e4, 2026-12-26), step 9 included,
+and 805.2 KiB with step 8. Each pull request states its measured size.
 
 The legacy interface gets none of this. Tests cover each step with a mouse, with touch, with the
 keyboard alone, and with axe in the light and dark themes.
 
-## 6. Agreed and open
+## 6. Agreed
 
 Agreed in #997 by montezumeflex and Triskae, then by alexdelprete, whose summary iranl answered with
 "Agreed": the two buttons, the single page for the physical remotes, the arrows and volume block
@@ -465,25 +488,22 @@ and accepted by
 the volume keys above the arrows, and three keys below them that the user can change, Home, Back and
 Exit by default. This replaces the order inside the block that was agreed on 2026-12-22.
 
-alexdelprete asked this document to settle two points. Its answers, to be confirmed in its review:
+alexdelprete asked this document to settle two points, and confirmed its answers
+[in the review of #1144](https://github.com/Harmony-NG/harmony-ng/pull/1144#issuecomment-8074071699):
 
 - **Home, Back and Exit do not show twice:** they leave the default Navigation section (2.1).
 - **A remote that was already arranged** keeps every key in its slot; its three places stay empty
   until the user fills them (4.3).
 
-Still open, with the simplest choice in the text until a maintainer says otherwise:
+The same comment closed the two points that were open:
 
-- **Hiding the block** hides the three places too (2.1). They could stay, above the sections.
-- **The number of places** is fixed at three, in one row without a title (2.1). montezumeflex wrote
-  "just like the ones on the right", which could also mean more rows and a title.
+- **Hiding the block** hides the three places too (2.1).
+- **The number of places** is fixed at three, in one row without a title (2.1).
 
 **Phones and tablets:** montezumeflex sent
 [ideas](https://github.com/Harmony-NG/harmony-ng/discussions/997#discussioncomment-20693335) on
-2026-12-24, and #1130 takes them up.
+2026-12-24, and #1130 took them up.
 
-The "split" remote layout has the arrows on its first page and the grid on the second today, with the
-volume keys under both. With step 9 the volume keys go above both pages, and the three places are on
-the first page, below the arrows.
-
-Once agreed, `UI_DESIGN.md` 7.3, 7.4 and 7.6 and its colour rules point here, in a pull request of
-their own.
+The "split" remote layout has the arrows on its first page and the grid on the second. With step 9 the
+volume keys, under both until then, go above both pages, and the three places are on the first page,
+below the arrows.

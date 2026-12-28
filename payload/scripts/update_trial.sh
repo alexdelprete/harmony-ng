@@ -69,9 +69,11 @@ drop() {
 # --- the services ---
 
 # up NAME: prints the pid of the installed program NAME when it runs and answers (hub_btstack only
-# has to run)
+# has to run). There is one hub_btstack per Bluetooth adapter (docs/API.md 6.10): the default one,
+# by its pid file, is the one on trial; another may come and go with its USB adapter.
 up() {
-  for _p in $(pidof "$1" 2>/dev/null); do
+  if [ "$1" = hub_btstack ]; then _ps=$(cat /tmp/hub_btstack.pid 2>/dev/null); else _ps=$(pidof "$1" 2>/dev/null); fi
+  for _p in $_ps; do
     # -ef: see link_kept in update.sh
     # shellcheck disable=SC3013
     [ "/proc/$_p/exe" -ef "/data/harmony/bin/$1" ] || continue
@@ -484,7 +486,9 @@ go_back() {
     rm -f /data/harmony/installed_build
   fi
   # the remotes take any other number than theirs for a new configuration: one that none has yet
+  # (hub_rf writes its RF_PUSH_REVISION behind it: without that one a later update raises it again)
   _n=$(cat /data/harmony/config_version 2>/dev/null)
+  _n=${_n%% *}
   case "$_n" in
     ''|*[!0-9]*) ;;
     *) echo $((_n % 255 + 1)) > /data/harmony/config_version.new &&

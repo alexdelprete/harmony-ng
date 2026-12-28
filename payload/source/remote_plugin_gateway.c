@@ -30,6 +30,7 @@
 #include <unistd.h>
 
 #include "atomic_file.h"
+#include "bt_route.h"
 #include "cJSON.h"
 #include "config_store.h"
 #include "harmony_version.h"
@@ -353,7 +354,7 @@ static int svc_devices_list(gw_ctx_t *c, const cJSON *a, cJSON **r, char *e, siz
 static int svc_devices_command(gw_ctx_t *c, const cJSON *a, cJSON **r, char *e, size_t es) {
     (void)c;
     /* cmdAction: tap (default), press, hold, release, as the WebSocket send_command */
-    static const char *const f[] = { "deviceId", "command", "cmdAction", "repeat", "hold", "value", NULL };
+    static const char *const f[] = { "deviceId", "command", "cmdAction", "repeat", "hold", "value", "by", NULL };
     if (!cJSON_GetObjectItemCaseSensitive(a, "deviceId") || !arg_str(a, "command")) {
         snprintf(e, es, "args.deviceId and args.command required");
         return 400;
@@ -391,10 +392,11 @@ static int svc_bt_mouse(gw_ctx_t *c, const cJSON *a, cJSON **r, char *e, size_t 
     return run_action("bt_mouse", a, f, NULL, r, e, es);
 }
 
-/* hub_btstack's status (GET /api/bt-status), the parts an app needs within its 4 KB */
+/* hub_btstack's status (GET /api/bt-status: every adapter's, bt_route_status_merged), the parts
+ * an app needs within its 4 KB */
 static int svc_bt_status(gw_ctx_t *c, const cJSON *a, cJSON **r, char *e, size_t es) {
     (void)c; (void)a;
-    cJSON *st = read_json_file("/tmp/hub_btstack_status.json", 32768);
+    cJSON *st = bt_route_status_merged(NULL);
     if (!cJSON_IsObject(st)) {
         cJSON_Delete(st);
         snprintf(e, es, "Bluetooth is off");
@@ -738,8 +740,11 @@ static void handle(int slot, const char *plugin, const char *msg) {
     } else if (!rate_ok(slot, plugin)) {
         code = 429;
         snprintf(err, sizeof(err), "too many calls: slow down");
+    } else if (!record_key_for(slot, c.key, sizeof(c.key))) {
+        code = 503; /* not a refusal: nothing is known about the app until hub_rf says which remote this is */
+        snprintf(err, sizeof(err), "the Hub is busy with the remote: try again");
     } else {
-        if (record_key_for(slot, c.key, sizeof(c.key))) c.entry = remote_plugins_record_entry(c.key, plugin);
+        c.entry = remote_plugins_record_entry(c.key, plugin);
         if (!permitted(&c, s->permission)) {
             code = 403;
             if (!c.entry) snprintf(err, sizeof(err), "install the app through the Hub to use %s", s->name);

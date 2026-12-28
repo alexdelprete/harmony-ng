@@ -1,10 +1,80 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <assert.h>
 #include <stdbool.h>
 
 #include "remote/remote_i18n.h"
+/* included, not linked: the test reads the table itself, as tr_lang() hides an empty cell */
+#include "remote/remote_i18n.c"
+
+static void extract_fmt_sig(const char *s, char *out, size_t cap) {
+    size_t n = 0;
+    for (size_t i = 0; s[i] && n + 4 < cap; i++) {
+        if (s[i] != '%') continue;
+        if (s[i + 1] == '%') {
+            i++;
+            continue;
+        }
+        out[n++] = '%';
+        size_t j = i + 1;
+        while (s[j] && strchr("-+ #0123456789.lh", s[j])) j++;
+        if (s[j]) {
+            out[n++] = s[j];
+            i = j;
+        }
+    }
+    out[n] = '\0';
+}
+
+/* Cells that may equal the English text, per row and language: names, units, loan words.
+ * Any other cell equal to English is an untranslated copy. */
+#define L_de (1u << REMOTE_LANG_DE)
+#define L_fr (1u << REMOTE_LANG_FR)
+#define L_nl (1u << REMOTE_LANG_NL)
+#define L_es (1u << REMOTE_LANG_ES)
+#define L_it (1u << REMOTE_LANG_IT)
+static const struct { remote_str_id_t id; unsigned langs; } s_same_as_en[] = {
+    { STR_NO_HUB, L_it },
+    { STR_TAB_ACT, L_fr | L_nl | L_es },
+    { STR_TAB_CMD, L_fr | L_es | L_it },
+    { STR_CAT_CONFIG, L_fr },
+    { STR_CAT_DISPLAY, L_de },
+    { STR_CAT_SYSTEM, L_de },
+    { STR_CAT_UPDATE, L_de | L_nl },
+    { STR_DISPLAY_THEME, L_fr },
+    { STR_FONT_NORMAL, L_de | L_fr | L_es },
+    { STR_TOUCHSCREEN, L_de | L_nl | L_it },
+    { STR_HAPTIC_FEEDBACK, L_de | L_fr },
+    { STR_HUB_SILENT, L_de | L_fr | L_nl | L_es | L_it },
+    { STR_HELP, L_nl },
+    { STR_NO, L_es | L_it },
+    { STR_NUMPAD_ENTER, L_de | L_nl },
+    { STR_SLEEP_MINUTES, L_fr | L_nl | L_es | L_it },
+    { STR_SLEEP_HOURS, L_fr | L_es | L_it },
+    { STR_SLEEP_HOURS_MINUTES, L_fr | L_es | L_it },
+    { STR_DETAIL_FORMAT_UPDATE, L_de },
+    { STR_DETAIL_FORMAT_SYNC, L_de | L_fr | L_nl | L_es | L_it },
+    { STR_DETAIL_THEME, L_fr },
+    { STR_DETAIL_FORMAT_DS, L_de | L_fr | L_nl | L_es | L_it },
+    { STR_DETAIL_NORMAL, L_de | L_fr | L_es },
+    { STR_DETAIL_FORMAT_DM, L_de | L_fr | L_nl | L_es | L_it },
+    { STR_DETAIL_OPEN, L_nl },
+    { STR_ICON_THEME, L_fr },
+    { STR_ORIGINAL_MENU, L_fr | L_nl | L_es | L_it },
+    { STR_IR_LEARN_DETAILS, L_nl },
+    { STR_APPS, L_de | L_fr | L_nl | L_es },
+    { STR_HOME_ASSISTANT, L_de | L_fr | L_nl | L_es | L_it },
+    { STR_BATTERY_CHG_SHORT, L_fr },
+    { STR_BADGE_OK, L_de | L_fr | L_nl | L_es | L_it },
+};
+
+static bool may_equal_en(remote_str_id_t id, remote_lang_t lang) {
+    for (size_t i = 0; i < sizeof(s_same_as_en) / sizeof(s_same_as_en[0]); i++)
+        if (s_same_as_en[i].id == id) return (s_same_as_en[i].langs & (1u << lang)) != 0;
+    return false;
+}
 
 int main(void) {
     g_language = REMOTE_LANG_HE;
@@ -58,14 +128,21 @@ int main(void) {
     remote_lang_cycle();
     assert(g_language == REMOTE_LANG_EN);
 
-    /* 4. Verify all strings across all languages are non-empty; existing languages remain ASCII printable */
-    for (int l = 0; l < REMOTE_LANG_COUNT; l++) {
-        remote_lang_t lang = (remote_lang_t)l;
-        for (int s = 0; s < STR_COUNT; s++) {
-            remote_str_id_t id = (remote_str_id_t)s;
-            const char *str = tr_lang(id, lang);
-            assert(str != NULL);
-            assert(strlen(str) > 0);
+    /* 4. Verify all strings across all languages are non-empty, ASCII-safe (except HE),
+     * match EN printf format specifiers, and are not left copy-pasted from EN. */
+    for (int s = 0; s < STR_COUNT; s++) {
+        remote_str_id_t id = (remote_str_id_t)s;
+        const char *en = tr_lang(id, REMOTE_LANG_EN);
+        char en_sig[32];
+        extract_fmt_sig(en, en_sig, sizeof(en_sig));
+
+        for (int l = 0; l < REMOTE_LANG_COUNT; l++) {
+            remote_lang_t lang = (remote_lang_t)l;
+            const char *str = g_remote_strings[s][l];
+            if (!str || !str[0]) {
+                fprintf(stderr, "[-] Missing text for str_id %d lang %s\n", s, remote_lang_code(lang));
+                assert(false);
+            }
 
             for (size_t i = 0; i < strlen(str); i++) {
                 unsigned char c = (unsigned char)str[i];
@@ -75,10 +152,39 @@ int main(void) {
                     assert(false);
                 }
             }
+
+            if (lang != REMOTE_LANG_EN) {
+                char lang_sig[32];
+                extract_fmt_sig(str, lang_sig, sizeof(lang_sig));
+                if (strcmp(en_sig, lang_sig) != 0) {
+                    fprintf(stderr, "[-] Format mismatch for str_id %d lang %s: EN='%s' (%s) vs '%s' (%s)\n",
+                            s, remote_lang_code(lang), en, en_sig, str, lang_sig);
+                    assert(false);
+                }
+                if (lang != REMOTE_LANG_HE && strcasecmp(str, en) == 0 && !may_equal_en(id, lang)) {
+                    fprintf(stderr, "[-] Untranslated string str_id %d lang %s: '%s'\n", s, remote_lang_code(lang), en);
+                    assert(false);
+                }
+            }
         }
     }
 
-    /* 5. Verify basic translations */
+    /* 5. Verify basic translations & ON/OFF regression checks */
+    assert(strcmp(tr_lang(STR_DETAIL_ON, REMOTE_LANG_EN), "On") == 0);
+    assert(strcmp(tr_lang(STR_DETAIL_ON, REMOTE_LANG_DE), "Ein") == 0);
+    assert(strcmp(tr_lang(STR_DETAIL_ON, REMOTE_LANG_FR), "Actif") == 0);
+    assert(strcmp(tr_lang(STR_DETAIL_ON, REMOTE_LANG_NL), "Aan") == 0);
+    assert(strcmp(tr_lang(STR_DETAIL_ON, REMOTE_LANG_ES), "Si") == 0);
+    assert(strcmp(tr_lang(STR_DETAIL_ON, REMOTE_LANG_IT), "Si") == 0);
+    assert(strcmp(tr_lang(STR_DETAIL_ON, REMOTE_LANG_HE), "פעיל") == 0);
+    assert(strcmp(tr_lang(STR_DETAIL_OFF, REMOTE_LANG_EN), "Off") == 0);
+    assert(strcmp(tr_lang(STR_DETAIL_OFF, REMOTE_LANG_DE), "Aus") == 0);
+    assert(strcmp(tr_lang(STR_DETAIL_OFF, REMOTE_LANG_FR), "Inactif") == 0);
+    assert(strcmp(tr_lang(STR_DETAIL_OFF, REMOTE_LANG_NL), "Uit") == 0);
+    assert(strcmp(tr_lang(STR_DETAIL_OFF, REMOTE_LANG_ES), "No") == 0);
+    assert(strcmp(tr_lang(STR_DETAIL_OFF, REMOTE_LANG_IT), "No") == 0);
+    assert(strcmp(tr_lang(STR_DETAIL_OFF, REMOTE_LANG_HE), "כבוי") == 0);
+
     g_language = REMOTE_LANG_EN;
     assert(strcmp(tr(STR_ACTIVITIES), "Activities") == 0);
     assert(strcmp(tr(STR_LANGUAGE), "Language") == 0);

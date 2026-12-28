@@ -83,7 +83,7 @@ of `docs/UI_DESIGN.md` section 16:
 - **first load, 250 KiB**: `index.html`, the scripts, preloads and stylesheets it loads, and the
   largest language (the chunk Vite names after `src/lib/i18n/locales/<code>.ts`), the most a
   browser fetches before the Remote tab works;
-- **whole app, 800 KiB**: every file in `dist/`, every translation included, what the Hub's update
+- **whole app, 850 KiB**: every file in `dist/`, every translation included, what the Hub's update
   package carries. The Hub keeps the app gzipped on its flash (`/cache/www/app`), so this is the
   room it takes there. Memory is bounded apart: while the Hub serves the app, by `hub_daemon`'s
   static cache (at most 256 KB on a 32 MB Hub, the rest streamed from flash); during an online
@@ -163,7 +163,9 @@ from.
 
 ## Continuous integration
 
-`.github/workflows/app-ui.yml` runs only when `app/ui/**` or the workflow itself changes:
-`npm ci`, format check, lint, translation check, type check, component tests, build, size
-budget, then the Playwright smoke test. A `ui-v*` tag runs the same checks, then publishes the built
-app as a release: [`docs/APP_RELEASES.md`](../../docs/APP_RELEASES.md).
+`.github/workflows/app-ui.yml` runs only when `app/ui/**`, the workflow itself or a file its tests
+compare the app with changes (the recorded contracts in `tests/fixtures/ha/`, firmware sources such
+as `payload/source/rf_proto.h`; the list is at the top of the workflow): `npm ci`, format check,
+lint, translation check, type check, component tests, build, size budget, then the Playwright smoke
+test. A `ui-v*` tag runs the same checks, then publishes the built app as a release:
+[`docs/APP_RELEASES.md`](../../docs/APP_RELEASES.md).

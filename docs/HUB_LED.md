@@ -37,6 +37,18 @@ start after the switch from the Logitech system, red and green take turns slowly
 is not on the Hub yet, and the installer copies it next. When the installer was stopped there, run
 `build/deploy_hub.py`; after another restart without Harmony-NG the light is red.
 
+### With U-Boot-NG (USB recovery)
+
+A Hub with U-Boot-NG (installed with `--uboot-ng`) shows these lights before the order above:
+
+| Light at power on | Meaning | What to do |
+|---|---|---|
+| Red | Pair is held: USB recovery starts next. | Let go of Pair. |
+| Green | U-Boot-NG loads the system. | Wait. |
+| Amber, and it stays | **USB recovery** (fastboot): Pair was held at power on, the Hub did not start seven times in a row, or there is no valid kernel. An amber **Front light** setting looks the same, but the Hub then answers in the app. | Repair the Hub with the installer app over USB, or unplug the Hub and plug it in again to try a normal start. |
+
+On such a Hub, Pair at power on starts USB recovery, **not** the factory reset.
+
 ## During an install or an update
 
 | Step | Light |
@@ -71,7 +83,9 @@ entity to its device.
 Open the Hub over SSH (`ssh root@<hub address>`) and read `/tmp/harmony.log` and the end of
 `dmesg`. Then:
 
-- **USB stick missing**: plug the stick with the Hub's data back in and restart the Hub.
+- **USB stick missing**: plug the stick with the Hub's data back in and restart the Hub. If that
+  stick is lost or dead, run `sh /usr/lib/kernel6/usb_storage.sh disable` over SSH and restart:
+  the Hub starts with the copy of the data in its flash.
 - **The last update was not fully installed**: restart the Hub, which tries again, or deploy a
   release from a PC (`build/deploy_hub.py`).
 - **Programs of another platform**: install the matching release with

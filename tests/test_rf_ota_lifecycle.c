@@ -62,6 +62,8 @@ int rf_send_frame_acked(rf_frame_t *f, int timeout_ms) {
 }
 int rf_write_cmd(const uint8_t *cmd, size_t len) { (void)cmd; (void)len; return 0; }
 void rf_pending_settings_sent(uint8_t slot) { (void)slot; }
+unsigned rf_radio_queued(uint8_t slot, uint32_t *reports) { (void)slot; if (reports) *reports = 0; return 0; }
+void rf_radio_queue_reset(uint8_t slot) { (void)slot; }
 int rf_wake_remote(uint8_t slot, int attempts) { (void)slot; (void)attempts; return 0; }
 int rf_send_ota_data(uint8_t slot, uint32_t idx, bool ack, const uint8_t *d, size_t sz) {
     (void)slot; (void)idx; (void)ack; (void)d; (void)sz; return 0;
@@ -485,6 +487,24 @@ int main(void) {
         }
         rf_ota_sender_worker((void *)(uintptr_t)1);
         CHECK(access(shared, F_OK) != 0, "g: a stale shared image is purged while the static one is sent");
+
+        /* g2. the same with a manifest in /tmp whose static entry does not match: the manifest stays
+         *     while the static image is left, so it is still checked (and refused), not sent as an
+         *     image staged by hand */
+        lc_reset();
+        write_file(shared, "shared-image-bytes");
+        write_file(stat_img, "static-image-bytes");
+        write_signed_manifest(swapped);
+        {
+            struct timeval old_tv[2];
+            gettimeofday(&old_tv[0], NULL);
+            old_tv[0].tv_sec -= 3 * 3600;
+            old_tv[1] = old_tv[0];
+            utimes(shared, old_tv);
+        }
+        rf_ota_sender_worker((void *)(uintptr_t)1);
+        CHECK(access(shared, F_OK) != 0 && g_rf_ota.status_code == -1 && strstr(g_rf_ota.error_msg, "checksum") != NULL,
+              "g2: the static image is checked against the manifest kept for it");
 
         /* h. the remote cannot install the shared image: the next update sends the static one, and
          *    the one after an update that ended well the shared one again */

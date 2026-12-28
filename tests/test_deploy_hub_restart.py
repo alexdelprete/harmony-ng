@@ -52,8 +52,8 @@ class DeployHubRestart(unittest.TestCase):
     def setUp(self):
         self.clock = FakeClock()
 
-    def make(self, pidof: str = "101 102 103", ui: str = "new", reboot: bool = False, incomplete: bool = False):
-        d = deploy_hub.HubDeployer(hub_host="hub.invalid", ssh_key="/nonexistent", ui_choice=ui, no_backup=True,
+    def make(self, pidof: str = "101 102 103", reboot: bool = False, incomplete: bool = False):
+        d = deploy_hub.HubDeployer(hub_host="hub.invalid", ssh_key="/nonexistent", no_backup=True,
                                    reboot_hub=reboot)
         self.ssh: list[str] = []
 
@@ -78,7 +78,7 @@ class DeployHubRestart(unittest.TestCase):
         # The web UI file by file, as a Hub that cannot take it in one transfer: the one-transfer
         # path has its own tests (test_deploy_hub_webui_archive.py)
         d.send_webui_archive = lambda files: None
-        # Repository layout with the web UI built from frontend/
+        # Repository layout with the web UI built from android-app/
         d.www_dir = d.repo_root / "payload" / "www"
         # The core binaries a deploy needs (payload/bin is empty in a clean checkout)
         bins = tempfile.TemporaryDirectory()
@@ -128,7 +128,7 @@ class DeployHubRestart(unittest.TestCase):
         for when in ("before the deploy", "during the backup"):
             with self.subTest(when), mock.patch.object(build_webui, "build_ui", return_value=True), \
                  mock.patch.object(build_webui, "build_app", return_value=True):
-                d = self.make(ui="legacy")
+                d = self.make()
                 updating = when == "before the deploy"
                 hub = d.run_ssh
 
@@ -163,17 +163,30 @@ class DeployHubRestart(unittest.TestCase):
 
     def test_failed_new_app_build_only_warns(self):
         import build_webui
-        d = self.make(ui="legacy")
+        d = self.make()
         err = io.StringIO()
-        with mock.patch.object(build_webui, "build_ui", return_value=True), \
+        with mock.patch.object(build_webui, "build_ui", return_value=True) as build_ui, \
              mock.patch.object(build_webui, "build_app", return_value=False), \
              contextlib.redirect_stderr(err):
             self.assertTrue(d.build_web())
         self.assertIn("/app/ is removed", err.getvalue())
+        # the web UI comes from android-app/ (the legacy UI), the only one left
+        self.assertEqual(build_ui.call_args[0][0], d.repo_root / "android-app")
+
+    def test_removed_ui_option_is_refused(self):
+        """--ui is gone: no abbreviation may turn an old call into a --ui-only deploy"""
+        for argv in (["--host", "10.0.0.1", "--ui", "legacy"], ["--ui", "legacy", "--host", "10.0.0.1"],
+                     ["10.0.0.1", "--ui"]):
+            with self.subTest(argv), mock.patch.object(sys, "argv", ["deploy_hub.py", *argv]), \
+                 mock.patch.object(deploy_hub, "HubDeployer") as deployer, \
+                 contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                deploy_hub.main()
+            self.assertEqual(cm.exception.code, 2)
+            deployer.assert_not_called()
 
     def test_dry_run_builds_nothing(self):
         """A dry run only reads the Hub: no npm, no build of the web UI or the app"""
-        d = self.make(ui="legacy")
+        d = self.make()
         d.dry_run = True
         builder = mock.Mock()
         with mock.patch.dict(sys.modules, {"build_webui": builder}), \
@@ -195,7 +208,7 @@ class DeployHubRestart(unittest.TestCase):
         dirs = {"/cache/www"} | {f"/cache/www/{p.relative_to(w).as_posix()}" for p in w.rglob("*") if p.is_dir()}
         for webui_only in (False, True):
             with self.subTest(webui_only=webui_only):
-                d = self.make(ui="legacy")
+                d = self.make()
                 d.webui_only = webui_only
                 d.www_dir = w
                 self.run_deploy(d, lambda cmd: subprocess.CompletedProcess(cmd, 0, "", ""))
@@ -206,7 +219,7 @@ class DeployHubRestart(unittest.TestCase):
                     self.assertIn(folder, chmod)
 
     def test_no_service_running_is_not_success(self):
-        d = self.make(pidof="", ui="legacy")
+        d = self.make(pidof="")
         d.www_dir = REPO_DIR / "nonexistent_www"  # no web UI build or upload in this case
         result, out = self.run_deploy(d, lambda cmd: subprocess.CompletedProcess(cmd, 0, "", ""))
         self.assertIsNot(result, True, out)
@@ -216,7 +229,7 @@ class DeployHubRestart(unittest.TestCase):
     def test_reboot_with_an_incomplete_kernel_restarts_the_services(self):
         """--reboot while the Hub's last update left the kernel partition incomplete: safe_reboot.sh
         would refuse with the services stopped; the deploy says why and restarts them"""
-        d = self.make(ui="legacy", reboot=True, incomplete=True)
+        d = self.make(reboot=True, incomplete=True)
         d.www_dir = REPO_DIR / "nonexistent_www"
         result, out = self.run_deploy(d, lambda cmd: subprocess.CompletedProcess(cmd, 0, "", ""))
         self.assertFalse(any("safe_reboot.sh) " in c or "&& /data/harmony/safe_reboot.sh" in c for c in self.ssh), self.ssh)
@@ -224,7 +237,7 @@ class DeployHubRestart(unittest.TestCase):
         self.assertIn("kernel partition is incomplete", out)
         self.assertNotIn("rebooting safely", out)
         # without the mark --reboot reboots as before
-        d = self.make(ui="legacy", reboot=True, incomplete=False)
+        d = self.make(reboot=True, incomplete=False)
         d.www_dir = REPO_DIR / "nonexistent_www"
         result, out = self.run_deploy(d, lambda cmd: subprocess.CompletedProcess(cmd, 0, "", ""))
         self.assertTrue(any("&& /data/harmony/safe_reboot.sh" in c for c in self.ssh), self.ssh)
@@ -249,7 +262,7 @@ class DeployHubRestart(unittest.TestCase):
     def test_bundle_rescue_busybox_from_tools_bin(self):
         """A release bundle has the static BusyBox in tools/bin only (release.yml): the deploy
         puts it in /cache/kernel6 from there"""
-        d = self.make(ui="legacy")
+        d = self.make()
         d.www_dir = REPO_DIR / "nonexistent_www"
         bundle = tempfile.TemporaryDirectory()
         self.addCleanup(bundle.cleanup)
@@ -265,7 +278,7 @@ class DeployHubRestart(unittest.TestCase):
         self.assertIn((bb, "/cache/kernel6/busybox"), pushed)
 
     def test_recovery_ap_leftovers_removed_after_the_stop(self):
-        d = self.make(ui="legacy")
+        d = self.make()
         d.www_dir = REPO_DIR / "nonexistent_www"
         self.run_deploy(d, lambda cmd: subprocess.CompletedProcess(cmd, 0, "", ""))
         stop = next((i for i, c in enumerate(self.ssh) if "init.sh stop" in c and "touch /tmp/harmony_stop" in c), None)
@@ -280,7 +293,7 @@ class DeployHubRestart(unittest.TestCase):
             self.assertNotIn("hub_dhcpd", c)
 
     def test_webui_only_restarts_nothing(self):
-        d = self.make(ui="legacy")
+        d = self.make()
         d.webui_only = True
         d.www_dir = REPO_DIR / "nonexistent_www"
         result, out = self.run_deploy(d, lambda cmd: subprocess.CompletedProcess(cmd, 0, "", ""))
@@ -293,7 +306,7 @@ class DeployHubRestart(unittest.TestCase):
         self.assertIn("no restart", out)
 
     def test_webui_only_dry_run_says_no_restart(self):
-        d = self.make(ui="legacy")
+        d = self.make()
         d.webui_only = True
         d.dry_run = True
         d.www_dir = REPO_DIR / "nonexistent_www"
@@ -387,7 +400,7 @@ class DeployHubRestart(unittest.TestCase):
         self.assertIn("harmony-init.log", err.getvalue())
 
     def test_webui_only_reboot_with_an_incomplete_kernel_says_services_keep_running(self):
-        d = self.make(ui="legacy", reboot=True, incomplete=True)
+        d = self.make(reboot=True, incomplete=True)
         d.webui_only = True
         d.www_dir = REPO_DIR / "nonexistent_www"
         result, out = self.run_deploy(d, lambda cmd: subprocess.CompletedProcess(cmd, 0, "", ""))
@@ -407,7 +420,7 @@ class DeployHubRestart(unittest.TestCase):
         (w / "assets").mkdir()
         for name in ("index.html.gz", "index.html", "favicon.ico", "assets/index-new.js.gz", "assets/z.css.gz"):
             (w / name).write_bytes(b"x")
-        d = self.make(ui="legacy")
+        d = self.make()
         d.webui_only = True
         d.www_dir = w
         order: list[str] = []
@@ -443,7 +456,7 @@ class DeployHubRestart(unittest.TestCase):
         (w / "app" / "assets").mkdir(parents=True)
         for name in ("index.html.gz", "assets/index-new.js.gz", "app/index.html.gz", "app/assets/index-app2.js.gz"):
             (w / name).write_bytes(b"x")
-        d = self.make(ui="legacy")
+        d = self.make()
         d.www_dir = w
         order: list[str] = []
         d.deploy_file_if_changed = lambda src, dst, *a, **k: order.append(dst) or True
@@ -475,7 +488,7 @@ class DeployHubRestart(unittest.TestCase):
                 if has_app:
                     (w / "app").mkdir()
                     (w / "app" / "index.html.gz").write_bytes(b"x")
-                d = self.make(ui="legacy")
+                d = self.make()
                 d.www_dir = w
                 order: list[str] = []
                 d.deploy_file_if_changed = lambda src, dst, *a, **k: order.append(dst) or True
@@ -495,7 +508,7 @@ class DeployHubRestart(unittest.TestCase):
         (w / "assets").mkdir()
         for name in ("index.html.gz", "index.html", "favicon.ico", "assets/index-new.js.gz", "assets/z.css.gz"):
             (w / name).write_bytes(b"x")
-        d = self.make(ui="legacy")
+        d = self.make()
         d.www_dir = w
         order: list[str] = []
         remote = {"index-old.js.gz", "z.css.gz"}

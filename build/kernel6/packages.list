@@ -9,6 +9,8 @@
 usb-storage kernel/drivers/usb/storage/usb-storage.ko
 usb-storage kernel/drivers/scsi/sd_mod.ko
 usb-storage kernel/fs/ext4/ext4.ko
+# USB Bluetooth adapters (host mode, rc.sh): a second adapter next to the CSR chip (docs/API.md 6.10)
+usb-bluetooth kernel/drivers/bluetooth/btusb.ko
 # USB Wi-Fi 5 adapters (host mode, rc.sh)
 usb-wifi kernel/drivers/net/wireless/mediatek/mt76/mt76x0/mt76x0u.ko
 usb-wifi kernel/drivers/net/wireless/mediatek/mt76/mt76x2/mt76x2u.ko
@@ -16,3 +18,10 @@ usb-wifi kernel/drivers/net/wireless/realtek/rtw88/rtw88_8821cu.ko
 usb-wifi kernel/drivers/net/wireless/realtek/rtw88/rtw88_8821au.ko
 usb-wifi kernel/drivers/net/wireless/realtek/rtw88/rtw88_8812au.ko
 usb-wifi kernel/drivers/net/wireless/realtek/rtw88/rtw88_8822bu.ko
+usb-wifi kernel/drivers/net/wireless/realtek/rtw88/rtw88_8822cu.ko
+# USB Wi-Fi 6 and 7 adapters (host mode, rc.sh; built, not tried on a Hub). The mt76 core they share
+# with usb-wifi stays in the root file system (a module two packages need).
+usb-wifi6 kernel/drivers/net/wireless/mediatek/mt76/mt7921/mt7921u.ko
+usb-wifi6 kernel/drivers/net/wireless/mediatek/mt76/mt7925/mt7925u.ko
+usb-wifi6 kernel/drivers/net/wireless/realtek/rtw89/rtw89_8851bu.ko
+usb-wifi6 kernel/drivers/net/wireless/realtek/rtw89/rtw89_8852bu.ko

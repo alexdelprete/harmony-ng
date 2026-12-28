@@ -32,6 +32,7 @@
 #include "rf_spi.h"
 #include "rf_api.h"
 #include "rf_config_push.h"
+#include "rf_sync.h"
 #include "rf_keymap.h"
 #include "remote_stock_icons.h"
 
@@ -332,6 +333,29 @@ int main(void) {
     g_remote_versions[0].config_version = (uint8_t)g_config_version;
     version_report(RF_CAP9_DEVICE_ICONS | RF_CAP9_HA_LIGHT_COLOR | RF_CAP9_HA_OWN_ORDER | RF_CAP9_HA_CLIMATE);
     CHECK(g_config_version == raised + 3, "and that one not again");
+
+    /* the saved config version (rf_config_version_load()): raised once at the start of a hub_rf that
+       pushes something new, whichever remote or hub_rf ran before */
+    static const struct { const char *file; int want; const char *what; } starts[] = {
+        { "8\n", 9, "a file of an older hub_rf" }, { "8 0\n", 9, "another push revision" },
+        { "255\n", 1, "the last number" }, { NULL, 1, "no file" }, { "", 1, "an empty file" },
+        { "x\n", 1, "a damaged file" }, { "-3 1\n", 1, "a number below 0" },
+    };
+    for (size_t i = 0; i < sizeof(starts) / sizeof(starts[0]); i++) {
+        if (starts[i].file) write_file("/data/harmony/config_version", starts[i].file);
+        else unlink("/data/harmony/config_version");
+        for (int start = 0; start < 2; start++) {
+            g_config_version = 77;
+            rf_config_version_load();
+            char msg[96];
+            snprintf(msg, sizeof(msg), "%s: start %d has config version %d", starts[i].what, start + 1, starts[i].want);
+            CHECK(g_config_version == starts[i].want, msg);
+        }
+    }
+    rf_config_version_bump();
+    g_config_version = 77;
+    rf_config_version_load();
+    CHECK(g_config_version == 2, "a version raised for a new config is not raised again at the next start");
 
     static char status[65536];
     rf_build_status_json(status, sizeof(status), 0);

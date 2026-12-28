@@ -138,12 +138,13 @@ build_test -Wall -Wextra -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_r
     "$REPO_ROOT/payload/source/remote_plugin_pkg.c" "$REPO_ROOT/payload/source/cJSON.c" -lm && "$BUILD_DIR/test_remote_plugin_pkg"
 # Remote plugins on the remote: theme and app installs, bundled themes and their removal mark, the
 # room check and the plugin list with the free space, the archive checks before root unpacks, file
-# modes, the owner of the work folder and of a USB request (the plugin folders in a test folder)
+# modes, the owner of the work folder and of a USB request, a blob that starts during the main
+# loop's idle check (the plugin folders in a test folder)
 RPT="$BUILD_DIR/rplugin_root"
 build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/remote" \
     -DTEST_ROOT="\"$RPT\"" -DRPLUGIN_THEME_DIR="\"$RPT/themes\"" -DRPLUGIN_APP_DIR="\"$RPT/plugins\"" -DRPLUGIN_DATA_DIR="\"$RPT/plugin-data\"" -DRPLUGIN_OTA_PKG_THEMES="\"$RPT/ota/themes\"" \
     -DRPLUGIN_WORK_DIR="\"$RPT/work\"" -DRPLUGIN_TRIGGER_DIR="\"$RPT\"" \
-    -Wl,--wrap=statvfs,--wrap=uname,--wrap=rf_send_frame,--wrap=remote_plugin_app_install_check,--wrap=remote_plugin_app_running,--wrap=remote_plugin_app_prepare_data,--wrap=lstat \
+    -Wl,--wrap=statvfs,--wrap=uname,--wrap=rf_send_frame,--wrap=get_monotonic_ms,--wrap=remote_plugin_app_install_check,--wrap=remote_plugin_app_running,--wrap=remote_plugin_app_prepare_data,--wrap=lstat \
     -o "$BUILD_DIR/test_remote_plugin" "$SCRIPT_DIR/test_remote_plugin.c" \
     "$REPO_ROOT"/payload/source/remote/{remote_config,remote_fb,remote_i18n,remote_input,remote_power,remote_battery,remote_flightlog,remote_present,remote_rf,remote_rf_ota,remote_rf_sync,remote_ha,remote_ir,remote_blob,remote_ir_tx,remote_ir_rx,remote_ir_codec,remote_ui_ir_learn,remote_state,remote_ui,remote_ui_activities,remote_ui_devices,remote_ui_numpad,remote_ui_favorites,remote_ui_gestures,remote_ui_pairing,remote_ui_menu,remote_ui_help,remote_ui_sleep,remote_ui_steps,remote_ui_fixes,remote_ui_activity,remote_link,remote_ui_settings,remote_ui_settings_actions,remote_theme,remote_ui_scroll,remote_transition,remote_nav,remote_plugin,remote_plugin_app,remote_plugin_view,../remote_plugin_pkg}.c \
     "$REPO_ROOT"/payload/source/{remote_stock_icons,cJSON,sha256,timezone_db}.c -lpthread -lm && "$BUILD_DIR/test_remote_plugin"
@@ -153,7 +154,7 @@ build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/
 RPA="$BUILD_DIR/rplugin_app_root"
 build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/remote" \
     -DTEST_ROOT="\"$RPA\"" -DRPLUGIN_THEME_DIR="\"$RPA/themes\"" -DRPLUGIN_APP_DIR="\"$RPA/plugins\"" -DRPLUGIN_DATA_DIR="\"$RPA/plugin-data\"" -DRPLUGIN_APP_TMP_DIR="\"$RPA/tmp\"" \
-    -Wl,--wrap=uname,--wrap=rf_send_frame,--wrap=setgroups,--wrap=setgid,--wrap=setuid,--wrap=getuid,--wrap=geteuid,--wrap=fchown,--wrap=chown,--wrap=statvfs,--wrap=setrlimit,--wrap=lstat,--wrap=lchown,--wrap=nftw \
+    -Wl,--wrap=get_monotonic_ms,--wrap=uname,--wrap=rf_send_frame,--wrap=setgroups,--wrap=setgid,--wrap=setuid,--wrap=getuid,--wrap=geteuid,--wrap=fchown,--wrap=chown,--wrap=statvfs,--wrap=setrlimit,--wrap=lstat,--wrap=lchown,--wrap=nftw \
     -o "$BUILD_DIR/test_remote_plugin_app" "$SCRIPT_DIR/test_remote_plugin_app.c" \
     "$REPO_ROOT"/payload/source/remote/{remote_config,remote_fb,remote_i18n,remote_input,remote_power,remote_battery,remote_flightlog,remote_present,remote_rf,remote_rf_ota,remote_rf_sync,remote_ha,remote_ir,remote_blob,remote_ir_tx,remote_ir_rx,remote_ir_codec,remote_ui_ir_learn,remote_state,remote_ui,remote_ui_activities,remote_ui_devices,remote_ui_numpad,remote_ui_favorites,remote_ui_gestures,remote_ui_pairing,remote_ui_menu,remote_ui_help,remote_ui_sleep,remote_ui_steps,remote_ui_fixes,remote_ui_activity,remote_link,remote_ui_settings,remote_ui_settings_actions,remote_theme,remote_ui_scroll,remote_transition,remote_nav,remote_plugin,remote_plugin_app,remote_plugin_view,../remote_plugin_pkg}.c \
     "$REPO_ROOT"/payload/source/{remote_stock_icons,cJSON,sha256,timezone_db}.c -lpthread -lm && "$BUILD_DIR/test_remote_plugin_app"
@@ -184,7 +185,7 @@ rm -rf "$KEY_WAKE_DIR"
 # 4. Run Core Component Unit Tests
 echo "[-] Running core component unit tests..."
 build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_activity_icons" "$SCRIPT_DIR/test_activity_icons.c" && "$BUILD_DIR/test_activity_icons"
-build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_remote_i18n" "$SCRIPT_DIR/test_remote_i18n.c" "$REPO_ROOT/payload/source/remote/remote_i18n.c" && "$BUILD_DIR/test_remote_i18n"
+build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_remote_i18n" "$SCRIPT_DIR/test_remote_i18n.c" && "$BUILD_DIR/test_remote_i18n"
 build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/remote" \
     "$SCRIPT_DIR/test_remote_wdt_race.c" \
     "$REPO_ROOT/payload/source/remote/remote_config.c" \
@@ -257,6 +258,7 @@ build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -DICON_PACK_ARCHIVES="{\"$BUI
 # Config files replaced through a synced temporary file; a full flash keeps the old file
 build_test -Wall -Wextra -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_atomic_file" "$SCRIPT_DIR/test_atomic_file.c" && "$BUILD_DIR/test_atomic_file"
 build_test -Wall -Wextra -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_flash_image" "$SCRIPT_DIR/test_flash_image.c" "$REPO_ROOT/payload/source/flash_image.c" && "$BUILD_DIR/test_flash_image"
+build_test -Wall -Wextra -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_ubootng" "$SCRIPT_DIR/test_ubootng.c" "$REPO_ROOT/payload/source/ubootng.c" "$REPO_ROOT/payload/source/flash_image.c" && "$BUILD_DIR/test_ubootng"
 # Remote: custom icon updates free and reuse their PNG cache slots
 build_test -Wall -O2 -fsanitize=address -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/remote" -o "$BUILD_DIR/test_remote_png_cache" "$SCRIPT_DIR/test_remote_png_cache.c" \
     "$REPO_ROOT"/payload/source/remote/{remote_config,remote_fb,remote_i18n,remote_input,remote_power,remote_battery,remote_flightlog,remote_present,remote_rf,remote_rf_ota,remote_rf_sync,remote_ha,remote_ir,remote_blob,remote_ir_tx,remote_ir_rx,remote_ir_codec,remote_ui_ir_learn,remote_state,remote_ui,remote_ui_activities,remote_ui_devices,remote_ui_numpad,remote_ui_favorites,remote_ui_gestures,remote_ui_pairing,remote_ui_menu,remote_ui_help,remote_ui_sleep,remote_ui_steps,remote_ui_fixes,remote_ui_activity,remote_link,remote_ui_settings,remote_ui_settings_actions,remote_theme,remote_ui_scroll,remote_transition,remote_nav,remote_plugin,remote_plugin_app,remote_plugin_view,../remote_plugin_pkg}.c \
@@ -286,3 +288,5 @@ build_test -Wall -O2 -Wl,--wrap=fb_present -I"$REPO_ROOT/payload/source" -I"$REP
     HARMONY_MOCK_DIR="/tmp/harmony_mock" LD_PRELOAD="$BUILD_DIR/libmock_hardware.so" "$BUILD_DIR/test_remote_redraw_request"
 ASAN_PRELOAD=$(ldd "$BUILD_DIR/test_rf_keymap_lock" 2>/dev/null | grep libasan | awk '{print $3}' || true)
 HARMONY_MOCK_DIR="/tmp/harmony_mock" LD_PRELOAD="${ASAN_PRELOAD:+$ASAN_PRELOAD:}$BUILD_DIR/libmock_hardware.so" "$BUILD_DIR/test_rf_keymap_lock"
+# The icon archive kept for the icons in use: one stem for every variant of a name (icon_trim.c)
+build_test -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_icon_trim_stem" "$SCRIPT_DIR/test_icon_trim_stem.c" "$REPO_ROOT/payload/source/icon_trim.c" "$REPO_ROOT/payload/source/icon_pack.c" "$REPO_ROOT/payload/source/cJSON.c" -lpthread -lm && "$BUILD_DIR/test_icon_trim_stem"

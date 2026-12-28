@@ -5,6 +5,7 @@ build_test -Wall -Wno-format-truncation -O1 -g -fsanitize=address -pthread -DNET
     "$REPO_ROOT"/payload/source/{tls_client,http_client,device_command,cJSON}.c -lm && "$BUILD_DIR/test_net_resolve_once"
 python3 "$SCRIPT_DIR/test_net_queue_full.py"
 python3 "$SCRIPT_DIR/test_net_live_sends.py"
+python3 "$SCRIPT_DIR/test_net_hold_repeat.py"
 # the BLE remote's device commands go to hub_daemon as live sends
 build_test -Wall -Wextra -Wno-format-truncation -O1 -g -fsanitize=address,undefined -pthread -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/hub_btstack" \
     -o "$BUILD_DIR/test_bt_remote_live" "$SCRIPT_DIR/test_bt_remote_live.c" \

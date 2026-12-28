@@ -200,6 +200,17 @@ const nl: Catalog = {
       'Een getal van {low} tot {high}. Tot dan wordt er zonder waarde opgeslagen en verstuurt de Hub niets.',
     not_an_option:
       '{value} wordt nu niet aangeboden. De waarde blijft bewaard en de Hub verstuurt niets tot het apparaat haar weer aanbiedt.',
+    way: 'Wat een druk doet',
+    set: 'Instellen op',
+    increase: 'Verhogen met',
+    decrease: 'Verlagen met',
+    amount: 'Hoeveelheid ({unit})',
+    amount_hint:
+      'In stappen van {step}, tot {max} {unit}, vanaf de waarde die het apparaat dan heeft.',
+    by_range:
+      'Een getal tot {max} {unit}, groter dan 0. Tot dan wordt er zonder waarde opgeslagen en verstuurt de Hub niets.',
+    no_by:
+      'Home Assistant biedt nu geen stappen aan voor deze opdracht. De Hub verstuurt niets tot dat wel zo is.',
   },
   device_new: {
     add: 'Apparaat toevoegen',
@@ -375,6 +386,7 @@ const nl: Catalog = {
     title: "Stuurprogramma's",
     usb_storage: 'USB-opslag',
     usb_wifi: 'USB-wifi-adapter',
+    usb_wifi6: 'USB-wifi-6/7-adapter',
     installing: 'Wordt van de updatebron geïnstalleerd…',
     installed: 'Geïnstalleerd',
     restart: 'Geïnstalleerd: herstart de Hub om de adapter te gebruiken',
@@ -386,6 +398,8 @@ const nl: Catalog = {
     install: 'Installeren',
     remove: 'Verwijderen',
     update: 'Hub bijwerken',
+    usb_bluetooth: 'USB-Bluetooth-adapter',
+    needed_bt: "Er is een USB-Bluetooth-adapter ingesteld: installeer de stuurprogramma's",
   },
   session: {
     title: 'Aanmelden',
@@ -995,6 +1009,7 @@ const nl: Catalog = {
     stage_double: 'Dubbelklik',
     action_type: 'Actietype',
     action_none: 'Niet toegewezen',
+    action_event_only: 'Alleen gebeurtenis (geen opdracht)',
     action_command: 'Apparaatopdracht',
     action_activity_start: 'Activiteit starten',
     action_activity_stop: 'Activiteit stoppen (Uit)',
@@ -1038,7 +1053,6 @@ const nl: Catalog = {
     changed_elsewhere:
       'De toetsindeling is op de Hub gewijzigd. Laad haar opnieuw om de wijziging te zien; je niet-opgeslagen wijzigingen gaan dan verloren.',
     reload: 'Opnieuw laden',
-    copy: 'Kopiëren van een plek',
     copy_title: 'Kopiëren naar plek {slot}',
     copy_message:
       'De Hub vervangt de opgeslagen toetsindeling van deze plek door die van de andere.',
@@ -1059,6 +1073,27 @@ const nl: Catalog = {
     copy_empty:
       'Niets gekopieerd. De bron heeft geen knoptoewijzingen die deze afstandsbediening kan gebruiken.',
     copy_failed: 'De Hub heeft de plek niet gekopieerd: {error}',
+    copy_web: 'Webafstandsbediening · {activity}',
+    copy_web_title: 'Kopiëren naar de webafstandsbediening',
+    copy_keys_message:
+      'Kopieert de apparaatopdrachten van de toetsen die beide afstandsbedieningen hebben, alleen in deze activiteit. Er gaat niets naar de Hub voordat u opslaat.',
+    copy_keys_none: 'Niets te kopiëren: er zou geen toets veranderen.',
+    copy_keys_changed: {
+      one: '{count} toets verandert: {keys}',
+      other: '{count} toetsen veranderen: {keys}',
+    },
+    copy_keys_same: {
+      one: '{count} toets verstuurt al hetzelfde: {keys}',
+      other: '{count} toetsen versturen al hetzelfde: {keys}',
+    },
+    copy_skipped_source: 'Overgeslagen, geen apparaatopdracht in de bron: {keys}',
+    copy_skipped_kept: 'Overgeslagen, op deze afstandsbediening voor iets anders gebruikt: {keys}',
+    copy_skipped_absent: 'Overgeslagen, niet getoond op de webafstandsbediening: {keys}',
+    keys_copied: {
+      one: '{count} toets gekopieerd. Sla op om hem te bewaren.',
+      other: '{count} toetsen gekopieerd. Sla op om ze te bewaren.',
+    },
+    copy_web_failed: 'De webafstandsbediening kon niet worden gelezen: {error}',
     picture_label: 'Toetsen van de afstandsbediening',
     live_hint: 'Druk op een toets van de afstandsbediening om hem hier te vinden.',
     live_last: 'Laatst ingedrukt op de afstandsbediening: {key}',
@@ -1436,6 +1471,7 @@ const nl: Catalog = {
     state_stopped: 'Gestopt',
     state_disabled: 'Uitgeschakeld',
     state_incompatible: 'Update nodig',
+    state_on_demand: 'Op aanvraag',
     version: 'Versie {version}',
     restarts: {
       one: '{count} keer herstart',
@@ -1867,6 +1903,10 @@ const nl: Catalog = {
     debug_detail: 'Geschreven naar /tmp/power_debug.log op de afstandsbediening',
     saved:
       'Opgeslagen. Een afstandsbediening in slaapstand krijgt de instellingen bij het ontwaken.',
+    theme_missing_after_save:
+      'Opgeslagen, maar de afstandsbediening heeft het thema {theme} niet en heeft {current} behouden.',
+    theme_missing_after_save_unknown:
+      'Opgeslagen, maar de afstandsbediening heeft het thema {theme} niet en heeft het huidige behouden.',
     save_failed: 'De instellingen zijn niet opgeslagen: {error}',
   },
   equipment: {
@@ -1964,6 +2004,7 @@ const nl: Catalog = {
     keypad_hint:
       'Pijltjestoetsen bewegen, Enter is OK, Backspace is Terug; mediatoetsen spelen, pauzeren en spoelen.',
     volume_overline: 'Vol',
+    below_arrows: 'Onder de pijlen',
     modes: 'Afstandsbedieningsmodus',
     mode_buttons: 'Knoppen',
     mode_keyboard: 'Toetsenbord',
@@ -2712,6 +2753,8 @@ const nl: Catalog = {
     problem_step_command_missing: '{sequence}, stap {step}: kies een commando.',
     problem_step_command_unknown:
       '{sequence}, stap {step}: {device} heeft geen commando {command}.',
+    problem_step_value_missing:
+      '{sequence}, stap {step}: {command} van {device} heeft nog geen waarde, dus de Hub verstuurt niets. Kies er een in de stap.',
     problem_step_device_outside:
       '{sequence}, stap {step}: {device} hoort niet bij de apparaten van de activiteit, dus de Hub zet het niet aan.',
     problem_step_unconfirmed:
@@ -3130,9 +3173,10 @@ const nl: Catalog = {
       'Een computer die op de USB-poort van de Hub is aangesloten, kan het wifi-netwerk lezen en instellen. Schakel dit uit als anderen een kabel kunnen aansluiten.',
     usb_adapter: 'USB-wifi-adapter',
     usb_adapter_hint:
-      'Een USB-adapter met Wi-Fi 5 die bij het opstarten is aangesloten, wordt de wifi van de Hub, met netwerken op 5 GHz.',
+      'Een USB-adapter met Wi-Fi 5, 6 of 7 die bij het opstarten is aangesloten, wordt de wifi van de Hub, met netwerken op 5 GHz. Wifi 6 en 7 werken alleen als het systeem op een USB-stick staat.',
     usb_adapter_in_use: 'De adapter is nu de wifi van de Hub.',
-    usb_adapter_not_found: 'Aan, maar bij de laatste start is geen adapter gevonden.',
+    usb_adapter_not_found:
+      'Aan, maar bij de laatste start is geen adapter gebruikt. Wi-Fi 6- en 7-adapters werken alleen als het systeem op een USB-stick staat.',
     save_apply: 'Opslaan en toepassen',
     save_reboot: 'Opslaan en herstarten',
     ethernet_saved: 'Opgeslagen: gebruikt vanaf de volgende start van de Hub.',
@@ -3410,6 +3454,42 @@ const nl: Catalog = {
     theme_system: 'Systeemthema',
     theme_dark: 'Donker',
     theme_light: 'Licht',
+  },
+  bt_adapters: {
+    title: 'Bluetooth-adapters',
+    intro:
+      'Met een tweede adapter (een USB-dongle) kan elke taak een eigen radio gebruiken. Opslaan herstart Bluetooth.',
+    running: 'Actief',
+    stopped: 'Niet actief',
+    default_label: 'Ingebouwd',
+    label: 'Naam',
+    found: 'Aangesloten: {hci} ({bus})',
+    add: 'Toevoegen',
+    remove: 'Verwijderen',
+    roles: 'Taken',
+    role_ble_remote: 'Bluetooth-afstandsbediening',
+    role_hid_host: 'Toetsenbord en muis voor hosts',
+    role_page: 'Console wekken',
+    role_adv: 'Advertenties voor plugins',
+    page_unsupported:
+      'Deze adapter kan zijn adres niet wijzigen: console wekken werkt er niet mee.',
+    save: 'Adapters opslaan',
+    saved: 'Adapters opgeslagen: Bluetooth herstart.',
+    failed: 'Adapters niet opgeslagen: {error}',
+    device_adapter: 'Bluetooth-adapter',
+    device_adapter_default: 'Standaard ({name})',
+    device_adapter_hint:
+      'Een gekoppelde host die naar een andere adapter gaat, moet opnieuw gekoppeld worden.',
+    repair:
+      'Opgeslagen. Dit apparaat gebruikt nu een andere Bluetooth-adapter: koppel de host opnieuw.',
+    usb: 'USB-Bluetooth-adapter',
+    usb_hint: 'Stel een USB-dongle in naast de ingebouwde radio',
+    waiting: 'Wacht op de USB-adapter',
+    waiting_help:
+      "Sla op, laat de stuurprogramma's installeren, herstart daarna de Hub met de adapter aangesloten en voeg hem hier toe. Vanaf die herstart blijft de USB-poort in hostmodus: geen USB-verbinding met een computer.",
+    hid_host_moved: 'Gekoppelde hosts zonder eigen adapter gaan mee: koppel ze opnieuw.',
+    saved_restart:
+      "Adapters opgeslagen. Herstart de Hub als de stuurprogramma's geïnstalleerd zijn: daarna werkt de USB-adapter.",
   },
   bt: {
     status: 'Status',
@@ -3746,6 +3826,27 @@ const nl: Catalog = {
     copied: 'Tijden gekopieerd',
     copy_failed: 'De tijden konden niet worden gekopieerd',
   },
+  usb_boot: {
+    legacy_uboot_ng:
+      'De gegevens staan op een USB-stick van de oude soort. Installeer U-Boot-NG (tools/install_kernel6.py --uboot-ng): de volgende start maakt van de stick een systeem dat ervan opstart.',
+    legacy_pending:
+      'De gegevens staan op een USB-stick van de oude soort: de Hub maakt van de stick een systeem en herstart ervan, enkele minuten na de start.',
+    legacy_held:
+      'De gegevens staan op een USB-stick van de oude soort: er loopt een hulpmiddel of een update, dus de stick wordt bij de volgende start een systeem.',
+    legacy_failed:
+      'De gegevens staan op een USB-stick van de oude soort: van de stick een systeem maken is mislukt (/tmp/stick_convert.log). De volgende start probeert het opnieuw.',
+    legacy_not_started:
+      'Het systeem op de USB-stick is niet gestart: de Hub draait zoals voorheen met de gegevens op de stick. Zie docs/USB_BOOT.md.',
+    title: 'Opstarten vanaf USB',
+    running: 'Draait vanaf de USB-stick: {name}',
+    boots_next: 'Start hierna op',
+    boot_next: 'Hierna opstarten',
+    flash: 'Het flashgeheugen van de Hub',
+    flash_note: 'Start op als de stick er niet is of er geen systeem gekozen is',
+    use_flash: 'Flash gebruiken',
+    note: 'De keuze geldt vanaf de volgende herstart. Start een systeem niet op, dan start de flash. De USB-stick wordt opnieuw geprobeerd na de volgende goede start van de flash en na een stroomonderbreking.',
+    action_failed: 'De Hub weigerde: {error}',
+  },
   combine: {
     intro:
       'Maak van twee of meer apparaten één apparaat dat elk commando op zijn eigen manier verstuurt: infrarood, Bluetooth, netwerk of plugin. Activiteiten, afstandsbedieningstoetsen, favorieten en indelingen gaan naar het nieuwe apparaat, en de oude apparaten worden verwijderd.',
@@ -3775,32 +3876,6 @@ const nl: Catalog = {
     input_renamed: 'Ingang ‘{from}’ wordt ‘{to}’',
     input_steps: 'Activiteiten waarin een ingang een startstap wordt: {count}',
     power_steps: 'Activiteiten waarvan de aan/uit-stappen veranderen: {count}',
-  },
-  usb: {
-    title: 'USB-opslag',
-    data_on: 'Gegevens, pictogrammen en plug-ins',
-    busy: 'Er loopt een actie op de Hub…',
-    on_stick: 'Op de USB-stick {device}: {free} vrij van {total}',
-    stick_missing:
-      'Ingesteld op een USB-stick die bij het starten ontbrak: de Hub draait in herstelmodus',
-    on_flash: 'In het flashgeheugen van de Hub',
-    scan: 'Zoeken',
-    scan_title: 'Naar USB-sticks zoeken?',
-    scan_message:
-      'De USB-poort schakelt tot de volgende herstart naar hostmodus: een USB-netwerk naar een computer stopt.',
-    scan_note:
-      'Een stick op de USB-poort van de Hub, via een USB-hubkabel, verschijnt hier na een zoekactie.',
-    drivers_missing: 'De USB-opslagstuurprogramma’s worden eerst gedownload.',
-    setup: 'Instellen',
-    setup_title: '{device} ({size}) wissen?',
-    setup_message:
-      'Alles op de schijf wordt gewist. De Hub stopt zijn diensten, formatteert de schijf, kopieert zijn gegevens en cache erop en herstart ervan. Zonder de stick bij het starten draait hij in herstelmodus.',
-    disable: 'Flash gebruiken',
-    disable_title: 'Terug naar het flashgeheugen?',
-    disable_message:
-      'Vanaf de volgende herstart gebruikt de Hub weer zijn flashgeheugen, met de gegevens zoals ze bij het instellen waren. Latere wijzigingen blijven op de stick.',
-    load_failed: 'De USB-opslag kon niet worden gelezen: {error}',
-    action_failed: 'De Hub weigerde: {error}',
   },
   connection: {
     connected: '{name} · verbonden',
@@ -3867,12 +3942,32 @@ const nl: Catalog = {
     source_picons: 'Picons',
     search_placeholder: 'Zoek merken of zenders…',
     country_all: 'Alle landen',
-    online_notice:
-      'Online pictogrammen zoeken maakt verbinding met Harmony-NG/icon-catalog en externe servers. Logo’s zijn eigendom van hun respectieve merkhouders.',
     online_enable: 'Online pictogrammen zoeken',
     online_loading: 'Pictogramcatalogus laden…',
     online_empty: 'Geen pictogrammen gevonden.',
     online_error: 'Kon catalogus niet laden: {error}',
+    match_open: 'Pictogrammen uit de catalogus',
+    match_subtitle: 'Afbeeldingen voor items zonder eigen afbeelding',
+    match_title: 'Pictogrammen uit de catalogus',
+    match_intro:
+      'De afbeeldingen uit de online pictogramcatalogus voor de items zonder eigen afbeelding. Elke aangevinkte wordt naar de Hub geüpload en in de app en op de afstandsbedieningen getoond.',
+    match_none: 'De catalogus heeft geen afbeelding voor de items zonder eigen afbeelding.',
+    match_unreadable: '{name}: kon niet worden gelezen',
+    match_apply: {
+      one: '{count} afbeelding gebruiken',
+      other: '{count} afbeeldingen gebruiken',
+    },
+    match_failed: {
+      one: '{count} afbeelding is niet ingesteld: {error}',
+      other: '{count} afbeeldingen zijn niet ingesteld: {error}',
+    },
+    archive_title: 'Logitech-pictogramarchief',
+    archive_installed: 'Op de Hub ({size} MB).',
+    archive_absent:
+      'Niet op de Hub: de gebruikte pictogrammen zijn als bestanden bewaard, en nieuwe pictogrammen komen uit de online catalogus.',
+    archive_keep: 'Archief bewaren',
+    archive_keep_hint:
+      'Uit: de Hub bewaart de gebruikte pictogrammen als bestanden en verwijdert het archief om flashgeheugen vrij te maken. Terugzetten kan vanaf een pc met deploy_hub.py --icon-archive.',
     upload_file: 'Afbeeldingsbestand kiezen',
     upload_url_label: 'Afbeeldings-URL',
     upload_url_placeholder: 'https://…',

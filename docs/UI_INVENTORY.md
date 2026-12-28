@@ -1,6 +1,6 @@
 # Legacy UI inventory
 
-What the legacy web UI (`android-app/`) does, screen by screen, and whether `frontend/` has it.
+What the legacy web UI (`android-app/`) does, screen by screen, and whether the retired v3 UI has it.
 It is the parity checklist of roadmap phase 5 (discussion #314): the new app is the default
 page of the Hub (#700), and the legacy UI stays at `/index.html` until the new app has every
 function listed here (task 5.10); then both old UIs are retired.
@@ -20,8 +20,8 @@ function listed here (task 5.10); then both old UIs are retired.
   that changes `android-app/src/` or `android-app/index.html` and not this file. When a PR changes
   no function (a fix, a refactor), its author says so in the PR; a maintainer sets the label
   `no-inventory-change` and re-runs the check.
-- **`frontend/`**: ✅ has every part of the row, 🟡 has part of it (the cell says what is
-  missing), ❌ does not have it. `frontend/` gets no more changes; the column says what can be
+- **The retired v3 UI**: ✅ has every part of the row, 🟡 has part of it (the cell says what is
+  missing), ❌ does not have it. The retired v3 UI gets no more changes; the column says what can be
   carried over from it.
 - **Target**: the screen of [`UI_DESIGN.md`](UI_DESIGN.md) where the function lands; a row under
   7.6 Settings names its page (Hub, Remotes, Bluetooth, Integrations, Network, Plugins, Users and
@@ -35,7 +35,7 @@ function listed here (task 5.10); then both old UIs are retired.
 
 - Compiled from `main` at `bd0b4b1e` and brought up to `5cff7b59` (2026-12-01):
   `android-app/index.html` and every module under `android-app/src/`, compared with
-  `frontend/src/`. Two independent passes were made and merged; each point where they disagreed
+  the retired v3 UI sources. Two independent passes were made and merged; each point where they disagreed
   was checked in the code.
 - Brought up to `bcb42221` (2026-12-16) from the diff of every PR merged since `5cff7b59` that
   changed `android-app/`.
@@ -43,7 +43,7 @@ function listed here (task 5.10); then both old UIs are retired.
   sheet opened and closed without saving or sending anything. What the Hub showed matched this
   list; the few differences came from commits after that build. The running-activity remote,
   pairing, IR capture, OTA and update were not exercised live.
-- Reviewed in #352: every backticked name checked against the code, and the `frontend/` column
+- Reviewed in #352: every backticked name checked against the code, and the retired v3 UI column
   read again row by row where a row lists several parts.
 
 ## Contents
@@ -68,13 +68,13 @@ function listed here (task 5.10); then both old UIs are retired.
 18. [Shared dialogs](#18-shared-dialogs)
 19. [Background behaviour](#19-background-behaviour)
 20. [API calls only the legacy UI makes](#20-api-calls-only-the-legacy-ui-makes)
-21. [Only in `frontend/`](#21-only-in-frontend)
+21. [Only in the retired v3 UI](#21-only-in-the-retired-v3-ui)
 22. [Known bugs](#22-known-bugs)
 23. [Dead code](#23-dead-code)
 
 ## 1. Summary
 
-| Area | Legacy source | `frontend/` | Main gaps in `frontend/` |
+| Area | Legacy source | the retired v3 UI | Main gaps in the retired v3 UI |
 |---|---|---|---|
 | App shell, banners, live state | `index.html` header, `app/app_core.js`, `app/app_activities_state.js` | 🟡 | update banner, pending-push banner, Hub offline banner, side drawer, role restrictions |
 | Remote tab | `app/app_activities_view.js`, `remote/*` | 🟡 | hold to repeat, style of a grid button, layout saved to the Hub, no-Hub and offline cards, keypad device picker, media keys, touchpad gestures |
@@ -99,7 +99,7 @@ function listed here (task 5.10); then both old UIs are retired.
 
 ### 2.1 Header and navigation
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 2.1.01 | Three bottom tabs: Activities (running remote), Devices, Settings | `index.html` `.app-nav-tabs` | ✅ Remote, Devices, Setup | 6.2 four tabs | ☑ #378: replaced by the four tabs Remote, Activities, Devices and Settings (UI_DESIGN 6.2) |
 | 2.1.02 | Side drawer listing every section with a subtitle (15 entries) | `index.html` `#appDrawer` | ❌ setup menu instead | 6.2, 7.6 Settings list | ☑ #491 (the list), #507 (the status lines): replaced by the Settings list, one row per section with its status line (UI_DESIGN 7.6) |
@@ -114,7 +114,7 @@ function listed here (task 5.10); then both old UIs are retired.
 
 ### 2.2 Banners and overlays (above every view)
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 2.2.01 | Activity banner over every view: activities to switch to, Power Off button | `index.html` `#activityBanner`, `updateActivityBanner` | 🟡 activity chips and Power Off in the Remote tab only | 7.1 to 7.3 state strip | ☑ #509; on the Remote tab only, since a tap on a page that configures changed what was running (#997): the Activities page starts and turns off by itself |
 | 2.2.02 | Transition card: name, step N of M, progress bar while an activity starts or stops | `#bannerTransitionCard` | 🟡 "Switching activity" with Cancel, no step count or bar | 7.2 | ☑ #509 |
@@ -129,7 +129,7 @@ function listed here (task 5.10); then both old UIs are retired.
 
 ### 2.3 Platform (Capacitor)
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 2.3.01 | 📱 Native app detection (`Capacitor.isNativePlatform`): native-only cards and the Hubs page | `app/app_core.js`, `data-native-only` | 🟡 detected in the API client only; no native-only screens | 15 | ☐ |
 | 2.3.02 | 📱 Haptic tap on remote buttons | `remote/engine_base.js` (`@capacitor/haptics`) | ✅ | 15 | ☐ |
@@ -140,21 +140,21 @@ function listed here (task 5.10); then both old UIs are retired.
 ## 3. Remote tab (running activity)
 
 Legacy: `#view-activity-remote`, `renderActivityRemote`, the remote engine in `remote/`.
-`frontend/`: `views/remote.js`, `remote/engine.js`, `remote/bt-input.js`.
+Retired v3 UI: `views/remote.js`, `remote/engine.js`, `remote/bt-input.js`.
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 3.01 | 📱 No Hub configured: card with "Scan Network" and "Manage Hubs" | `renderActivityRemote` | ❌ | 7.7 | ☐ card, Manage Hubs: #509 |
 | 3.02 | Hub unreachable: card with "Retry Connection" | `renderActivityRemote` | ❌ | 10.3 | ☑ #509 |
 | 3.03 | Nothing running: a "Standby" heading over a grid of activity tiles (icon, name on several lines), one tap starts it (#498) | `renderActivityRemote` | ✅ activity chips in the selector bar | 7.1 | ☑ #509 |
 | 3.04 | Header: activity name and icon | `remote/engine_base.js` `render` | ✅ | 7.3 | ☑ #538 |
 | 3.05 | Sub-tabs: Remote, Commands, Keypad, Keyboard, Mouse (the last two only with a Bluetooth device in the activity) | `engine_base.js` | ✅ Remote, Commands, Keypad, BT input | 7.3 | ☑ #538, #617 |
-| 3.06 | Remote grid: 40 slots, default layout made from the activity's devices (navigation, volume, channel, transport, numbers) | `engine_base.js` `generateDefaultLayout`, `engine_views.js` `renderRemoteGrid` | ✅ | 7.3 | ☑ #538; the keypad's keys follow a key saved in the layout, then the activity's Buttons step (the paired remotes' maps, first remote in slot order), then the name guess: #754; shown as a block (arrows, OK, volume) and a grid of sections, four slots a row, made from the saved 40 slots or read from the app's own record (`web_activity_<id>`) |
-| 3.07 | Edit mode (pencil): tap a slot to add or change a button | `toggleEditMode`, `openSlotEditorModal` | ✅ | 7.3, 7.4 buttons editor | ☑ "Edit web remote" (admins, next to More keys): a press on a key or an empty slot of the remote opens its panel, beside it from 1200 px, in a sheet below; sections can be added, named, moved and removed, the block of arrows and volume hidden, every change undone. It replaces the list of buttons of #642, #754 and #770 |
+| 3.06 | Remote grid: 40 slots, default layout made from the activity's devices (navigation, volume, channel, transport, numbers) | `engine_base.js` `generateDefaultLayout`, `engine_views.js` `renderRemoteGrid` | ✅ | 7.3 | ☑ #538; the keypad's keys follow a key saved in the layout, then the activity's Buttons step (the paired remotes' maps, first remote in slot order), then the name guess: #754; shown as a block (volume, arrows, OK, and three places below them, Home, Back and Exit by default) and a grid of sections, four slots a row, made from the saved 40 slots or read from the app's own record (`web_activity_<id>`) |
+| 3.07 | Edit mode (pencil): tap a slot to add or change a button | `toggleEditMode`, `openSlotEditorModal` | ✅ | 7.3, 7.4 buttons editor | ☑ "Edit web remote" (admins, next to More keys): a press on a key or an empty slot of the remote opens its panel, beside it from 1200 px, in a sheet below; sections can be added, named, moved and removed, the block of arrows and volume hidden with the three places below it, every change undone. It replaces the list of buttons of #642, #754 and #770 |
 | 3.08 | Slot editor: device, command, label | `openSlotEditorModal` | ✅ | 7.4 | ☑ any device of the Hub (the activity's first), the command from the command picker, the label, and where a key's command comes from; Try it sends it once. A key of the app's keeps its name and icon for its own commands, and can take its default back |
 | 3.09 | Slot editor: style (dark, cyan accent, green, orange, red) | `openSlotEditorModal` `editBtnVariant` | ❌ | 7.4 | ☑ stored: #642; drawn as a tint of the key; the block and the four colour keys keep theirs |
 | 3.10 | Slot editor: hold-repeat (auto, on, off) | `openSlotEditorModal` `editBtnHoldRepeat` | ❌ | 7.4 | ☑ with what auto does for the command: #642 |
-| 3.11 | Clear a slot | `openSlotEditorModal` | ✅ | 7.4 | ☑ Remove leaves an empty slot; Move earlier, Move later and the section move a key, as does dragging it to another slot (mouse, or a finger held for 300 ms); two keys swap |
+| 3.11 | Clear a slot | `openSlotEditorModal` | ✅ | 7.4 | ☑ Remove leaves an empty slot; Move earlier, Move later and the section move a key, as does dragging it to another slot, the three places below the arrows included (mouse, or a finger held for 300 ms); two keys swap |
 | 3.12 | Save the layout to the Hub, restore the Hub's layout, reset to the default layout | `saveCurrentLayoutToHub`, `restoreLayoutFromHub`, `resetCurrentLayout` (`/api/ui-remote-layout`) | ❌ kept on the device only | 7.4 | ☑ Save writes the changed activities to their own records (`web_activity_<id>`), the legacy layouts sent back as read, then shows the remote; Back to the default for the whole remote; Cancel or leaving asks about unsaved changes; the editor stays on its activity whatever runs; a layout saved elsewhere meanwhile is shown at once without unsaved changes, else said with Reload, and Save asks before it replaces it |
 | 3.13 | A saved layout is cleaned of buttons whose device or command no longer exists | `sanitizeGrid`, `loadLayout` | ❌ | 7.3 | ☑ not shown on the remote: #538; the editor keeps such a button, says that it sends nothing, and leaves its removal to the user; the web record of a deleted activity is dropped on a save |
 | 3.14 | Hold to repeat: a held volume or channel key repeats; tap vs hold sent to the Hub | `attachHoldToRepeat`, `isRepeatableCommand` | ❌ tap only | 10.1 | ☑ #538 |
@@ -170,9 +170,9 @@ Legacy: `#view-activity-remote`, `renderActivityRemote`, the remote engine in `r
 
 ## 4. Devices tab (device remotes)
 
-Legacy: `#view-control`, `renderControlView`. `frontend/`: `views/devices.js`.
+Legacy: `#view-control`, `renderControlView`. Retired v3 UI: `views/devices.js`.
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 4.01 | Device picker; the same remote engine with scope `device` | `renderControlView` | ✅ list, then the device | 7.5 | ☑ list and device page: #508; the device-scoped remote: #639 |
 | 4.02 | Devices with "Hide in Devices tab" left out; message when all are hidden or none exist | `renderControlView` | ✅ | 7.5 | ☑ #508; a "Hidden devices (N)" row opens them (new): #1051 |
@@ -180,9 +180,9 @@ Legacy: `#view-control`, `renderControlView`. `frontend/`: `views/devices.js`.
 
 ## 5. Dashboard
 
-Legacy: `#view-overview` (the Settings tab), `loadDashboard`. `frontend/`: part of `views/setup/system.js`.
+Legacy: `#view-overview` (the Settings tab), `loadDashboard`. Retired v3 UI: part of `views/setup/system.js`.
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 5.01 | Firmware version | `#dashFirmwareVal` | ✅ System | 7.6 Hub | ☑ #507 |
 | 5.02 | Uptime | `#dashUptimeVal` | ✅ System | 7.6 System | ☑ #507 |
@@ -196,9 +196,9 @@ Legacy: `#view-overview` (the Settings tab), `loadDashboard`. `frontend/`: part 
 ## 6. Activities setup
 
 Legacy: `#view-activities`, `app/app_activities_view.js`, `app/app_activities_editor.js`,
-`app/app_activities_sim.js`. `frontend/`: `views/setup/activities.js`, `components/sequence-editor.js`.
+`app/app_activities_sim.js`. Retired v3 UI: `views/setup/activities.js`, `components/sequence-editor.js`.
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 6.01 | Current Hub state card: running activity, status badge | `#actCurrentBanner` | ❌ | 7.4 | ☑ #510 |
 | 6.02 | List of activities, Refresh, "+ New Activity" | `loadActivitiesView` | 🟡 no Refresh button (the list loads when the page opens) | 7.4 | ☑ #510 |
@@ -222,17 +222,17 @@ Legacy: `#view-activities`, `app/app_activities_view.js`, `app/app_activities_ed
 
 Legacy: `#view-ir`, `app/app_devices_studio.js`, `app/app_devices_irdb.js`,
 `app/app_harmony_search.js`, `app/app_icons_picker.js`, `device_templates.js`, `irdb.js`.
-`frontend/`: `views/setup/devices-studio.js`, `views/setup/harmony-search.js`,
+Retired v3 UI: `views/setup/devices-studio.js`, `views/setup/harmony-search.js`,
 `views/setup/plugin-fields.js`, `views/setup/plugin-pairing.js`, `utils/irdb.js`.
 
 ### 7.1 Creating a device
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 7.1.01 | New device: name, type (IR, BT, MQTT, HTTP, TCP, Combined, plugin types), manufacturer, model, icon (23 types and full picker) | `#studioNewDeviceBox`, `submitNewDeviceProfile` | 🟡 IR and plugin types only, no icon | 7.5 add device | ☑ #537 (name, type, manufacturer, model, the 23 icons), #618 (the full picker) |
 | 7.1.02 | Combined device: tick the transports (IR, BT, HTTP, TCP, MQTT, plugin) and pick the plugins, one or more since #395, each with its settings | `#newDeviceTransportsWrap`, `submitNewCombinedDevice` | ❌ | 7.5 | ☑ #537 |
 | 7.1.03 | Plugin type not installed: offer to install it first | `ensurePluginInstalled` | ❌ | 7.5 | ☑ #537 |
-| 7.1.04 | Plugin device that needs pairing (TV PIN, listen mode) | `handleDeviceTypeChanged`, `openPluginPairingModal`, `runListenPairing` | ✅ `plugin-pairing.js` | 7.5 | ☑ #537 |
+| 7.1.04 | Plugin device that needs pairing (TV PIN, listen mode) | `handleDeviceTypeChanged`, `openPluginPairingModal`, `runListenPairing` | ✅ `plugin-pairing.js` | 7.5 | ☑ #537; a plugin's `qr` text is drawn as a QR code under the message (new) |
 | 7.1.05 | From template (Denon, Kodi, Sonos, ...): search, pick, fill the fields, transports; installs the plugin it needs | `#tplModal`, `openTemplatePicker`, `createDeviceFromTemplate` | ❌ | 7.5 | ☑ #537 |
 | 7.1.06 | A new plugin device, also a Combined one or one from a template, gets the command sequences among the plugin's default commands (`transport: "macro"`), with their steps and `stopOnError` (#609) | `plugin_fields.js` `pluginDefaultCommand`, `pluginCombinedCommand`, `device_templates.js` | 🟡 plugin devices only | 7.5 | ☑ #609 |
 | 7.1.07 | Combine devices: tick 2 to 8 devices in order (the first one's settings lead), name the new Combined device, download a full backup first, preview what moves (renamed commands, activities, devices, remote maps and layouts), then combine: the Hub moves every reference and deletes the old devices, all or nothing (`docs/API.md` 3.11) | not in the legacy UI | ❌ | 7.5 | ☑ |
@@ -240,7 +240,7 @@ Legacy: `#view-ir`, `app/app_devices_studio.js`, `app/app_devices_irdb.js`,
 
 ### 7.2 Device page
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 7.2.01 | Device selector, properties line (type, brand, model) | `#manageDeviceSelect`, `updateStudioDeviceView` | ✅ list then device | 7.5 device page | ☑ #644 |
 | 7.2.02 | Mobile segmented nav: Commands, Add / Learn, Device Settings | `#irStudioMobileNav` | 🟡 one page of cards | 7.5 | ☑ #644: one column at every width; Commands tab, Add command (#621) and the Settings gear (#539; from 840 px a "Device settings" button under the tabs) are the three places |
@@ -264,7 +264,7 @@ Legacy: `#view-ir`, `app/app_devices_studio.js`, `app/app_devices_irdb.js`,
 
 ### 7.3 Commands of a device
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 7.3.01 | List with count and filter | `#curDevCmdsWrap`, `renderStudioCommandsList` | 🟡 no filter | 7.5 | ☑ #545; past 255 commands, a notice here and where a command is added says what a remote's page of the device leaves out |
 | 7.3.02 | Send, edit, delete a command; locked commands marked | `renderStudioCommandsList` | 🟡 send and delete only | 7.5 | ☑ #545, #965 (duplicates one as a new command) |
@@ -275,7 +275,7 @@ Legacy: `#view-ir`, `app/app_devices_studio.js`, `app/app_devices_irdb.js`,
 
 ### 7.4 Adding commands
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 7.4.01 | Learn: capture from a remote (auto, keycode, NEC, raw), shows NEC hex, Harmony code, raw timings; test; save | `#addModeLearn`, `captureIrSignal` | 🟡 capture, test, save without the format choice | 7.5 tools | ☑ #628, #695 (the app reads NEC from the raw timings; the Hub gives those only) |
 | 7.4.02 | Harmony archive: manufacturer then model (datalists), specs card, power commands, target device, select all or none, filter, test blast, import selected | `#harmonySearchPanel`, `setupHarmonyArchiveSearch` | 🟡 manufacturer, model, target device, import of the whole codeset; no specs card, power commands, selection, filter or test | 7.5 | ☑ #628 |
@@ -294,9 +294,9 @@ Legacy: `#view-ir`, `app/app_devices_studio.js`, `app/app_devices_irdb.js`,
 ## 8. Bluetooth settings and hosts
 
 Legacy: `#view-bluetooth`, `app/app_bluetooth.js`, `app/bt_pin_dialog.js`, `app/bt_forget.js`.
-`frontend/`: `views/setup/bt-hosts.js`.
+Retired v3 UI: `views/setup/bt-hosts.js`.
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 8.01 | BTstack service state, PID, backend; Refresh | `loadBtView` | 🟡 stack state and Refresh; no PID or backend | 7.6 Bluetooth | ☑ #513 |
 | 8.02 | Connected host name and address, HID link state, physical BLE remote state | `#btStatus*` | 🟡 active link; no BLE remote state | 7.6 Bluetooth | ☑ #513 |
@@ -309,9 +309,9 @@ Legacy: `#view-bluetooth`, `app/app_bluetooth.js`, `app/bt_pin_dialog.js`, `app/
 
 ## 9. Bluetooth keyboard and macros
 
-Legacy: `#view-bt-keyboard`, `app/app_bluetooth.js`. `frontend/`: `views/setup/bt-keyboard.js` (links to the Remote tab's BT input).
+Legacy: `#view-bt-keyboard`, `app/app_bluetooth.js`. Retired v3 UI: `views/setup/bt-keyboard.js` (links to the Remote tab's BT input).
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 9.01 | Target host picker (automatic or a paired host), Release all | `#btTargetHostSelect`, `#btReleaseAll` | 🟡 Release all in the Remote tab; no picker | 7.3 | ☑ #617, #622: automatic is the host the Hub's keys go to, picked first while connected, until another host is chosen |
 | 9.02 | Full keyboard: Esc, F1 to F12, Ins, Del, numbers, QWERTY, Caps, Shift, Ctrl and other modifiers, Space, Home, End, Page Up, Page Down, Backspace, Enter | `#btKeyboardContainer` | 🟡 no F1 to F12, Ins, Del, Home, End, Page Up, Page Down or modifiers | 7.3 keyboard mode | ☑ #617, #696 (`keyboardhome`; `home` stays Android's Home, in the navigation block) |
@@ -325,9 +325,9 @@ Legacy: `#view-bt-keyboard`, `app/app_bluetooth.js`. `frontend/`: `views/setup/b
 
 ## 10. Bluetooth remote (Homatics B25)
 
-Legacy: `#view-remotes`, `app/app_remotes_b25.js`. `frontend/`: `views/setup/b25-remote.js`.
+Legacy: `#view-remotes`, `app/app_remotes_b25.js`. Retired v3 UI: `views/setup/b25-remote.js`.
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 10.01 | Status: paired name, address, state, badge | `updateB25StatusUI` | ❌ | 7.6 Remotes | ☑ #513 |
 | 10.02 | Scan BLE remotes, stop scan, pick one, pair, scan log; unpair the paired one after a confirmation | `scanB25Remote`, `pairB25Remote`, `unpairB25Remote` | 🟡 scan only, no pair, no stop, no unpair | 7.6 Remotes | ☑ #513, #686 |
@@ -341,11 +341,11 @@ Legacy: `#view-remotes`, `app/app_remotes_b25.js`. `frontend/`: `views/setup/b25
 ## 11. Harmony RF remote
 
 Legacy: `#view-rf-remote`, `app/app_remotes_rf.js`, `app/app_remotes_screen.js`.
-`frontend/`: `views/setup/remote.js`, `views/setup/remote-buttons.js`.
+Retired v3 UI: `views/setup/remote.js`, `views/setup/remote-buttons.js`.
 
 ### 11.1 Receiver, slots, pairing, firmware
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 11.1.01 | RF service off: warning with "Enable RF service" | `#rfDisabledBanner` | ❌ | 7.6 Remotes | ☑ #506 |
 | 11.1.02 | Receiver: firmware, Hub RF address, pairing state | `refreshRfStatus` | 🟡 pairing state only | 7.6 Remotes | ☑ #506 |
@@ -361,7 +361,7 @@ Legacy: `#view-rf-remote`, `app/app_remotes_rf.js`, `app/app_remotes_screen.js`.
 `#rfConfigModal`, `openRfConfigModal`, `saveRfConfig` (`/api/rf/remote-config`). In the new app they
 are on the page of the button map (11.3), saved with it, since #1083.
 
-| ID | Function | `frontend/` | Target | New app |
+| ID | Function | the retired v3 UI | Target | New app |
 |---|---|---|---|---|
 | 11.2.01 | Remote language (Hebrew since #459) | ❌ | 7.6 Remotes | ☑ #506, Hebrew: #459 |
 | 11.2.02 | Confirm activity switch | ❌ | 7.6 Remotes | ☑ #506 |
@@ -382,12 +382,12 @@ are on the page of the button map (11.3), saved with it, since #1083.
 
 ### 11.3 Button map
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 11.3.01 | No remote paired: message | `#rfNoRemotesPairedMsg` | ❌ | 7.6 Remotes | ☑ #540 |
 | 11.3.02 | Slot switcher | `#rfRemoteSlotSelectorBar`, `switchRemoteSlot` | ✅ | 7.6 Remotes | ☑ #540; since #1083 a tab per paired remote, the Bluetooth remote included, which keeps the activity, and "Edit remotes" on the Remote tab opens the page; an unpaired slot's map opens by its address |
 | 11.3.03 | Scope: activity or device; activity picker (with Off / idle defaults); device picker | `#remoteActivitySelectCard` | ✅ | 7.4 button maps | ☑ #540 |
-| 11.3.04 | Copy another slot's mappings, its remote settings or both (#421). Both UIs warn on empty maps, check the source before copying buttons and make settings opt-in; a remote without a screen leaves out what it cannot show | `copySlotMappings`, `#rfCopySlotModal`, `#rfEmptyMapNotice`, `confirmCopySlotModal` | ✅ | 7.6 Remotes | ☑ #540, notice #590, ☑ source check |
+| 11.3.04 | Copy another slot's mappings, its remote settings or both (#421). Both UIs warn on empty maps, check the source before copying buttons and make settings opt-in; a remote without a screen leaves out what it cannot show | `copySlotMappings`, `#rfCopySlotModal`, `#rfEmptyMapNotice`, `confirmCopySlotModal` | ✅ | 7.6 Remotes | ☑ #540, notice #590, ☑ source check; new app only: "Copy from" also copies the keys both have between an activity's web remote and a physical remote, in both directions, into the editor, after saying which keys change and which are skipped |
 | 11.3.05 | Save all to the Hub; push to the remote | `saveAllRemoteMappings`, `pushRemoteConfiguration` | ✅ | 7.4 | ☑ #540 |
 | 11.3.06 | Touch remote picture with hotspots: Off, transport, Exit, Menu, volume, D-pad, channel, Mute, Back, DVR, Guide, Info, colours, home-automation keys (`Ha1`, `Ha3` the lights on the left, `Ha2`, `Ha4` the plugs on the right, as an Elite sends them; a Companion has `Ha2` and `Ha3` the other way round, #825) | `#remoteShell` | ✅ drawn by the remote renderer | 7.4 | ☑ #540, home keys #826 |
 | 11.3.07 | Screen preview drawn by the remote's own code (wasm) | `updateRemoteScreenCanvas` | ✅ `remote/remote-renderer.js` | 7.4 | ☑ #540 |
@@ -411,9 +411,9 @@ are on the page of the button map (11.3), saved with it, since #1083.
 
 ## 12. MQTT and Home Assistant
 
-Legacy: `#view-mqtt`, `app/app_settings_system.js`. `frontend/`: `views/setup/mqtt.js`.
+Legacy: `#view-mqtt`, `app/app_settings_system.js`. Retired v3 UI: `views/setup/mqtt.js`.
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 12.01 | Broker: enabled, host, port, user, password (blank keeps it), base topic, client id, discovery prefix, HA discovery; status badge | `#mqttForm`, `saveMqttSettings` | 🟡 no enabled switch, no client id | 7.6 Integrations | ☑ #515 |
 | 12.02 | Supported topics reference (send command, channel, sync, activity, config, state) | `#mqttTopicsGuide` | ❌ | ? 7.6 Integrations | ☑ #515 |
@@ -424,9 +424,9 @@ Legacy: `#view-mqtt`, `app/app_settings_system.js`. `frontend/`: `views/setup/mq
 
 ## 13. Network
 
-Legacy: `#view-network`, `app/app_settings_system.js`. `frontend/`: `views/setup/network.js`.
+Legacy: `#view-network`, `app/app_settings_system.js`. Retired v3 UI: `views/setup/network.js`.
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 13.01 | Status: connection, interface, IP, mask, gateway, MAC, USB mode, Ethernet adapter, Wi-Fi | `renderNetworkStatus` | 🟡 IP, type, interface, MAC | 7.6 Network | ☑ #515 |
 | 13.02 | `ifconfig` output and routes | `#netIfconfigPre`, `#sysNetInfoPre` | ❌ | ? 7.6 Network | ☑ #515 |
@@ -442,9 +442,9 @@ Legacy: `#view-network`, `app/app_settings_system.js`. `frontend/`: `views/setup
 
 ## 14. Backup and restore
 
-Legacy: `#view-backup`, `app/app_settings_system.js`. `frontend/`: `views/setup/backup.js`.
+Legacy: `#view-backup`, `app/app_settings_system.js`. Retired v3 UI: `views/setup/backup.js`.
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 14.01 | Download: full bundle, activities, devices, MQTT, Wi-Fi, Ethernet, Bluetooth, BT remote map, web UI auth, Hub id (the Hub id download fails: section 22) | `exportBackupItem` | 🟡 bundle, activities, devices; its "Export Remotes" fails (section 22) | 7.6 Backup | ☑ #516 |
 | 14.02 | Restore: type (bundle, activities, devices, mqtt, wifi, ethernet, bluetooth, remote-mapping, auth, hub_id), file or pasted text (`hub_id` fails: section 22) | `#backupImportForm` | 🟡 file or text, no type | 7.6 Backup | ☑ #516 |
@@ -454,11 +454,11 @@ Legacy: `#view-backup`, `app/app_settings_system.js`. `frontend/`: `views/setup/
 
 ## 15. Plugins and marketplace
 
-Legacy: `#view-plugins`, `app/app_plugins.js`. `frontend/`: `views/setup/plugins.js`.
+Legacy: `#view-plugins`, `app/app_plugins.js`. Retired v3 UI: `views/setup/plugins.js`.
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
-| 15.01 | Installed: Hub storage bar, status (running, stopped, disabled), enable, start, stop, restart, uninstall | `renderInstalledPlugins` | 🟡 no start, no stop | 7.6 Plugins | ☑ #516 |
+| 15.01 | Installed: Hub storage bar, status (running, stopped, disabled, on-demand), enable, start, stop, restart, uninstall | `renderInstalledPlugins` | 🟡 no start, no stop | 7.6 Plugins | ☑ #516 |
 | 15.02 | Pull a plugin's files again | `renderInstalledPlugins` (`/api/plugins/pull`) | ❌ | 7.6 Plugins | ☑ #516 |
 | 15.03 | "Add device" and "Pair with TV" from a plugin card | `renderInstalledPlugins`, `openAddDeviceForPlugin` | ❌ | 7.6 Plugins, 7.5 | ☑ Pair with TV: #516; Add device: #537 |
 | 15.04 | Marketplace: catalog, supported devices, install, installed mark, "Update to v{version}", "Needs Harmony-NG {version}" badge in place of Install | `renderMarketplaceCatalog` | ✅ plus a docs link | 7.6 Plugins, 7.6 Updates | ☑ #516; "Update to v{version}" moved to Settings, Updates, after the Hub's, with the rebuild of a plugin built for another platform; the card links there (#922) |
@@ -471,9 +471,9 @@ Legacy: `#view-plugins`, `app/app_plugins.js`. `frontend/`: `views/setup/plugins
 
 Legacy: `#view-system`, `app/app_settings_system.js`, `app/app_hubs_network.js`,
 `app/app_remotes_rf.js` (update channel), `app/app_auth_users.js`, `dev_builds.js`, `icon-cache.js`.
-`frontend/`: `views/setup/system.js`, `views/setup/users.js`.
+Retired v3 UI: `views/setup/system.js`, `views/setup/users.js`.
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 16.01 | Hub name | `#hubCustomNameInput` | ❌ | 7.6 Hub | ☑ #507 |
 | 16.02 | Time zone (58 zones and auto-detect) | `#hubTimezoneSelect` | ❌ | 7.6 Hub | ☑ #507 |
@@ -495,7 +495,7 @@ Legacy: `#view-system`, `app/app_settings_system.js`, `app/app_hubs_network.js`,
 | 16.18 | Install update, follow it, reconnect after the restart | `installSoftwareUpdate`, `watchHubUpdate` | ❌ | 7.6 Updates | ☑ #507; started on Settings, Updates, alone or as the first step of Update all, which reloads the app after the restart and carries on with the remotes and the plugins (#922) |
 | 16.19 | Release-bundle-only notice with link | `showBundleNotice` | ❌ | 7.6 Updates | ☑ #507; on the Hub's line of Settings, Updates (#922) |
 | 16.20 | 📱 Icon pack: cache state, sync from Hub (native HTTP for Android LAN archives and individual icons), download OTA, clear | `#cardIconCache`, `icon-cache.js` | 🟡 `icons/cache.js`, no card | ? 7.6 App | ☐ waits for the wrapped app and for icons drawn from the cache (the app draws Phosphor icons). No update source publishes the archive (docs/API.md 2.1): the legacy download button only ever gets a 404 |
-| 16.21 | USB storage for icons: state, set up, scan, disable | `refreshUsbStorage` | ✅ | ? 7.6 System | ☑ #546 |
+| 16.21 | ~~USB storage for icons: state, set up, scan, disable~~ Removed: stick storage is a system on the stick that U-Boot-NG boots (USB boot, docs/USB_BOOT.md); a Hub set up the old way is converted at its next boot. The new app's section went with it | `refreshUsbStorage` | ✅ | ? 7.6 System | ☑ #546 |
 | 16.22 | Trigger Home Assistant rediscovery | `rediscoverMqtt` | ❌ | 7.6 Integrations | ☑ #515 |
 | 16.23 | Reboot Hub | `rebootHub` | ✅ | 7.6 Hub | ☑ #507 |
 | 16.24 | Revert to stock: two steps, type `RESET`, progress; hidden on a Hub running Linux 5 or later, an error answer shown (#396) | `#factoryResetModal`, `setupFactoryResetModal` | ❌ | ? 7.6 System | ☑ #507 |
@@ -505,9 +505,9 @@ Legacy: `#view-system`, `app/app_settings_system.js`, `app/app_hubs_network.js`,
 ## 17. Hub management
 
 Legacy: `#view-hubs` (native app only), `app/app_hubs_network.js`, `app_token.js`.
-`frontend/`: `views/setup/hubs.js`.
+Retired v3 UI: `views/setup/hubs.js`.
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 17.01 | 📱 Saved Hubs: active mark, connect, edit, delete. Android normalizes older pasted HTTP addresses on read and matches saved profiles by ID first | `renderHubsList` | 🟡 no edit | 7.6 Hubs | ☑ #514 |
 | 17.02 | 📱 Scan the local subnet on port 8089, progress, cancel, add found Hubs | `scanNetwork`, `stopNetworkScan`, `detectLocalIp` | ❌ | 7.6 Hubs, 7.7 | ☑ #514; a wrapped app that reaches only the Hubs chosen lists the Hubs it finds over mDNS instead (`findHubs`) |
@@ -517,7 +517,7 @@ Legacy: `#view-hubs` (native app only), `app/app_hubs_network.js`, `app_token.js
 
 ## 18. Shared dialogs
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 18.01 | Confirm and alert dialogs (Esc closes) | `app/app_icons_ui.js` `showConfirm`, `showAlert` | 🟡 `components/confirm.js`; Esc does not close | 8 | ☑ #376 |
 | 18.02 | Sign-in dialog (user, password, error) | `#loginModalOverlay` | ✅ `components/login-modal.js` | 7.7 | ☑ #485 |
@@ -532,7 +532,7 @@ Legacy: `#view-hubs` (native app only), `app/app_hubs_network.js`, `app_token.js
 
 ## 19. Background behaviour
 
-| ID | Function | Legacy source | `frontend/` | Target | New app |
+| ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
 | 19.01 | Health poll; offline after 3 failures; auto-reconnect timer | `pollHubHealth`, `ensureAutoReconnect` | ✅ `utils/connection.js` | 9 | ☑ #374 |
 | 19.02 | Re-check when the app comes back to the foreground | `visibilitychange` | ❌ the health poll only | 9 | ☑ #374 |
@@ -546,8 +546,8 @@ Legacy: `#view-hubs` (native app only), `app/app_hubs_network.js`, `app_token.js
 
 ## 20. API calls only the legacy UI makes
 
-Endpoints the legacy UI calls and `frontend/` never does. Each one is a function above that
-`frontend/` misses.
+Endpoints the legacy UI calls and the retired v3 UI never does. Each one is a function above that
+the retired v3 UI misses.
 
 | Endpoint | Used for |
 |---|---|
@@ -559,19 +559,19 @@ Endpoints the legacy UI calls and `frontend/` never does. Each one is a function
 | `/api/plugins/pull` | pull a plugin's files (15.02) |
 | `/api/update-channel`, `/api/update-dev-builds` | update channel and development builds (16.15, 16.16) |
 
-The `frontend/` API client also defines these methods, which the legacy UI calls and no
-`frontend/` view calls: `applyUpdate`, `blastPronto`, `deleteBtCommand`, `deleteCustomIcon`,
+The retired v3 UI's API client also defines these methods, which the legacy UI calls and no
+view of the retired v3 UI calls: `applyUpdate`, `blastPronto`, `deleteBtCommand`, `deleteCustomIcon`,
 `getBtRemotePairStatus`, `getDeviceCommands`, `getHealth`, `getUiRemoteLayout`, `linkBtDevice`,
 `pairBtRemote`, `pullRfConfig`, `saveBtCommand`, `saveDeviceMqtt`, `saveDevicePower`,
 `saveRemoteMappings`, `saveSystemAction`, `saveUiRemoteLayout`, `testDeviceMqtt`, `testWifi`,
 `unpairBtRemote`, `uploadCustomIcon`. The legacy UI's `runBtScript` has no counterpart. The `api/` modules of
-`frontend/` can be carried over as they are.
+the retired v3 UI can be carried over from the Git history as they are.
 
-## 21. Only in `frontend/`
+## 21. Only in the retired v3 UI
 
-Functions `frontend/` has that the legacy UI does not, to keep in the new app:
+Functions the retired v3 UI has that the legacy UI does not, to keep in the new app:
 
-| Function | `frontend/` source | Target |
+| Function | Source in the retired v3 UI | Target |
 |---|---|---|
 | IR Lab: send a list of commands to a device with a delay, abort | `views/setup/ir-lab.js` | 7.5 tools (in the new app: #546) |
 | RF link statistics per slot (last seen, frames, acked, retries, NAKs) | `views/setup/remote.js` | 7.6 Remotes |
@@ -596,7 +596,7 @@ Found while compiling this list. The new app should not copy them.
   (`payload/source/http_api_backup.c`): the download gets a 404 and ends in the "no saved data"
   toast, the restore gets `400 Import failed`. The new app has no Hub id action of its own: the
   Hub id is downloaded and restored with the full bundle (#516).
-- **`frontend/`, backup.** "Export Remotes" (`views/setup/backup.js`) asks for
+- **the retired v3 UI, backup.** "Export Remotes" (`views/setup/backup.js`) asks for
   `/export/remotes`. The Hub has no such target (`payload/source/http_api_backup.c` knows
   `remote-mapping`, `bt_remote_map`, `remote_slotN_map`, `rf_slot_map`, `ui-remote-layout`) and
   answers `404 Export target not found`. The new app offers only the targets the Hub has (#516).
@@ -607,7 +607,7 @@ Not reachable in the legacy UI; nothing to port.
 
 - `app/app_lab.js` (Bulk IR test): `switchTab('lab')` still calls `initLabView`, but
   `index.html` has only an empty `#view-lab` and none of the ids its handlers bind to
-  (`labRun` and the others). `frontend/`'s IR Lab replaces it.
+  (`labRun` and the others). The retired v3 UI's IR Lab replaces it.
 - The hidden "compatibility elements" in `index.html` (`#irdbDevice`, `#wizardDevice`,
   `#verifyDevice`, `#verifyCommand`, `#wizardTest`, `#irdbPayload`, `#irdbPrefix`, `#irdbFile`,
   `#irdbParsePaste`, `#wizardProtocol`, `#storedDeviceEditor`, `#wizardVerifyStatus`, `#irdbLog`)
@@ -616,6 +616,6 @@ Not reachable in the legacy UI; nothing to port.
   (the slot cards use `rfPairSlotNBtn`), and the old dashboard's `btnOvSaveMqtt`,
   `btnOvRefreshHub`, `btnOvRebootHub`.
 - API client methods with no caller in the legacy UI: `cancelActivity` and `fetchExportText`
-  (`frontend/` uses both), `getExportUrl`, `getIconsArchive`, `getWebUiHtml`,
+  (the retired v3 UI uses both), `getExportUrl`, `getIconsArchive`, `getWebUiHtml`,
   `ping`, `sendDeviceCommand`.
 - The drawer target `firmware` in `applyRoleRestrictions` has no view.

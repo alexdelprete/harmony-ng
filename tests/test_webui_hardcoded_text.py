@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Both web UIs: no English text hard-coded where the UI shows it.
+"""The web UI: no English text hard-coded where the UI shows it.
 
-Every text the UIs show goes through t('key') so it follows the chosen language. This test scans
+Every text the UI shows goes through t('key') so it follows the chosen language. This test scans
 the places where text reaches the screen and fails on a string that still holds words:
 
-- JS, both UIs: the value given to `text:`, `title:`, `message:`, `label:`, `placeholder:`,
+- JS: the value given to `text:`, `title:`, `message:`, `label:`, `placeholder:`,
   `html:`, `'aria-label':`, `okText:`/`confirmText:`/`cancelText:`, `.textContent`, `.innerText`,
   `.innerHTML`, `.outerHTML`, `.title`, `.placeholder`, `.label`, setAttribute('title' |
   'placeholder' | 'aria-label'), insertAdjacentHTML(), createTextNode(), append(), new Option(),
@@ -456,9 +456,6 @@ def walk(base, sub):
 
 def scan_all():
     hits = []
-    fe = os.path.join(ROOT, 'frontend', 'src')
-    for p in walk(fe, ['views', 'components', 'remote', 'main.js']):
-        hits += js_hits(p, NEW_UI, True)
     la = os.path.join(ROOT, 'android-app', 'src')
     for p in walk(la, ['app', 'remote']):
         hits += js_hits(p, LEGACY, False)

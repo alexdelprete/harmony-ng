@@ -126,7 +126,7 @@
     />
   {/key}
 
-  <KernelPackagesPanel names={['usb-wifi']} {http} />
+  <KernelPackagesPanel names={['usb-wifi', 'usb-wifi6']} {http} />
   <DiscoverySwitch {http} />
 {/if}
 

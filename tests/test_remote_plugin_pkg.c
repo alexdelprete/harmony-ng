@@ -148,6 +148,11 @@ int main(void) {
     CHECK(m.keys == (RPKG_KEY_DPAD | RPKG_KEY_OK | RPKG_KEY_BACK));
     CHECK(m.entries == (RPKG_ENTRY_APPS | RPKG_ENTRY_ACTIVITY) && m.draw == RPKG_DRAW_CANVAS);
     CHECK(m.permission_count == 1 && !strcmp(m.permissions[0], "devices.read"));
+    CHECK(!m.page);
+    CHECK(rpkg_parse_manifest("{\"target\":\"remote\",\"type\":\"app\",\"api\":1,\"id\":\"snake\",\"name\":\"S\",\"version\":\"1.0.0\","
+                              "\"platform\":\"v4-time64\",\"entrypoint\":\"bin/s\",\"page\":true}", &m, err, sizeof(err)) == 0 && m.page);
+    CHECK(rpkg_parse_manifest("{\"target\":\"remote\",\"type\":\"app\",\"api\":1,\"id\":\"snake\",\"name\":\"S\",\"version\":\"1.0.0\","
+                              "\"platform\":\"v4-time64\",\"entrypoint\":\"bin/s\",\"page\":\"yes\"}", &m, err, sizeof(err)) == RF_PLUGIN_ERR_MANIFEST);
     CHECK(rpkg_parse_manifest("{\"target\":\"remote\",\"type\":\"app\",\"api\":1,\"id\":\"snake\",\"name\":\"S\",\"version\":\"1.0.0\","
                               "\"platform\":\"v4-time64\",\"entrypoint\":\"snake\"}", &m, err, sizeof(err)) == RF_PLUGIN_ERR_MANIFEST);
     CHECK(rpkg_parse_manifest("{\"target\":\"remote\",\"type\":\"app\",\"api\":1,\"id\":\"snake\",\"name\":\"S\",\"version\":\"1.0.0\","
@@ -271,7 +276,7 @@ int main(void) {
         CHECK(!rf_is_valid_frame(rem, sizeof(rem)) == !taken);
     }
     CHECK(4 + RF_PLUGIN_DATA_BYTES == 25); /* the 25-byte message payload */
-    CHECK(RF_BLOB_MAX_BYTES / RF_BLOB_CHUNK_BYTES < 65536);
+    CHECK(RF_BLOB_STOP_WAIT_MAX_BYTES / RF_BLOB_CHUNK_BYTES < 65536);
 
     /* every error has a text */
     for (int e = 1; e <= RF_PLUGIN_ERR_PLATFORM; e++) CHECK(rpkg_err_text(e) && rpkg_err_text(e)[0]);

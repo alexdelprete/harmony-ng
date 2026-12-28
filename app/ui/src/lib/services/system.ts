@@ -8,6 +8,7 @@ import type {
   LogLevelState,
   LogSource,
   SystemInfo,
+  UsbBootStatus,
   UsbStorageStatus,
 } from './types';
 
@@ -33,23 +34,22 @@ export function getDiskSpace(http: SystemHttp): Promise<DiskSpace> {
   return http.get<DiskSpace>('/api/disk-space');
 }
 
-/** The data and cache on a USB stick (docs/API.md 1.5); an older Hub answers 404. */
+/** Whether the data are on a USB stick (docs/API.md 1.5); an older Hub answers 404. */
 export function getUsbStorage(http: SystemHttp): Promise<UsbStorageStatus> {
   return http.get<UsbStorageStatus>('/api/usb-storage');
 }
 
-/**
- * Starts a USB storage action, which runs on the Hub in the background (`busy`): `scan` lists the
- * disks, `setup` erases `device` and moves the data onto it, `disable` goes back to the flash.
- */
-export function usbStorageAction(
+/** The systems on the USB stick U-Boot-NG boots (docs/USB_BOOT.md): read only on a stick boot. */
+export function getUsbBoot(http: SystemHttp): Promise<UsbBootStatus> {
+  return http.get<UsbBootStatus>('/api/usb-boot');
+}
+
+/** The system U-Boot-NG boots from the stick from the next start (`default`), or the flash (`off`). */
+export function usbBootAction(
   http: SystemHttp,
-  action: { action: 'scan' | 'disable' } | { action: 'setup'; device: string },
-): Promise<unknown> {
-  return http.post(
-    '/api/usb-storage',
-    action.action === 'setup' ? { ...action, confirm: true } : action,
-  );
+  action: { action: 'default'; system: string } | { action: 'off' },
+): Promise<UsbBootStatus> {
+  return http.post<UsbBootStatus>('/api/usb-boot', action);
 }
 
 export function getServices(http: SystemHttp): Promise<HubServices> {

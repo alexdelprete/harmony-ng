@@ -182,7 +182,7 @@ The table below details every major functional component for both the **Harmony 
 | **Activity Orchestration** | **Rigid Cloud Sequences**: Static power macros compiled in the cloud. Out-of-sync devices require stepping through mobile "Fix It" wizards. | **Stateful C Orchestrator**: `orchestrator.c` builds each switch from the leaving and entering activities, manages device interlocks, step queues, power delays, hold actions, and emits live WebSocket and MQTT progress feeds. |
 | **Smart Home & Automation** | **Cloud Skill & Deprecated XMPP**: Local XMPP blocked in firmware v4.15.206. Cloud skills face deprecation. | **Native Bidirectional MQTT**: Built-in MQTT client with Home Assistant MQTT Auto-Discovery (activity `select`, `sensor`, and `button` entities). Full REST & WebSocket API, mDNS discovery (`_harmony-ng._tcp`), and an optional Logitech protocol layer (port 8088 with SSDP). |
 | **C Library & Updates** | **uClibc 0.9.30.1**: Shared vendor C library; firmware updates from Logitech servers only. | **Shared C library**: the binaries link the root file system's shared uClibc-ng (1.0.59, Bootlin 2026.08-1 toolchain) instead of each carrying a static copy; BusyBox 1.36.1 in the root file system; Ed25519-signed OTA updates (stable and beta; nightly, pull request and branch builds signed with a development key). |
-| **Storage & Recovery** | **Flash Wear & Brick Risk**: Split 5MB `/data` and 5MB `/cache` partitions prone to exhaustion. Unmonitored writes to JFFS2 flash. | **Merged Partition, Optional USB Stick, Recovery**: Single merged ~10 MB storage partition. Runtime logs/PIDs in tmpfs. Optionally the Hub moves its data and cache to a USB stick (see below). Emergency mode (Wi-Fi and SSH only) after more than 5 failed boots, a fallback boot of the 6.18 system, factory reset with the Pair button held 5 s at boot, and the hardware watchdog. |
+| **Storage & Recovery** | **Flash Wear & Brick Risk**: Split 5MB `/data` and 5MB `/cache` partitions prone to exhaustion. Unmonitored writes to JFFS2 flash. | **Merged Partition, Optional USB Stick, Recovery**: Single merged ~10 MB storage partition. Runtime logs/PIDs in tmpfs. Optionally the whole system runs from a USB stick (see below). Emergency mode (Wi-Fi and SSH only) after more than 5 failed boots, a fallback boot of the 6.18 system, factory reset with the Pair button held 5 s at boot, and the hardware watchdog. |
 | **Extensibility & Plugins** | **Zero / Closed**: No plugin or custom driver support. Restricted to stock cloud code sets. | **Plugin System & 1-Click Marketplace**: Supervised community micro-daemons (TV remotes, Roku ECP, PS5 and Switch 2 wake, Wake-on-LAN) run directly on the Hub with zero flash wear (UNIX domain socket IPC) and custom catalog support. See [Plugin Guide](docs/PLUGINS.md). |
 
 ### Harmony Touchscreen Remotes
@@ -206,6 +206,7 @@ Harmony-NG 4.0.0 completely replaces the 15-year-old vendor Linux 2.6.31 kernel 
   - `harmony_cc2544.c`: Dedicated SPI driver for the Texas Instruments CC2544 2.4 GHz RF transceiver, implementing Report `0x12` and Report `0x20` protocol framing with hardware interrupt handling.
   - `harmony_i2s.c`: DMA-driven I2S infrared transmitter and receiver replacing the proprietary vendor `ath_i2s`.
   - `harmony_pimento.c`: Front-panel multi-color LED and pairing button handler. What each light means: [docs/HUB_LED.md](docs/HUB_LED.md).
+  - `harmony_bootstate.c`: U-Boot-NG's boot state (boot count, "reboot fastboot") for the Linux side.
 - **Kernel Patches**: the kernel carries seven own patches (`build/kernel6/patches/`).
 - **Flash Repartitioning & SquashFS Overlay**: Merges the legacy split 5MB `/data` and 5MB `/cache` partitions into a unified **~10 MB JFFS2 writable partition**, mounted as an overlay on top of an XZ-compressed SquashFS root filesystem.
 - **Kernel Futex Support**: True kernel-level fast userspace mutexes (`futex`), enabling zero-CPU condition waits (`cond_timedwait`) and thread synchronization without busy-polling.
@@ -213,7 +214,7 @@ Harmony-NG 4.0.0 completely replaces the 15-year-old vendor Linux 2.6.31 kernel 
 ### 2. Modern Wireless Stack, WPA3 & USB Wi-Fi 5
 - **Upstream mac80211 & wpa_supplicant 2.11**: Replaces ancient vendor wireless drivers with modern upstream mac80211 cipher acceleration and `nl80211` driver interfaces.
 - **WPA3-Personal (SAE) Support**: Connects securely to modern WPA3-Personal networks as well as mixed WPA2/WPA3 networks.
-- **USB Wi-Fi 5 Adapter (optional)**: with the switch on (web app: **Settings**, **Network**), a supported adapter (MT7610U, MT7612U, RTL8811AU/8812AU/8821AU/8811CU/8821CU/8812BU/8822BU) plugged in at boot becomes the Hub's Wi-Fi, with 5 GHz. The adapter is looked for only at boot. Its drivers and firmware are a package the Hub downloads from its update source by itself when the switch is turned on, and updates keep ([KERNEL_PACKAGES.md](docs/KERNEL_PACKAGES.md)). The USB port then stays in host mode: no Wi-Fi setup over USB and no USB network, and an Ethernet adapter or USB stick needs a USB hub.
+- **USB Wi-Fi 5 Adapter (optional)**: with the switch on (web app: **Settings**, **Network**), a supported adapter (Wi-Fi 5: MT7610U, MT7612U, RTL8811AU/8812AU/8821AU/8811CU/8821CU/8812BU/8822BU/8812CU/8822CU; Wi-Fi 6/7, only with the system on a USB stick, built but not yet tried on a Hub: MT7921AU, MT7925, RTL8851BU, RTL8852BU) plugged in at boot becomes the Hub's Wi-Fi, with 5 GHz. The adapter is looked for only at boot. Its drivers and firmware are a package the Hub downloads from its update source by itself when the switch is turned on, and updates keep ([KERNEL_PACKAGES.md](docs/KERNEL_PACKAGES.md)). The USB port then stays in host mode: no Wi-Fi setup over USB and no USB network, and an Ethernet adapter or USB stick needs a USB hub.
 - **Fallback Networks**: the Hub keeps a prioritized list of stored networks. If the adapter is unplugged, the Hub goes back to its built-in 2.4 GHz radio within seconds (the Wi-Fi link is down while the drivers swap), on the networks it has stored. With the adapter in, the built-in radio is not loaded.
 - **Offline Wi-Fi Setup over USB**: If the Hub is moved to a new network and cannot connect, connect it to a computer over USB, start the Hub there, and set Wi-Fi with `python tools/set_wifi_usb.py --ssid "YourSSID"` (in a release bundle without that tool, v4.0.0 beta-3 and older: `python tools/root_hub_usb.py --skip-fw-check --wifi-only --no-reboot --wifi-ssid "YourSSID"`). Not available with the USB Wi-Fi adapter or USB storage on.
 
@@ -234,11 +235,10 @@ Harmony-NG 4.0.0 completely replaces the 15-year-old vendor Linux 2.6.31 kernel 
 - Plus one Bluetooth BLE remote (e.g. Homatics B25), with its own map (`bt_remote_map.json`).
 - Independent per-slot configuration maps (`/data/harmony/remote_slot<N>_map.json`), one-click mapping duplication, and dedicated per-slot MQTT button event topics.
 
-### 6. Data on a USB Stick (optional)
-- From the web app (**Settings**, **System**, **USB storage**) the Hub can move its data and cache to a USB stick (OTG cable). **The stick is erased and formatted (ext4).** The flash then takes almost no writes.
-- The USB storage drivers (with `mke2fs`) are a package the Hub downloads from its update source by itself at the set-up ([KERNEL_PACKAGES.md](docs/KERNEL_PACKAGES.md)); updates keep it.
-- The stick must stay plugged in: without it the Hub starts in rescue mode. While it is in use the USB port is a host: no Wi-Fi setup over USB, and a USB Ethernet adapter needs a USB hub.
-- Turning it off goes back to the flash as it was at the set-up: what changed on the stick since is not on it.
+### 6. System on a USB Stick (optional)
+- A Hub with U-Boot-NG (`install_kernel6.py --uboot-ng`) runs its whole system from a USB stick: kernel, root file system, data and cache, with no writes to the flash. `tools/install_usb_boot.py` puts a system on the stick; without the stick the flash system starts as before (a converted Hub without its stick starts the rescue until `usb_storage.sh disable` and a restart bring back the old flash copy) ([USB_BOOT.md](docs/USB_BOOT.md)).
+- A powered USB hub that back-feeds its 5 V powers the Hub and the stick through one cable, no Y cable needed ([USB_BOOT.md, Power](docs/USB_BOOT.md#power)).
+- The older mode (only the data and cache on a stick, from **Settings**, **System**, **USB storage**) can no longer be set up. A Hub that has it becomes a stick system by itself at its next boot with U-Boot-NG.
 
 ### 7. Memory on 32 MB and 64 MB Hubs
 - The 6.18 system works on both 32 MB and 64 MB hubs. Both start a zram swap as a safety margin for peaks; its state shows in the web app (**Settings**, **System**).
@@ -365,7 +365,6 @@ A busy controller can drop a keystroke. The Hub never queues typing for reconnec
 │   ├── installer/          # Graphical Hub installer (Tauri): the installer app of the release
 │   └── mcp/                # hng-mcp: local MCP server for AI agents
 ├── android-app/            # Legacy web UI (at /index.html) & Android Capacitor project
-├── frontend/               # Second web UI (frozen, see ROADMAP phase 5)
 ├── build/                  # Cross-compilation toolchains, build, and deploy scripts
 │   ├── kernel6/            # Linux 6.18 LTS port: Device Tree, drivers, config, scripts
 │   │   ├── ar9330_logitech_harmony-hub.dts # Hub Device Tree source
@@ -504,7 +503,7 @@ Deploy to Hub over SSH:
 ```bash
 python build/deploy_hub.py <HUB_IP>
 ```
-Options: `--ui legacy|new` (the web UI at `/index.html`: `android-app/`, the default, or `frontend/`; the web app at `/app/` is built and deployed with either; when its build fails, the deploy goes on without it and removes the Hub's `/app/`, so the Hub opens the legacy web UI), `--webui-only`, `--reboot` (default is a hot restart), `--dry-run` / `-n` (reports what would change), `--no-backup`, `--stage-remote-ota`, `--dev-btstack` (installs `build/output/hub_btstack_dev`, the Bluetooth daemon with BTstack info logs; from a git checkout only), `--key <private key>`, `--user` and `--skip-kernel-check`.
+Options: `--webui-only`, `--reboot` (default is a hot restart), `--dry-run` / `-n` (reports what would change), `--no-backup`, `--stage-remote-ota`, `--dev-btstack` (installs `build/output/hub_btstack_dev`, the Bluetooth daemon with BTstack info logs; from a git checkout only), `--key <private key>`, `--user` and `--skip-kernel-check`. The deploy builds both the legacy web UI (`android-app/`, served at `/index.html`) and the web app (`app/ui/`, served at `/app/`); when the web app build fails, the deploy goes on without it and removes the Hub's `/app/`, so the Hub opens the legacy web UI.
 
 `deploy_hub.py` does not deploy to a Hub on the stock kernel: it offers to run `tools/install_kernel6.py` first. It compares the Hub's kernel and root file system with the local images (`--skip-kernel-check` skips that).
 
@@ -529,7 +528,9 @@ The web app and the legacy web UI come in eight languages; see [`docs/TRANSLATIO
 The official Logitech Elite remote firmware contains about 1,350 official UI icons (activity icons, command glyphs, power toggles, device branding). You can extract all stock icons directly from the official firmware bundle (`.hfw2` SquashFS filesystem) without needing a remote connected over USB or transferring files over SSH.
 
 ### Automated Extraction During Hub Deployment
-When running `python build/deploy_hub.py <HUB_IP>`, the installer checks for `build/icons.tar.gz`. If missing, it automatically prompts to download official Elite firmware (`remote_111_4.15.330.hfw2`), extract the icons, package them into `build/icons.tar.gz`, and stage them to `/cache/icons.tar.gz` on the Hub. Add `--no-icons` to skip the question and the build (for a script, which has no one to answer it).
+The Hub no longer keeps Logitech's icon archive (about 2 MB of flash, from a Logitech server that may go away). After an update it keeps the stock icons your devices, activities and favorites use as single files in `/data/harmony/stock_icons` and removes the archive. New icons come from the online icon catalog: in the app, pick one in the icon picker's Online tab, or use "Icons from the catalog" on the Devices or Activities screen, which finds a picture for each item without one; the app uploads it to the Hub, and the Hub sends it to the remotes.
+
+`python build/deploy_hub.py <HUB_IP>` builds and uploads `build/icons.tar.gz` only when the Hub needs it once (a stock configuration whose icons are not kept yet), then the Hub trims it as above. `--icon-archive` uploads the full archive and keeps it on the Hub (Settings → Custom icons → "Keep the archive" in the app does the same for an archive still there). `--no-icons` skips the question and the build (for a script, which has no one to answer it).
 
 ### Standalone Extraction Using Python
 You can also extract icons or build the Hub's icon archive manually at any time on any platform (Windows, macOS, Linux). 7-Zip must be installed (`7z` or `7zz` on the PATH: 7-Zip on Windows, p7zip on Linux, `brew install sevenzip` on macOS); the tool stops with an error without it:
@@ -626,7 +627,7 @@ This project was originally inspired by and based on the foundational research a
 - **wpa_supplicant**: BSD license (Jouni Malinen and contributors), built with wolfSSL (GPL-2.0) and OpenWrt's libnl-tiny (LGPL-2.1).
 - **wireless-regdb**: ISC license (the regulatory database in the root file system).
 - **linux-firmware**: the USB Wi-Fi adapters' firmware files, each under its own redistribution licence (see the `WHENCE` file of linux-firmware).
-- **GPL-2.0 parts in the release**: the Linux kernel and the three own drivers (`build/kernel6/drivers`), BusyBox, the BlueZ tools and `mke2fs` (e2fsprogs). Where their sources are: [`build/vendor/README.md`](build/vendor/README.md) and the build scripts in `build/`.
+- **GPL-2.0 parts in the release**: the Linux kernel and the four own drivers (`build/kernel6/drivers`), U-Boot (U-Boot-NG, GPL-2.0+), BusyBox, the BlueZ tools and `mke2fs` (e2fsprogs). Where their sources are: [`build/vendor/README.md`](build/vendor/README.md) and the build scripts in `build/`.
 
 ### Trademark Disclaimer
 Logitech, Harmony, and associated trademarks are the property of Logitech Europe S.A.

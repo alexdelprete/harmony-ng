@@ -932,6 +932,40 @@ void link_bt_device_to_addr(const char *dev_id, const char *addr_str) {
     }
 }
 
+/* The host the radio pages. It pages one host at a time and refuses a request for another one at once
+ * (0x0c), so another host's turn waits until this page has ended. g_host_connecting does not tell: any
+ * link that closes clears it, also while another host is paged. Nor does a failed attempt: a cancelled
+ * one leaves its page running. Only Connection Complete ends it (host_page_ended()), or the time the
+ * page of a host that is off takes (15.36 s), should that event get lost. */
+#define HOST_PAGE_MAX_S 16
+static bool s_page_runs;
+static bd_addr_t s_page_host;
+static time_t s_page_start;
+
+static bool host_page_runs(void) {
+    time_t s = time(NULL) - s_page_start;
+    return s_page_runs && s >= 0 && s <= HOST_PAGE_MAX_S; /* < 0: the clock was set back */
+}
+
+static bool other_host_paged(const uint8_t addr[6]) {
+    return host_page_runs() && memcmp(s_page_host, addr, 6) != 0;
+}
+
+/* An attempt for this host begins: it pages it, unless a page of it runs or its link is there */
+static void host_page_begins(const uint8_t addr[6]) {
+    if (host_page_runs()) return;
+    for (int i = 0; i < MAX_HOST_CONNS; i++) {
+        if (memcmp(g_hosts[i].addr, addr, 6) == 0 && g_hosts[i].acl_handle != HCI_CON_HANDLE_INVALID) return;
+    }
+    memcpy(s_page_host, addr, 6);
+    s_page_start = time(NULL);
+    s_page_runs = true;
+}
+
+void host_page_ended(const bd_addr_t addr) {
+    if (memcmp(s_page_host, addr, 6) == 0) s_page_runs = false;
+}
+
 /* An outgoing HID connection failed (also when it is cancelled: closing a channel that still waits
  * for its link reports "open failed" at once, inside hid_device_disconnect()). The reconnect loop is
  * restarted only for a host still in the table: a host that was just forgotten must stay gone. */
@@ -971,6 +1005,30 @@ void host_open_failed(const bd_addr_t conn_addr_in, uint16_t cid, uint8_t status
     } else {
         log_msg("Host disconnected while Activity is PowerOff, suppressing reconnect");
     }
+}
+
+/* Attempts of a host that waits for its next turn (host_reconnect_swap()), by its slot in g_hosts */
+static int s_host_tries[MAX_HOST_CONNS];
+
+static void host_tries_set(const uint8_t addr[6], int tries) {
+    for (int i = 0; i < MAX_HOST_CONNS; i++) {
+        if (memcmp(g_hosts[i].addr, addr, 6) == 0) s_host_tries[i] = tries;
+    }
+}
+
+static int host_tries(const uint8_t addr[6]) {
+    for (int i = 0; i < MAX_HOST_CONNS; i++) {
+        if (memcmp(g_hosts[i].addr, addr, 6) == 0) return s_host_tries[i];
+    }
+    return 0;
+}
+
+/* Queues a host with the attempts it already had; one that waits already keeps its place */
+static bool host_waits(const uint8_t addr[6], int tries) {
+    bool queued = rq_push(addr);
+    /* asked for again while it waits: its attempts start anew, as its seconds do (host_try_renew) */
+    if (queued || tries == 0) host_tries_set(addr, tries);
+    return queued;
 }
 
 /* host_forget <addr>: remove a classic host for good. Its link key goes (so it cannot reconnect
@@ -1014,6 +1072,7 @@ void forget_classic_host(const bd_addr_t addr_in) {
         handles[n] = g_hosts[i].acl_handle;
         n++;
         memset(&g_hosts[i], 0, sizeof(g_hosts[i]));
+        s_host_tries[i] = 0;
         g_hosts[i].acl_handle = HCI_CON_HANDLE_INVALID;
         /* the next key brings its own TARGET; until then nothing goes to another host */
         if (g_active_host_idx == i) g_active_host_idx = BT_HOST_IDX_NONE;
@@ -1091,20 +1150,21 @@ static bool json_id_str(const cJSON *j, char *out, size_t out_len) {
     return false;
 }
 
-static bool activity_find_host(const char *act_id, const char *device_id, const uint8_t *host, bd_addr_t out);
+static bool activity_find_host(const char *act_id, const char *device_id, const uint8_t *host, bool by_itself,
+                               bd_addr_t out);
 
 bool get_activity_host_target(const char *act_id, bd_addr_t out) {
-    return activity_find_host(act_id, NULL, NULL, out);
+    return activity_find_host(act_id, NULL, NULL, false, out);
 }
 
 bool activity_device_host(const char *act_id, const char *device_id, bd_addr_t out) {
-    return activity_find_host(act_id, device_id, NULL, out);
+    return activity_find_host(act_id, device_id, NULL, false, out);
 }
 
 /* Whether a Bluetooth device of the activity is on this host and may reconnect by itself */
 static bool activity_reconnects_host(const char *act_id, const bd_addr_t host) {
     bd_addr_t found;
-    return activity_find_host(act_id, NULL, host, found);
+    return activity_find_host(act_id, NULL, host, true, found);
 }
 
 #ifndef ACTIVITIES_FILE
@@ -1119,9 +1179,10 @@ static bool device_auto_reconnect(const cJSON *dev) {
     return !cJSON_IsFalse(j);
 }
 
-/* The host of the activity's first Bluetooth device; only device_id's when given, or only host when
- * given and the device may reconnect by itself */
-static bool activity_find_host(const char *act_id, const char *device_id, const uint8_t *host, bd_addr_t out) {
+/* The host of the activity's first Bluetooth device; only device_id's, or only host, when given.
+ * by_itself: only of a device that may reconnect by itself */
+static bool activity_find_host(const char *act_id, const char *device_id, const uint8_t *host, bool by_itself,
+                               bd_addr_t out) {
     if (!act_id || !act_id[0]) return false;
     bool found = false;
     cJSON *acts = load_json_file(ACTIVITIES_FILE, 1000000);
@@ -1151,7 +1212,7 @@ static bool activity_find_host(const char *act_id, const char *device_id, const 
                                      (device_is_combined(dev) && (device_transports(dev, NULL) & DEV_TR_BT));
                         if (dev_bt && bt_instance_owns_device(dev) &&
                             jaddr && cJSON_IsString(jaddr) && parse_bd_addr(jaddr->valuestring, out) && !is_null_bd_addr(out) &&
-                            (!host || (memcmp(out, host, 6) == 0 && device_auto_reconnect(dev)))) {
+                            (!host || memcmp(out, host, 6) == 0) && (!by_itself || device_auto_reconnect(dev))) {
                             found = true;
                         }
                         break;
@@ -1204,7 +1265,7 @@ void host_link_lost(hci_con_handle_t handle, uint8_t reason) {
     char msg[128];
     snprintf(msg, sizeof(msg), "Host %s went away during active activity (%s), auto-reconnecting", bd_addr_to_str(h->addr), cur_act);
     log_msg(msg);
-    if (g_host_reconnect_active) rq_push(h->addr);
+    if (g_host_reconnect_active) host_waits(h->addr, 0);
     else start_host_reconnect(h->addr, MAX_HOST_RECONNECT_ATTEMPTS);
 }
 
@@ -1283,6 +1344,14 @@ void bt_host_sdp_done(const bd_addr_t addr) {
     if (!g_host_pairing) bt_serve_sdp(BT_PROFILE_KEYBOARD, BT_PAGES_ALL);
 }
 
+/* Turns: a turn has at least this many attempts, about as long as the page of a host that is off
+ * (15.36 s), and ends with that page: the radio pages one host at a time and refuses another one's
+ * request at once (0x0c), so a host started earlier would lose its turn to such refusals. The
+ * attempts a host had when its turn ended count on in its next one, with the page that begins it, so
+ * it still gives up after as many. */
+#define HOST_TURN_ATTEMPTS 3
+static int s_turn_from;                 /* g_host_reconnect_attempts when this turn began */
+
 void try_connect_host_addr(const bd_addr_t addr) {
     if (is_null_bd_addr(addr)) return;
     set_host_manual_disconnect(addr, false);
@@ -1291,10 +1360,10 @@ void try_connect_host_addr(const bd_addr_t addr) {
             return;
         }
     }
-    if (g_host_connecting && (time(NULL) - g_host_connecting_start) < 5) {
+    if (other_host_paged(addr) || (g_host_connecting && (time(NULL) - g_host_connecting_start) < 5)) {
         /* Another attempt is running: this host waits for its turn (the loop's own target is
          * tried again by the loop). It used to be skipped and never tried. */
-        if (!(g_host_reconnect_active && memcmp(g_host_reconnect_target, addr, 6) == 0) && rq_push(addr)) {
+        if (!(g_host_reconnect_active && memcmp(g_host_reconnect_target, addr, 6) == 0) && host_waits(addr, 0)) {
             char qmsg[96];
             snprintf(qmsg, sizeof(qmsg), "Host %s waits: another connection attempt is running", bd_addr_to_str(addr));
             log_msg(qmsg);
@@ -1334,9 +1403,11 @@ void try_connect_host_addr(const bd_addr_t addr) {
     }
 
     uint16_t cid = 0;
+    host_page_begins(addr);
     uint8_t status = hid_device_connect((uint8_t*)addr, &cid);
     if (status != ERROR_CODE_SUCCESS || cid == 0) {
         g_host_connecting = false;
+        host_page_ended(addr);
         if ((app_state == APP_SCANNING && !g_user_scan_active) || g_adv_listen_active) {
             gap_start_scan(); /* paused for the page above */
         }
@@ -1378,6 +1449,13 @@ static bool rq_skip_host(const uint8_t addr[6]) {
     return is_host_connected(addr) || host_manual_disconnect(addr) || host_try_over(addr);
 }
 
+/* The loop just started for a host that waited: its first page is an attempt too, but not one that
+ * still waits for the end of another host's page */
+static void host_turn_begins(int tries) {
+    s_turn_from = tries;
+    g_host_reconnect_attempts = tries + (other_host_paged(g_host_reconnect_target) ? 0 : 1);
+}
+
 /* A loop ended (its host connected, or it gave up): the next waiting host gets its turn */
 void host_reconnect_next(void) {
     if (g_host_reconnect_active || g_host_pairing) return;
@@ -1394,7 +1472,9 @@ void host_reconnect_next(void) {
     char msg[96];
     snprintf(msg, sizeof(msg), "Host reconnect: next waiting host %s", bd_addr_to_str(next));
     log_msg(msg);
+    int tries = host_tries(next);
     start_host_reconnect(next, MAX_HOST_RECONNECT_ATTEMPTS);
+    if (g_host_reconnect_active) host_turn_begins(tries);
 }
 
 /* Controller ready (after the activity's host loop was started): the hosts that were connected
@@ -1404,7 +1484,7 @@ void bt_hosts_restore_after_start(void) {
     for (int i = 0; i < s_hosts_before_n; i++) {
         register_host_target(s_hosts_before[i], NULL);
         if (g_host_reconnect_active && memcmp(g_host_reconnect_target, s_hosts_before[i], 6) == 0) continue;
-        if (rq_push(s_hosts_before[i])) queued++;
+        if (host_waits(s_hosts_before[i], 0)) queued++;
     }
     if (queued) {
         char msg[96];
@@ -1413,6 +1493,59 @@ void bt_hosts_restore_after_start(void) {
     }
     s_hosts_restore_done = true;
     host_reconnect_next();
+}
+
+static bool wake_key_is_for(const uint8_t addr[6]) {
+    bd_addr_t owner;
+    return wake_key_owner(owner) && memcmp(owner, addr, 6) == 0;
+}
+
+/* The host a kept key is for: first, as the key is lost after 10 s */
+static bool rq_want_key(const uint8_t addr[6]) {
+    return !rq_skip_host(addr) && wake_key_fresh(time(NULL)) && wake_key_is_for(addr);
+}
+
+/* A host the activity uses, or one whose key became too old while it waited: its link is then up
+ * for the next key */
+static bool rq_want_turn(const uint8_t addr[6]) {
+    char cur_act[64] = "-1";
+    bd_addr_t found;
+    if (rq_skip_host(addr)) return false;
+    if (wake_key_is_for(addr)) return true;
+    read_current_activity(cur_act, sizeof(cur_act));
+    return activity_find_host(cur_act, NULL, addr, false, found);
+}
+
+/* The loop's host had its turn: it swaps with a waiting host that a kept key is for, else with one
+ * the running activity uses. A host that is off kept these waiting until it gave up, over a minute.
+ * Any other one (connected before a restart, for example) waits for the end of the loop: its page
+ * would only delay a host of the activity that is still starting. Nor does the loop's host give up its
+ * turn while a key is kept for it. */
+static bool host_turn_passes(void) {
+    if (g_host_pairing || is_null_bd_addr(g_host_reconnect_target) || rq_count() == 0) return false;
+    char cur_act[64] = "-1";
+    read_current_activity(cur_act, sizeof(cur_act));
+    if (strcmp(cur_act, "-1") == 0 || strcasecmp(cur_act, "poweroff") == 0) return false;
+    bd_addr_t next;
+    if (wake_key_fresh(time(NULL)) && wake_key_is_for(g_host_reconnect_target)) return false;
+    if (!rq_take(next, rq_want_key) && !rq_take(next, rq_want_turn)) return false;
+    int tries = host_tries(next);
+    start_host_reconnect(next, MAX_HOST_RECONNECT_ATTEMPTS); /* queues the loop's host */
+    if (memcmp(g_host_reconnect_target, next, 6) != 0) return false; /* not started: go on */
+    host_turn_begins(tries);
+    return true;
+}
+
+static bool host_reconnect_swap(void) {
+    int turn = g_host_reconnect_attempts - s_turn_from;
+    if (turn < HOST_TURN_ATTEMPTS) return false;
+    /* its page still runs; not for ever, should the event that ends it never come */
+    if (g_host_connecting && turn < 2 * HOST_TURN_ATTEMPTS) return false;
+    if (host_turn_passes()) return true;
+    /* another turn for the same host: the next change also waits for the end of a page, and the
+     * config, which names the activity's hosts, is read once a turn */
+    s_turn_from = g_host_reconnect_attempts;
+    return false;
 }
 
 static void host_reconnect_timer_handler(btstack_timer_source_t *ts) {
@@ -1438,11 +1571,14 @@ static void host_reconnect_timer_handler(btstack_timer_source_t *ts) {
         return;
     }
 
-    if (g_host_connecting && (time(NULL) - g_host_connecting_start) < 5) {
+    /* another host's page still runs: no attempt is lost to it */
+    if (other_host_paged(g_host_reconnect_target) || (g_host_connecting && (time(NULL) - g_host_connecting_start) < 5)) {
         btstack_run_loop_set_timer(&g_host_reconnect_timer, 1000);
         btstack_run_loop_add_timer(&g_host_reconnect_timer);
         return;
     }
+
+    if (host_reconnect_swap()) return;
 
     g_host_reconnect_attempts++;
     char msg[128];
@@ -1482,7 +1618,7 @@ static void start_host_reconnect_impl(const bd_addr_t target, int max_attempts, 
      * every caller passes one (the activity's, pinned or requested host), none asks for a
      * loop over all hosts. */
     if (hci_get_state() != HCI_STATE_WORKING) {
-        if (rq_push(target)) {
+        if (host_waits(target, 0)) {
             char dmsg[96];
             snprintf(dmsg, sizeof(dmsg), "Host reconnect for %s waits until the controller is ready", bd_addr_to_str(target));
             log_msg(dmsg);
@@ -1504,7 +1640,7 @@ static void start_host_reconnect_impl(const bd_addr_t target, int max_attempts, 
      * being dropped (after a restart the activity's host replaced the other paired host) */
     if (g_host_reconnect_active && !is_null_bd_addr(g_host_reconnect_target) &&
         (is_null_bd_addr(target) || memcmp(g_host_reconnect_target, target, 6) != 0) &&
-        !rq_skip_host(g_host_reconnect_target) && rq_push(g_host_reconnect_target)) {
+        !rq_skip_host(g_host_reconnect_target) && host_waits(g_host_reconnect_target, g_host_reconnect_attempts)) {
         char qmsg[128];
         snprintf(qmsg, sizeof(qmsg), "Host reconnect: %s waits, ", bd_addr_to_str(g_host_reconnect_target));
         size_t ql = strlen(qmsg);
@@ -1519,6 +1655,7 @@ static void start_host_reconnect_impl(const bd_addr_t target, int max_attempts, 
         memset(g_host_reconnect_target, 0, 6);
     }
     g_host_reconnect_attempts = 0;
+    s_turn_from = 0;
     g_host_reconnect_active = true;
 
     char msg[128];

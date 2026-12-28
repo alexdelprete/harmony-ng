@@ -102,6 +102,9 @@ typedef enum {
     VIEW_NUMPAD,         /* the running activity's number pad, right of its commands */
     VIEW_FAVORITES,      /* the running activity's 3x4 favorites grid */
     VIEW_GESTURES,       /* the running activity's gesture screen, pulled up from its commands */
+    VIEW_MUSIC,          /* the activity list's Music page: only a page of ui_top_nav_pages(), never
+                            g_current_view, which is VIEW_ACTIVITIES on both (ui_current_page()) */
+    VIEW_APP,            /* the app of a remote plugin as a main page (remote_plugin_app.c) */
     VIEW_COUNT
 } ui_view_t;
 
@@ -128,6 +131,7 @@ typedef struct {
     char name[48];
     char type_str[24];
     char icon_path[128];
+    bool music;           /* RF_ACT_FLAG_MUSIC */
 } activity_item_t;
 
 #define MAX_ACTIVITIES    RF_MAX_ACTIVITIES
@@ -168,6 +172,8 @@ typedef struct {
     uint16_t icon_id; /* stock id or custom id (0x8000 set) from RF_MSG_DEVICE_CMD_ICONS; 0 = none */
     uint8_t flags;    /* RF_BTN_FLAG_ICON_ONLY | RF_BTN_FLAG_CONFIRM */
     char name[23];
+    uint8_t ui_state; /* RF_MSG_UI_STATE: RF_UI_STATE_*; RF_UI_STATE_UNKNOWN (0) draws nothing */
+    uint8_t ui_level; /* 0..100, or RF_UI_LEVEL_NONE */
 } rf_dev_cmd_t;
 
 typedef struct {
@@ -183,6 +189,8 @@ typedef struct {
     uint8_t has_double;   /* 1 = button has a doublePress binding */
     char icon_key[24];    /* optional icon key / function id / semantic name */
     uint16_t icon_id;     /* RF_MSG_BUTTON_ICON: a stock icon id, or a custom one (0x8000 set); 0 = none */
+    uint8_t ui_state;     /* RF_MSG_UI_STATE: RF_UI_STATE_*; RF_UI_STATE_UNKNOWN (0) draws nothing */
+    uint8_t ui_level;     /* 0..100, or RF_UI_LEVEL_NONE */
 } rf_button_t;
 
 typedef struct {
@@ -368,6 +376,8 @@ extern int g_timeout_seconds;
 extern int g_brightness_val;
 extern bool g_confirm_activity;
 extern int g_home_layout;            /* HOME_LAYOUT_*: the theme's, or the user's choice */
+extern char g_app_page[17];         /* the id of the app that is a main page, "" none */
+extern bool g_activity_pages;        /* a Watch and a Music page instead of one activity list */
 extern int g_activity_order;         /* ACTIVITY_ORDER_*: the web UI's order, or most used first */
 extern int g_font_size;              /* RF_FONT_NORMAL / _LARGE / _XLARGE */
 enum { ROW_SIZE_NORMAL, ROW_SIZE_LARGE, ROW_SIZE_XLARGE, ROW_SIZE_COUNT };
@@ -513,6 +523,12 @@ uint8_t activity_start_page(void);
 bool activity_favorites_enabled(void);
 bool activity_favorites_icon_only(void);
 int get_active_btn_count(uint8_t ctype);
+/* The reported state of the running activity's button (RF_MSG_UI_STATE): RF_UI_STATE_* and its
+ * level (0..100 or RF_UI_LEVEL_NONE); RF_UI_STATE_UNKNOWN when there is none */
+uint8_t get_active_btn_ui_state(uint8_t ctype, int filtered_idx, uint8_t *out_level);
+/* RF_MSG_UI_STATE payload: applied when it belongs to the config held (payload[0]); 0, or -1
+ * for a frame of another config version or one that does not hold together. Any thread. */
+int apply_ui_state(const uint8_t *payload, uint8_t len);
 int get_active_btn_item(uint8_t ctype, int filtered_idx, char *out_label, size_t label_len, uint8_t *out_btn_index, uint8_t *out_atype, char *out_icon, size_t icon_len, uint16_t *out_icon_id, uint8_t *out_width, uint8_t *out_icon_only, uint8_t *out_confirm);
 int get_active_dev_cmd_count(void);
 int get_active_dev_cmd_item(int filtered_idx, char *out_label, size_t label_len, uint8_t *out_btn_index, uint8_t *out_atype, char *out_icon, size_t icon_len, uint16_t *out_icon_id);

@@ -198,6 +198,17 @@ const es: Catalog = {
       'Un número de {low} a {high}. Mientras tanto se guarda sin valor y el Hub no envía nada.',
     not_an_option:
       '{value} no se ofrece ahora. Sigue guardado y el Hub no envía nada hasta que el dispositivo lo vuelva a ofrecer.',
+    way: 'Qué hace una pulsación',
+    set: 'Fijar en',
+    increase: 'Aumentar',
+    decrease: 'Disminuir',
+    amount: 'Cantidad ({unit})',
+    amount_hint:
+      'En pasos de {step}, hasta {max} {unit}, a partir del valor que tenga entonces el dispositivo.',
+    by_range:
+      'Un número de hasta {max} {unit}, mayor que 0. Mientras tanto se guarda sin valor y el Hub no envía nada.',
+    no_by:
+      'Home Assistant no ofrece pasos para este comando ahora. El Hub no envía nada hasta que los ofrezca.',
   },
   device_new: {
     add: 'Añadir dispositivo',
@@ -372,6 +383,7 @@ const es: Catalog = {
     title: 'Controladores',
     usb_storage: 'Almacenamiento USB',
     usb_wifi: 'Adaptador Wi-Fi USB',
+    usb_wifi6: 'Adaptador Wi-Fi 6/7 USB',
     installing: 'Instalando desde la fuente de actualización…',
     installed: 'Instalado',
     restart: 'Instalado: reinicie el Hub para usar el adaptador',
@@ -384,6 +396,8 @@ const es: Catalog = {
     install: 'Instalar',
     remove: 'Quitar',
     update: 'Actualizar el Hub',
+    usb_bluetooth: 'Adaptador Bluetooth USB',
+    needed_bt: 'Hay un adaptador Bluetooth USB configurado: instale sus controladores',
   },
   session: {
     title: 'Iniciar sesión',
@@ -993,6 +1007,7 @@ const es: Catalog = {
     stage_double: 'Doble pulsación',
     action_type: 'Tipo de acción',
     action_none: 'Sin asignar',
+    action_event_only: 'Solo evento (sin comando)',
     action_command: 'Comando de dispositivo',
     action_activity_start: 'Iniciar actividad',
     action_activity_stop: 'Detener actividad (Apagar)',
@@ -1035,7 +1050,6 @@ const es: Catalog = {
     changed_elsewhere:
       'El mapa de teclas cambió en el Hub. Recárguelo para ver el cambio; sus cambios sin guardar se perderán.',
     reload: 'Recargar',
-    copy: 'Copiar de una ranura',
     copy_title: 'Copiar a la ranura {slot}',
     copy_message: 'El Hub sustituye el mapa de teclas guardado de esta ranura por el de la otra.',
     copy_drops_changes:
@@ -1054,6 +1068,27 @@ const es: Catalog = {
     copy_empty:
       'No se ha copiado nada. El origen no tiene asignaciones de botones compatibles con este mando.',
     copy_failed: 'El Hub no copió la ranura: {error}',
+    copy_web: 'Mando web · {activity}',
+    copy_web_title: 'Copiar al mando web',
+    copy_keys_message:
+      'Copia los comandos de dispositivo de las teclas que tienen ambos mandos, solo en esta actividad. No se envía nada al Hub antes de guardar.',
+    copy_keys_none: 'Nada que copiar: ninguna tecla cambiaría.',
+    copy_keys_changed: {
+      one: '{count} tecla cambiará: {keys}',
+      other: '{count} teclas cambiarán: {keys}',
+    },
+    copy_keys_same: {
+      one: '{count} tecla ya envía lo mismo: {keys}',
+      other: '{count} teclas ya envían lo mismo: {keys}',
+    },
+    copy_skipped_source: 'Omitidas, sin comando de dispositivo en el origen: {keys}',
+    copy_skipped_kept: 'Omitidas, usadas para otra cosa en este mando: {keys}',
+    copy_skipped_absent: 'Omitidas, no se muestran en el mando web: {keys}',
+    keys_copied: {
+      one: '{count} tecla copiada. Guarde para conservarla.',
+      other: '{count} teclas copiadas. Guarde para conservarlas.',
+    },
+    copy_web_failed: 'No se pudo leer el mando web: {error}',
     picture_label: 'Teclas del mando',
     live_hint: 'Pulsa una tecla del mando para encontrarla aquí.',
     live_last: 'Última tecla pulsada en el mando: {key}',
@@ -1428,6 +1463,7 @@ const es: Catalog = {
     state_stopped: 'Detenido',
     state_disabled: 'Desactivado',
     state_incompatible: 'Necesita una actualización',
+    state_on_demand: 'Bajo demanda',
     version: 'Versión {version}',
     restarts: {
       one: 'reiniciado {count} vez',
@@ -1849,6 +1885,10 @@ const es: Catalog = {
     debug: 'Registro de depuración de energía',
     debug_detail: 'Se escribe en /tmp/power_debug.log en el mando',
     saved: 'Guardado. Un mando suspendido recibe los ajustes al despertar.',
+    theme_missing_after_save:
+      'Guardado, pero el mando no tiene el tema {theme} y mantuvo {current}.',
+    theme_missing_after_save_unknown:
+      'Guardado, pero el mando no tiene el tema {theme} y mantuvo el que tenía.',
     save_failed: 'Los ajustes no se han guardado: {error}',
   },
   equipment: {
@@ -1946,6 +1986,7 @@ const es: Catalog = {
     keypad_hint:
       'Las flechas mueven, Intro es OK, Retroceso es Atrás; las teclas multimedia reproducen, pausan y avanzan.',
     volume_overline: 'Vol',
+    below_arrows: 'Debajo de las flechas',
     modes: 'Modo del mando',
     mode_buttons: 'Botones',
     mode_keyboard: 'Teclado',
@@ -2687,6 +2728,8 @@ const es: Catalog = {
     problem_step_command_missing: '{sequence}, paso {step}: elige un comando.',
     problem_step_command_unknown:
       '{sequence}, paso {step}: {device} no tiene el comando {command}.',
+    problem_step_value_missing:
+      '{sequence}, paso {step}: {command} de {device} aún no tiene valor, así que el Hub no envía nada. Elige uno en el paso.',
     problem_step_device_outside:
       '{sequence}, paso {step}: {device} no es uno de los dispositivos de la actividad, así que el Hub no lo enciende.',
     problem_step_unconfirmed:
@@ -3103,9 +3146,10 @@ const es: Catalog = {
       'Un ordenador conectado al puerto USB del Hub puede leer y cambiar su red Wi-Fi. Desactívalo si otras personas pueden conectar un cable.',
     usb_adapter: 'Adaptador Wi-Fi USB',
     usb_adapter_hint:
-      'Un adaptador USB Wi-Fi 5 conectado al arrancar pasa a ser el Wi-Fi del Hub, con redes de 5 GHz.',
+      'Un adaptador USB Wi-Fi 5, 6 o 7 conectado al arrancar pasa a ser el Wi-Fi del Hub, con redes de 5 GHz. Wi-Fi 6 y 7 solo funcionan con el sistema en una memoria USB.',
     usb_adapter_in_use: 'El adaptador es ahora el Wi-Fi del Hub.',
-    usb_adapter_not_found: 'Activado, pero no se encontró ningún adaptador en el último arranque.',
+    usb_adapter_not_found:
+      'Activado, pero no se usó ningún adaptador en el último arranque. Los adaptadores Wi-Fi 6 y 7 solo funcionan cuando el sistema está en una memoria USB.',
     save_apply: 'Guardar y aplicar',
     save_reboot: 'Guardar y reiniciar',
     ethernet_saved: 'Guardado: se usa a partir del próximo arranque del Hub.',
@@ -3380,6 +3424,42 @@ const es: Catalog = {
     theme_system: 'Tema del sistema',
     theme_dark: 'Oscuro',
     theme_light: 'Claro',
+  },
+  bt_adapters: {
+    title: 'Adaptadores Bluetooth',
+    intro:
+      'Con un segundo adaptador (una llave USB) cada tarea puede usar su propia radio. Guardar reinicia Bluetooth.',
+    running: 'En marcha',
+    stopped: 'Detenido',
+    default_label: 'Integrado',
+    label: 'Nombre',
+    found: 'Conectado: {hci} ({bus})',
+    add: 'Añadir',
+    remove: 'Quitar',
+    roles: 'Tareas',
+    role_ble_remote: 'Mando Bluetooth',
+    role_hid_host: 'Teclado y ratón para hosts',
+    role_page: 'Activar la consola',
+    role_adv: 'Anuncios para plugins',
+    page_unsupported:
+      'Este adaptador no puede cambiar su dirección: activar la consola no funciona con él.',
+    save: 'Guardar adaptadores',
+    saved: 'Adaptadores guardados: Bluetooth se reinicia.',
+    failed: 'Adaptadores no guardados: {error}',
+    device_adapter: 'Adaptador Bluetooth',
+    device_adapter_default: 'Predeterminado ({name})',
+    device_adapter_hint: 'Un host emparejado que pasa a otro adaptador debe emparejarse de nuevo.',
+    repair:
+      'Guardado. Este dispositivo usa ahora otro adaptador Bluetooth: vuelva a emparejar su host.',
+    usb: 'Adaptador Bluetooth USB',
+    usb_hint: 'Configurar una llave USB junto a la radio integrada',
+    waiting: 'Esperando el adaptador USB',
+    waiting_help:
+      'Guarde, deje que se instalen los controladores, reinicie el Hub con el adaptador conectado y añádalo aquí. Desde ese reinicio el puerto USB queda en modo host: sin conexión USB a un ordenador.',
+    hid_host_moved:
+      'Los hosts emparejados sin adaptador propio también cambian: vuelva a emparejarlos.',
+    saved_restart:
+      'Adaptadores guardados. Reinicie el Hub cuando los controladores estén instalados: después funcionará el adaptador USB.',
   },
   bt: {
     status: 'Estado',
@@ -3717,6 +3797,27 @@ const es: Catalog = {
     copied: 'Tiempos copiados',
     copy_failed: 'No se pudieron copiar los tiempos',
   },
+  usb_boot: {
+    legacy_uboot_ng:
+      'Los datos están en una memoria USB del tipo antiguo. Instale U-Boot-NG (tools/install_kernel6.py --uboot-ng): el próximo arranque convierte la memoria en un sistema que arranca desde ella.',
+    legacy_pending:
+      'Los datos están en una memoria USB del tipo antiguo: el Hub convierte la memoria en un sistema y reinicia desde ella unos minutos después de arrancar.',
+    legacy_held:
+      'Los datos están en una memoria USB del tipo antiguo: hay una herramienta o una actualización en curso, así que la memoria será un sistema en el próximo arranque.',
+    legacy_failed:
+      'Los datos están en una memoria USB del tipo antiguo: no se pudo convertir la memoria en un sistema (/tmp/stick_convert.log). El próximo arranque lo intenta de nuevo.',
+    legacy_not_started:
+      'El sistema de la memoria USB no arrancó: el Hub funciona con los datos en la memoria como antes. Consulte docs/USB_BOOT.md.',
+    title: 'Arrancar desde USB',
+    running: 'Funcionando desde la memoria USB: {name}',
+    boots_next: 'Arranca a continuación',
+    boot_next: 'Arrancar a continuación',
+    flash: 'La memoria flash del Hub',
+    flash_note: 'Arranca cuando la memoria USB no está o no hay ningún sistema elegido',
+    use_flash: 'Usar la flash',
+    note: 'La elección se aplica en el próximo reinicio. Si un sistema no arranca, arranca la flash en su lugar. La memoria USB se vuelve a intentar tras el siguiente arranque correcto de la flash y tras un corte de corriente.',
+    action_failed: 'El Hub lo rechazó: {error}',
+  },
   combine: {
     intro:
       'Convierte dos o más dispositivos en uno que envía cada comando por su propio camino: infrarrojos, Bluetooth, red o plugin. Las actividades, las teclas del mando, los favoritos y los diseños pasan a él, y los dispositivos antiguos se eliminan.',
@@ -3749,32 +3850,6 @@ const es: Catalog = {
     input_renamed: 'La entrada «{from}» pasa a ser «{to}»',
     input_steps: 'Actividades en las que una entrada pasa a ser un paso de inicio: {count}',
     power_steps: 'Actividades cuyos pasos de encendido y apagado cambian: {count}',
-  },
-  usb: {
-    title: 'Almacenamiento USB',
-    data_on: 'Datos, iconos y plugins',
-    busy: 'Hay una acción en curso en el Hub…',
-    on_stick: 'En la memoria USB {device}: {free} libres de {total}',
-    stick_missing:
-      'Configurado en una memoria USB que faltaba al arrancar: el Hub funciona en modo de rescate',
-    on_flash: 'En la memoria flash del Hub',
-    scan: 'Buscar',
-    scan_title: '¿Buscar memorias USB?',
-    scan_message:
-      'El puerto USB pasa a modo host hasta el próximo reinicio: una red USB con un ordenador se detiene.',
-    scan_note:
-      'Una memoria en el puerto USB del Hub, mediante un cable concentrador USB, aparece aquí tras una búsqueda.',
-    drivers_missing: 'Primero se descargan los controladores de almacenamiento USB.',
-    setup: 'Configurar',
-    setup_title: '¿Borrar {device} ({size})?',
-    setup_message:
-      'Todo lo que hay en el disco se borra. El Hub detiene sus servicios, formatea el disco, copia en él sus datos y su caché y se reinicia desde él. Sin la memoria al arrancar, funciona en modo de rescate.',
-    disable: 'Usar la flash',
-    disable_title: '¿Volver a la memoria flash?',
-    disable_message:
-      'Desde el próximo reinicio el Hub vuelve a usar su memoria flash, con los datos tal como estaban al configurarlo. Los cambios posteriores quedan en la memoria USB.',
-    load_failed: 'No se pudo leer el almacenamiento USB: {error}',
-    action_failed: 'El Hub lo rechazó: {error}',
   },
   connection: {
     connected: '{name} · conectado',
@@ -3841,12 +3916,32 @@ const es: Catalog = {
     source_picons: 'Picons',
     search_placeholder: 'Buscar marcas o canales…',
     country_all: 'Todos los países',
-    online_notice:
-      'La búsqueda en línea se conecta a Harmony-NG/icon-catalog y servidores externos. Los logotipos pertenecen a sus respectivos propietarios.',
     online_enable: 'Buscar iconos en línea',
     online_loading: 'Cargando catálogo de iconos…',
     online_empty: 'Ningún icono coincide con la búsqueda.',
     online_error: 'No se pudo cargar el catálogo: {error}',
+    match_open: 'Iconos del catálogo',
+    match_subtitle: 'Imágenes para los elementos sin imagen propia',
+    match_title: 'Iconos del catálogo',
+    match_intro:
+      'Las imágenes del catálogo de iconos en línea para los elementos sin imagen propia. Cada una marcada se sube al Hub y se muestra en la app y en los mandos.',
+    match_none: 'El catálogo no tiene imagen para los elementos sin imagen propia.',
+    match_unreadable: '{name}: no se pudo leer',
+    match_apply: {
+      one: 'Usar {count} imagen',
+      other: 'Usar {count} imágenes',
+    },
+    match_failed: {
+      one: '{count} imagen no se estableció: {error}',
+      other: '{count} imágenes no se establecieron: {error}',
+    },
+    archive_title: 'Archivo de iconos de Logitech',
+    archive_installed: 'En el Hub ({size} MB).',
+    archive_absent:
+      'No está en el Hub: los iconos en uso se guardan como archivos y los nuevos iconos vienen del catálogo en línea.',
+    archive_keep: 'Conservar el archivo',
+    archive_keep_hint:
+      'Desactivado, el Hub guarda los iconos en uso como archivos y elimina el archivo para liberar memoria flash. Para volver a ponerlo, despliegue desde un PC con deploy_hub.py --icon-archive.',
     upload_file: 'Elegir archivo de imagen',
     upload_url_label: 'URL de la imagen',
     upload_url_placeholder: 'https://…',

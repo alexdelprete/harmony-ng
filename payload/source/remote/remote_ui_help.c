@@ -114,6 +114,7 @@ void ui_help_screen_off(void) {
 }
 
 static void show_question(int idx, uint64_t now) {
+    ui_press_drop_tap();
     s_help.cur = idx;
     s_help.sel = 0;
     set_state(HELP_QUESTION, now);

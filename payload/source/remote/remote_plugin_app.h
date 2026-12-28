@@ -45,8 +45,18 @@ void remote_plugin_app_draw(void);
 bool remote_plugin_app_key(int code, int value);
 /* A touch (HNG_TOUCH_*): true while an app is in front, which then owns the screen */
 bool remote_plugin_app_touch(int action, int x, int y);
+/* The end of a touch that began at x0, y0; true as remote_plugin_app_touch() */
+bool remote_plugin_app_touch_up(int x0, int y0, int x, int y);
 /* The Activities or Devices key: the app in front stops */
 void remote_plugin_app_leave(void);
+
+/* The app page: an app whose manifest says "page": true as one of the main pages, between the
+ * activities and the running activity's commands (Settings > Preferences, g_app_page). It runs
+ * while VIEW_APP is on screen: remote_plugin_app_tick() starts and stops it. */
+const char *app_page_id(void);    /* the app that is the page; NULL when off or not installed */
+const char *app_page_name(void);  /* its name, or that of the app the setting offers; NULL without one */
+bool app_page_open(void);         /* goes to the page; false when there is none */
+void app_page_toggle(void);       /* off, then each app that can be a page */
 
 /* Installed apps that show in the Apps picker (0 on the stock kernel) */
 int remote_plugin_app_count(void);

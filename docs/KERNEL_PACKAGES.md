@@ -13,7 +13,9 @@ update path, checks against the signed release manifest and unpacks to the data 
 | Group | Contents | Root image | Package (gzip) | Decision |
 | --- | --- | --- | --- | --- |
 | USB storage | `usb-storage`, `sd_mod`, `ext4` with `scsi_mod`, `scsi_common`, `bsg`, `jbd2`, `mbcache`; `mke2fs` | -548 KB | `usb-storage`, 741 KB | **package** |
-| USB Wi-Fi | `mt76x0u`, `mt76x2u`, `rtw88_8821cu`/`8821au`/`8812au`/`8822bu` with the `mt76` and `rtw88` cores; the adapters' firmware | -468 KB | `usb-wifi`, 608 KB | **package** |
+| USB Wi-Fi | `mt76x0u`, `mt76x2u`, `rtw88_8821cu`/`8821au`/`8812au`/`8822bu`/`8822cu` with the `rtw88` core (the `mt76` core is in the image, as `usb-wifi6` needs it too); the adapters' firmware | -420 KB (the `mt76` core back in the image: +48 KB) | `usb-wifi`, 701 KB | **package** |
+| USB Wi-Fi 6/7 | `mt7921u`, `mt7925u` (Wi-Fi 7), `rtw89_8851bu`/`8852bu` with `mt76-connac`/`mt792x` and the `rtw89` core; their firmware (about 4.6 MB). The `mt76` core it shares with `usb-wifi` moves to the image. Only for a system on a USB stick (9.). Built, not tried on a Hub | none (new) | `usb-wifi6`, 3,472 KB | **package** |
+| USB Bluetooth | `btusb` with `btintel`, `btbcm`: a USB Bluetooth adapter next to the CSR chip (docs/API.md 6.10) | none (new) | `usb-bluetooth` | **package** |
 | USB Ethernet | `asix`, `ax88179_178a`, `cdc_ether`, `cdc_ncm`, `dm9601`, `r8152`, `rtl8150`, `smsc95xx` with `usbnet` and `mii` | -96 KB | (138 KB) | **kept** |
 | FAT | `vfat`, `nls_cp437`, `nls_iso8859-1` | -36 KB | none | **dropped**: nothing mounts FAT |
 
@@ -30,6 +32,12 @@ The module lists: `build/kernel6/modules.list` (the image), `build/kernel6/packa
 a dependency of the image's modules stays in the image, a module two packages need goes to the
 image (with a warning).
 
+A system on a USB stick ([USB_BOOT.md](USB_BOOT.md)) gets every package of its build at the install
+(`tools/install_usb_boot.py`, `usb_boot.sh packages`): a stick has room for them, and an update keeps
+the installed ones. A flash system fetches one only when it needs it (5.1): `rc.sh` installs the
+package that holds the driver of a plugged-in Wi-Fi 5 adapter (`usb-wifi`). `usb-wifi6` is only for a
+system on a USB stick: a flash system does not list, install or require it (`update.sh kpkg_here`).
+
 ## 2. Format
 
 `kernel6/pkg/<name>.tar.gz`, built by `build/build_rootfs6.sh` (reproducible: sorted, owner 0,
@@ -39,7 +47,7 @@ image (with a warning).
 PACKAGE            name=usb-wifi  build=5d939b7ffad8d448  kernel=6.18.x  platform=v4
 modules/kernel/... the modules, at their /lib/modules/<release>/ paths
 bin/mke2fs         (usb-storage)
-firmware/...       (usb-wifi: mediatek/, rtw88/)
+firmware/...       (usb-wifi: mediatek/, rtw88/; usb-wifi6: mediatek/, rtw89/)
 ```
 
 On the Hub: `/cache/kernel6/pkg/<build>/<name>/`, with `.sha256` (the tarball's checksum as the
@@ -96,20 +104,32 @@ whose root file system has the drivers. The release workflow puts the packages, 
 7. unpacked to `.<name>.new`, then renamed over the installed one.
 
 The name goes to `/cache/kernel6/kpkg-wanted`, so that updates bring the package along (8.), until
-`kpkg-remove`. `kpkg-remove <name>` refuses `usb-storage` while the data are on a stick, `usb-wifi`
-while the adapter switch is on, and a package whose module is loaded; both web UIs offer it for a
+`kpkg-remove`. `kpkg-remove <name>` refuses `usb-storage` while the data are on a stick, the
+adapter's package (`usb-wifi`, or `usb-wifi6` for its driver) while the adapter switch is on,
+`usb-bluetooth` while `bt_adapters.json` names an adapter besides `default`, and a package whose
+module is loaded; both web UIs offer it for a
 package nothing uses. `kpkg-status` lists them.
 
 ### 5.1 Automatic installs
 
 The user never has to install a package by hand:
 
-- **USB Wi-Fi switch turned on** (`POST /api/ethernet-save`): the daemon starts `kpkg-install
-  usb-wifi` in the background (the job `kernel_pkg`, state in `GET /api/kernel-packages`).
-- **An adapter found at boot without the package** (the switch on, the install had failed, for
-  example without a network): `rc.sh` starts one `kpkg-install usb-wifi` once a default route is
-  up (at most 3 minutes), as the same job. The adapter is taken at the next restart.
-- **USB storage set-up**: `usb_storage.sh scan` and `setup` install the package first.
+- **USB Wi-Fi switch turned on** (`POST /api/ethernet-save`): the daemon starts `kpkg-install`
+  of the adapter's package in the background (the job `kernel_pkg`, state in
+  `GET /api/kernel-packages`): `usb-wifi6` when a boot found a Wi-Fi 6/7 adapter without it, else
+  `usb-wifi` (`usb-wifi6` on a system on a USB stick only). The switch does not look for the adapter itself, so a Wi-Fi 6/7 adapter plugged in
+  for the first time gets `usb-wifi` first, then `usb-wifi6` from the next boot (one more restart).
+- **An adapter found at boot without its package** (the switch on, the install had failed, for
+  example without a network): `rc.sh` starts one `kpkg-install` of the package that holds its driver
+  (`kpkg.index`: `usb-wifi` or `usb-wifi6`) once a default route is up (at most 3 minutes), as the
+  same job. The adapter is taken at the next restart. A Wi-Fi 6/7 adapter on a flash system gets a
+  line in the boot log instead, and the built-in Wi-Fi stays.
+- **A USB Bluetooth adapter in `bt_adapters.json` without the package** (API.md 6.10): the same with
+  `usb-bluetooth`. When both are missing, the one job installs them in turn.
+- **A USB stick from the flash system** (`usb_boot.sh format` and `install`, through
+  `usb_storage.sh scan`): the scan installs the package first. The old set-up (`usb_storage.sh
+  setup`, data and cache on a stick) is gone: such a Hub becomes a U-Boot-NG stick system
+  ([USB_BOOT.md](USB_BOOT.md)).
 - **Rescue boot of a stick Hub without the package**: `rc.sh` installs it and restarts onto the
   stick; when the update source holds a newer system, it runs the update instead, which brings the
   package and restarts. It runs the root image's own `update.sh` and `hub_util`
@@ -126,38 +146,47 @@ The user never has to install a package by hand:
 - `modprobe.sh`: a module not under `/lib/modules` is looked up in `kpkg.index` and loaded from the
   package of the running build. A missing one: nothing of the chain is loaded, the message names the
   package and the command.
-- `rc.sh`: with a `usb-wifi` package the firmware path is a folder of links (`/var/volatile/firmware`)
-  to the image's and the packages' firmware. It removes the packages of other builds, but not while
+- `rc.sh`: with a package that has firmware (`usb-wifi`, `usb-wifi6`) the firmware path is a folder
+  of links (`/var/volatile/firmware`) to the image's and the packages' firmware files, one link per
+  file: two packages can have the same folder (`mediatek/`). It removes the packages of other builds, but not while
   a root file system is staged (they may be that system's).
 - `usb_storage.sh`: `mke2fs` from the package; `status` reports `package=builtin|installed|missing`.
 
 ## 7. When a package is missing
 
-- **USB Wi-Fi**: an adapter at boot without the package: `rc.sh` keeps the built-in Wi-Fi, notes
-  the driver (`/tmp/harmony_usb_wifi_pkg_missing`) and installs the package (5.1);
-  `GET /api/kernel-packages` reports it `needed` (`reason: adapter`), then `restart_needed`.
-- **USB storage, set up**: `usb_storage.sh boot` cannot mount the stick: the Hub starts in rescue mode
+- **USB Wi-Fi**: an adapter at boot without its package (`usb-wifi`, or `usb-wifi6` on a stick
+  system): `rc.sh` keeps the built-in Wi-Fi, notes the driver (`/tmp/harmony_usb_wifi_pkg_missing`)
+  and installs the package (5.1); `GET /api/kernel-packages` reports it `needed` (`reason: adapter`),
+  then `restart_needed`. On a flash system `usb-wifi6` is neither installed nor reported `needed`.
+- **USB Bluetooth**: `bt_adapters.json` names an adapter besides `default` and the package is not
+  there: `rc.sh` installs it (5.1); `GET /api/kernel-packages` reports it `needed`
+  (`reason: bt-adapter`), then `restart_needed` until a boot loads `btusb` for the file
+  (`/tmp/harmony_bt_adapter`), also for an adapter added to the file after the boot.
+- **USB storage of the old kind** (until converted): `usb_storage.sh boot` cannot mount the stick: the Hub starts in rescue mode
   (Wi-Fi, SSH) with `/cache/kernel6/usb-pkg-missing`, and installs it (5.1). If that fails: the hint
   names the command and `tools/install_kernel6.py`.
-- **USB storage, not set up**: `scan` and `setup` install it first; without a network they stop
-  with the command to install it.
+- **A USB stick from the flash system**: `usb_storage.sh scan` installs it first; without a network
+  it stops with the command to install it.
 
 ## 8. Kernel updates
 
 An update replaces the root file system (and the kernel) with another build. `update.sh` gets the
 new build's packages **before** it writes the kernel:
 
-- **required** (`kpkg_required`): `usb-storage` when the data are on a stick, `usb-wifi` while the
-  adapter switch is on (also in the first update from an image that has every driver). They count in
+- **required** (`kpkg_required`): `usb-storage` when the data are on a stick, the adapter's package
+  while the adapter switch is on (`kpkg_adapter_pkg`: the package of the driver `rc.sh` took or
+  found without its package, else `usb-wifi`) (also in the first update from an image that has every driver). They count in
   the room check with the root file system and are stored in `/cache/kernel6/pkg/<new build>/`
   right after it, before anything is installed (`kernel6_fetch`). One that cannot be fetched or
-  stored stops the update with nothing changed — except `usb-wifi`, which can be deferred past the
+  stored stops the update with nothing changed — except the adapter's package, which can be deferred past the
   restart (`kpkg_pre_reboot_required`) when the Hub starts a 2.4 GHz scan (`wpa_cli -i ath0 scan
   TYPE=ONLY freq=2412-2484`, decided once per update) and sees an active stored SSID on 2.4 GHz
   (from that scan or the last 3 minutes, so built-in `ath9k` can connect after reboot while `rc.sh`
-  installs `usb-wifi` for the following restart);
+  installs it for the following restart). `usb-wifi6` is never required on a flash system (9.);
 - **the others** (installed, except `usb-storage` when not on a stick, or in `kpkg-wanted`, and
-  nothing uses them now — plus a deferred `usb-wifi`): after the install, when there is room and
+  nothing uses them now — plus a deferred adapter's package, and `usb-bluetooth` also with an adapter in
+  `bt_adapters.json`: without it the adapter waits for the install after the restart): after the
+  install, when there is room and
   RAM (`kpkg_bring_optional`). One that cannot come is named in the log, and never stops an update
   (`usb_storage.sh disable` removes `usb-storage` from `kpkg-wanted`). A refusal for lack of room
   names them with the command to remove them;
@@ -185,10 +214,12 @@ changed. `--force` goes on without them.
 
 ## 9. Flash room
 
-The data partition is about 10 MB (JFFS2, zlib): `usb-storage` takes about 950 KB of it, `usb-wifi`
-about 790 KB (estimate as above; the tarballs are 741 and 608 KB). During an update the packages of
-both builds exist until the first boot of the new system removes the old ones (except a deferred
-`usb-wifi`, which is installed after that boot). `install_room_check` refuses an install or update
+The data partition is about 10 MB (JFFS2, zlib): `usb-storage` takes about 950 KB of it, `usb-wifi6`
+about 4.4 MB (estimates as above; the tarballs of `usb-storage`, `usb-wifi` and `usb-wifi6` are
+741, 701 and 3,472 KB). `usb-wifi6` does not fit beside the new root file system of an update, so
+only a system on a USB stick has it. During an update the packages of both builds exist until the first boot of the new
+system removes the old ones (except a deferred adapter's package, which is installed after that
+boot). `install_room_check` refuses an install or update
 that would leave fewer than 4 free erase blocks.
 
 ## 10. RAM
@@ -198,13 +229,13 @@ The project rule: no change adds more than 100 KB of RAM per 100 KB of flash it 
 
 - no daemon: an install is one `update.sh` run (the API's background job, or `rc.sh`'s one-shot
   job that waits at most 3 minutes for a route), which ends with it;
-- the download sits in `/tmp` (tmpfs) only until it is unpacked to flash (at most about 760 KB for
-  `usb-storage`), checked against the free RAM first, one package at a time. In an update the
+- the download sits in `/tmp` (tmpfs) only until it is unpacked to flash (about 760 KB for
+  `usb-storage`, 3.5 MB for `usb-wifi6`; not measured on a 32 MB Hub), checked against the free RAM first, one package at a time. In an update the
   required ones are fetched when the root file system image (2.7 MB) has left `/tmp` and stored
   before the bundle comes, so they do not raise its peak. The others are fetched after the
   install, beside the kernel image and the unpacked bundle, and only when the RAM is free;
-- `/var/volatile/firmware` holds only symbolic links (a few KB of tmpfs), and only with the
-  `usb-wifi` package;
+- `/var/volatile/firmware` holds only symbolic links (a few KB of tmpfs), and only with a package
+  that has firmware;
 - module code in RAM is the same as before: a driver takes RAM only when it is loaded.
 
 ## 11. Web UI and API
@@ -213,7 +244,7 @@ The project rule: no change adds more than 100 KB of RAM per 100 KB of flash it 
   `driver`, `restart_needed`), `busy`, `failed`, `update_required`, `message`.
 - `POST /api/kernel-packages` `{"action": "install"|"remove", "name": ...}`: 202, follow `busy`.
 - `POST /api/ethernet-save`: `package_install` when the adapter switch started the install.
-- `GET /api/usb-storage`: `package` (`installed`, `missing`, `builtin`), `update_required`.
+- `GET /api/usb-storage`: `package` (`installed`, `missing`, `builtin`).
 
 See [API.md](API.md#get-apikernel-packages). Web UIs: the legacy UI (`android-app/`) shows the
 state under the USB Wi-Fi adapter switch (Network) and on the USB storage card (System), with

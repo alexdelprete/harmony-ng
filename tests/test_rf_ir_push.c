@@ -198,11 +198,110 @@ static void activities_dropped(void) {
     CHECK(s_dropped, "they are dropped once it is done");
 }
 
+static void combined_device_with_plugin(void) {
+    printf("[-] Combined device with plugin: only IR command is pushed\n");
+    const char *path = "/data/harmony/config/devices.json", *tmp = "/data/harmony/config/devices.json.tmp";
+    FILE *f = fopen(tmp, "w");
+    if (!f) { perror(tmp); exit(2); }
+    fprintf(f,
+        "{\"devices\":[{\"id\":\"1001\",\"name\":\"TV\",\"type\":\"Combined\","
+        "\"transports\":[\"ir\",\"plugin\"],\"plugin\":\"demo\",\"controlPort\":%d,"
+        "\"commands\":["
+        "{\"name\":\"PowerOff\",\"transport\":\"ir\",\"keyCode\":\"G:TOSHIBA:1\"},"
+        "{\"name\":\"PlugCmd\",\"transport\":\"plugin\",\"keyCode\":\"G:TOSHIBA:2\"}"
+        "]}]}",
+        IR_PORT_REMOTE);
+    fclose(f);
+    if (rename(tmp, path) != 0) { perror(path); exit(2); }
+
+    rf_ir_push_after_config(1, 13);
+    ir_rcfg_t c;
+    CHECK(ir_rcfg_parse(s_held[1], s_held_len[1], &c) == 0 && c.code_count == 1,
+          "only the IR command is pushed (code_count=%u)", (unsigned)c.code_count);
+    CHECK(play(1, "PowerOff", RF_IR_ACT_TAP) == RF_IR_PLAY_OK && !strcmp(sent_code(), "G:TOSHIBA:1"),
+          "the IR command plays (%s)", sent_code());
+    CHECK(play(1, "PlugCmd", RF_IR_ACT_TAP) != RF_IR_PLAY_OK,
+          "the plugin command is not in the IR config");
+
+    /* Duplicate name across IR and plugin: only the IR command ID binds on the device page */
+    f = fopen(tmp, "w");
+    if (!f) { perror(tmp); exit(2); }
+    fprintf(f,
+        "{\"devices\":[{\"id\":\"1001\",\"name\":\"TV\",\"type\":\"Combined\","
+        "\"transports\":[\"ir\",\"plugin\"],\"plugin\":\"demo\",\"controlPort\":%d,"
+        "\"commands\":["
+        "{\"id\":\"c_1\",\"name\":\"PowerToggle\",\"transport\":\"ir\",\"keyCode\":\"G:TOSHIBA:1\"},"
+        "{\"id\":\"c_2\",\"name\":\"PowerToggle\",\"transport\":\"plugin\",\"keyCode\":\"G:TOSHIBA:2\"}"
+        "]}]}",
+        IR_PORT_REMOTE);
+    fclose(f);
+    if (rename(tmp, path) != 0) { perror(path); exit(2); }
+    rf_ir_push_after_config(1, 14);
+    CHECK(ir_rcfg_parse(s_held[1], s_held_len[1], &c) == 0 && c.code_count == 1 && c.bind_count == 1,
+          "duplicate name binds only the IR command id (codes=%u binds=%u)", (unsigned)c.code_count, (unsigned)c.bind_count);
+
+    /* 'ir' removed from transports: kept IR command must NOT be pushed */
+    f = fopen(tmp, "w");
+    if (!f) { perror(tmp); exit(2); }
+    fprintf(f,
+        "{\"devices\":[{\"id\":\"1001\",\"name\":\"TV\",\"type\":\"Combined\","
+        "\"transports\":[\"plugin\"],\"plugin\":\"demo\",\"controlPort\":%d,"
+        "\"commands\":["
+        "{\"id\":\"c_1\",\"name\":\"PowerOff\",\"transport\":\"ir\",\"keyCode\":\"G:TOSHIBA:1\"}"
+        "]}]}",
+        IR_PORT_REMOTE);
+    fclose(f);
+    if (rename(tmp, path) != 0) { perror(path); exit(2); }
+    rf_ir_push_after_config(1, 15);
+    CHECK(ir_rcfg_parse(s_held[1], s_held_len[1], &c) == 0 && c.code_count == 0,
+          "ir removed from transports: kept IR command is not pushed (codes=%u)", (unsigned)c.code_count);
+}
+
+/* A device page with a button of another device: the config is built (hub_rf waited for its own
+ * devices lock for good) and the button is bound to the other device's code */
+static void device_page_with_other_device(void) {
+    printf("[-] A device page with a button of another device\n");
+    const char *path = "/data/harmony/config/devices.json", *tmp = "/data/harmony/config/devices.json.tmp";
+    FILE *f = fopen(tmp, "w");
+    if (!f) { perror(tmp); exit(2); }
+    fprintf(f, "{\"devices\":[{\"id\":\"1001\",\"name\":\"TV\",\"controlPort\":%d,\"commands\":[" CMD("PowerOff", "G:TOSHIBA:1") "]},"
+               "{\"id\":\"1002\",\"name\":\"Amp\",\"controlPort\":%d,\"commands\":[" CMD("Mute", "G:TOSHIBA:3") "]}]}",
+            IR_PORT_REMOTE, IR_PORT_REMOTE);
+    fclose(f);
+    if (rename(tmp, path) != 0) { perror(path); exit(2); }
+    const char *map = "/data/harmony/remote_slot1_map.json";
+    f = fopen(map, "w");
+    if (!f) { perror(map); exit(2); }
+    fprintf(f, "{\"devices\":{\"1001\":{\"screen_buttons\":[{\"deviceId\":\"1002\",\"command\":\"Mute\"}]}}}");
+    fclose(f);
+    rf_keymap_invalidate_map(1);
+
+    alarm(10); /* a deadlock ends the test */
+    rf_ir_push_after_config(1, 16);
+    alarm(0);
+    ir_rcfg_t c;
+    bool ok = ir_rcfg_parse(s_held[1], s_held_len[1], &c) == 0;
+    int bound = 0;
+    for (unsigned i = 0; ok && i < c.bind_count; i++) {
+        const uint8_t *b = c.blob + c.bind_off + i * 6;
+        const uint8_t *x = ir_rcfg_nth(&c, c.ctx_off, b[1], 0);
+        const uint8_t *k = ir_rcfg_nth(&c, c.code_off, ir_rcfg_u16(b + 4), 1);
+        if (b[0] == IR_RBIND_DEVCMD && x[0] == IR_RCTX_DEVICE && x[1] == 4 && !memcmp(x + 2, "1001", 4) &&
+            ir_rcfg_u16(b + 2) == 0 && ir_rcfg_u16(k + 5) == 11 && !memcmp(k + 7, "G:TOSHIBA:3", 11))
+            bound++;
+    }
+    CHECK(bound == 1, "the button on the page of 1001 is bound to the code of 1002 (%d)", bound);
+    unlink(map);
+    rf_keymap_invalidate_map(1);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     two_remotes();
     one_remote();
     activities_dropped();
+    combined_device_with_plugin();
+    device_page_with_other_device();
     if (s_failures) {
         printf("[!] test_rf_ir_push: %d failure(s)\n", s_failures);
         return 1;

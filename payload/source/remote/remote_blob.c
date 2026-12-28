@@ -50,6 +50,7 @@ static struct {
     uint32_t contig;    /* every chunk below it is in */
     uint64_t last_ms;
     FILE *file;
+    uint32_t pos;       /* of file, UINT32_MAX when unknown */
 } s_blob;
 
 /* The answer to the last BLOB_END, for a repeated one (its ACK was lost while installing) */
@@ -101,8 +102,7 @@ static void send_ack(uint8_t seq, uint8_t status, uint8_t detail, bool with_cont
     rf_build_ack(&ack, g_remote_slot, seq, status);
     if (with_contig) {
         uint32_t c = blob_contig();
-        ack.payload[2] = (uint8_t)(c & 0xFF);
-        ack.payload[3] = (uint8_t)(c >> 8);
+        rf_put_contig(ack.payload, c);
         ack.payload[4] = RF_OTA_WINDOWED;
     } else {
         ack.payload[2] = detail;
@@ -114,8 +114,13 @@ static bool blob_write(uint32_t idx, const uint8_t *data, uint32_t len) {
     uint32_t off = idx * s_blob.chunk_bytes;
     if (off >= s_blob.size) return false;
     if (len > s_blob.size - off) len = s_blob.size - off;
-    if (!s_blob.file || fseek(s_blob.file, (long)off, SEEK_SET) != 0 || fwrite(data, 1, len, s_blob.file) != len)
+    /* a seek flushes: one for every chunk costs a write to flash for every 26 bytes */
+    if (!s_blob.file || (off != s_blob.pos && fseek(s_blob.file, (long)off, SEEK_SET) != 0) ||
+        fwrite(data, 1, len, s_blob.file) != len) {
+        s_blob.pos = UINT32_MAX;
         return false;
+    }
+    s_blob.pos = off + len;
     chunk_mark(idx);
     s_blob.last_ms = get_monotonic_ms();
     g_last_activity_time = time(NULL); /* a transfer keeps the remote awake */
@@ -140,6 +145,10 @@ static uint32_t le32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+/* A START comes in on the radio's thread, remote_blob_tick() runs in the main loop: between open and last_ms
+ * it saw 20 s without data now and then, closed the new blob, and the Hub waited until it gave up */
+static pthread_mutex_t s_start_lock = PTHREAD_MUTEX_INITIALIZER;
+
 static uint8_t blob_start(const rf_frame_t *f) {
     uint8_t fmt = f->payload[1];
     uint32_t size = le32(&f->payload[2]), crc = le32(&f->payload[6]);
@@ -148,9 +157,11 @@ static uint8_t blob_start(const rf_frame_t *f) {
     if (g_is_ota_updating) return RF_BLOB_BUSY;
     if (size == 0 || size > RF_BLOB_MAX_BYTES) return RF_BLOB_TOO_LARGE;
     bool same = s_blob.resumable && s_blob.k == k && s_blob.size == size && s_blob.crc == crc;
+    /* a resume is checked again (external power, an unconfirmed system), except the room: the
+     * part already received holds its share of it */
+    uint8_t st = k->accept(fmt, size, crc);
+    if (st != RF_BLOB_OK && (!same || st != RF_BLOB_NO_SPACE)) return st;
     if (!same) {
-        uint8_t st = k->accept(fmt, size, crc);
-        if (st != RF_BLOB_OK) return st;
         blob_close(false);
         memset(s_bitmap, 0, sizeof(s_bitmap));
         memset(&s_blob, 0, sizeof(s_blob));
@@ -168,6 +179,7 @@ static uint8_t blob_start(const rf_frame_t *f) {
         }
     }
     if (!s_blob.file) return RF_BLOB_NO_SPACE;
+    s_blob.pos = UINT32_MAX; /* a file kept open from before is anywhere */
     s_blob.open = true;
     s_blob.resumable = true;
     s_blob.contig = 0;
@@ -203,14 +215,15 @@ static bool blob_digest_ok(const uint8_t *want20) {
 bool remote_blob_handle_frame(const rf_frame_t *f) {
     switch (f->msg_type) {
         case RF_MSG_BLOB_START: {
+            pthread_mutex_lock(&s_start_lock);
             uint8_t st = blob_start(f);
+            pthread_mutex_unlock(&s_start_lock);
             rf_frame_t ack;
             rf_build_ack(&ack, g_remote_slot, f->seq, st);
             if (st == RF_BLOB_OK) {
                 ack.payload[4] = RF_OTA_WINDOWED;
                 uint32_t resume = s_blob.chunk_bytes == RF_OTA_DATA_BYTES ? blob_contig() : 0;
-                ack.payload[6] = (uint8_t)(resume & 0xFF);
-                ack.payload[7] = (uint8_t)(resume >> 8);
+                rf_put_resume(ack.payload, resume);
                 /* stop-and-wait senders read the 22-byte chunk to resume from in [2..3] */
                 uint32_t resume22 = s_blob.chunk_bytes == RF_BLOB_CHUNK_BYTES ? blob_contig() : 0;
                 ack.payload[2] = (uint8_t)(resume22 & 0xFF);
@@ -250,7 +263,8 @@ bool remote_blob_handle_frame(const rf_frame_t *f) {
                 status = s_blob.k->install(s_blob.k->path, &detail);
                 if (status != RF_BLOB_OK)
                     printf("[-] Blob kind %u not installed (status %u, %u)\n", (unsigned)s_blob.k->kind, status, detail);
-                blob_close(false);
+                /* taken off the cradle before the end: the whole file waits for the next START */
+                blob_close(status == RF_BLOB_NO_POWER);
             }
             s_end_status = status;
             s_end_detail = detail;
@@ -263,11 +277,13 @@ bool remote_blob_handle_frame(const rf_frame_t *f) {
 }
 
 void remote_blob_tick(uint64_t now_ms) {
+    if (pthread_mutex_trylock(&s_start_lock) != 0) return; /* a blob starts: the next tick sees it */
     if (s_blob.open && ms_since(now_ms, s_blob.last_ms) > BLOB_IDLE_MS) {
         printf("[*] Blob kind %u: no data for %d s, closed (kept for a resume)\n", (unsigned)s_blob.k->kind,
                BLOB_IDLE_MS / 1000);
         blob_close(true);
     }
+    pthread_mutex_unlock(&s_start_lock);
 }
 
 /* ---------------------------------------------------------------- remote -> Hub */

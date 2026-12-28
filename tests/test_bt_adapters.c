@@ -17,7 +17,19 @@
 #define BT_INSTANCE_MAP_FILE TEST_DIR "/bt_remote_map.json"
 #include "../payload/source/bt_adapters.c"
 #include "../payload/source/hub_btstack/bt_paths.c"
+/* the controllers bt_instance.c sees: the real ones, or s_fake_n fake ones (bus 1 USB, 3 UART) */
+static int s_fake_n, s_fake_bus[4];
+static int fake_hci_info(int dev, char addr[18], int *bus, int *up) {
+    if (!s_fake_n) return bt_adapters_hci_info(dev, addr, bus, up);
+    if (dev < 0 || dev >= s_fake_n) return -1;
+    if (addr) snprintf(addr, 18, "00:1B:DC:00:00:%02X", dev + 0x10);
+    if (bus) *bus = s_fake_bus[dev];
+    if (up) *up = 1;
+    return 0;
+}
+#define bt_adapters_hci_info fake_hci_info
 #include "../payload/source/hub_btstack/bt_instance.c"
+#undef bt_adapters_hci_info
 #include "../payload/source/hub_btstack/bt_status_json.h"
 
 #include <fcntl.h>
@@ -259,6 +271,23 @@ static void test_instance(void) {
     /* no adapter on the test machine has that address (no Bluetooth at all on CI) */
     CHECK(bt_instance_resolve_hci(why, sizeof(why)) == -1 && bt_instance_hci() == -1 && strstr(why, "not found"),
           "an address no adapter has, no hci: not opened (%s)", why);
+
+    /* a dongle (hci0) plugged in at boot, the Hub's radio on the UART (hci1); the dongle then taken
+     * out of the file, or the file deleted: default keeps the UART controller (btusb stays loaded
+     * until the next restart), not the dongle with another address */
+    s_fake_n = 2;
+    s_fake_bus[0] = 1;
+    s_fake_bus[1] = BT_I_HCI_UART;
+    write_file(BT_ADAPTERS_FILE, "{\"adapters\":[{\"id\":\"default\"}]}");
+    bt_instance_init("default", err, sizeof(err));
+    CHECK(bt_instance_resolve_hci(why, sizeof(why)) == 1, "one adapter left: the UART controller (%s)", why);
+    unlink(BT_ADAPTERS_FILE);
+    bt_instance_init("default", err, sizeof(err));
+    CHECK(bt_instance_resolve_hci(why, sizeof(why)) == 1, "no file: the UART controller (%s)", why);
+    /* no UART controller: hci0, as always */
+    s_fake_bus[1] = 1;
+    CHECK(bt_instance_resolve_hci(why, sizeof(why)) == 0, "no UART controller: hci0 (%s)", why);
+    s_fake_n = 0;
     bt_instance_list(stdout);
 }
 

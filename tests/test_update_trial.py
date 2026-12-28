@@ -100,6 +100,7 @@ echo @TAG@ >> @ROOT@/started
       eval "p=\\$pid_$s"
       [ -n "$p" ] && kill -0 $p 2>/dev/null && continue
       @ROOT@/data/harmony/bin/$s & eval "pid_$s=$!"
+      [ $s = hub_btstack ] && echo $! > @ROOT@/tmp/hub_btstack.pid
     done
     sleep 0.3
   done
@@ -128,11 +129,28 @@ exit $rc
 """
 
 
+RESERVED: list[socket.socket] = []
+
+
 def free_ports(count: int) -> list[int]:
-    socks = [socket.socket() for _ in range(count)]
-    for s in socks:
+    """Ports that no other test of this file gets while this one runs: they run side by side, each in its
+    own process, and a port is free again until the service of its test starts. With one port for two
+    tests, the old hub_daemon of the second ends at once, and the new one starts before the settings are kept"""
+    ports: list[int] = []
+    socks = []
+    while len(ports) < count:
+        s = socket.socket()
+        socks.append(s)   # open until the end: the next one is another port
         s.bind(("127.0.0.1", 0))
-    ports = [s.getsockname()[1] for s in socks]
+        port = s.getsockname()[1]
+        mark = socket.socket(socket.AF_UNIX)
+        try:
+            mark.bind(f"\0harmony_test_update_trial_{port}")   # no file; it goes with this process
+        except OSError:
+            mark.close()
+            continue
+        RESERVED.append(mark)
+        ports.append(port)
     for s in socks:
         s.close()
     return ports
@@ -141,6 +159,41 @@ def free_ports(count: int) -> list[int]:
 def boot_block() -> str:
     text = RCS.read_text()
     return text[text.index("# An update on trial"):text.index("# 1. Reboot counter")]
+
+
+@unittest.skipUnless(os.path.isdir("/proc/self"), "needs /proc")
+class BtstackInstances(unittest.TestCase):
+    def test_the_default_instance_counts(self):
+        """One hub_btstack per Bluetooth adapter: up takes the default one's pid file, not the first
+        pid of the program, so another instance neither hides a crash nor counts as a restart"""
+        text = TRIAL.read_text()
+        func = text[text.index("up() {"):]
+        func = func[:func.index("\n}\n") + 3]
+        with tempfile.TemporaryDirectory() as tmp:
+            for d in ("tmp", "data/harmony/bin"):
+                (pathlib.Path(tmp) / d).mkdir(parents=True)
+            prog = pathlib.Path(tmp) / "data/harmony/bin/hub_btstack"
+            subprocess.run(["cp", "/bin/sleep", str(prog)], check=True)
+            func = func.replace("/data/harmony", f"{tmp}/data/harmony").replace("/tmp/hub", f"{tmp}/tmp/hub")
+            pid_file = pathlib.Path(tmp) / "tmp/hub_btstack.pid"
+            procs = [subprocess.Popen([str(prog), "30"]) for _ in range(2)]
+            other, default = (p.pid for p in procs)
+            time.sleep(0.2)
+
+            def up() -> str:
+                return subprocess.run(["sh", "-c", f"pidof() {{ echo {other} {default}; }}\n{func}\nup hub_btstack"],
+                                      capture_output=True, text=True, timeout=10).stdout.strip()
+            try:
+                self.assertEqual(up(), "", "no default instance yet")
+                pid_file.write_text(f"{default}\n")
+                self.assertEqual(up(), str(default))
+                procs[1].kill()
+                procs[1].wait()
+                self.assertEqual(up(), "", "the default is gone, the other one runs")
+            finally:
+                for p in procs:
+                    p.kill()
+                    p.wait()
 
 
 @unittest.skipUnless(os.path.isdir("/proc/self"), "needs /proc")
@@ -617,6 +670,16 @@ class UpdateTrial(unittest.TestCase):
         self.assertEqual((self.data / "ethernet.conf").read_text(), "address 2\n")
         self.assertTrue((self.data / "ethernet.conf.prev").exists())
         self.assertEqual([i.name for i in images if i.exists()], [], "the old hub_rf would send them")
+
+    def test_the_config_version_with_its_push_revision(self):
+        """hub_rf writes "<version> <revision>": the version goes up, and without a revision a later
+        update to the new hub_rf pushes again"""
+        self.u.write(self.data / "config_version", "7\n")
+        self.at_the_fourth_start()
+        self.u.write(self.data / "config_version", "8 1\n")
+        self.assertEqual(self.boot_trial(), 0)
+        self.assert_old_is_back()
+        self.assertEqual((self.data / "config_version").read_text(), "9\n")
 
     # --- a going back that does not finish ---
 
@@ -1155,7 +1218,7 @@ class UpdateTrial(unittest.TestCase):
 
 
 def run_one(name: str) -> tuple[str, int, str]:
-    r = subprocess.run([sys.executable, __file__, f"UpdateTrial.{name}"], capture_output=True, text=True, timeout=600)
+    r = subprocess.run([sys.executable, __file__, name], capture_output=True, text=True, timeout=600)
     return name, r.returncode, r.stdout + r.stderr
 
 
@@ -1165,7 +1228,9 @@ if __name__ == "__main__":
     # each test waits for real seconds in a sandbox of its own: a few at a time
     bad = 0
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
-        for test, code, output in pool.map(run_one, unittest.TestLoader().getTestCaseNames(UpdateTrial)):
+        names = [f"{c.__name__}.{n}" for c in (BtstackInstances, UpdateTrial)
+                 for n in unittest.TestLoader().getTestCaseNames(c)]
+        for test, code, output in pool.map(run_one, names):
             print(f"{'ok' if code == 0 else 'FAIL'} {test}" + ("" if code == 0 else f"\n{output}"), flush=True)
             bad += code != 0
     sys.exit(1 if bad else 0)

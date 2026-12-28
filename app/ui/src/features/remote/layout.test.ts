@@ -115,6 +115,33 @@ describe('savedButtons', () => {
     expect(keypad.play?.command.id).toBe('c_1');
     const [key] = buttonKeys(grid, [combined], keypad);
     expect(key?.binding?.command).toEqual({ id: 'c_2', name: 'Play', transport: 'ir' });
+
+    // A binding made without the id still names the transport, as the Hub reads it.
+    const byTransport = { deviceId: '50', command: 'Play', transport: 'ir' };
+    expect(savedKey(byTransport, [combined])?.binding?.command.id).toBe('c_2');
+  });
+
+  it('finds the command as the Hub does before it folds names as the legacy remote', () => {
+    const device: Device = {
+      ...tv,
+      commands: [
+        { id: 'c_9', name: 'Quiet' },
+        { name: 'Volume+' },
+        { name: 'VolumeUp' },
+        '電源',
+        '消音',
+      ],
+    };
+    const sent = (command: string, more = {}) =>
+      savedKey({ deviceId: tv.id, command, ...more }, [device])?.binding?.command.name;
+
+    // Renamed since the key was bound.
+    expect(sent('Mute', { commandId: 'c_9' })).toBe('Quiet');
+    expect(sent('VolumeUp')).toBe('VolumeUp');
+    expect(sent('消音')).toBe('消音');
+    expect(sent('volume up')).toBe('Volume+');
+    // Names without a letter the legacy remote knows are not all the same one.
+    expect(sent('音量')).toBeUndefined();
   });
 
   it('keeps the fixed value of a Home Assistant command only, as the legacy remote sends it', () => {
@@ -145,6 +172,78 @@ describe('savedButtons', () => {
     expect(
       buttonKeys(grid, devices, bindKeys(devices)).map(({ binding }) => binding?.value),
     ).toEqual(['HDMI 2', 40, undefined, undefined]);
+  });
+
+  it('gives a Home Assistant button its step, which goes on while the button is held', () => {
+    const lamp: Device = {
+      id: '23',
+      name: 'Lamp',
+      type: 'HomeAssistant',
+      commands: [
+        { name: 'Brightness', kind: 'slider', by: true, ha: { key: 'brightness' } },
+        {
+          name: 'Temperature',
+          kind: 'slider',
+          by: true,
+          range: [15, 32],
+          step: 0.5,
+          unit: '°C',
+          ha: { key: 'temperature' },
+        },
+      ],
+    };
+    const grid = [
+      { deviceId: '23', command: 'Brightness', label: 'Dimmer', by: -5 },
+      { deviceId: '23', command: 'Brightness', label: 'Low', value: 0.2 },
+      { deviceId: '23', command: 'Brightness', label: 'Once', by: 5, holdRepeat: false },
+      // A target changes once per press, however the button is named.
+      { deviceId: '23', command: 'Temperature', label: 'Volume +', by: 1 },
+    ];
+    const keys = buttonKeys(grid, [lamp], bindKeys([lamp]));
+    // A step left on another device's command is not sent.
+    const tv: Device = { id: '25', name: 'TV', type: 'IR', commands: [{ name: 'Sleep' }] };
+    const [other] = buttonKeys([{ deviceId: '25', command: 'Sleep', by: 5 }], [tv], bindKeys([tv]));
+    expect(other?.binding).toEqual({ device: tv, command: { name: 'Sleep' } });
+    // The same target through a Combined device's command, and a command that sends once per press.
+    const room: Device = {
+      id: '24',
+      name: 'Room',
+      type: 'Combined',
+      commands: [
+        { name: 'Warmer', transport: 'ha', ha: { device: '23', key: 'temperature' } },
+        {
+          name: 'Once',
+          commandClass: 'fire_once',
+          transport: 'ha',
+          ha: { device: '23', key: 'brightness' },
+        },
+        { name: 'Light', transport: 'ha', ha: { device: '23', key: 'brightness' } },
+      ],
+    };
+    const through = ['Warmer', 'Once', 'Light'].map((command) => ({
+      deviceId: '24',
+      command,
+      by: 1,
+    }));
+    expect(
+      buttonKeys(through, [room, lamp], bindKeys([room, lamp])).map(({ repeats }) => repeats),
+    ).toEqual([false, false, true]);
+    expect(keys.map(({ binding }) => [binding?.value, binding?.by])).toEqual([
+      [undefined, -5],
+      [0.2, undefined],
+      [undefined, 5],
+      [undefined, 1],
+    ]);
+    expect(keys.map(({ repeats }) => repeats)).toEqual([true, false, false, false]);
+    // Without a label of its own, a button is named with its step.
+    const plain = [
+      { deviceId: '23', command: 'Brightness', by: 5 },
+      { deviceId: '23', command: 'Brightness', value: 0.2 },
+    ];
+    expect(buttonKeys(plain, [lamp], bindKeys([lamp])).map(({ label }) => label)).toEqual([
+      'Brightness +5 %',
+      'Brightness',
+    ]);
   });
 
   it('gives none for a layout an older legacy remote saved from every device', () => {

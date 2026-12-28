@@ -118,7 +118,7 @@ usb_wifi_dev() {
   _p=$(cat "$1/idProduct" 2>/dev/null)
   [ -n "$_v" ] && [ -n "$_p" ] || return 1
   grep -i "^alias usb:v${_v}p${_p}d" "/lib/modules/$(uname -r)/modules.alias" 2>/dev/null |
-    grep -q -e ' mt76x[02]u$' -e ' rtw88_88[0-9][0-9][abc]u$'
+    grep -q -e ' mt76x[02]u$' -e ' rtw88_88[0-9][0-9][abc]u$' -e ' mt79[0-9][0-9]u$' -e ' rtw89_88[0-9][0-9][a-z]u$'
 }
 
 # One line per USB device looked at (name, id, speed, class, and why it is taken or skipped), to
@@ -174,8 +174,19 @@ elif [ -n "$net_dev" ] && [ -f "$net_dev/idVendor" ]; then
       load_mod r8152.ko
       ;;
     0b95:1790|0b95:178a)
-      echo "[USB_ETH] Loading ASIX AX88179 driver..."
-      load_mod ax88179_178a.ko
+      _cdc=0
+      for _if in "$net_dev"/*:*; do
+        [ "$(cat "$_if/bInterfaceClass" 2>/dev/null)" = "02" ] && _cdc=1
+      done
+      if [ "$_cdc" = 1 ]; then
+        echo "[USB_ETH] Loading ASIX AX88179A/B CDC-NCM driver..."
+        load_mod usbnet.ko
+        load_mod cdc_ether.ko
+        load_mod cdc_ncm.ko
+      else
+        echo "[USB_ETH] Loading ASIX AX88179 driver..."
+        load_mod ax88179_178a.ko
+      fi
       ;;
     0b95:*|077b:2226|0846:1040)
       echo "[USB_ETH] Loading ASIX driver..."

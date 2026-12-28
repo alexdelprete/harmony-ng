@@ -45,7 +45,7 @@ static int page_count(void) {
 }
 
 static int current_page(void) {
-    return g_selected_activity / activity_page_size();
+    return activity_list_pos() / activity_page_size();
 }
 
 static bool sideways(void) {
@@ -166,7 +166,7 @@ bool home_scroll_tick(uint64_t ms) {
         int size = activity_page_size();
         int page = current_page() + (s.settle_to < 0 ? 1 : (s.settle_to > 0 ? -1 : 0));
         if (page < 0) page = 0;
-        if (page != current_page()) g_selected_activity = page * size;
+        if (page != current_page()) g_selected_activity = activity_list_first() + page * size;
         s.offset = 0;
         s.settling = false;
         return true;
@@ -253,19 +253,28 @@ static void browser_geometry(list_geom_t *g, int key, int y, int cnt, int select
     *g = (list_geom_t){ key, y, browser_page_size(), cnt, selected < 0 ? 0 : selected, vh, pitch, total_h };
 }
 
+/* Keys of the continuous home's lists: the rows and the grid of each page */
+enum { KEY_HOME_ROWS = 201, KEY_HOME_GRID, KEY_MUSIC_ROWS, KEY_MUSIC_GRID };
+
+static bool is_home_grid(int key) { return key == KEY_HOME_GRID || key == KEY_MUSIC_GRID; }
+
 static bool page_geometry(ui_view_t page, list_geom_t *g) {
-    if (g_theme.footer_navigation && g_menu_open && page == g_current_view) {
+    if (g_theme.footer_navigation && g_menu_open && page == ui_current_page()) {
         int count = ui_menu_item_count();
         *g = (list_geom_t){200, 38, count, count, g_menu_sel, 282, 54, count * 54};
         return true;
     }
-    if (home_scrolls_continuously() && page == VIEW_ACTIVITIES) {
+    if (home_scrolls_continuously() && (page == VIEW_ACTIVITIES || page == VIEW_MUSIC)) {
         /* Rows of the home layout: one activity per list row, a pair of tiles per grid row.
            Grid rows sit flush with the header and the footer, three whole rows to a screen. */
         bool grid = home_layout_is_grid();
-        int per = home_row_items(), rows = (activity_list_count() + per - 1) / per;
+        int first, count;
+        home_page_range(page, &first, &count);
+        int per = home_row_items(), rows = (count + per - 1) / per;
+        int selected = page == ui_current_page() ? g_selected_activity : home_page_selection(page);
+        int key = page == VIEW_MUSIC ? (grid ? KEY_MUSIC_GRID : KEY_MUSIC_ROWS) : (grid ? KEY_HOME_GRID : KEY_HOME_ROWS);
         int pitch = grid ? ACT_FOOTER_GRID_PITCH : STOCK_ROW_PITCH;
-        *g = (list_geom_t){ grid ? 202 : 201, UI_CONTENT_Y, 4, rows, g_selected_activity / per,
+        *g = (list_geom_t){ key, UI_CONTENT_Y, 4, rows, (selected - first) / per,
                             ui_content_bottom() - UI_CONTENT_Y, pitch,
                             grid ? (rows > 0 ? rows * pitch - ACT_CARD_GAP : 0) : rows * pitch };
         return true;
@@ -300,7 +309,7 @@ static bool page_geometry(ui_view_t page, list_geom_t *g) {
 }
 
 bool list_geometry(list_geom_t *g) {
-    return page_geometry(g_current_view, g);
+    return page_geometry(ui_current_page(), g);
 }
 
 static int list_max(const list_geom_t *g) {
@@ -315,6 +324,11 @@ static int clamp_scroll(const list_geom_t *g, int px) {
 /* A list shown for the first time opens on the page holding its selection. */
 static int initial_offset(const list_geom_t *g) {
     int top = 0;
+    if (is_home_grid(g->key)) {
+        /* The screen of three whole grid rows holding the selection */
+        int screen = FOOTER_GRID_ROWS * g->row_pitch;
+        return clamp_scroll(g, g->sel * g->row_pitch / screen * screen);
+    }
     if (g->key == 1) screen_btns_item_y(g->sel, &top, NULL, NULL);
     else if (g->key == 100) favorites_item_y(g->sel, &top, NULL, NULL);
     else top = g->sel * g->row_pitch;
@@ -323,7 +337,7 @@ static int initial_offset(const list_geom_t *g) {
 
 int list_render_offset(ui_view_t page, list_geom_t *g) {
     if (!page_geometry(page, g)) { *g = (list_geom_t){0}; return 0; }
-    if (page == g_current_view) return list_scroll_offset();
+    if (page == ui_current_page()) return list_scroll_offset();
     if (g->key == l.key) return clamp_scroll(g, l.scroll);
     return g->sel ? initial_offset(g) : 0;
 }
@@ -348,14 +362,7 @@ static bool list_sync(list_geom_t *g) {
     if (g->key != l.key) {
         l.key = g->key;
         l.tracking = l.dragging = l.caught = l.settling = false;
-        if (g->key == 202) {
-            /* The screen of three whole grid rows holding the selection */
-            int top = g->sel * g->row_pitch;
-            int screen = FOOTER_GRID_ROWS * g->row_pitch;
-            l.scroll = clamp_scroll(g, top / screen * screen);
-        } else {
-            l.scroll = initial_offset(g);
-        }
+        l.scroll = initial_offset(g);
     } else if (!l.dragging && !l.settling) {
         l.scroll = clamp_scroll(g, l.scroll);
     }
@@ -415,7 +422,7 @@ bool list_scroll_touch_move(int x, int y, uint64_t ms) {
 /* Lists come to rest with a row at the top. Original's footer lists scroll freely, apart
    from the grid with Display → Snap to rows on. */
 static bool snaps_to_rows(const list_geom_t *g) {
-    return !g_theme.footer_navigation || (g->key == 202 && g_snap_rows);
+    return !g_theme.footer_navigation || (is_home_grid(g->key) && g_snap_rows);
 }
 
 static int resting_offset(const list_geom_t *g, int px) {
@@ -484,7 +491,7 @@ void list_scroll_reveal(uint64_t ms) {
     else {
         int span = g.key != 200 && g_current_view == VIEW_DEVICE_BROWSER ? browser_row_span(g.sel) : 1;
         top = g.sel * g.row_pitch;
-        bot = top + span * g.row_pitch - (g.key == 202 ? ACT_CARD_GAP : LIST_ROW_GAP);
+        bot = top + span * g.row_pitch - (is_home_grid(g.key) ? ACT_CARD_GAP : LIST_ROW_GAP);
     }
     int target = l.scroll;
     if (top < l.scroll) target = top;

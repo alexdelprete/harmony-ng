@@ -59,6 +59,8 @@ void ui_clear_panel(void);
 void ui_empty(const char *title, const char *hint, const char *detail);
 /* The press highlight waits this long with the finger still before it shows */
 #define UI_PRESS_DELAY_MS 100
+/* A quick tap's press is drawn after its action only within this time */
+#define UI_TAP_PRESS_MS 250
 void ui_press_begin(void);
 void ui_press_cancel(void);
 /* ms until an armed press should show (0: now), -1 when none is waiting */
@@ -68,6 +70,8 @@ void ui_press_tick(uint64_t now_ms);
 /* A tap lifting before the delay: show its press now so the release ink can fade it.
  * Returns whether a frame is needed. */
 bool ui_press_show_for_tap(void);
+/* The action replaced the controls without changing screen_place(). */
+void ui_press_drop_tap(void);
 bool ui_press_was_drawn(void);
 bool ui_pressed(int x, int y, int w, int h);
 /* Overlay renderers already hold their own locks, so skip modal checks. */
@@ -150,6 +154,8 @@ void ui_page_marks(int x, int y, int pages, int pitch, int position, bool more_l
 int activity_pages(int *current);
 int ui_top_nav_pages(ui_view_t *out, int max, int *cur_idx);
 int ui_row_size_extra(void);
+int ui_row_icon_size(int size, int row_h, int room);
+int ui_row_icon_size_beside(int size, int row_h, const char *text, const font_aa_t *font, int w);
 int ui_tile_h(int w, int h);
 bool ui_draw_tile(int x, int y, int w, int h, const char *icon, const char *caption, uint16_t colour);
 int ui_screen_btn_row_h(void);
@@ -203,6 +209,13 @@ enum { SWITCH_ICON_Y = 46, SWITCH_ICON_SIZE = 70, SWITCH_LABEL_Y = 114, SWITCH_L
 void render_switching_view(void);
 
 void render_activities_screen(void);
+/* A page of the activity list, shown or beside the shown page */
+void render_activities_page(ui_view_t page);
+/* The reported state of the command a button or row sends (RF_MSG_UI_STATE), drawn over the
+ * card at x, y, w, h: on, an amber strip along the left edge, an amber dot in the top right
+ * corner, and the level ("45%") left of the dot when show_level and one is known; off, a hollow
+ * dot; unknown, nothing. Returns the width the mark takes at the right edge (0 for none). */
+int ui_draw_state_mark(int x, int y, int w, int h, uint8_t state, uint8_t level, bool show_level);
 void render_devices_screen(void);
 int screen_btns_hit(int x, int y, int scroll);
 void screen_btns_item_y(int idx, int *top_rel, int *bot_rel, int *total_h);
@@ -211,6 +224,8 @@ bool execute_confirmable_btn(uint8_t ctype, int filtered_idx);
 void screen_btn_touch_down(int x, int y, uint64_t now_ms);
 void screen_btn_touch_move(int x, int y);
 bool screen_btn_held(void);
+/* A screen button is held (for at most a minute): as gestures_key_held() */
+bool screen_btn_keeps_awake(void);
 void screen_btn_touch_tick(uint64_t now_ms);
 bool screen_btn_touch_up(void);
 /* A Home Assistant slider's track inside a command row (remote_ui_devices.c). It starts far enough
@@ -317,7 +332,27 @@ void ui_open_pairing_screen(void);
 void render_pairing_screen(void);
 void render_not_paired_screen(void);
 
+/* The page of ui_top_nav_pages() on the screen: g_current_view, or VIEW_MUSIC on the activity list
+ * while its Music page is up */
+ui_view_t ui_current_page(void);
+/* The activity list is two pages, Watch (VIEW_ACTIVITIES) and Music (VIEW_MUSIC): Activity Pages is
+ * on, there are activities of both kinds, and the layout is not the carousel, whose cards already
+ * use the sideways swipe */
+bool home_has_pages(void);
+/* Opens a page of the activity list; without two pages, the list */
+void home_open_page(ui_view_t page);
+/* The page of the activity list next to the running activity's commands and the device list */
+ui_view_t home_last_page(void);
+/* From the Watch page to the Music page; false when there is none to the right */
+bool home_next_page(void);
+/* The activity a page of the list opens on: an index into g_activities */
+int home_page_selection(ui_view_t page);
+/* The activities of a page of the list are g_activities[first .. first + count - 1] */
+void home_page_range(ui_view_t page, int *first, int *count);
+/* The shown page's first activity, how many it has, and the selection's place among them */
+int activity_list_first(void);
 int activity_list_count(void);
+int activity_list_pos(void);
 /* The pending switch's or power off's prompt: "Press <the Select key> to confirm" when a key armed
  * it, else "Tap again to confirm" */
 const char *activity_confirm_prompt(void);

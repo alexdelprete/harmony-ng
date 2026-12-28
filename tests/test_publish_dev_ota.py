@@ -280,6 +280,13 @@ class Publish(unittest.TestCase):
         for a in self.d.glob("art*"):
             shutil.rmtree(a)
 
+    def test_the_usb_stick_kernel_is_published(self):
+        art = self.artifact("4.0.0.58", extra={"kernel6/harmony-hub-usb.uImage": b"U" * 1000})
+        self.publish(art=art)
+        f = self.d / "out" / "pr" / "317"
+        self.assertTrue((f / "kernel6/harmony-hub-usb.uImage").is_file())
+        self.assertIn("kernel6/harmony-hub-usb.uImage", json.loads((f / "manifest.json").read_text())["files"])
+
     def test_publish_pr(self):
         r = self.publish()
         f = self.d / "out" / "pr" / "317"
@@ -306,14 +313,16 @@ class Publish(unittest.TestCase):
         self.assertEqual(idx["builds"][0]["title"], "t")
 
     def test_kernel_module_packages(self):
-        # docs/KERNEL_PACKAGES.md: the two packages of the 6.18 system, in the signed manifest
+        # docs/KERNEL_PACKAGES.md: the packages of the 6.18 system, in the signed manifest
         art = self.artifact("4.0.0.58", extra={"kernel6/pkg/usb-wifi.tar.gz": b"W" * 500,
                                                "kernel6/pkg/usb-storage.tar.gz": b"S" * 700,
+                                               "kernel6/pkg/usb-bluetooth.tar.gz": b"B" * 300,
                                                "kernel6/kbuild-id": b"5d939b7ffad8d448\n"})
         self.publish(art=art)
         m = json.loads((self.d / "out" / "pr" / "317" / "manifest.json").read_text())
         self.assertEqual(m["files"]["kernel6/pkg/usb-wifi.tar.gz"]["size"], 500)
         self.assertEqual(m["files"]["kernel6/pkg/usb-storage.tar.gz"]["size"], 700)
+        self.assertEqual(m["files"]["kernel6/pkg/usb-bluetooth.tar.gz"]["size"], 300)
         self.assertEqual(m["files"]["kernel6/kbuild-id"]["size"], 17)
 
     def test_platform_from_the_build(self):
@@ -515,6 +524,19 @@ class Publish(unittest.TestCase):
         cmd[cmd.index("--channel") + 1] = "pr:317"
         r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, OTA_DEV_SIGNING_KEY=DEV_SEED))
         self.assertIn("not a build folder", r.stdout)
+
+
+class KernelPackages(unittest.TestCase):
+    def test_every_kernel_package_is_published(self):
+        """each package of packages.list is in ALLOWED: a missing line drops it from dev builds silently"""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("publish_dev_ota", REPO_DIR / "scripts/publish_dev_ota.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        names = {line.split()[0] for line in (REPO_DIR / "build/kernel6/packages.list").read_text().splitlines()
+                 if line.strip() and not line.startswith("#")}
+        published = {n[len("kernel6/pkg/"):-len(".tar.gz")] for n in mod.ALLOWED if n.startswith("kernel6/pkg/")}
+        self.assertEqual(names, published)
 
 
 if __name__ == "__main__":

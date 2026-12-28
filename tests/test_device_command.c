@@ -60,9 +60,15 @@ static void test_cuts(void) {
     CHECK(strlen(text("requestId")) == 63); /* 64 bytes at most, 21 whole characters */
     CHECK(strlen(text("reason")) == 126);   /* 127 at most */
     CHECK(strcmp(text("value"), "HDMI 1") == 0);
+    CHECK(!cJSON_GetObjectItemCaseSensitive(g_ev, "by"));
     char *s = cJSON_PrintUnformatted(g_ev);
     CHECK(s && strlen(s) < 1024);
     free(s);
+    /* a slider changed by a step (12.4) */
+    dcmd_begin("3", "TV", "Brightness", "c_1", HW_BTN_ACTION_TAP);
+    dcmd_set_by(-2.5);
+    dcmd_end(DCMD_SENT, NULL);
+    CHECK(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(g_ev, "by")) == -2.5 && !text("value")[0]);
 }
 
 static void test_held(void) {
@@ -284,12 +290,103 @@ static void test_verdict(void) {
     dcmd_set_step_listener(NULL);
 }
 
+/* command_sent, for the plugins (docs/PLUGINS.md) */
+static cJSON *g_sent;
+static int g_nsent, g_wanted = 1;
+static void on_sent(cJSON *data) {
+    cJSON_Delete(g_sent);
+    g_sent = data;
+    g_nsent++;
+}
+static int sent_wanted(void) { return g_wanted; }
+static const char *sent_text(const char *key) {
+    const char *t = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(g_sent, key));
+    return t ? t : "-";
+}
+
+static void test_sent(void) {
+    dcmd_set_sent_listener(on_sent, sent_wanted);
+    dcmd_begin("3", "TV", "PowerOn", "c_1", HW_BTN_ACTION_TAP);
+    dcmd_set_transport("ir", NULL);
+    dcmd_set_does("on", NULL);
+    dcmd_set_number(5);
+    dcmd_end(DCMD_SENT, NULL);
+    CHECK(g_nsent == 1);
+    char *s = cJSON_PrintUnformatted(g_sent);
+    CHECK(s && strcmp(s, "{\"device\":\"3\",\"command\":\"PowerOn\",\"commandId\":\"c_1\",\"transport\":\"ir\","
+                         "\"action\":\"tap\",\"value\":5,\"origin\":\"api\",\"power\":\"on\"}") == 0);
+    free(s);
+    /* the event of the bus does not say what the command does */
+    CHECK(!cJSON_HasObjectItem(g_ev, "power") && !cJSON_HasObjectItem(g_ev, "input"));
+
+    dcmd_begin("3", "TV", "Hdmi", NULL, HW_BTN_ACTION_PRESS);
+    dcmd_set_transport("plugin", "samsung-tv");
+    dcmd_set_does(NULL, "HDMI 2");
+    dcmd_end(DCMD_ACKED, NULL);
+    CHECK(g_nsent == 2 && strcmp(sent_text("input"), "HDMI 2") == 0 && strcmp(sent_text("power"), "-") == 0 &&
+          strcmp(sent_text("plugin"), "samsung-tv") == 0 && strcmp(sent_text("commandId"), "-") == 0);
+    dcmd_begin("3", "TV", "PowerOn", NULL, HW_BTN_ACTION_RELEASE);
+    dcmd_set_does("on", NULL);
+    dcmd_end(DCMD_SENT, NULL);
+    CHECK(g_nsent == 3 && strcmp(sent_text("action"), "release") == 0 && strcmp(sent_text("power"), "-") == 0);
+
+    /* nothing left the Hub */
+    send_one("Mute", HW_BTN_ACTION_REPEAT);
+    static const char *const none[][2] = {{DCMD_FAILED, "x"}, {DCMD_SKIPPED, "x"}, {DCMD_SENT, DCMD_NOTHING_ON_RELEASE},
+                                          {DCMD_SENT, DCMD_DRY_RUN}};
+    for (int i = 0; i < 4; i++) {
+        dcmd_begin("3", "TV", "Mute", NULL, HW_BTN_ACTION_TAP);
+        dcmd_end(none[i][0], none[i][1]);
+    }
+    dcmd_begin("3", "TV", "Mute", NULL, HW_BTN_ACTION_TAP);
+    dcmd_drop();
+    CHECK(g_nsent == 3);
+
+    /* a verified step: told when the transport is done, the event of the bus waits */
+    int n = g_count;
+    dcmd_done(verified_step(50, "PowerOn"), DCMD_SENT, NULL);
+    CHECK(g_nsent == 4 && g_count == n && strcmp(sent_text("command"), "PowerOn") == 0);
+    dcmd_step_verdict(50, DCMD_FAILED, "still off");
+    CHECK(g_nsent == 4 && g_count == n + 1);
+
+    /* a transport whose result comes later tells it at once, and nobody tells it again */
+    dcmd_begin("3", "TV", "Ok", NULL, HW_BTN_ACTION_TAP);
+    dcmd_t *ev = dcmd_take();
+    cJSON *said = dcmd_sent_begin(ev);
+    CHECK(said && g_nsent == 4);
+    dcmd_done(ev, DCMD_ACKED, NULL); /* the reply was faster */
+    CHECK(g_nsent == 4);
+    dcmd_sent_tell(said, 1);
+    CHECK(g_nsent == 5 && strcmp(sent_text("command"), "Ok") == 0);
+    dcmd_begin("3", "TV", "Ok", NULL, HW_BTN_ACTION_TAP);
+    ev = dcmd_take();
+    dcmd_sent_tell(dcmd_sent_begin(ev), 0); /* it did not go out */
+    dcmd_done(ev, DCMD_FAILED, "plugin busy");
+    CHECK(g_nsent == 5 && dcmd_sent_begin(NULL) == NULL);
+
+    /* a slider changed by a step (docs/API.md 12.4): the plugin sees by how much */
+    CHECK(!cJSON_HasObjectItem(g_sent, "by"));
+    dcmd_begin("3", "Lamp", "Brightness", NULL, HW_BTN_ACTION_TAP);
+    dcmd_set_by(-5);
+    dcmd_end(DCMD_SENT, NULL);
+    CHECK(g_nsent == 6 && cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(g_sent, "by")) == -5 &&
+          !cJSON_HasObjectItem(g_sent, "value"));
+
+    g_wanted = 0; /* no plugin asks for it */
+    send_one("Mute", HW_BTN_ACTION_TAP);
+    CHECK(g_nsent == 6);
+    dcmd_set_sent_listener(NULL, NULL);
+    send_one("Mute", HW_BTN_ACTION_TAP);
+    cJSON_Delete(g_sent);
+}
+
 int main(void) {
     test_cuts();
     test_held();
     test_results();
     test_step_listener();
     test_verdict();
+    test_sent();
     cJSON_Delete(g_ev);
     printf("[%s] device_command event\n", g_fail ? "FAIL" : "PASS");
     return g_fail;

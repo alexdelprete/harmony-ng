@@ -20,6 +20,7 @@
 #include "ws_server.h"
 #include "hub_info.h"
 #include "bt_common.h"
+#include "bt_route.h"
 #include "remote_slots.h"
 #include "device_state.h"
 #include "ha_bridge.h"
@@ -38,6 +39,16 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+
+/* line to the key pipe of the hub_btstack of host tgt's adapter (bt_route.h): the device with that
+ * address decides; no target: the HID host role's */
+static int bt_pipe_to_host(const char *tgt, const char *line) {
+    bt_inst_id_t inst;
+    cfg_snap_t *snap = NULL;
+    bt_route_addr(config_store_devices_acquire(&snap), tgt, BT_ROLE_HID_HOST, inst);
+    config_store_release(&snap);
+    return hub_bt_pipe_send_to(inst, tgt, line);
+}
 
 #define RF_API_PORT 8092
 
@@ -683,6 +694,7 @@ static cJSON *activity_key_run(const cJSON *req, const char *action, int role, i
                 key_copy(sreq, res, "transport");
                 key_copy(sreq, res, "plugin");
                 key_copy(sreq, res, "value");
+                key_copy(sreq, res, "by");
                 cJSON_AddStringToObject(sreq, "cmdAction", ka);
             } else if (strcmp(run, "start_activity") == 0) {
                 key_copy(sreq, res, "activity");
@@ -799,13 +811,13 @@ int hub_cmd_key_list(int slot, int favorites, const char *activity, int detail, 
         *out = res;
         return 200;
     }
-    cJSON_Delete(res);
     cJSON *o = cJSON_CreateObject();
     if (o) {
         cJSON_AddBoolToObject(o, "ok", 0);
         cJSON_AddStringToObject(o, "reason", reason);
         cJSON_AddStringToObject(o, "error", text);
     }
+    cJSON_Delete(res);  /* after the copy: reason can point into it */
     *out = o;
     return code;
 }
@@ -904,6 +916,7 @@ static cJSON *execute(const cJSON *req, int role, int origin) {
         cJSON_AddBoolToObject(r, "sending", os.sending ? 1 : 0);
         if (os.queued[0]) cJSON_AddStringToObject(r, "queued", os.queued);
         else cJSON_AddNullToObject(r, "queued");
+        if (os.state == ORCH_STATE_STARTING || os.state == ORCH_STATE_STOPPING) cJSON_AddStringToObject(r, "target", os.target);
         orch_problem_json(&os.problem, r);
         return r;
     }
@@ -984,6 +997,11 @@ static cJSON *execute(const cJSON *req, int role, int origin) {
                       j_val->valueint != HW_VALUE_NONE;
         if (j_val && (cmd_count != 1 || num_repeats > 1 || hold_secs > 0.0))
             return ack(req, action, 0, 400, val_int ? "value takes a single command" : "value must be an integer");
+        /* "by" (12.4): how much a Home Assistant slider changes, instead of a value; one command too */
+        const cJSON *j_by = cJSON_GetObjectItemCaseSensitive(req, "by");
+        if (j_by && cJSON_IsNull(j_by)) j_by = NULL;
+        if (j_by && (cmd_count != 1 || num_repeats > 1 || hold_secs > 0.0))
+            return ack(req, action, 0, 400, "by takes a single command");
 
         /* a Home Assistant command learns its origin and the broker login from the context */
         ha_send_ctx_t hctx;
@@ -996,7 +1014,7 @@ static cJSON *execute(const cJSON *req, int role, int origin) {
         int ha_hold = btn_action == HW_BTN_ACTION_REPEAT && cmd_count == 1 && num_repeats <= 1 && hold_secs <= 0.0 &&
                       hw_device_command_ha_class_ref(dev_buf, 0, req_cmd_id, cmd_list[0][0] ? cmd_list[0] : NULL, req_tr,
                                                      req_plug, NULL, 0);
-        if (cmd_count == 1 && num_repeats <= 1 && hold_secs <= 0.0 && (j_val || ha_hold || !hub_mqtt_queue_busy())) {
+        if (cmd_count == 1 && num_repeats <= 1 && hold_secs <= 0.0 && (j_val || j_by || ha_hold || !hub_mqtt_queue_busy())) {
             /* a single tap waits for the integration's result (12.4), delivered later by the main
              * loop as update_check's reply is; a press, a live tap or a caller that waits inline
              * (HUB_CMD_ORIGIN_NONE) is answered when the command is handed over. The caller's own
@@ -1019,6 +1037,7 @@ static cJSON *execute(const cJSON *req, int role, int origin) {
                 }
             }
             hctx.value = j_val;
+            hctx.by = j_by;
             hctx.value_not_int = j_val && !val_int;
             if (d) {
                 hctx.wait = HA_WAIT_CALLBACK;
@@ -1166,7 +1185,7 @@ static cJSON *execute(const cJSON *req, int role, int origin) {
         } else {
             snprintf(line, sizeof(line), "KEY %s\n", k);
         }
-        int ok = hub_bt_pipe_send(tgt, line);
+        int ok = bt_pipe_to_host(tgt, line);
         return ok ? ack(req, action, 1, 200, NULL) : ack(req, action, 0, 503, "Bluetooth stack not running");
     }
     if (strcmp(action, "bt_text") == 0) {
@@ -1180,7 +1199,7 @@ static cJSON *execute(const cJSON *req, int role, int origin) {
         sprintf(line, "TEXT %s\n", t);
         /* one pipe line per command: a line break in the text would start another command */
         for (char *c = line + 5; *c && c[1]; c++) if (*c == '\n' || *c == '\r') *c = ' ';
-        int ok = hub_bt_pipe_send(tgt, line);
+        int ok = bt_pipe_to_host(tgt, line);
         free(line);
         return ok ? ack(req, action, 1, 200, NULL) : ack(req, action, 0, 503, "Bluetooth stack not running");
     }
@@ -1206,7 +1225,7 @@ static cJSON *execute(const cJSON *req, int role, int origin) {
         else if (strcasecmp(act, "up") == 0) snprintf(pipe_cmd, sizeof(pipe_cmd), "MOUSE_UP %s\n", bname);
         else if (strcasecmp(act, "wheel") == 0) snprintf(pipe_cmd, sizeof(pipe_cmd), "MOUSE_WHEEL %d\n", wheel);
         else snprintf(pipe_cmd, sizeof(pipe_cmd), "MOUSE %d %d %d %d\n", buttons, dx, dy, wheel);
-        int ok = hub_bt_pipe_send(tgt, pipe_cmd);
+        int ok = bt_pipe_to_host(tgt, pipe_cmd);
         return ok ? ack(req, action, 1, 200, NULL) : ack(req, action, 0, 503, "Bluetooth stack not running");
     }
     if (strcmp(action, "activity_key") == 0 || strcmp(action, "favorite") == 0)

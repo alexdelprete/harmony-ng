@@ -458,6 +458,16 @@ export function haKind(
   return (HA_KINDS as readonly string[]).includes(own.kind) ? (own.kind as HaKind) : 'unknown';
 }
 
+/** Whether the Hub sends a command only with a value: a Home Assistant slider or select (12.4). */
+export function takesValue(
+  device: Device,
+  command: DeviceCommand,
+  devices: readonly Device[],
+): boolean {
+  const kind = haKind(device, command, devices);
+  return kind === 'slider' || kind === 'select';
+}
+
 /**
  * Why a tap does not send a command, or null when it does (docs/API.md 12.2, 12.4): a slider or
  * a select takes a value, which only a remote key or an activity step carries (the Hub refuses a
@@ -468,9 +478,8 @@ export function unsentReason(
   command: DeviceCommand,
   devices: readonly Device[],
 ): MessageKey | null {
-  const kind = haKind(device, command, devices);
-  if (kind === 'slider' || kind === 'select') return 'devices.ha_needs_value';
-  return kind === 'unknown' ? 'devices.ha_unknown_kind' : null;
+  if (takesValue(device, command, devices)) return 'devices.ha_needs_value';
+  return haKind(device, command, devices) === 'unknown' ? 'devices.ha_unknown_kind' : null;
 }
 
 /** A command's title: a Home Assistant command's label, else its name. */

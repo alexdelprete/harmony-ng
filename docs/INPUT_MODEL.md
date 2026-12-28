@@ -90,7 +90,8 @@ Every device command has an effective command class that governs how `PRESS`, `R
     command ticks while held, at most every 300 ms; any other is sent once on the press, and a
     hold or release sends nothing). An explicit `"commandClass"` still counts.
 
-Users can override `"commandClass"` to `"repeatable"` or `"fire_once"` per command in the device editor (`devices.json`). Marking a **macro** `"repeatable"` re-runs the entire macro on each hold tick (every `300 ms` on touchscreen remotes), and marking an **HTTP/TCP** command `"repeatable"` queues one network request per hold tick.
+Users can override `"commandClass"` to `"repeatable"` or `"fire_once"` per command in the device editor (`devices.json`). Marking a **macro** `"repeatable"` re-runs the entire macro on each hold tick (every `300 ms` on touchscreen remotes), and marking an **HTTP/TCP** command `"repeatable"` queues one network request per hold tick. With `holdRepeatMs` on that HTTP/TCP command
+(docs/API.md 3.9), the Hub sends the requests at that interval instead, whatever the rate of the ticks.
 
 **Timed holds.** The class is about a key somebody keeps pressed, on a remote or in a live client. A
 hold with a time of its own (an activity or device sequence step with `hold`, a held macro step, Test
@@ -100,7 +101,9 @@ of `PowerToggle` in a sequence puts an Apple TV to sleep, while the same key hel
 fires once. The exceptions:
 - A command that cannot be held (HTTP, TCP, an MQTT pulse, a `BLE_ADV:` broadcast, a macro, a
   Bluetooth script, `Connect` / `Disconnect`) is sent once, on the press. An explicit `"repeatable"`
-  on an HTTP or TCP command, an MQTT pulse or a macro sends it again on every beat (300 ms).
+  on an HTTP or TCP command, an MQTT pulse or a macro sends it again on every beat (300 ms); an
+  HTTP or TCP command with `holdRepeatMs` is sent at that interval instead, at most `holdMaxSteps`
+  times when that is set.
 - A Home Assistant command follows its own class (above); with an explicit `"fire_once"` it is sent
   once.
 - `"action": "hold"` on `<base>/send_command` without a hold time: nobody asked for its 0.5 s, so the
@@ -113,7 +116,7 @@ fires once. The exceptions:
 | **Infrared (`ir`)** | `pressMinRepeats` frames | Start `ir_hold_thread` (`START` + `min_parts`) | Extend deadline (`+600 ms`); with `repeatPerHold`, also send one step once a step's length of silence has passed | Stop loop + `IR_BLOB_FINISH` | `TAP` on `PRESS`; no-op on `REPEAT`/`RELEASE` |
 | **Bluetooth HID (`bt`)** | `KEY`/`KBD`/`CONSUMER`/`PS3` (`40 ms` auto-release) | `*_DOWN` (host repeats natively up to `10 s`) | No-op (host repeats) | `RELEASE`/`CONSUMER_UP`/`KEYUP` | `TAP` on `PRESS`; no-op on `REPEAT`/`RELEASE` |
 | **Plugins (`plugin`)** | `"action": "tap"` datagram | `"action": "press"` datagram | `"action": "repeat"` datagram | `"action": "release"` datagram | `"action": "tap"` on `PRESS`; no-op on `REPEAT`/`RELEASE` |
-| **HTTP / TCP (`http`, `tcp`)** | Single async request | Single async request | No-op | No-op | Same (always one-shot) |
+| **HTTP / TCP (`http`, `tcp`)** | Single async request | Single async request | Another async request; with `holdRepeatMs`, extend the deadline (`+600 ms`) of the hold, whose requests the Hub paces | Nothing sent; with `holdRepeatMs`, the paced hold ends | `TAP` on `PRESS`; no-op on `REPEAT`/`RELEASE` |
 | **BLE Adv (`BLE_ADV:`)** | Single `adv <hex>` | Single `adv <hex>` | No-op | No-op | Same (always one-shot) |
 | **MQTT Device (`mqtt`)** | Pulse `"1"` then `"0"` | Pulse `"1"` then `"0"` | No-op | No-op | Same (always one-shot) |
 | **Home Assistant (`ha`)** | One `ha_command` (waits for the result only for a REST, WebSocket or MQTT tap, 12.4) | One `ha_command` | Another `ha_command` only for a `step` command, one in flight, at most every 300 ms | Nothing sent; the held key ends | `TAP` on `PRESS`; no-op on `REPEAT`/`RELEASE` (only with an explicit `"commandClass"`) |

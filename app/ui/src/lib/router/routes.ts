@@ -522,7 +522,7 @@ export const routes: readonly AppRoute[] = [
 ];
 
 /**
- * Old addresses. The new web UI used `#/setup`, but the legacy interface people bookmarked
+ * Old addresses. The retired v3 web UI used `#/setup`, but the legacy interface people bookmarked
  * (android-app/) uses a bare view id with no slash (`#control`), so both are covered here.
  */
 export const redirects: readonly Redirect[] = [
@@ -610,7 +610,7 @@ export const redirects: readonly Redirect[] = [
     reason: 'System administration lives under Settings, System.',
   },
 
-  // Old setup addresses of the previous web UI (frontend/src/router.js).
+  // Old setup addresses of the retired v3 web UI.
   { from: '/setup', to: '/settings', reason: 'The old Setup tab is now Settings.' },
   {
     from: '/setup/activities',
@@ -627,8 +627,8 @@ export const redirects: readonly Redirect[] = [
     to: '/settings/integrations',
     reason: 'MQTT and Home Assistant live under Settings, Integrations.',
   },
-  // Every other Setup section of the previous web UI (SETUP_ITEMS in
-  // frontend/src/views/setup/index.js, plus its mobile menu), following docs/UI_DESIGN.md 6.3.
+  // Every other Setup section of the retired v3 web UI, plus its mobile menu, following
+  // docs/UI_DESIGN.md 6.3.
   { from: '/setup/menu', to: '/settings', reason: 'The old Setup menu is the Settings tab.' },
   {
     from: '/setup/harmony-search',

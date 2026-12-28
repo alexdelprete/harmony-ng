@@ -71,6 +71,8 @@ int device_state_report(const cJSON *obj, int sender, cJSON **answer) {
     if (answer) *answer = NULL;
     return 200;
 }
+int plugin_mgr_is_on_demand(const char *plugin_id) { (void)plugin_id; return 0; }
+int plugin_mgr_send_on_demand(const char *plugin_id, const char *json_payload, plugin_drop_fn drop, const char *req_id, unsigned seq) { (void)plugin_id; (void)json_payload; (void)drop; (void)req_id; (void)seq; return -1; }
 
 const cJSON *get_device_list_acquire(struct cfg_snap **snap) {
     if (!s_mock_devs) {
@@ -189,6 +191,10 @@ int net_action_send(const cJSON *dev, const cJSON *cmd, const char *dev_id, cons
     s_net_route = g_ha_ctx ? g_ha_ctx->route : -1;
     record_ev(dev_id, command, "tap", "http");
     return 0;
+}
+int net_action_send_action(const cJSON *dev, const cJSON *cmd, const char *dev_id, const char *dev_name, const char *command, int action, int live_key, key_trace_t *trace) {
+    if (action == HW_BTN_ACTION_RELEASE) return 0;
+    return net_action_send(dev, cmd, dev_id, dev_name, command, live_key, trace);
 }
 
 static void test_command_class_matrix(void) {

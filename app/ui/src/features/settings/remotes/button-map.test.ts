@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { setLocale } from '../../../lib/i18n/index.svelte';
 import type { Activity, Device, RemoteSlotMap } from '../../../lib/services/types';
 import {
+  actionKindOf,
   buildAction,
   emptyButtonMap,
   formFor,
@@ -164,6 +165,27 @@ describe('button-map', () => {
     // A script binding comes from elsewhere: the editor keeps it as it is.
     const script = { type: 'script', script: 'lights.sh' };
     expect(buildAction(form({ action: 'script' }), { devices, existing: script })).toEqual(script);
+  });
+
+  it('binds a press to its event only, without the command it had', () => {
+    const eventOnly = { type: 'event_only', action: 'event_only' };
+    const slider = { type: 'command', action: 'device_cmd', deviceId: '1', command: 'Dim', by: 5 };
+    for (const stage of ['short', 'longPress', 'doublePress'] as const) {
+      const draft = stage === 'short' ? slider : { [stage]: slider };
+      const fields = {
+        ...formFor(draft, stage, devices, activities),
+        action: 'event_only' as const,
+      };
+      expect(buildAction(fields, { devices, existing: slider })).toEqual(eventOnly);
+
+      const stored = stage === 'short' ? eventOnly : { [stage]: eventOnly };
+      expect(formFor(stored, stage, devices, activities).action).toBe('event_only');
+    }
+    // As the Hub reads it: "type" counts when there is no "action".
+    expect(actionKindOf({ type: 'event_only' })).toBe('event_only');
+    expect(summarizeBinding({ ...eventOnly, longPress: eventOnly }, names)).toBe(
+      'Event only (no command) · Long press: Event only (no command)',
+    );
   });
 
   it('reads the sleep minutes a number field gives, typed, emptied or out of range', () => {
@@ -406,6 +428,19 @@ describe('button-map', () => {
     expect(summarizeBinding({ action: 'device_cmd', deviceId: '1', command: 'Mute' }, names)).toBe(
       'TV › Mute',
     );
+    // "+" and "-" of one slider differ by their step, which another command ignores.
+    const lamp: Device = {
+      id: '30',
+      name: 'Lamp',
+      type: 'HomeAssistant',
+      commands: [{ name: 'Brightness', kind: 'slider', by: true, ha: { key: 'brightness' } }],
+    };
+    const dim = { action: 'device_cmd', deviceId: '30', command: 'Brightness', by: 5 };
+    const all = { activities, devices: [...devices, lamp] };
+    expect(summarizeBinding({ ...dim, longPress: { ...dim, by: -5 } }, all)).toBe(
+      'Lamp › Brightness +5 % · Long press: Lamp › Brightness -5 %',
+    );
+    expect(summarizeBinding({ ...dim, deviceId: '1', command: 'Mute' }, all)).toBe('TV › Mute');
   });
 });
 
@@ -438,5 +473,35 @@ describe('emptyButtonMap', () => {
     };
     expect(emptyButtonMap(map as unknown as RemoteSlotMap, true)).toBe(true);
     expect(emptyButtonMap(map as unknown as RemoteSlotMap)).toBe(false);
+  });
+
+  it('keeps the step of a slider the catalog does not mark now, when the key is saved', () => {
+    const lamp: Device = {
+      id: '30',
+      name: 'Lamp',
+      type: 'HomeAssistant',
+      commands: [{ name: 'Brightness', kind: 'slider', ha: { key: 'brightness' } }],
+    };
+    const existing = { action: 'device_cmd', deviceId: '30', command: 'Brightness', by: -5 };
+    const opened = formFor(existing, 'short', [lamp], []);
+    expect(buildAction(opened, { devices: [lamp], existing })).toMatchObject({ by: -5 });
+    // A command that is no slider keeps what was stored too, which the Hub ignores.
+    const plain = { ...lamp, commands: [{ name: 'Brightness', ha: { key: 'brightness' } }] };
+    const same = formFor(existing, 'short', [plain], []);
+    expect(buildAction(same, { devices: [plain], existing })).toMatchObject({ by: -5 });
+  });
+
+  it('starts a new one on a command its picker offers', () => {
+    const lamp: Device = {
+      id: '30',
+      name: 'Lamp',
+      type: 'HomeAssistant',
+      commands: [
+        { name: 'BrightnessUp', ha: { key: 'bright_up' } },
+        { name: 'Brightness', kind: 'slider', by: true, ha: { key: 'brightness' } },
+      ],
+    };
+    expect(formFor({}, 'short', [lamp], []).commandIndex).toBe('1');
+    expect(formFor({}, 'short', [{ ...lamp, commands: [] }], []).commandIndex).toBe('');
   });
 });

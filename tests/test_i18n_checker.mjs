@@ -1,8 +1,8 @@
-// frontend/scripts/i18n-check.js fails on: a translation that loses, adds or repeats a
+// android-app/scripts/i18n-check.js fails on: a translation that loses, adds or repeats a
 // {placeholder}; a key missing in one language file; a key asked for through tf(), tfHtml(), ui.t() or
 // t(cond ? 'a' : 'b') that does not exist; a call whose values do not match the {placeholders} of the
 // English text; a machine-translated.json entry naming an unknown key.
-// Works on a copy of the new UI's language files in a temporary folder: no browser, no Hub.
+// Works on a copy of the legacy UI's language files in a temporary folder: no browser, no Hub.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -12,13 +12,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { makeChecker } from './webui_fake_dom.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const checker = join(root, 'frontend/scripts/i18n-check.js');
+const checker = join(root, 'android-app/scripts/i18n-check.js');
 const t = makeChecker('i18n checker');
 
 function makeApp() {
   const dir = mkdtempSync(join(tmpdir(), 'hng-i18n-'));
   mkdirSync(join(dir, 'src'));
-  cpSync(join(root, 'frontend/src/i18n'), join(dir, 'src/i18n'), { recursive: true });
+  cpSync(join(root, 'android-app/src/i18n'), join(dir, 'src/i18n'), { recursive: true });
   return dir;
 }
 function run(dir) {
@@ -72,7 +72,9 @@ await t.check('a key missing in one language file fails, even if the code does n
   try {
     const nl = join(dir, 'src/i18n/nl.js');
     const lines = readFileSync(nl, 'utf8').split('\n');
-    const i = lines.findIndex(l => /^\s*"[a-z0-9_]+"\s*:/.test(l));
+    // a key outside the machine-translated list, whose own check would fail too
+    const listed = new Set(JSON.parse(readFileSync(join(dir, 'src/i18n/machine-translated.json'), 'utf8')).nl);
+    const i = lines.findIndex(l => { const m = l.match(/^\s*"([a-z0-9_]+)"\s*:/); return m && !listed.has(m[1]); });
     const key = lines[i].match(/"([a-z0-9_]+)"/)[1];
     lines.splice(i, 1);
     writeFileSync(nl, lines.join('\n'));

@@ -212,12 +212,16 @@ describe('NetworkScreen', () => {
     renderScreen(http);
     expect(
       await screen.findByText(
-        'A USB Wi-Fi 5 adapter plugged in at start becomes the Hub’s Wi-Fi, with 5 GHz networks.',
+        'A USB Wi-Fi 5, 6 or 7 adapter plugged in at start becomes the Hub’s Wi-Fi, with 5 GHz networks. Wi-Fi 6 and 7 work only when the system is on a USB stick.',
       ),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('switch', { name: 'USB Wi-Fi adapter' }));
     // Not saved yet: the text still follows what the Hub stores.
-    expect(screen.queryByText('On, but no adapter was found at the last start.')).toBeNull();
+    expect(
+      screen.queryByText(
+        'On, but no adapter was taken at the last start. Wi-Fi 6 and 7 adapters work only when the system is on a USB stick.',
+      ),
+    ).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Save Ethernet and IP address' }));
     await waitFor(() =>
       expect(http.post.mock.calls[0]?.[1]).toMatchObject({ usb_wifi_adapter: true }),
@@ -225,7 +229,9 @@ describe('NetworkScreen', () => {
 
     // Stored on, the Hub found no adapter at its last start.
     expect(
-      await screen.findByText('On, but no adapter was found at the last start.'),
+      await screen.findByText(
+        'On, but no adapter was taken at the last start. Wi-Fi 6 and 7 adapters work only when the system is on a USB stick.',
+      ),
     ).toBeInTheDocument();
   });
 

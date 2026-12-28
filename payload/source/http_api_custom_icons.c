@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "http_api_custom_icons.h"
+#include "icon_trim.h"
 #include "platform.h"
 #include "http_server.h"
 #include "http_util.h"
@@ -73,10 +74,25 @@ static size_t b64_decode_buffer(const char *src, size_t src_len, uint8_t *dst, s
 #endif
 #define CUSTOM_ICON_USB_MARKER "/cache/kernel6/usb-storage"
 
-/* Matches http_api_network.c: non-empty /cache/kernel6/usb-storage means /data is on a USB stick. */
-static int custom_icons_usb_storage_active(void) {
+/* /data is on a USB stick: a system U-Boot-NG booted from the stick (harmony.usb= in the kernel
+ * arguments), or the old data-on-stick mode until rc.sh converts it (non-empty
+ * /cache/kernel6/usb-storage, as http_api_network.c reads it) */
+int custom_icons_data_on_usb(void) {
     struct stat sb;
-    return stat(CUSTOM_ICON_USB_MARKER, &sb) == 0 && sb.st_size > 0;
+    if (stat(CUSTOM_ICON_USB_MARKER, &sb) == 0 && sb.st_size > 0) return 1;
+    const char *path = "/proc/cmdline";
+#ifdef TEST_HARNESS
+    const char *t = getenv("HARMONY_PROC_CMDLINE");
+    if (t && t[0]) path = t;
+#endif
+    char line[1024] = "";
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    if (!fgets(line, sizeof(line), f)) line[0] = '\0';
+    fclose(f);
+    for (char *p = line; (p = strstr(p, "harmony.usb=")); p++)
+        if (p == line || p[-1] == ' ') return 1;
+    return 0;
 }
 
 static void custom_icons_get_limits(size_t *max_bytes, size_t *max_count, size_t *max_total) {
@@ -84,7 +100,7 @@ static void custom_icons_get_limits(size_t *max_bytes, size_t *max_count, size_t
     *max_bytes = CUSTOM_ICON_MAX_BYTES;
     *max_count = CUSTOM_ICONS_MAX_COUNT;
     *max_total = CUSTOM_ICONS_MAX_TOTAL;
-    if (!PLATFORM_OS_MANAGED && !custom_icons_usb_storage_active()) return;
+    if (!PLATFORM_OS_MANAGED && !custom_icons_data_on_usb()) return;
     if (config_store_get_settings(&s) != 0) return;
     if (s.custom_icon_max_bytes >= 4096 && s.custom_icon_max_bytes <= 262144) {
         *max_bytes = (size_t)s.custom_icon_max_bytes;
@@ -300,6 +316,17 @@ int http_api_custom_icons_handle(int client_fd, const char *method, const char *
                 }
             }
             closedir(d);
+        }
+        /* the archive's icons in use, kept when it went (icon_trim.c): stock images too */
+        DIR *sd = opendir(ICON_TRIM_STOCK_DIR);
+        if (sd) {
+            struct dirent *de;
+            while ((de = readdir(sd)) != NULL) {
+                size_t nlen = strlen(de->d_name);
+                if (de->d_name[0] != '.' && nlen > 4 && strcmp(de->d_name + nlen - 4, ".png") == 0)
+                    cJSON_AddItemToArray(arr, cJSON_CreateString(de->d_name));
+            }
+            closedir(sd);
         }
         const char *cust_dir = "/data/harmony/custom_icons";
         DIR *cd = opendir(cust_dir);

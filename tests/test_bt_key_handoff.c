@@ -38,7 +38,11 @@ const char *orch_get_current_activity(void) { return "1"; }
 void hub_events_emit(hub_event_type_t type, cJSON *payload) { (void)type; cJSON_Delete(payload); }
 /* HTTP/TCP devices (net_action.c): none in these tests */
 int net_action_send(const cJSON *dev, const cJSON *cmd, const char *dev_id, const char *dev_name, const char *command, int live_key, key_trace_t *trace) { (void)trace; (void)dev; (void)cmd; (void)dev_id; (void)dev_name; (void)command; (void)live_key; return 0; }
+int net_action_send_action(const cJSON *dev, const cJSON *cmd, const char *dev_id, const char *dev_name, const char *command, int action, int live_key, key_trace_t *trace) { (void)action; return net_action_send(dev, cmd, dev_id, dev_name, command, live_key, trace); }
 int device_state_report(const cJSON *obj, int sender, cJSON **answer) { (void)obj; (void)sender; if (answer) *answer = NULL; return 200; }
+#include "../payload/source/plugin_mgr.h"
+int plugin_mgr_is_on_demand(const char *plugin_id) { (void)plugin_id; return 0; }
+int plugin_mgr_send_on_demand(const char *plugin_id, const char *json_payload, plugin_drop_fn drop, const char *req_id, unsigned seq) { (void)plugin_id; (void)json_payload; (void)drop; (void)req_id; (void)seq; return -1; }
 int plugin_mgr_output_plugin_state(const char *plugin_id) { (void)plugin_id; return 0; }
 /* The device list: hw_action.c takes a copy today; with the shared-snapshot change it takes a
  * reference instead. Both forms are here so this test builds either way. */
@@ -168,7 +172,8 @@ static int take_writes(char out[4][256]) {
 static char s_script[128];
 static int s_scripts;
 static int s_script_rc;
-static int take_script(const char *device_id, const char *bdaddr, const char *script) {
+static int take_script(const char *device_id, const char *inst, const char *bdaddr, const char *script) {
+    (void)inst;
     s_scripts++;
     snprintf(s_script, sizeof(s_script), "%s %s %s", device_id, bdaddr, script);
     return s_script_rc;

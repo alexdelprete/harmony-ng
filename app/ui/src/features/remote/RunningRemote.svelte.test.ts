@@ -122,6 +122,29 @@ describe('RunningRemote', () => {
     for (const stop of stops.splice(0)) stop();
   });
 
+  it('has the volume above the arrows and three keys below', async () => {
+    const order = (names: string[]) => {
+      const buttons = screen.getAllByRole('button');
+      return names.map((name) => buttons.indexOf(screen.getByRole('button', { name })));
+    };
+    const { user, sends } = setup();
+    await findKeypad();
+    const keys = order(['Volume down', 'Mute', 'Volume up', 'Up', 'OK', 'Home', 'Back', 'Exit']);
+    expect(keys).toEqual([...keys].sort((a, b) => a - b));
+    const below = screen.getByRole('group', { name: 'Below the arrows' });
+    expect(within(below).getAllByRole('button')).toHaveLength(3);
+    await user.click(within(below).getByRole('button', { name: 'Exit' }));
+    expect(sends()).toEqual([expect.objectContaining({ command: 'Exit' })]);
+  });
+
+  it('shows no row below the arrows when its places are empty', async () => {
+    const record = { sections: [{ keys: [{ key: 'back' }] }] };
+    setup({ layouts: { layouts: { web_activity_1101: record } } });
+    await findKeypad();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled();
+    expect(screen.queryByRole('group', { name: 'Below the arrows' })).toBeNull();
+  });
+
   it('remembers the layout from App settings, and keeps volume and mute on both pages', async () => {
     const settings = render(AppSettingsScreen);
     const choice = await screen.findByRole('combobox', { name: 'Control layout' });
@@ -133,13 +156,16 @@ describe('RunningRemote', () => {
     const keypad = within(await findKeypad());
     expect(screen.queryByRole('combobox', { name: 'Control layout' })).toBeNull();
     expect(keypad.getByRole('tabpanel', { name: 'Navigation' })).toBeVisible();
-    expect(keypad.queryByRole('button', { name: 'Exit' })).toBeNull();
+    // The places below the arrows are on their page.
+    expect(keypad.getByRole('button', { name: 'Exit' })).toBeEnabled();
+    expect(keypad.queryByRole('button', { name: 'Menu' })).toBeNull();
     const volume = keypad.getByRole('group', { name: 'Vol' });
     expect(within(volume).getByRole('button', { name: 'Volume up' })).toBeEnabled();
     await user.click(keypad.getByRole('tab', { name: 'Other keys' }));
     expect(keypad.getByRole('tabpanel', { name: 'Other keys' })).toBeVisible();
     expect(keypad.queryByRole('button', { name: 'OK' })).toBeNull();
-    expect(keypad.getByRole('button', { name: 'Exit' })).toBeEnabled();
+    expect(keypad.queryByRole('button', { name: 'Exit' })).toBeNull();
+    expect(keypad.getByRole('button', { name: 'Menu' })).toBeEnabled();
     expect(within(volume).getByRole('button', { name: 'Volume down' })).toBeEnabled();
     await user.click(within(volume).getByRole('button', { name: 'Mute' }));
     expect(sends().at(-1)?.command).toBe('Mute');
@@ -627,6 +653,56 @@ describe('RunningRemote', () => {
         { deviceId: tv.id, command: 'VolumeUp', live: true },
         { deviceId: marantz.id, command: 'VolumeDown', live: true },
       ]);
+    });
+
+    it('sends the step of a key the map gives a slider, clicked, held and from the keyboard', async () => {
+      const dimmer: Device = {
+        id: '3009',
+        name: 'Dimmer',
+        type: 'HomeAssistant',
+        commands: [{ name: 'Brightness', kind: 'slider', by: true, ha: { key: 'brightness' } }],
+      };
+      const step = (by: number) => ({
+        action: 'device_cmd',
+        deviceId: dimmer.id,
+        command: 'Brightness',
+        by,
+      });
+      const { sends, user } = setup({
+        devices: [marantz, streamer, tvWithVolume, dimmer],
+        maps: {
+          1: { activities: { [movieActivity.id]: { VolumeUp: step(5), DirectionUp: step(-5) } } },
+        },
+      });
+      const keypad = await findKeypad();
+      const volumeUp = within(keypad).getByRole('button', { name: 'Volume up' });
+      const sent = { deviceId: dimmer.id, command: 'Brightness', live: true };
+
+      await user.click(volumeUp);
+      expect(sends()).toEqual([{ ...sent, by: 5 }]);
+      // Enter on the key, or a screen reader's press: a click without a pointer.
+      await fireEvent.click(volumeUp, { detail: 0 });
+      expect(sends()).toEqual([
+        { ...sent, by: 5 },
+        { ...sent, by: 5 },
+      ]);
+
+      vi.useFakeTimers();
+      await fireEvent.pointerDown(volumeUp, { button: 0 });
+      await vi.advanceTimersByTimeAsync(REPEAT_DELAY_MS + HOLD_BEAT_MS);
+      await fireEvent.pointerUp(volumeUp, { button: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      await fireEvent.keyDown(keypad, { key: 'ArrowUp' });
+      await vi.advanceTimersByTimeAsync(REPEAT_DELAY_MS + HOLD_BEAT_MS);
+      await fireEvent.keyUp(keypad, { key: 'ArrowUp' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sends().slice(2)).toEqual(
+        [5, -5].flatMap((by) =>
+          ['press', 'hold', 'release'].map((action) =>
+            expect.objectContaining({ ...sent, action, by }),
+          ),
+        ),
+      );
     });
 
     it('sends a key saved in the layout over the step’s choice', async () => {

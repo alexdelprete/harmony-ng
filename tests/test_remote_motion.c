@@ -540,6 +540,77 @@ static void pull_pad(void) {
     transition_reset();
 }
 
+/* A tap quicker than the press delay: its command goes out with no frame in front of it.
+ * The frame after the action draws the press, and the next one fades it with the release ink. */
+static void quick_tap(void) {
+    transition_reset();
+    g_touch_enabled = g_screen_on = can_flip = true;
+    g_current_view = VIEW_ACTIVITIES;
+    g_is_switching_activity = g_touch_is_down = false;
+    g_touch_down_x = 66;
+    g_touch_down_y = UI_CONTENT_Y + 16;
+    assert(transition_prepare(screen_place()) == TRANSITION_NONE);
+    render_frame();
+    memcpy(a, g_backbuffer, FB_SIZE);
+    /* lift before the delay: nothing is drawn yet, so the action is not kept waiting */
+    g_touch_is_down = true;
+    ui_press_begin();
+    g_screen_dirty = false;
+    assert(ui_press_show_for_tap() && g_screen_dirty);
+    ui_press_cancel();
+    g_touch_is_down = false;
+    /* the action has run; its frame shows the press */
+    assert(transition_prepare(screen_place()) == TRANSITION_NONE);
+    g_screen_dirty = false;
+    render_frame();
+    assert(ui_press_was_drawn() && memcmp(g_backbuffer, a, FB_SIZE) && g_screen_dirty);
+    /* and the frame after fades it */
+    assert(transition_prepare(screen_place()) == TRANSITION_RELEASE);
+    g_screen_dirty = false;
+    render_frame();
+    assert(!ui_press_was_drawn() && !memcmp(g_backbuffer, a, FB_SIZE) && !g_screen_dirty);
+    transition_reset();
+    /* an action that opens another page: no press is drawn on the new page */
+    g_touch_is_down = true;
+    ui_press_begin();
+    assert(ui_press_show_for_tap());
+    ui_press_cancel();
+    g_touch_is_down = false;
+    g_current_view = VIEW_SETTINGS;
+    g_settings_subview = SETTINGS_VIEW_CATEGORIES;
+    render_frame();
+    assert(!ui_press_was_drawn());
+    render_frame();
+    memcpy(b, g_backbuffer, FB_SIZE);
+    /* a screen that stayed off past the action shows no old press when it comes back */
+    g_touch_is_down = true;
+    ui_press_begin();
+    assert(ui_press_show_for_tap());
+    ui_press_cancel();
+    g_touch_is_down = false;
+    now += UI_TAP_PRESS_MS;
+    render_frame();
+    assert(!ui_press_was_drawn() && !memcmp(g_backbuffer, b, FB_SIZE));
+
+    /* Continue replaces the choices without changing the settings page. */
+    g_settings_subview = SETTINGS_VIEW_FACTORY_RESET;
+    g_factory_reset_stage = 0;
+    g_touch_down_y = SETTINGS_BOTTOM_Y + SETTINGS_ACTION_H / 2;
+    g_touch_is_down = true;
+    ui_press_begin();
+    assert(ui_press_show_for_tap());
+    ui_press_cancel();
+    g_touch_is_down = false;
+    execute_settings_action(1);
+    assert(g_factory_reset_stage == 1);
+    render_frame();
+    assert(!ui_press_was_drawn());
+    g_factory_reset_stage = 0;
+    g_settings_subview = SETTINGS_VIEW_CATEGORIES;
+    g_current_view = VIEW_ACTIVITIES;
+    transition_reset();
+}
+
 static void presses(void) {
     g_touch_enabled = true;
     g_physical_nav_enabled = false;
@@ -558,7 +629,7 @@ static void presses(void) {
     assert(!ui_pressed(12, 38, 100, 48) && !g_screen_dirty && ui_press_wait_ms(now + 60) == UI_PRESS_DELAY_MS - 60);
     ui_press_cancel(); /* the swipe moved on first: nothing was shown, so no frame is asked for */
     assert(!g_screen_dirty && ui_press_wait_ms(now) == -1 && !ui_press_show_for_tap());
-    /* a quick tap lifting before the delay shows its press at once, for the release ink */
+    /* a quick tap queues its press for the frame after the action */
     ui_press_begin();
     assert(ui_press_show_for_tap() && g_screen_dirty && ui_pressed(12, 38, 100, 48));
     assert(!ui_press_show_for_tap() && ui_press_wait_ms(now) == -1);
@@ -674,11 +745,12 @@ int main(void) {
     playback();
     drag();
     feedback();
+    quick_tap();
     launch();
     pull_pad();
     presses();
     firmware_update();
     scroll_pacing();
-    puts("[+] Remote motion: drag, reverse, commit, cancel, scroll preservation, pad drag, interrupt, repaint, wake, pan failure, switch, Hub result, icon lifetime, key release, presses");
+    puts("[+] Remote motion: drag, reverse, commit, cancel, scroll preservation, pad drag, interrupt, repaint, wake, pan failure, switch, Hub result, icon lifetime, key release, presses, quick tap");
     return 0;
 }

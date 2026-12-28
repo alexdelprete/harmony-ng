@@ -71,6 +71,14 @@ static void copy_net_cmd_fields(const cJSON *p, cJSON *cmd) {
         cJSON_DeleteItemFromObjectCaseSensitive(cmd, keys[i]);
         cJSON_AddStringToObject(cmd, keys[i], j->valuestring);
     }
+    /* paced repeat of a held key (3.9): 0 removes it, config_sanitize.c clamps it */
+    static const char *const nums[] = { "holdRepeatMs", "holdMaxSteps" };
+    for (size_t i = 0; i < sizeof(nums) / sizeof(nums[0]); i++) {
+        const cJSON *j = cJSON_GetObjectItemCaseSensitive(p, nums[i]);
+        if (!cJSON_IsNumber(j)) continue;
+        cJSON_DeleteItemFromObjectCaseSensitive(cmd, nums[i]);
+        cJSON_AddNumberToObject(cmd, nums[i], j->valuedouble);
+    }
     /* the command's own headers (an empty array removes them) */
     const cJSON *h = cJSON_GetObjectItemCaseSensitive(p, "httpHeaders");
     if (cJSON_IsArray(h)) {

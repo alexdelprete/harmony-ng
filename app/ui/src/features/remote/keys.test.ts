@@ -183,5 +183,9 @@ describe('keys and their targets', () => {
       repeats: false,
     });
     expect(keyTarget(roleKey('stop', bindings))).toBe('Stop: no device here has this key');
+    const command = { name: 'Brightness', kind: 'slider', by: true, ha: { key: 'brightness' } };
+    const light: Device = { id: '23', name: 'Lamp', type: 'HomeAssistant', commands: [command] };
+    const volumeUp = { device: light, command, by: 5, unit: '%' };
+    expect(keyTarget(roleKey('volumeUp', { volumeUp }))).toBe('Volume up → Lamp · Brightness +5 %');
   });
 });

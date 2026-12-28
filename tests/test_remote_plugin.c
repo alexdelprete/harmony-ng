@@ -3,12 +3,16 @@
  * staged beside the installed version, the room check, and the list the Hub asks for (with the
  * remote's free space at its end), the archive checks before root unpacks a package (no link,
  * no "../" or absolute name), file modes, and the owner of the work folder and of a USB request.
+ * Also the idle check of the main loop while a blob starts, here and in remote_blob.c, and
+ * remote_blob.c's resume: on battery (a kind that needs external power) and above chunk 65535.
  *
  * Built with the plugin folders in a test folder (-DRPLUGIN_THEME_DIR=... see the suite) and
  * -Wl,--wrap= for statvfs (the free space), uname (a Linux 6.18 kernel), rf_send_frame (what goes
- * to the Hub) and the app runtime calls that need root (the --check under another uid). */
+ * to the Hub), get_monotonic_ms (the clock) and the app runtime calls that need root (the --check
+ * under another uid). */
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +25,7 @@
 
 #include "rf_proto.h"
 #include "sha256.h"
+#include "remote_blob.h"
 #include "remote_plugin.h"
 #include "remote_plugin_app.h"
 #include "remote_plugin_pkg.h"
@@ -84,6 +89,30 @@ int __wrap_lstat(const char *path, struct stat *st) {
     return rc;
 }
 void __wrap_remote_plugin_app_prepare_data(const char *dir) { (void)dir; }
+
+/* The clock: the real one, or s_clock when it is set. A blob START reads it between "the blob is
+ * open" and "its time is set"; with s_gap_tick set the main loop's check runs once right there, in
+ * a thread of its own as on the remote, so the test hits that gap every time. */
+static uint64_t s_clock;
+static void (*s_gap_tick)(void);
+static bool (*s_gap_active)(void);
+static bool s_gap_open; /* the check really ran with the blob open */
+static void *gap_thread(void *tick) {
+    (*(void (**)(void))tick)();
+    return NULL;
+}
+uint64_t __real_get_monotonic_ms(void);
+uint64_t __wrap_get_monotonic_ms(void) {
+    if (s_gap_tick && s_gap_active()) {
+        void (*tick)(void) = s_gap_tick;
+        s_gap_tick = NULL; /* once: the check reads the clock too */
+        pthread_t t;
+        if (pthread_create(&t, NULL, gap_thread, &tick) != 0) { perror("pthread_create"); exit(2); }
+        pthread_join(t, NULL);
+        s_gap_open = true;
+    }
+    return s_clock ? s_clock : __real_get_monotonic_ms();
+}
 
 /* ---------------------------------------------------------------- files */
 
@@ -236,6 +265,103 @@ static uint32_t le32(const uint8_t *p) {
 /* ---------------------------------------------------------------- the checks */
 
 uid_t remote_plugin_proc_uid(pid_t pid); /* remote_plugin_app.c, the real /proc reader */
+
+static uint8_t gap_accept(uint8_t fmt, uint32_t size, uint32_t crc) {
+    (void)fmt; (void)size; (void)crc;
+    return RF_BLOB_OK;
+}
+static uint8_t gap_install(const char *path, uint8_t *detail) {
+    (void)path; (void)detail;
+    return RF_BLOB_OK;
+}
+static const remote_blob_kind_t s_gap_kind = { 0x7E, TEST_ROOT "/gap.blob", gap_accept, gap_install };
+static void blob_tick(void) { remote_blob_tick(s_clock); }
+
+/* A kind that takes a blob only on external power, as the system update */
+static bool s_on_power = true, s_pw_no_room;
+static uint8_t pw_accept(uint8_t fmt, uint32_t size, uint32_t crc) {
+    (void)fmt; (void)size; (void)crc;
+    return !s_on_power ? RF_BLOB_NO_POWER : s_pw_no_room ? RF_BLOB_NO_SPACE : RF_BLOB_OK;
+}
+static int s_pw_installed;
+static uint8_t pw_install(const char *path, uint8_t *detail) {
+    (void)path; (void)detail;
+    if (!s_on_power) return RF_BLOB_NO_POWER;
+    s_pw_installed++;
+    return RF_BLOB_OK;
+}
+static const remote_blob_kind_t s_pw_kind = { 0x7D, TEST_ROOT "/pw.blob", pw_accept, pw_install };
+
+static uint8_t *pw_data(uint32_t chunks) {
+    uint8_t *d = malloc((size_t)chunks * RF_OTA_DATA_BYTES);
+    for (uint32_t i = 0; i < chunks * RF_OTA_DATA_BYTES; i++) d[i] = (uint8_t)(i * 7 + (i >> 9));
+    return d;
+}
+static uint32_t pw_crc(const uint8_t *d, size_t n) {
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) {
+        c ^= d[i];
+        for (int j = 0; j < 8; j++) c = (c >> 1) ^ ((c & 1) ? 0xEDB88320u : 0u);
+    }
+    return ~c;
+}
+/* the answer to a START (status, and the chunk to resume from) */
+static uint8_t pw_start(uint32_t size, uint32_t crc, uint32_t *resume) {
+    uint8_t sp[10] = { s_pw_kind.kind, RF_BLOB_FMT_RAW, (uint8_t)size, (uint8_t)(size >> 8), (uint8_t)(size >> 16),
+                       (uint8_t)(size >> 24), (uint8_t)crc, (uint8_t)(crc >> 8), (uint8_t)(crc >> 16), (uint8_t)(crc >> 24) };
+    rf_frame_t f;
+    rf_build_frame(&f, 1, RF_MSG_BLOB_START, 0x51, RF_FLAG_ACK_REQ, sp, sizeof(sp));
+    s_nsent = 0;
+    remote_blob_handle_frame(&f);
+    if (resume) *resume = s_nsent ? rf_get_resume(s_sent[0].payload) : 0xFFFFFFFFu;
+    return s_nsent ? s_sent[0].payload[1] : 0xFF;
+}
+static void pw_chunks(const uint8_t *d, uint32_t from, uint32_t to) {
+    uint8_t pkt[32] = { 0x20, 1, 0x12, 1 };
+    for (uint32_t i = from; i < to; i++) {
+        pkt[4] = (uint8_t)(0x60 | (i & 0x0F));
+        pkt[5] = (uint8_t)((i >> 4) & 0xFF);
+        memcpy(&pkt[6], &d[(size_t)i * RF_OTA_DATA_BYTES], RF_OTA_DATA_BYTES);
+        remote_blob_data(pkt);
+    }
+}
+static uint8_t pw_end(const uint8_t *d, size_t n) {
+    uint8_t ep[21] = { 1 }, dg[32];
+    sha256_hash(d, n, dg);
+    memcpy(&ep[1], dg, 20);
+    rf_frame_t f;
+    rf_build_frame(&f, 1, RF_MSG_BLOB_END, 0x52, RF_FLAG_ACK_REQ, ep, sizeof(ep));
+    s_nsent = 0;
+    remote_blob_handle_frame(&f);
+    return s_nsent ? s_sent[0].payload[1] : 0xFF;
+}
+
+/* A START while the main loop checks for a quiet blob: the check must not take the time of the blob
+ * before for the new one's and close it, right after the Hub got its OK. idle_ms: a time after
+ * which the check does close a quiet blob. */
+static void start_in_the_gap(const char *who, uint8_t kind, bool (*handle)(const rf_frame_t *),
+                             bool (*active)(void), void (*tick)(void), uint32_t idle_ms) {
+    char what[128];
+    uint8_t sp[10] = { kind, RF_BLOB_FMT_TGZ, 100, 0, 0, 0, 1, 2, 3, 4 };
+    rf_frame_t f;
+    rf_build_frame(&f, 1, RF_MSG_BLOB_START, 0x50, RF_FLAG_ACK_REQ, sp, sizeof(sp));
+    s_clock = __real_get_monotonic_ms() + 3600 * 1000; /* the time of the blob before is long ago */
+    s_nsent = 0;
+    s_gap_open = false;
+    s_gap_active = active;
+    s_gap_tick = tick;
+    handle(&f);
+    s_gap_tick = NULL;
+    snprintf(what, sizeof(what), "%s: the idle check runs while the START sets the blob's time", who);
+    CHECK(s_gap_open, what);
+    snprintf(what, sizeof(what), "%s: the START is taken and the new blob stays open", who);
+    CHECK(s_nsent == 1 && s_sent[0].payload[1] == RF_BLOB_OK && active(), what);
+    s_clock += idle_ms;
+    tick();
+    snprintf(what, sizeof(what), "%s: without data the check closes it later", who);
+    CHECK(!active(), what);
+    s_clock = 0;
+}
 
 int main(void) {
     char err[192], p[300];
@@ -587,6 +713,48 @@ int main(void) {
     CHECK(!remote_plugin_theme_installed("evil") && !exists(RPLUGIN_TRIGGER_DIR "/trigger_plugin_install"),
           "a request file of another uid is ignored, and removed");
     CHECK(strcmp(usb_install(), "ok\n") == 0 && remote_plugin_theme_installed("evil"), "remote_ui's own request installs");
+
+    /* last: the check of the USB requests, once a second, has seen the later clock after this */
+    start_in_the_gap("a package", RF_BLOB_KIND_PLUGIN, remote_plugin_handle_frame, remote_plugin_blob_active,
+                     remote_plugin_tick, RPLUGIN_BLOB_IDLE_MS + 1);
+    remote_blob_register(&s_gap_kind);
+    start_in_the_gap("another blob", s_gap_kind.kind, remote_blob_handle_frame, remote_blob_active, blob_tick, 60001);
+
+    /* taken off the cradle before the end: the whole blob waits, and a resumed START is checked too */
+    {
+        remote_blob_register(&s_pw_kind);
+        const uint32_t n = 40;
+        uint8_t *d = pw_data(n);
+        uint32_t crc = pw_crc(d, n * RF_OTA_DATA_BYTES), resume = 0;
+        s_on_power = true;
+        CHECK(pw_start(n * RF_OTA_DATA_BYTES, crc, &resume) == RF_BLOB_OK && resume == 0, "a blob on external power starts");
+        pw_chunks(d, 0, n);
+        s_on_power = false;
+        CHECK(pw_end(d, n * RF_OTA_DATA_BYTES) == RF_BLOB_NO_POWER && exists(s_pw_kind.path),
+              "END on battery: refused, the received blob is kept");
+        CHECK(pw_start(n * RF_OTA_DATA_BYTES, crc, NULL) == RF_BLOB_NO_POWER, "a START that resumes is refused on battery");
+        s_on_power = true;
+        s_pw_no_room = true; /* the received part holds the room the check asks for */
+        CHECK(pw_start(n * RF_OTA_DATA_BYTES, crc, &resume) == RF_BLOB_OK && resume == n,
+              "back on the cradle: it resumes at its end, also when the room check would refuse a new one");
+        s_pw_no_room = false;
+        CHECK(pw_end(d, n * RF_OTA_DATA_BYTES) == RF_BLOB_OK && s_pw_installed == 1, "and installs");
+        free(d);
+    }
+    /* a resume above chunk 65535 (a blob over 1.7 MB): 24 bits */
+    {
+        const uint32_t n = 70000, have = 65537;
+        uint8_t *d = pw_data(n);
+        uint32_t crc = pw_crc(d, (size_t)n * RF_OTA_DATA_BYTES), resume = 0;
+        CHECK(pw_start(n * RF_OTA_DATA_BYTES, crc, &resume) == RF_BLOB_OK && resume == 0, "a 1.8 MB blob starts");
+        pw_chunks(d, 0, have);
+        CHECK(pw_end(d, (size_t)n * RF_OTA_DATA_BYTES) == RF_BLOB_BAD_DIGEST, "END before the last chunk: refused, kept");
+        CHECK(pw_start(n * RF_OTA_DATA_BYTES, crc, &resume) == RF_BLOB_OK && resume == have,
+              "the next START resumes at chunk 65537");
+        pw_chunks(d, have, n);
+        CHECK(pw_end(d, (size_t)n * RF_OTA_DATA_BYTES) == RF_BLOB_OK && s_pw_installed == 2, "the rest arrives whole");
+        free(d);
+    }
 
     snprintf(p, sizeof(p), "%s", TEST_ROOT);
     rmrf(p);

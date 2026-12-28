@@ -50,6 +50,9 @@ void rf_send_long_press_feedback(uint8_t slot, const char *button);
 void rf_sync_cache_invalidate(void);
 /* A new config version: every remote that reports another one asks for the push */
 void rf_config_version_bump(void);
+/* At hub_rf's start: the saved config version. One saved under another RF_PUSH_REVISION, or by a
+ * hub_rf that had none, is raised once, so every remote asks for what this hub_rf pushes. */
+void rf_config_version_load(void);
 /* At hub_rf's start: the old Physical Button Nav switch of the remote settings becomes navigation
  * keys in the remote maps (rf_migrate_physical_nav()); a slot that changed raises the config
  * version so the remotes get the keys. Returns how many slots changed. */
