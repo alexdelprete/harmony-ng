@@ -1,9 +1,11 @@
 #define _GNU_SOURCE
 #include "rf_push_queue.h"
 #include "rf_spi.h"
+#include "rf_blob.h"
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 /* Streamed push (remotes with RF_CAP_STREAM_PUSH), the config counterpart of the windowed OTA:
@@ -81,6 +83,35 @@ static int push_stream(uint8_t slot, push_queue_t *q) {
     return rc;
 }
 
+/* The queue as one blob (RF_BLOB_KIND_CONFIG), over a radio with large frames. 0 when the remote has it, 1 when
+ * it goes as frames (a remote that does not know the kind, another blob on its way), -1 when it failed. */
+static int push_blob(uint8_t slot, const push_queue_t *q) {
+    if (!rf_radio_large() || q->count == 0) return 1;
+    uint8_t *buf = malloc((size_t)q->count * (2 + sizeof(q->frames[0].payload)));
+    if (!buf) return 1;
+    size_t len = 0;
+    for (int i = 0; i < q->count; i++) {
+        const rf_frame_t *f = &q->frames[i];
+        size_t n = sizeof(f->payload);
+        while (n > 0 && f->payload[n - 1] == 0) n--;
+        buf[len++] = f->msg_type;
+        buf[len++] = (uint8_t)n;
+        memcpy(&buf[len], f->payload, n);
+        len += n;
+    }
+    uint8_t status = 0;
+    char err[96];
+    uint64_t t0 = get_monotonic_ms();
+    rf_blob_result_t r = rf_blob_send_buf(buf, len, slot, RF_BLOB_KIND_CONFIG, RF_BLOB_FMT_RAW, "config", &status, err, sizeof(err));
+    free(buf);
+    if (r == RF_BLOB_SENT) {
+        printf("[+] Config to slot %d: %d frames as %zu bytes in %llu ms\n", slot, q->count, len,
+               (unsigned long long)(get_monotonic_ms() - t0));
+        return 0;
+    }
+    return r == RF_BLOB_LOCAL || (r == RF_BLOB_REFUSED && (status == RF_BLOB_BAD_KIND || status == RF_BLOB_BUSY || status == RF_BLOB_NO_SPACE)) ? 1 : -1;
+}
+
 /* Config frames are lost when the CC2544 NAKs a send; retry until the remote ACKs. */
 static int rf_send_config_frame(rf_frame_t *frame) {
     for (int attempt = 1; attempt <= 3; attempt++) {
@@ -131,7 +162,8 @@ int push_queue_send(uint8_t slot, uint8_t config_ver, push_queue_t *q) {
     usleep(20000);
 
     if (stream) {
-        if (push_stream(slot, q) != 0) return -1;
+        int rc = push_blob(slot, q);
+        if (rc < 0 || (rc > 0 && push_stream(slot, q) != 0)) return -1;
         int dev_cmds = 0;
         for (int i = 0; i < q->count; i++) {
             if (q->frames[i].msg_type == RF_MSG_DEVICE_CMD_CHUNK) dev_cmds++;

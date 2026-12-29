@@ -3,9 +3,10 @@
 // CSP rules out an inline one. initTheme() (src/lib/design/theme.svelte.ts) takes over once the
 // app runs; "system" is left to the media query in tokens.css.
 // An app theme plugin ("plugin:<id>") comes from the copy the app saved when it last applied it
-// (harmony-ng.theme-plugin): its base theme and its tokens. The app saves only values it has
-// checked (src/lib/design/app-theme.ts); the character set and the functions are checked again
-// here, since anything in storage could have been changed.
+// (harmony-ng.theme-plugin), a theme imported from a file ("imported") from harmony-ng.theme-imported:
+// its base theme and its tokens. The app saves only values it has checked
+// (src/lib/design/app-theme.ts); the character set and the functions are checked again here, since
+// anything in storage could have been changed.
 try {
   const root = document.documentElement;
   const theme = localStorage.getItem('harmony-ng.theme');
@@ -17,11 +18,12 @@ try {
   ) {
     root.dataset.theme = theme;
     root.style.colorScheme = theme === 'light' ? 'light' : 'dark';
-  } else if (theme && theme.startsWith('plugin:')) {
-    const saved = JSON.parse(localStorage.getItem('harmony-ng.theme-plugin') || 'null');
+  } else if (theme === 'imported' || (theme && theme.startsWith('plugin:'))) {
+    const key = theme === 'imported' ? 'theme-imported' : 'theme-plugin';
+    const saved = JSON.parse(localStorage.getItem('harmony-ng.' + key) || 'null');
     if (
       saved &&
-      'plugin:' + saved.id === theme &&
+      (theme === 'imported' || 'plugin:' + saved.id === theme) &&
       (saved.base === 'dark' || saved.base === 'light') &&
       saved.tokens &&
       typeof saved.tokens === 'object'

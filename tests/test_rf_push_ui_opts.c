@@ -21,6 +21,8 @@
  *   activity 11: none of its three go). Device 16 (the last an older remote has) as the only
  *   warm-up device of activity 1: the older remote gets that Warmup step.
  * A fourth push: which activities are music (RF_ACT_FLAG_MUSIC), with and without a map.
+ * Then the pages the user named (RF_MSG_ACT_PAGE), only to a remote with RF_CAP9_ACT_PAGES.
+ * Then the app each activity opens with (RF_MSG_ACT_APP), only to a remote with RF_CAP9_ACT_APPS.
  * Same harness as test_rf_push_button_icons.c: the real hub_rf sources, /dev/rfspi a socket pair,
  * a radio thread that ACKs every frame. */
 #undef main
@@ -421,6 +423,58 @@ int main(void) {
         run_push();
         CHECK(act_flags_of(1, "2") == RF_ACT_FLAG_MUSIC && act_flags_of(1, "3") == RF_ACT_FLAG_MUSIC && act_flags_of(1, "1") == -1,
               "a slot without a map still learns what is music");
+    }
+
+    /* pages of the user: in the activities' order; one without a page, or with a fifth, is on the first */
+    {
+        write_file("/data/harmony/config/activities.json",
+                   "{\"activities\": [{\"id\": \"1\", \"name\": \"A\"}, {\"id\": \"2\", \"name\": \"B\", \"page\": \"TV\"},"
+                   " {\"id\": \"3\", \"name\": \"C\", \"page\": \"Theater\"}, {\"id\": \"4\", \"name\": \"D\", \"page\": \"TV\"},"
+                   " {\"id\": \"5\", \"name\": \"E\", \"page\": \"Sofa evening room x\"}, {\"id\": \"6\", \"name\": \"F\", \"page\": \"Four\"},"
+                   " {\"id\": \"7\", \"name\": \"G\", \"page\": \"Five\"}, {\"id\": \"8\", \"name\": \"H\", \"page\": 3}]}");
+        g_remote_versions[0].caps9 |= RF_CAP9_ACT_PAGES;
+        g_config_version = 12;
+        run_push();
+        static const struct { const char *name; uint32_t activities; } want[] = {
+            { "TV", 0x01 | 0x02 | 0x08 | 0x40 | 0x80 }, { "Theater", 0x04 }, { "Sofa evening room x", 0x10 }, { "Four", 0x20 },
+        };
+        CHECK(count_type(1, RF_MSG_ACT_PAGE) == 4, "four pages go out");
+        for (int i = 0; i < 4; i++) {
+            const frame_t *pg = nth_type(1, RF_MSG_ACT_PAGE, i);
+            CHECK(pg && pg->p[0] == i && pg->p[1] == 4 && strncmp((const char *)&pg->p[6], want[i].name, 19) == 0 &&
+                  (pg->p[2] | (uint32_t)pg->p[3] << 8 | (uint32_t)pg->p[4] << 16 | (uint32_t)pg->p[5] << 24) == want[i].activities,
+                  "a page with its name and its activities");
+        }
+        CHECK(count_type(2, RF_MSG_ACT_PAGE) == 0, "a remote that does not know pages gets none");
+
+        write_file("/data/harmony/config/activities.json", "{\"activities\": [{\"id\": \"1\", \"name\": \"A\"}, {\"id\": \"2\", \"name\": \"B\", \"page\": \"\"}]}");
+        g_config_version = 13;
+        run_push();
+        CHECK(count_type(1, RF_MSG_ACT_PAGE) == 0, "no names, no pages");
+    }
+
+    /* the app an activity opens with (startApp): by the activity's place in the list */
+    {
+        write_file("/data/harmony/config/activities.json", "{\"activities\": [{\"id\": \"7\", \"name\": \"A\"}, {\"id\": \"10\", \"name\": \"B\"},"
+                   " {\"id\": \"8\", \"name\": \"C\"}, {\"id\": \"9\", \"name\": \"D\"}, {\"id\": \"11\", \"name\": \"E\"}, {\"id\": \"12\", \"name\": \"F\"}]}");
+        static const char map[] = "{\"activities\": {\"-1\": {\"startApp\": \"off\"}, \"10\": {\"startApp\": \"roon\", \"startPage\": \"numpad\"},"
+                                  " \"8\": {\"startApp\": \"Bad/Id\"}, \"9\": {\"startApp\": \"a-name-of-16-lett\"}, \"11\": {\"startApp\": 5},"
+                                  " \"12\": {\"startApp\": \"sixteen-letters1\"}}}";
+        write_file("/data/harmony/remote_slot1_map.json", map);
+        write_file("/data/harmony/remote_slot2_map.json", map);
+        g_config_version = 14;
+        run_push();
+        CHECK(count_type(1, RF_MSG_ACT_APP) == 0, "a remote that does not know them gets no apps");
+        g_remote_versions[0].caps9 |= RF_CAP9_ACT_APPS;
+        g_config_version = 15;
+        run_push();
+        const frame_t *a = nth_type(1, RF_MSG_ACT_APP, 0), *b = nth_type(1, RF_MSG_ACT_APP, 1);
+        static const uint8_t roon[17] = { 1, 'r', 'o', 'o', 'n' }, longest[18] = "\5sixteen-letters1";
+        CHECK(count_type(1, RF_MSG_ACT_APP) == 2, "one frame for each activity with a valid id, none for Off");
+        CHECK(a && memcmp(a->p, roon, 17) == 0, "the second activity opens with roon");
+        CHECK(b && memcmp(b->p, longest, 17) == 0, "an id of 16 letters is whole");
+        CHECK(act_flags_of(1, "10") == RF_ACT_START_NUMPAD, "beside the page it opens on");
+        CHECK(count_type(2, RF_MSG_ACT_APP) == 0, "the older remote gets none");
     }
 
     if (s_fail) {

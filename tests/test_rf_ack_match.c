@@ -21,6 +21,7 @@ static int s_radio_fd = -1;
 static volatile int s_stop;
 static volatile int s_lossy;          /* slot 1 does not ACK frames whose payload[0] % 5 == 0 */
 static volatile int s_wrong_slot_ack; /* slot 2 answers each frame to slot 1 with its own ACK */
+static volatile int s_data_ack;       /* slot 1 answers with a late ACK of a data frame, 2: and with its own after it */
 static int s_failures;
 #define CHECK(cond, ...) do { if (!(cond)) { printf("  [FAIL] " __VA_ARGS__); printf("\n"); s_failures++; } } while (0)
 
@@ -45,6 +46,15 @@ static void *radio_worker(void *arg) {
         if (slot != 1) continue; /* slot 2 sleeps: it never answers */
         if (s_lossy && buf[5] % 5 == 0) continue;
         usleep(20000);
+        if (s_data_ack) {
+            uint8_t r[32] = {0x20, 1, 0x12, 1, (uint8_t)(0x40 | seq), RF_MSG_ACK, RF_FLAG_IS_ACK, seq};
+            rf_put_contig(&r[7], 700);
+            r[7 + 4] = RF_OTA_WINDOWED;
+            rf_mark_data_ack(&r[7], RF_OTA_DATA_BYTES);
+            send(s_radio_fd, r, sizeof(r), 0);
+            if (s_data_ack == 2) send_ack(1, seq, RF_BLOB_BUSY);
+            continue;
+        }
         if (s_wrong_slot_ack) send_ack(2, seq, 0);
         else send_ack(1, seq, 0);
     }
@@ -154,6 +164,16 @@ int main(void) {
     /* 4. Control: the right ACK still completes the wait, and its status reaches this thread */
     rf_build_frame(&f, 1, RF_MSG_SETTINGS_PUSH, ++g_tx_seq, RF_FLAG_ACK_REQ, pl, sizeof(pl));
     CHECK(rf_send_frame_acked(&f, 500) == 0 && g_ack_status == 0, "the ACK of the remote in slot 1 was not taken");
+
+    /* 4b. A late ACK of a windowed data frame has the same 4 bits by chance: not the answer to a START */
+    uint8_t start[10] = {RF_BLOB_KIND_CONFIG, RF_BLOB_FMT_RAW, 100};
+    s_data_ack = 1;
+    rf_build_frame(&f, 1, RF_MSG_BLOB_START, ++g_tx_seq, RF_FLAG_ACK_REQ, start, sizeof(start));
+    CHECK(rf_send_frame_acked(&f, 200) != 0, "the ACK of a data frame completed a BLOB_START");
+    s_data_ack = 2;
+    rf_build_frame(&f, 1, RF_MSG_BLOB_START, ++g_tx_seq, RF_FLAG_ACK_REQ, start, sizeof(start));
+    CHECK(rf_send_frame_acked(&f, 500) == 0 && g_ack_status == RF_BLOB_BUSY, "the START's own ACK after it: status %d", g_ack_status);
+    s_data_ack = 0;
 
     /* 5. Link counters: one thread resends its frame to slot 2 while another thread's frame
      * to slot 2 waits for its turn. The resend is a retry; the other frame is not. With one

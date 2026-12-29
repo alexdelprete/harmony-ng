@@ -277,6 +277,9 @@ def main():
                                                                          "Content-Type": "application/json"}, 6.0)
         check(st == 400 and r.get("reason") == "bad_request", "a body that is not an object: 400", str((st, r)))
         check(rf_count("/api/rf/key-run") == n, "none of them reached hub_rf")
+        # hub_rf's internal routes: a picture comes from a program on this system only
+        st, r = call("POST", "/api/rf/picture?slot=1", {}, adm)
+        check(st == 404 and rf_count("/api/rf/picture") == 0, "POST /api/rf/picture is not passed on: 404", str((st, r)))
 
         print("[-] 2 favorites and the lists")
         st, r = call("POST", "/api/favorite", {"label": "BBC One"}, adm)

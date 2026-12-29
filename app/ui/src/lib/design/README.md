@@ -17,3 +17,7 @@ reads `GET /api/plugins/app-themes` on every connection and hands the list to th
 and its tokens as inline custom properties on `<html>`, only those in `APP_THEME_TOKENS` and only
 values the Hub accepts. The store keeps a copy (`harmony-ng.theme-plugin`) for `theme-boot.js`,
 which checks it again before the first paint.
+
+A theme imported from a file is the preference `imported`, kept under `harmony-ng.theme-imported` and
+applied the same way. `features/settings/app/` reads the file (`theme-file.ts`) and checks its
+contrast (`theme-contrast.ts`): a new pair of tokens drawn on each other goes in that list.

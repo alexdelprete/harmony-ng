@@ -424,7 +424,9 @@ void hw_get_hub_name(char *out, size_t len);
  * (its topic template, "1" then "0" after mqttPulseMs); not 0 when it could not (no broker).
  * Registered by hub_mqtt_init(); the
  * command is also posted to /api/button-press so the bus gets the button event.
+ * Returns 0, HW_MQTT_NO_BROKER when no broker is set up, -1 when one is set up but not connected.
  */
+#define HW_MQTT_NO_BROKER (-2)
 typedef int (*hw_mqtt_button_handler_t)(const char *device_id, const char *dev_name, const char *command);
 void hw_set_mqtt_button_handler(hw_mqtt_button_handler_t handler);
 
@@ -464,8 +466,19 @@ int hw_device_bt_host(const char *device_id, char *out, size_t outlen);
  * bytes; may be NULL): "default" when the device is not found */
 int hw_device_bt_host_inst(const char *device_id, char *out, size_t outlen, char *inst);
 /* Closes the Bluetooth link of a device's host (disconnect_host <addr> to hub_btstack), as the
- * stock firmware does after a Bluetooth device's power-off command. 0 when sent, -1 without a host. */
+ * stock firmware does after a Bluetooth device's power-off command; before one that does not go over
+ * Bluetooth (#1268). 0 when sent, -1 without a host. */
 int hw_device_bt_disconnect(const char *device_id);
+/* Connects a device's host when an activity with the device starts (connect_host to hub_btstack, for
+ * its btReconnectDurationSec, 120 s without one). Not for a device with btAutoReconnect 0 or one that
+ * waits for its own command (btTriggerCommandName). 0 when sent, else -1. */
+int hw_device_bt_connect(const char *device_id);
+/* A CONNECT step (BTCommand): connect_host for this host of the device, for an activity with the same limit;
+ * NULL and NULL: the default host of the adapter. 0 when sent, else -1. */
+int hw_bt_connect_command(const char *device_id, const char *addr, const char *inst);
+/* Before the key of a BTCommand step: connect_host with that limit, else hub_btstack connects the key's
+ * host without one. Only for a step of an activity or of Help, not at a power off. */
+void hw_bt_step_key(const char *device_id, const char *addr, const char *inst);
 /*
  * Plugin socket command dispatcher: sends formatted command JSON to /tmp/plugins/<plugin_id>.sock
  */

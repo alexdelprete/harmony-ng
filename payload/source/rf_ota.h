@@ -15,11 +15,11 @@ void *rf_ota_sender_worker(void *arg);
 /* Sends RF_OTA_SYSTEM_IMAGE (kernel and root file system) to the remote of slot arg; progress and
  * result as the remote_ui update's (g_rf_ota). The remote checks it, installs it and restarts. */
 void *rf_system_ota_worker(void *arg);
-/* The windowed transfer of RF_OTA_HDR_DATA frames (OTA and remote plugin blobs): true when the
- * remote has every chunk from start to tot_chunks, else err says why */
-bool rf_send_windowed(FILE *f, uint8_t target_slot, uint32_t start, uint32_t tot_chunks, uint32_t tot_bytes,
-                      void (*progress)(uint32_t contig, uint32_t tot_chunks, uint32_t tot_bytes),
-                      const char *label, char *err, size_t err_sz);
+/* The windowed transfer of RF_OTA_HDR_DATA frames (OTA and blobs), large ones where both radios have
+ * them. start_ack: payload of the remote's START ACK (what it takes, where to resume). progress (may be
+ * NULL) gets the bytes the remote has. True when it has all of them, else err says why (can resume). */
+bool rf_send_windowed(FILE *f, uint8_t target_slot, const uint8_t *start_ack, uint32_t tot_bytes,
+                      void (*progress)(uint32_t sent, uint32_t total), const char *label, char *err, size_t err_sz);
 bool rf_ota_verify_manifest(const uint8_t *digest, char *err_buf, size_t err_sz);
 /* The same for the image named name in the manifest's bin/arm/ (RF_OTA_STATIC_IMAGE or
  * RF_OTA_SHARED_IMAGE) */

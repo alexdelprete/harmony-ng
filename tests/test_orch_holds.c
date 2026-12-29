@@ -28,6 +28,9 @@ void hub_events_emit(hub_event_type_t type, cJSON *payload) {
 }
 int hub_events_subscribe(hub_event_sink_fn fn, void *user) { (void)fn; (void)user; return 0; }
 int hw_device_bt_disconnect(const char *device_id) { (void)device_id; return 0; }
+void hw_bt_step_key(const char *device_id, const char *addr, const char *inst) { (void)device_id; (void)addr; (void)inst; }
+int hw_bt_connect_command(const char *device_id, const char *addr, const char *inst) { (void)device_id; (void)addr; (void)inst; return 0; }
+int hw_device_bt_connect(const char *device_id) { (void)device_id; return -1; }
 /* devices whose id starts with "bt" or "tvlinked" name a Bluetooth host (tvlinked: an infrared TV
  * that carries the bdaddr of a host) */
 int hw_device_bt_host(const char *device_id, char *out, size_t outlen) {
@@ -75,6 +78,7 @@ int hw_device_command_send_action(const char *target, int match_mode, const char
     if (s_count < 64) snprintf(s_sent[s_count++], sizeof(s_sent[0]), "%s/%s %d", target, command, action);
     return 0;
 }
+void hw_plugin_last_req_id(char *out, size_t len) { if (len) out[0] = '\0'; }
 int hw_device_command_send_ref(const char *target, int match_mode,
                                const char *command_id, const char *command,
                                const char *transport, const char *plugin_id,

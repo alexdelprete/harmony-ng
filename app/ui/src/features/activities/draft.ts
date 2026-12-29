@@ -2,6 +2,7 @@ import { readInputs } from '../devices/settings/device-inputs';
 import { POWER_OFF_ID, type ActivitySaveRequest } from '../../lib/services/activities';
 import { commandIndex, commandOf, POWER_NAMES, type PowerAction } from '../../lib/services/devices';
 import type { Activity, ActivityStep, Device } from '../../lib/services/types';
+import { byteLength } from '../../lib/util/text';
 import { takesValue } from '../devices/devices';
 import {
   activityDeviceIds,
@@ -36,6 +37,8 @@ export interface ActivityDraft {
   icon: string;
   /** Display Order, 0 to 99 (docs/API.md 4.1). */
   order: number;
+  /** Its page of the activity list on a touchscreen remote, '' for none (docs/API.md 4.6). */
+  page: string;
   /** The participating devices in power-on order: the Hub powers them on in this order. */
   deviceIds: string[];
   startSequence: ActivityStep[];
@@ -54,6 +57,7 @@ export function draftFromActivity(activity: Activity): ActivityDraft {
     name,
     icon: icon ?? DEFAULT_ICON,
     order,
+    page: typeof rest.page === 'string' ? rest.page : '',
     // A device listed twice (a hand-edited file) is powered on once, at its first place.
     deviceIds: [...new Set(deviceIds ?? [])],
     startSequence: readSequence(startSequence),
@@ -73,6 +77,7 @@ export function newDraft(activities: readonly Activity[]): ActivityDraft {
     name: '',
     icon: DEFAULT_ICON,
     order: nextOrder(activities),
+    page: '',
     deviceIds: [],
     startSequence: [],
     stopSequence: [],
@@ -89,9 +94,63 @@ export function duplicateDraft(
   return { ...draftFromActivity(activity), id: undefined, name, order: nextOrder(activities) };
 }
 
+/** The most pages a remote shows (`RF_ACT_PAGES_MAX`), and the most bytes of a page's name. */
+export const MAX_PAGES = 4;
+export const MAX_PAGE_BYTES = 19;
+
+export const pageTooLong = (draft: ActivityDraft): boolean =>
+  byteLength(draft.page.trim()) > MAX_PAGE_BYTES;
+
+/** The pages the activities name, in the order the remote shows them. */
+export function pageNames(
+  activities: readonly { readonly order: number; readonly page?: unknown }[],
+): string[] {
+  const names = [...activities]
+    .sort((a, b) => a.order - b.order)
+    .map(({ page }) => (typeof page === 'string' ? page : ''));
+  return [...new Set(names.filter((name) => name !== ''))];
+}
+
+/** What saving `draft` does to the pages of the remote. */
+export interface PagePlaces {
+  /** The pages the other activities name. */
+  readonly others: readonly string[];
+  /** The pages the remote then shows: the first ones, in the order of the activities. */
+  readonly shown: readonly string[];
+  /** A page of the others that would be shown without this activity's own. */
+  readonly pushedOut: string | undefined;
+}
+
+export function pagePlaces(draft: ActivityDraft, activities: readonly Activity[]): PagePlaces {
+  const page = sharedPageName(draft, activities);
+  const at = activities.findIndex((activity) => activity.id === draft.id);
+  // As the Hub does: a new activity goes after the others of the same Display Order.
+  const own = { order: draft.order, page };
+  const saved =
+    at < 0 ? [...activities, own] : activities.map((activity, i) => (i === at ? own : activity));
+  const others = pageNames(activities.filter((activity) => activity.id !== draft.id));
+  const shown = pageNames(saved).slice(0, MAX_PAGES);
+  const pushedOut = others.slice(0, MAX_PAGES).find((name) => !shown.includes(name));
+  return { others, shown, pushedOut };
+}
+
+const sameLetters = (a: string, b: string): boolean =>
+  a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
+
+/** The page of `draft`, spelled as the other activities do: "tv" is not a second page beside "TV". */
+export function sharedPageName(draft: ActivityDraft, activities: readonly Activity[]): string {
+  const page = draft.page.trim();
+  const others = pageNames(activities.filter((activity) => activity.id !== draft.id));
+  if (others.includes(page)) return page;
+  return others.find((name) => sameLetters(name, page)) ?? page;
+}
+
 export function saveRequest(draft: ActivityDraft): ActivitySaveRequest {
+  const page = draft.page.trim();
   return {
     ...draft.rest,
+    // Not sent when it never had one: '' takes an activity off its page.
+    ...(page === '' && draft.rest.page === undefined ? {} : { page }),
     ...(draft.id === undefined ? {} : { id: draft.id }),
     name: draft.name.trim(),
     icon: draft.icon,
@@ -363,6 +422,7 @@ export function withoutProposed(
 
 export type ProblemCode =
   | 'name_missing'
+  | 'page_too_long'
   | 'device_missing'
   | 'step_device_missing'
   | 'step_command_missing'
@@ -541,6 +601,7 @@ export function checkDraft(
 ): DraftProblem[] {
   const problems: DraftProblem[] = [];
   if (draft.name.trim() === '') problems.push({ level: 'error', code: 'name_missing' });
+  if (pageTooLong(draft)) problems.push({ level: 'error', code: 'page_too_long' });
   for (const id of draft.deviceIds) {
     if (devices !== null && !devices.some((device) => device.id === id)) {
       problems.push({ level: 'warning', code: 'device_missing', device: id });

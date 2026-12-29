@@ -50,6 +50,13 @@ int hw_device_command_unconfirmed_ref(const char *target, int match_mode, const 
     (void)target; (void)match_mode; (void)command_id; (void)command; (void)transport; (void)plugin_id;
     return s_unconfirmed;
 }
+int hw_device_command_is_bt_ref(const char *target, int match_mode, const char *command_id, const char *command,
+                                const char *transport, const char *plugin_id) {
+    (void)match_mode; (void)command_id; (void)command; (void)plugin_id;
+    if (transport && transport[0]) return strcasecmp(transport, "bt") == 0;
+    char addr[32];
+    return target && hw_device_bt_host(target, addr, sizeof(addr));
+}
 int hw_device_command_ha_class_ref(const char *target, int match_mode, const char *command_id, const char *command,
                                    const char *transport, const char *plugin_id, char *cls, size_t cls_len) {
     (void)target; (void)match_mode; (void)command_id; (void)command; (void)transport; (void)plugin_id;
@@ -81,6 +88,9 @@ int run_bt_saved_script(const char *type, const char *bdaddr, const char *script
 int load_ir_inventory(struct ir_inventory *inv) { inv->device_count = 0; return 0; }
 void free_ir_inventory(struct ir_inventory *inv) { (void)inv; }
 int hw_device_bt_disconnect(const char *device_id) { (void)device_id; return 0; }
+int hw_device_bt_connect(const char *device_id) { (void)device_id; return -1; }
+void hw_bt_step_key(const char *device_id, const char *addr, const char *inst) { (void)device_id; (void)addr; (void)inst; }
+int hw_bt_connect_command(const char *device_id, const char *addr, const char *inst) { (void)device_id; (void)addr; (void)inst; return 0; }
 int hw_device_bt_host(const char *device_id, char *out, size_t outlen) { (void)device_id; (void)out; (void)outlen; return 0; }
 int hw_device_bt_host_inst(const char *device_id, char *out, size_t outlen, char *inst) {
     if (inst) strcpy(inst, "default"); /* one adapter (bt_route.h) */
@@ -142,6 +152,10 @@ static void rec_clear(void) {
     pthread_mutex_unlock(&s_rec_lock);
 }
 
+/* the request id a plugin's command had, "" for any other transport */
+static const char *s_plugin_req = "";
+void hw_plugin_last_req_id(char *out, size_t out_sz) { snprintf(out, out_sz, "%s", s_plugin_req); }
+
 /* "send tv/PowerOn", "press tv/Up", "release tv/Up" when it goes out (a repeat is not recorded) */
 int hw_device_command_send_ref(const char *target, int match_mode, const char *command_id, const char *command,
                                const char *transport, const char *plugin_id, int action, int value) {
@@ -164,6 +178,10 @@ static void stub_verdict(unsigned token, const char *result, const char *reason)
         reason && reason[0] ? ")" : "");
 }
 
+/* the activity_state events not read yet, kept for a test that sets s_events_kept */
+static cJSON *s_events[32];
+static int s_nevents, s_events_kept;
+
 void hub_events_emit(hub_event_type_t type, cJSON *payload) {
     if (type == HUB_EV_ACTIVITY_STATE) {
         const cJSON *q = cJSON_GetObjectItemCaseSensitive(payload, "queued");
@@ -173,6 +191,10 @@ void hub_events_emit(hub_event_type_t type, cJSON *payload) {
             cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(payload, "busy")),
             cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(payload, "sending")),
             cJSON_IsString(q) ? q->valuestring : "null");
+        if (s_events_kept && s_nevents < (int)(sizeof(s_events) / sizeof(s_events[0]))) {
+            s_events[s_nevents++] = payload;
+            return;
+        }
     }
     cJSON_Delete(payload);
 }

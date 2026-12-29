@@ -122,6 +122,12 @@ static void key_trace_started(key_trace_t *t, int transport, uint64_t start_ms) 
  * bit (toggle_take()), so the next press goes on from the last step. A timed hold streams as
  * before.
  *
+ * The same key pressed again starts at least two fifths of a frame's length after the last frame
+ * of the press before it; the time since that frame counts, so a press at a normal pace does not
+ * wait. Back to back, a receiver cannot tell the new press from a key kept down: an Onkyo receiver
+ * (108 ms frames) lost most of the presses sent 130 ms apart, and nearly none from 150 ms on. Only
+ * the same signal waits: another key, and the other toggle bit, start at once.
+ *
  * A tap of a code with repeat parts is played by the same thread with the key already
  * released: the caller waits for it, and every other sender waits for it like for a held key,
  * so nothing gets between the frames of one press.
@@ -137,6 +143,7 @@ typedef struct {
     size_t alt_len;
     int press_bit;          /* the toggle bit the press (the blob) was encoded with */
     char toggle_key[128];   /* the device's toggle bit in s_toggles that every step takes */
+    int last_alt;           /* set by the player: the last step sent alt */
 } ir_step_t;
 
 static int toggle_take_key(const char *key);
@@ -200,13 +207,47 @@ static void ir_hold_wait_idle(void) {
     while (s_ir_hold.active) pthread_cond_wait(&s_ir_hold.changed, &s_ir_hold.lock);
 }
 
+/* The most a press waits after the same signal: a long code (an air conditioner's) needs no more */
+#define IR_SAME_SIGNAL_QUIET_MAX_MS 60
+
+/* Waits until the line has been quiet since end_ms for two fifths of the length of the part p */
+static void ir_wait_same_signal_quiet(const ir_i2s_part_t *p, uint64_t end_ms) {
+    uint64_t quiet_ms = (ir_i2s_part_air_us(p) * 2ULL / 5 + 999ULL) / 1000ULL;
+    if (quiet_ms > IR_SAME_SIGNAL_QUIET_MAX_MS) quiet_ms = IR_SAME_SIGNAL_QUIET_MAX_MS;
+    uint64_t now = ir_hold_now_ms();
+    if (now < end_ms + quiet_ms) usleep((useconds_t)((end_ms + quiet_ms - now) * 1000ULL));
+}
+
+/* The signal that went out last, by the player or without it, and when it ended. Under
+ * s_ir_hold.lock: the player's own is recorded before the key ends, so the next sender sees it. */
+static struct {
+    uint8_t *blob;
+    size_t len;
+    uint64_t end_ms;
+} s_ir_last;
+
+/* When the last signal ended if it was this very one, else 0; s_ir_hold.lock held */
+static uint64_t ir_last_end_if_same(const uint8_t *blob, size_t len) {
+    return s_ir_last.blob && s_ir_last.len == len && memcmp(s_ir_last.blob, blob, len) == 0 ? s_ir_last.end_ms : 0;
+}
+
+/* blob has just gone out: kept until the next one; s_ir_hold.lock held */
+static void ir_last_take(uint8_t *blob, size_t len) {
+    ir_free_encoded(s_ir_last.blob);
+    s_ir_last.blob = blob;
+    s_ir_last.len = len;
+    s_ir_last.end_ms = ir_hold_now_ms();
+}
+
 /* Plays start, repeats (fixed_parts >= 0: exact repeat count; < 0: held via s_ir_hold), and
  * optional finish within one TX session, draining each frame via I2S_DRAIN. step with parts >= 0
  * (held only; NULL: none): after the press, one step (start, then step->parts repeat parts) per
- * hold that comes after a step's length of silence. */
+ * hold that comes after a step's length of silence. same_end_ms: when the last send ended, if it
+ * was this very signal; 0: it was another. */
 static int ir_play_blob_session(const uint8_t *blob, size_t blob_len, uint8_t ports, int fixed_parts,
-                                int min_parts, int wait_hold, int per_hold, const ir_step_t *step,
-                                uint64_t extra_ms, int *frames_out, int *timed_out_out, key_trace_t *trace) {
+                                int min_parts, int wait_hold, int per_hold, ir_step_t *step,
+                                uint64_t extra_ms, uint64_t same_end_ms, int *frames_out, int *timed_out_out,
+                                key_trace_t *trace) {
     ir_i2s_tx_hold(1);
     ir_i2s_part_t *start_p = NULL, *repeat_p = NULL, *finish_p = NULL;
     ir_i2s_part_t *alt_start_p = NULL, *alt_repeat_p = NULL; /* a step with the other toggle bit */
@@ -216,6 +257,7 @@ static int ir_play_blob_session(const uint8_t *blob, size_t blob_len, uint8_t po
     int step_parts = (step && fixed_parts < 0) ? step->parts : -1;
     uint64_t step_gap_ms = 0; /* repeatPerHold: the silence a hold needs before it steps */
     int rc = ir_i2s_part_encode(blob, blob_len, IR_BLOB_START, &start_p);
+    if (rc == 0 && same_end_ms) ir_wait_same_signal_quiet(start_p, same_end_ms);
     if (rc == 0) rc = ir_i2s_tx_begin(&tx, ports);
     if (rc == 0) {
         rc = ir_i2s_tx_queue(tx, start_p);
@@ -303,6 +345,7 @@ static int ir_play_blob_session(const uint8_t *blob, size_t blob_len, uint8_t po
                     sp = alt_start_p; /* a new press to the receiver: the device's next toggle bit */
                     rp = alt_repeat_p;
                 }
+                step->last_alt = sp == alt_start_p;
                 rc = ir_i2s_tx_queue(tx, sp);
                 if (rc == 0) {
                     frames++;
@@ -382,11 +425,18 @@ static void *ir_hold_thread(void *arg) {
         unsigned job = s_ir_hold.job;
         key_trace_t trace = s_ir_hold.trace;
         s_ir_hold.trace.rx_ms = 0;
+        uint64_t same_end_ms = ir_last_end_if_same(blob, blob_len);
         pthread_mutex_unlock(&s_ir_hold.lock);
 
         int frames = 0, timed_out = 0;
         int rc = ir_play_blob_session(blob, blob_len, ports, -1, min_parts, wait_hold, per_hold,
-                                      &step, extra_ms, &frames, &timed_out, &trace);
+                                      &step, extra_ms, same_end_ms, &frames, &timed_out, &trace);
+        if (step.last_alt) { /* the signal that went out last, for the next press */
+            uint8_t *press = blob;
+            blob = step.alt;
+            blob_len = step.alt_len;
+            step.alt = press;
+        }
         ir_free_encoded(step.alt);
 
         pthread_mutex_lock(&s_ir_hold.lock);
@@ -396,7 +446,7 @@ static void *ir_hold_thread(void *arg) {
             printf("[*] IR held key %s: no hold or release for %d ms, stopped after %d frame(s)\n",
                    s_ir_hold.key, HW_IR_HOLD_DEADLINE_MS + (int)extra_ms, frames);
         }
-        ir_free_encoded(blob);
+        ir_last_take(blob, blob_len);
         s_ir_hold.blob = NULL;
         s_ir_hold.job_rc = rc;
         s_ir_hold.job_done = job;
@@ -629,7 +679,28 @@ cJSON *hw_test_last_raw_json(void) {
 
 /* The parts of one press without the player thread: the start, parts repeat parts, the finish */
 static int ir_play_press(const uint8_t *blob, size_t blob_len, uint8_t ports, int parts) {
-    return ir_play_blob_session(blob, blob_len, ports, parts, 0, 0, 0, NULL, 0, NULL, NULL, &g_key_trace);
+    return ir_play_blob_session(blob, blob_len, ports, parts, 0, 0, 0, NULL, 0, 0, NULL, NULL, &g_key_trace);
+}
+
+/* For the sends without the player, once it is idle: waits when blob is the signal that went out
+ * last. A key that a remote pressed meanwhile ends for this send as one before it. */
+static void ir_wait_if_same_signal(const uint8_t *blob, size_t blob_len) {
+    pthread_mutex_lock(&s_ir_hold.lock);
+    uint64_t end_ms = ir_last_end_if_same(blob, blob_len);
+    pthread_mutex_unlock(&s_ir_hold.lock);
+    ir_i2s_part_t *start_p = NULL;
+    if (!end_ms || ir_hold_now_ms() >= end_ms + IR_SAME_SIGNAL_QUIET_MAX_MS) return;
+    if (ir_i2s_part_encode(blob, blob_len, IR_BLOB_START, &start_p) == 0)
+        ir_wait_same_signal_quiet(start_p, end_ms);
+    ir_i2s_part_free(start_p);
+    ir_hold_stop_wait();
+}
+
+/* and records it when it is out; blob is not the caller's any more */
+static void ir_sent_without_player(uint8_t *blob, size_t blob_len) {
+    pthread_mutex_lock(&s_ir_hold.lock);
+    ir_last_take(blob, blob_len);
+    pthread_mutex_unlock(&s_ir_hold.lock);
 }
 
 int hw_ir_send_raw(uint32_t freq_hz, const uint32_t *timings_us, size_t count, uint8_t ports, uint8_t repeats) {
@@ -665,7 +736,7 @@ int hw_ir_send_raw(uint32_t freq_hz, const uint32_t *timings_us, size_t count, u
     int extra_repeats = (repeats > 1) ? (int)(repeats - 1) : 0;
     int ret = ir_play_press(bin, bin_len, port_mask, extra_repeats);
 
-    ir_free_encoded(bin);
+    ir_sent_without_player(bin, bin_len);
     return ret;
 }
 
@@ -757,15 +828,17 @@ static int ir_send_press(const char *name, uint8_t *bin, size_t bin_len, uint8_t
             return ir_hold_wait_job(job);
         }
         ir_hold_stop_wait(); /* a held key ends for this send */
+        ir_wait_if_same_signal(bin, bin_len);
         int ret = ir_play_press(bin, bin_len, ports, parts);
-        ir_free_encoded(bin);
+        ir_sent_without_player(bin, bin_len);
         return ret;
     }
     ir_hold_stop_wait(); /* a held key ends for this send */
+    ir_wait_if_same_signal(bin, bin_len);
     int ret = ir_i2s_blast_blob(bin, bin_len, ports);
     if (ret == 0) key_trace_started(&g_key_trace, KEY_TRANSPORT_IR, ir_i2s_last_start_ms ? ir_i2s_last_start_ms() : 0);
 
-    ir_free_encoded(bin);
+    ir_sent_without_player(bin, bin_len);
     return ret;
 }
 
@@ -912,22 +985,87 @@ static cJSON *find_device(const cJSON *devs, const char *target, int match_mode,
     return NULL;
 }
 
+/* btAutoReconnect 0 ("Reconnect by itself" off): the Hub never connects this device's host unasked */
+static int bt_reconnect_is_off(const cJSON *dev) {
+    const cJSON *j_rec = cJSON_GetObjectItemCaseSensitive(dev, "btAutoReconnect");
+    if (!j_rec) return 0;
+    if (cJSON_IsNumber(j_rec)) return (int)j_rec->valuedouble == 0;
+    if (cJSON_IsBool(j_rec)) return !cJSON_IsTrue(j_rec);
+    return j_rec->valuestring ? atoi(j_rec->valuestring) == 0 : 0;
+}
+
+/* btReconnectDurationSec: how long hub_btstack tries to connect the host; 0, not set: no limit */
+static int bt_reconnect_secs(const cJSON *dev) {
+    const cJSON *j_dur = cJSON_GetObjectItemCaseSensitive(dev, "btReconnectDurationSec");
+    int secs = 0;
+    if (cJSON_IsNumber(j_dur) && j_dur->valuedouble > 0) secs = (int)j_dur->valuedouble;
+    else if (cJSON_IsString(j_dur) && j_dur->valuestring) secs = atoi(j_dur->valuestring);
+    return secs > 0 ? secs : 0;
+}
+
+/* A device without btReconnectDurationSec: the connect of an activity start, by one of its steps or at
+ * its Switched point, ends after this time. Each try pauses the Bluetooth LE scan, and a host that
+ * stays off would be tried for the whole activity */
+#define BT_ACTIVITY_START_SECS 120
+
+/* The seconds of connect_host. once is " once" for the limit of an activity start, which the next key does
+ * not start anew, else "" */
+static int bt_connect_secs(const cJSON *dev, int activity_start, const char **once) {
+    int secs = bt_reconnect_secs(dev);
+    int limit = activity_start && secs == 0;
+    *once = limit ? " once" : "";
+    return limit ? BT_ACTIVITY_START_SECS : secs;
+}
+
+/* The calling thread sends a step of an activity, or of Help, which sends them again; not a key pressed
+ * meanwhile */
+static int ctx_is_step(void) {
+    return g_ha_ctx && (g_ha_ctx->origin == HA_ORIGIN_ACTIVITY || g_ha_ctx->origin == HA_ORIGIN_REPAIR);
+}
+
+/* connect_host for a Connect command: for the device's own time; without one a step has the limit of an
+ * activity start, any other tries without a limit. No addr: the default host */
+static void bt_connect_cmd(const cJSON *dev, const char *addr, char *out, size_t outlen) {
+    const char *once;
+    int secs = bt_connect_secs(dev, ctx_is_step(), &once);
+    snprintf(out, outlen, "connect_host%s%s %d%s\n", addr ? " " : "", addr ? addr : "", secs, once);
+}
+
+/* hub_btstack connects the host of a key by itself, without a limit when none was sent: a step's key gets
+ * the one of an activity start here. Not a step of a power off: connect_host connects also while the Hub
+ * is off, and hub_btstack ends its own tries then */
+static void bt_step_key_limit(const cJSON *dev, const char *addr, const char *inst) {
+    orch_state_t state = orch_get_state();
+    if (!ctx_is_step() || (state != ORCH_STATE_STARTING && state != ORCH_STATE_RUNNING)) return;
+    char cmd[64];
+    bt_connect_cmd(dev, addr, cmd, sizeof(cmd));
+    hub_send_btstack_cmd_to(inst, cmd);
+}
+
+static int is_power_down_command(const char *command) {
+    return strcasecmp(command, "PowerOff") == 0 ||
+        strcasecmp(command, "Sleep") == 0 ||
+        strcasecmp(command, "PowerToggle") == 0 ||
+        strcasecmp(command, "Power") == 0 ||
+        strcasecmp(command, "Standby") == 0;
+}
+
 static void check_and_trigger_bt_reconnect_for_command(const cJSON *devs, const char *executed_dev_id, const char *executed_dev_name, const char *executed_cmd) {
     if (!devs || !executed_cmd || !executed_cmd[0]) return;
 
-    /* Do not trigger BT reconnect while stopping or in PowerOff */
-    if (orch_get_state() == ORCH_STATE_STOPPING || strcmp(orch_get_current_activity(), "-1") == 0) {
+    /* Do not trigger BT reconnect while stopping or in PowerOff. A start from off counts, though the
+     * current activity is still PowerOff until its Switched marker: the command a device waits for
+     * is often one of the first steps, such as the PowerOn of the plug its host is on */
+    orch_state_t state = orch_get_state();
+    if (state == ORCH_STATE_STOPPING ||
+        (state != ORCH_STATE_STARTING && strcmp(orch_get_current_activity(), "-1") == 0)) {
         return;
     }
 
     /* Do not trigger BT reconnect for power-down or standby commands */
-    if (strcasecmp(executed_cmd, "PowerOff") == 0 ||
-        strcasecmp(executed_cmd, "Sleep") == 0 ||
-        strcasecmp(executed_cmd, "PowerToggle") == 0 ||
-        strcasecmp(executed_cmd, "Power") == 0 ||
-        strcasecmp(executed_cmd, "Standby") == 0) {
-        return;
-    }
+    if (is_power_down_command(executed_cmd)) return;
+
+    int is_step = ctx_is_step();
 
     const cJSON *item = NULL;
     cJSON_ArrayForEach(item, devs) {
@@ -957,11 +1095,7 @@ static void check_and_trigger_bt_reconnect_for_command(const cJSON *devs, const 
 
         if (!is_bt) continue;
 
-        cJSON *j_rec = cJSON_GetObjectItemCaseSensitive(dev, "btAutoReconnect");
-        if (j_rec) {
-            int rec_val = cJSON_IsNumber(j_rec) ? (int)j_rec->valuedouble : (cJSON_IsBool(j_rec) ? (cJSON_IsTrue(j_rec) ? 1 : 0) : (j_rec->valuestring ? atoi(j_rec->valuestring) : 1));
-            if (rec_val == 0) continue;
-        }
+        if (bt_reconnect_is_off(dev)) continue;
 
         char cur_id[64] = {0};
         cJSON *jid = cJSON_GetObjectItemCaseSensitive(dev, "id");
@@ -983,13 +1117,8 @@ static void check_and_trigger_bt_reconnect_for_command(const cJSON *devs, const 
             else if (cJSON_IsString(jd_dly) && jd_dly->valuestring && jd_dly->valuestring[0]) target_dev_delay = atoi(jd_dly->valuestring);
         }
 
-        int dur = 0;
-        cJSON *jd_dur = cJSON_GetObjectItemCaseSensitive(dev, "btReconnectDurationSec");
-        if (jd_dur) {
-            if (cJSON_IsNumber(jd_dur) && jd_dur->valuedouble > 0) dur = (int)jd_dur->valuedouble;
-            else if (cJSON_IsString(jd_dur) && jd_dur->valuestring) dur = atoi(jd_dur->valuestring);
-        }
-        if (dur < 0) dur = 0; /* 0, not set: no limit */
+        const char *once;
+        int dur = bt_connect_secs(dev, is_step, &once);
 
         char trig_did_buf[64] = {0};
         cJSON *j_trig_dev = cJSON_GetObjectItemCaseSensitive(dev, "btTriggerDeviceId");
@@ -1037,6 +1166,10 @@ static void check_and_trigger_bt_reconnect_for_command(const cJSON *devs, const 
                     if (executed_dev_id && (strcmp(executed_dev_id, trig_did) == 0 || strcasecmp(executed_dev_id, trig_did) == 0)) match_dev = 1;
                     if (!match_dev && executed_dev_name && (strcmp(executed_dev_name, trig_did) == 0 || strcasecmp(executed_dev_name, trig_did) == 0)) match_dev = 1;
                 }
+                /* A step connects only the devices of its activity: another one that switches the TV on
+                 * must not wake the box that waits for the TV */
+                if (match_dev && is_step && g_ha_ctx->activity && g_ha_ctx->activity[0] && cur_id[0] &&
+                    !orch_activity_uses(g_ha_ctx->activity, cur_id)) match_dev = 0;
                 if (match_dev) {
                     should_reconnect = 1;
                     dly = (target_dev_delay >= 0) ? target_dev_delay : 2;
@@ -1075,15 +1208,15 @@ static void check_and_trigger_bt_reconnect_for_command(const cJSON *devs, const 
         /* the hub_btstack of the device's adapter (bt_route.h) */
         bt_inst_id_t inst;
         bt_route_device(dev, BT_ROLE_HID_HOST, inst);
+        char args[96]; /* of bt_reconnect.sh */
+        snprintf(args, sizeof(args), "%s %d %d %s%s", target_bdaddr[0] ? target_bdaddr : "\"\"", dur, dly, inst, once);
         if (dly > 0 && g_dry_run) {
             /* dry run: the delayed reconnect script is not started (the immediate one below goes
              * through hub_send_btstack_cmd(), which prints it) */
-            printf("[DRY-RUN] BT reconnect simulated: %s in %ds\n", target_bdaddr[0] ? target_bdaddr : "default host", dly);
+            printf("[DRY-RUN] BT reconnect simulated: %s\n", args);
         } else if (dly > 0) {
             char sh_cmd[256];
-            snprintf(sh_cmd, sizeof(sh_cmd),
-                     "/data/harmony/bt_reconnect.sh %s %d %d %s >/dev/null 2>&1 &",
-                     target_bdaddr[0] ? target_bdaddr : "\"\"", dur, dly, inst);
+            snprintf(sh_cmd, sizeof(sh_cmd), "/data/harmony/bt_reconnect.sh %s >/dev/null 2>&1 &", args);
             system(sh_cmd);
         } else {
             if (target_bdaddr[0] && is_bt_device_connected(inst, target_bdaddr)) {
@@ -1091,8 +1224,8 @@ static void check_and_trigger_bt_reconnect_for_command(const cJSON *devs, const 
                        cur_name[0] ? cur_name : "BT-Device", target_bdaddr);
             } else {
                 char cmd[128];
-                if (target_bdaddr[0]) snprintf(cmd, sizeof(cmd), "connect_host %s %d\n", target_bdaddr, dur);
-                else snprintf(cmd, sizeof(cmd), "connect_host %d\n", dur);
+                if (target_bdaddr[0]) snprintf(cmd, sizeof(cmd), "connect_host %s %d%s\n", target_bdaddr, dur, once);
+                else snprintf(cmd, sizeof(cmd), "connect_host %d%s\n", dur, once);
                 hub_send_btstack_cmd_to(inst, cmd);
             }
         }
@@ -1154,6 +1287,27 @@ static int send_ir_command(const cJSON *target_dev, const cJSON *target_cmd, con
     int per_hold = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(target_dev, "repeatPerHold"));
     return ir_send_keycode(keycode, cmd_ports, repeats, press_min_repeats,
                            action == HW_BTN_ACTION_PRESS ? held_key : NULL, dev_id, per_hold);
+}
+
+/* One command at a time. Held until the command went out, but for an infrared one: its code is on
+ * air for up to half a second and more, and a key for a device on the network or on Bluetooth
+ * needs no transmitter. So the lock is free meanwhile and s_ir_on_air keeps every other command
+ * waiting, as the lock did (send_match_in). */
+static pthread_mutex_t s_hw_cmd_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t s_ir_off_air = PTHREAD_COND_INITIALIZER;
+static int s_ir_on_air = 0;
+
+/* send_ir_command() without s_hw_cmd_lock, which the caller holds before and after it */
+static int send_ir_command_on_air(const cJSON *target_dev, const cJSON *target_cmd, const char *keycode,
+                                  uint8_t ir_ports, const char *dev_id, const char *command, int action,
+                                  uint8_t default_repeats) {
+    s_ir_on_air = 1;
+    pthread_mutex_unlock(&s_hw_cmd_lock);
+    int ret = send_ir_command(target_dev, target_cmd, keycode, ir_ports, dev_id, command, action, default_repeats);
+    pthread_mutex_lock(&s_hw_cmd_lock);
+    s_ir_on_air = 0;
+    pthread_cond_broadcast(&s_ir_off_air);
+    return ret;
 }
 
 /* ---- Home Assistant commands (docs/API.md 12.1, 12.3, 12.4) ----------------------------- */
@@ -1768,6 +1922,17 @@ static int send_match_in(const cJSON *root, const char *target, int match_mode,
                               : NULL;
     if (ir_alt_code) is_plugin = 0;
 
+    /* The output plugin check of a "PS3:" key below, for a Combined device: its command's transport
+     * says plugin, but a data-only output plugin has no process to send it to */
+    if (combined && !is_macro_cmd && is_plugin && plugin_id[0] && strncasecmp(keycode_str, "PS3:", 4) == 0) {
+        int out_state = plugin_mgr_output_plugin_state(plugin_id);
+        if (out_state < 0) return -1;
+        if (out_state > 0) {
+            is_plugin = 0;
+            is_bt = 1;
+        }
+    }
+
     uint8_t ir_ports = IR_PORT_ALL;
     cJSON *j_cp = cJSON_GetObjectItemCaseSensitive(target_dev, "controlPort");
     if (j_cp && cJSON_IsNumber(j_cp)) {
@@ -1860,7 +2025,6 @@ static int send_match_in(const cJSON *root, const char *target, int match_mode,
     cJSON *j_hikd = cJSON_GetObjectItemCaseSensitive(target_dev, "holdInterKeyDelay");
     if (j_hikd && cJSON_IsNumber(j_hikd) && j_hikd->valueint >= 0) hold_inter_key_delay = j_hikd->valueint;
 
-    static pthread_mutex_t s_hw_cmd_lock = PTHREAD_MUTEX_INITIALIZER;
     static pthread_cond_t s_gap_cond = PTHREAD_COND_INITIALIZER;
     static unsigned long s_gap_next_ticket = 0;
     static unsigned long s_gap_serving_ticket = 0;
@@ -1904,6 +2068,12 @@ static int send_match_in(const cJSON *root, const char *target, int match_mode,
      * can still be refused, and its duplicate, or the same key on a remote, would be answered as
      * sent. So the filter looks when the turn comes and again after each wait. */
     int has_gap = !g_live_remote_key && action != HW_BTN_ACTION_RELEASE && action != HW_BTN_ACTION_REPEAT;
+    /* A key the user pressed passes an infrared code on air too when it needs no transmitter: its
+     * press came late, and a late release kept a TV's volume going. The same branches as the send
+     * below; everything else waits for the end of the code. */
+    int sends_ir = !is_ha && !is_macro_cmd &&
+                   (ir_alt_code || !((is_plugin && plugin_id[0]) || net_kind || is_ble_adv || is_bt || to_mqtt));
+    int passes_ir = g_live_remote_key && !sends_ir;
     int same_press = 0, is_duplicate = 0;
     uint64_t give_up_ms = 0;
     if (!g_live_remote_key) {
@@ -1916,7 +2086,12 @@ static int send_match_in(const cJSON *root, const char *target, int match_mode,
         same_press = strcmp(s_last_press_dev, actual_dev_id) == 0 &&
                      strcmp(s_last_press_cmd, debounce_cmd) == 0 && s_last_press_by == press_by;
         is_duplicate = is_pulse && same_press && s_last_press_ms > 0 && apart < 90;
-        if (is_duplicate || !has_gap || s_last_cmd_time_ms == 0) break;
+        if (is_duplicate) break; /* before the wait: a key that passes meanwhile takes over the record */
+        if (s_ir_on_air && !passes_ir) {
+            pthread_cond_wait(&s_ir_off_air, &s_hw_cmd_lock);
+            continue;
+        }
+        if (!has_gap || s_last_cmd_time_ms == 0) break;
         clock_gettime(CLOCK_MONOTONIC, &ts);
         uint64_t now_ms = (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
         uint64_t elapsed = (now_ms > s_last_cmd_time_ms) ? (now_ms - s_last_cmd_time_ms) : 0;
@@ -1935,7 +2110,7 @@ static int send_match_in(const cJSON *root, const char *target, int match_mode,
         pthread_mutex_lock(&s_hw_cmd_lock);
     }
     if (!g_live_remote_key) {
-        /* the next one looks after this send: the lock is held until it is done */
+        /* the next one looks after this send: the lock is held until it is done, or s_ir_on_air set */
         s_gap_serving_ticket++;
         pthread_cond_broadcast(&s_gap_cond);
     }
@@ -1997,7 +2172,7 @@ static int send_match_in(const cJSON *root, const char *target, int match_mode,
         return mret;
     } else if (ir_alt_code) {
         /* repeats as a command of an IR device gets when it has none (config_sanitize.c) */
-        ret = send_ir_command(target_dev, target_cmd, ir_alt_code, ir_ports, actual_dev_id, command, action, 3);
+        ret = send_ir_command_on_air(target_dev, target_cmd, ir_alt_code, ir_ports, actual_dev_id, command, action, 3);
     } else if (is_plugin && plugin_id[0]) {
         const cJSON *j_cfg = device_plugin_config(target_dev, plugin_id);
         ret = hw_plugin_command_send(plugin_id, actual_dev_id, dev_name, plug_cmd, action, value, j_cfg ? j_cfg : target_dev);
@@ -2043,9 +2218,15 @@ static int send_match_in(const cJSON *root, const char *target, int match_mode,
 
         char pipe_cmd[256] = {0};
         unsigned int page = 0, usage = 0;
+        int is_link_cmd = strcasecmp(command, "Connect") == 0 || strcasecmp(command, "BT_CONNECT") == 0 ||
+                          strcasecmp(command, "Disconnect") == 0 || strcasecmp(command, "BT_DISCONNECT") == 0;
 
-        if (strcasecmp(command, "Connect") == 0 || strcasecmp(command, "BT_CONNECT") == 0 ||
-            strcasecmp(command, "Disconnect") == 0 || strcasecmp(command, "BT_DISCONNECT") == 0) {
+        /* for the other keys check_and_trigger_bt_reconnect_for_command() has sent it */
+        if (!is_link_cmd && (action == HW_BTN_ACTION_TAP || action == HW_BTN_ACTION_PRESS) &&
+            (bt_reconnect_is_off(target_dev) || is_power_down_command(command)))
+            bt_step_key_limit(target_dev, bdaddr, bt_inst);
+
+        if (is_link_cmd) {
             /* A command to hub_btstack, not a key: on the key pipe "CONNECT" / "DISCONNECT" were
                taken for key names and sent as consumer usages 0x0C / 0x0D */
             int is_connect = strcasecmp(command, "Connect") == 0 || strcasecmp(command, "BT_CONNECT") == 0;
@@ -2053,7 +2234,8 @@ static int send_match_in(const cJSON *root, const char *target, int match_mode,
                 ret = 0; /* once per tap or press: a held key's repeats and its release send nothing */
             } else {
                 char bt_cmd[64];
-                snprintf(bt_cmd, sizeof(bt_cmd), "%s %s\n", is_connect ? "connect_host" : "disconnect_host", bdaddr);
+                if (is_connect) bt_connect_cmd(target_dev, bdaddr, bt_cmd, sizeof(bt_cmd));
+                else snprintf(bt_cmd, sizeof(bt_cmd), "disconnect_host %s\n", bdaddr);
                 ret = hub_send_btstack_cmd_to(bt_inst, bt_cmd) == 0 ? 0 : -1;
             }
         } else if (strncmp(keycode_str, BT_SCRIPT_PREFIX, BT_SCRIPT_PREFIX_LEN) == 0) {
@@ -2205,8 +2387,13 @@ static int send_match_in(const cJSON *root, const char *target, int match_mode,
         /* MQTT-type devices: the pulse on the device's own topic (handler registered by
          * hub_mqtt), plus the button event on the daemon's bus */
         ret = 0;
-        if (g_mqtt_button_handler && action != HW_BTN_ACTION_RELEASE &&
-            g_mqtt_button_handler(actual_dev_id_str, dev_name, command) != 0) {
+        int mrc = g_mqtt_button_handler && action != HW_BTN_ACTION_RELEASE
+                      ? g_mqtt_button_handler(actual_dev_id_str, dev_name, command) : 0;
+        if (mrc == HW_MQTT_NO_BROKER && !g_macro_step && g_ha_ctx && g_ha_ctx->seq_step) {
+            /* an activity step without a broker set up: the button event below is how the command
+             * travels (Home Assistant automations), so the switch does not fail (#1280) */
+            dcmd_note(DCMD_SENT, "no MQTT broker set: button event only");
+        } else if (mrc != 0) {
             dcmd_note(DCMD_FAILED, "MQTT broker not connected");
             if (g_macro_step) ret = HW_ERR_MQTT_OFF;
         }
@@ -2227,7 +2414,7 @@ static int send_match_in(const cJSON *root, const char *target, int match_mode,
             }
         }
     } else if (keycode_str[0]) {
-        ret = send_ir_command(target_dev, target_cmd, keycode_str, ir_ports, actual_dev_id, command, action, 1);
+        ret = send_ir_command_on_air(target_dev, target_cmd, keycode_str, ir_ports, actual_dev_id, command, action, 1);
     } else {
         /* an infrared command without a code: nothing went out. Not a press for the duplicate
          * filter either: a retry within 90 ms answered 0 as if it had been sent. Only a tap or
@@ -2240,6 +2427,8 @@ static int send_match_in(const cJSON *root, const char *target, int match_mode,
         ret = HW_ERR_NO_CODE;
     }
 
+    /* After an infrared code these are its own again, also when a key passed it: the next gap
+     * runs from the end of the code */
     clock_gettime(CLOCK_MONOTONIC, &ts);
     s_last_cmd_time_ms = (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
     strncpy(s_last_device_id, target_id_str[0] ? target_id_str : target, sizeof(s_last_device_id) - 1);
@@ -3032,13 +3221,54 @@ int hw_device_bt_host(const char *device_id, char *out, size_t outlen) {
     return hw_device_bt_host_inst(device_id, out, outlen, NULL);
 }
 
+int hw_device_bt_connect(const char *device_id) {
+    struct cfg_snap *snap = NULL;
+    const cJSON *root = get_device_list_acquire(&snap);
+    const cJSON *dev = root ? find_device(cJSON_GetObjectItemCaseSensitive(root, "devices"), device_id, 1, NULL, 0) : NULL;
+    const cJSON *trig = dev ? cJSON_GetObjectItemCaseSensitive(dev, "btTriggerCommandName") : NULL;
+    int own_command = cJSON_IsNumber(trig) || (cJSON_IsString(trig) && trig->valuestring[0]);
+    char addr[32];
+    bt_inst_id_t inst;
+    int rc = -1;
+    /* A host that is connected gets the command too: hub_btstack leaves its link alone, but goes back
+     * to this host if it closes the link before the first key */
+    if (dev && !own_command && !bt_reconnect_is_off(dev) &&
+        device_bt_host_in(root, device_id, addr, sizeof(addr), inst)) {
+        HUB_LOG_DEV("BT connect at activity start: device=%s target=%s", device_id, addr);
+        char cmd[64];
+        const char *once;
+        int secs = bt_connect_secs(dev, 1, &once);
+        snprintf(cmd, sizeof(cmd), "connect_host %s %d%s\n", addr, secs, once);
+        rc = hub_send_btstack_cmd_to(inst, cmd);
+    }
+    release_device_list(&snap);
+    return rc;
+}
+
+int hw_bt_connect_command(const char *device_id, const char *addr, const char *inst) {
+    struct cfg_snap *snap = NULL;
+    const cJSON *root = device_id ? get_device_list_acquire(&snap) : NULL;
+    const cJSON *dev = root ? find_device(cJSON_GetObjectItemCaseSensitive(root, "devices"), device_id, 1, NULL, 0) : NULL;
+    char cmd[64];
+    bt_connect_cmd(dev, addr, cmd, sizeof(cmd));
+    if (device_id) release_device_list(&snap);
+    return hub_send_btstack_cmd_to(inst, cmd);
+}
+
+void hw_bt_step_key(const char *device_id, const char *addr, const char *inst) {
+    struct cfg_snap *snap = NULL;
+    const cJSON *root = get_device_list_acquire(&snap);
+    bt_step_key_limit(root ? find_device(cJSON_GetObjectItemCaseSensitive(root, "devices"), device_id, 1, NULL, 0) : NULL, addr, inst);
+    release_device_list(&snap);
+}
+
 int hw_device_bt_disconnect(const char *device_id) {
     char addr[32];
     bt_inst_id_t inst;
     if (!hw_device_bt_host_inst(device_id, addr, sizeof(addr), inst)) return -1;
     char cmd[64];
     snprintf(cmd, sizeof(cmd), "disconnect_host %s\n", addr);
-    printf("[*] BT: closing the link of device %s (host %s) after its power off\n", device_id, addr);
+    printf("[*] BT: closing the link of device %s (host %s) for its power off\n", device_id, addr);
     fflush(stdout);
     /* Through the key pipe, behind the device's power-off key: over the command socket the
      * close could overtake the key still waiting in the pipe, and the device stayed on */
@@ -3065,14 +3295,16 @@ int hw_bt_release_all(void) {
 }
 
 /* The plugin's reply to a step that waits for it is the result of the step's command */
-static void plugin_event_done(void *arg, int ok, const char *reason) {
+static void plugin_event_done(void *arg, int ok, const char *reason, const cJSON *data) {
+    (void)data;
     dcmd_done((dcmd_t *)arg, ok > 0 ? DCMD_ACKED : ok == 0 ? DCMD_FAILED : DCMD_SENT,
               ok > 0 ? NULL : ok < 0 ? "no reply from the plugin" : reason && reason[0] ? reason : "the plugin refused it");
 }
 
 /* The plugin's reply to a step that does not wait for it: the activity machine is told, the step's
  * event said "sent" long ago */
-static void plugin_step_done(void *arg, int ok, const char *reason) {
+static void plugin_step_done(void *arg, int ok, const char *reason, const cJSON *data) {
+    (void)data;
     dcmd_step_done((unsigned)(uintptr_t)arg, ok > 0 ? DCMD_ACKED : ok == 0 ? DCMD_FAILED : DCMD_SENT,
                    ok != 0 ? NULL : reason && reason[0] ? reason : "the plugin refused it");
 }

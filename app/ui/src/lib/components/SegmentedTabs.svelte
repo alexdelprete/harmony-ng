@@ -1,9 +1,13 @@
 <script lang="ts">
+  import type { IconWeights } from '../icons/phosphor';
+  import Icon from './Icon.svelte';
   import { segmentTabId } from './segmented-tabs';
 
   export interface SegmentItem {
     id: string;
     label: string;
+    /** Decorative, before the label: the label alone names the tab. */
+    icon?: IconWeights;
     disabled?: boolean;
   }
 
@@ -93,6 +97,7 @@
       role="tab"
       id={segmentTabId(uid, segment.id)}
       class="segment"
+      class:with-icon={segment.icon}
       aria-selected={segment.id === selected}
       aria-controls={panelId?.(segment.id)}
       tabindex={segment.id === activeId ? 0 : -1}
@@ -101,6 +106,9 @@
       data-label={segment.label}
       onclick={() => onselect(segment.id)}
     >
+      {#if segment.icon}
+        <Icon paths={segment.icon[segment.id === selected ? 'fill' : 'regular']} size={20} />
+      {/if}
       {segment.label}
     </button>
   {/each}
@@ -109,6 +117,8 @@
 <style>
   .segmented-tabs {
     display: inline-flex;
+    /* The track ends after its last tab, in a column that stretches its children too. */
+    width: fit-content;
     max-width: 100%;
     padding: var(--space-1);
     border-radius: var(--radius-full);
@@ -132,6 +142,15 @@
     font-weight: 500;
     line-height: 1.2;
     cursor: pointer;
+  }
+
+  .with-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    /* The icon takes room from the padding: more tabs fit on a row of a phone. */
+    gap: var(--space-1);
+    padding-inline: var(--space-3);
   }
 
   /* Give long lists (e.g. IR sources) a second row before breaking words. */

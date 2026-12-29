@@ -26,6 +26,7 @@ static cJSON *s_mock_device_root = NULL;
  * powered off): an activity is running here */
 orch_state_t orch_get_state(void) { return ORCH_STATE_RUNNING; }
 const char *orch_get_current_activity(void) { return "1"; }
+int orch_activity_uses(const char *activity_id, const char *device_id) { (void)activity_id; (void)device_id; return 1; }
 /* the MQTT-type device path puts a button event on the daemon's bus */
 void hub_events_emit(hub_event_type_t type, cJSON *payload) { (void)type; cJSON_Delete(payload); }
 /* HTTP/TCP devices (net_action.c): none in these tests */

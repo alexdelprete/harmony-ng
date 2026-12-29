@@ -3,7 +3,8 @@
  * each theme at install and lists the enabled ones at `GET /api/plugins/app-themes`; the app
  * applies a theme as inline custom properties on <html> over its base theme (Dark or Light).
  * Only the tokens below are applied, and only values the Hub would accept, so a theme can change
- * colours and corner radii but never load anything or reach a style sheet.
+ * colours and corner radii but never load anything or reach a style sheet. A theme imported from a
+ * file (features/settings/app/theme-file.ts) goes through the same checks.
  */
 
 export type AppThemeBase = 'dark' | 'light';
@@ -21,6 +22,12 @@ export const PLUGIN_THEME_PREFIX = 'plugin:';
 
 /** Key within the app storage prefix: the last applied plugin theme, for the first paint. */
 export const THEME_PLUGIN_STORAGE_KEY = 'theme-plugin';
+
+/** The preference of the theme imported from a file, and the id it is kept under. */
+export const IMPORTED_THEME = 'imported';
+
+/** Key within the app storage prefix: the theme imported from a file, chosen or not. */
+export const THEME_IMPORTED_STORAGE_KEY = 'theme-imported';
 
 /** The tokens a theme may set: the colours and radii of tokens.css (checked by app-theme.test.ts). */
 export const APP_THEME_TOKENS: readonly string[] = [

@@ -69,8 +69,8 @@ typedef struct {
     orch_caller_t caller; /* a device-power job's step: who asked for the job */
     /* a step of a device macro the builder sent in place of the macro (orchestrator_queue.c):
      * the steps of one macro share a group (never 0), and go out as the macro runner sends
-     * them (g_macro_step); macro_stop: the macro step had stopOnError, and when it cannot be
-     * sent the rest of its group is not sent either */
+     * them (g_macro_step); macro_stop: the macro step had stopOnError: when it cannot be
+     * sent, or its plugin refuses it, the rest of its group is not sent either */
     uint16_t macro_group;
     uint8_t macro_stop;
     /* what the step changes at a device, for a transition that takes over from this one: power_dev
@@ -146,6 +146,12 @@ typedef struct {
     uint32_t relative_offset_ms;
     uint32_t plan_offset_ms; /* the offset it had when its tail got its times: later shifts do not count */
     int anchor_step; /* 1 = Step 1 stop switched, 4 = Step 4 start switched */
+    /* a power off that waits until its device has closed its Bluetooth link: the device, and how long after
+     * the link step its first step goes out at the earliest; not_before_ms: that time, once the link step
+     * went out */
+    char close_dev[32];
+    uint32_t close_ms;
+    uint64_t not_before_ms;
     int executed;
     uint64_t began_ms; /* its command first began to go out */
 } orch_bg_step_t;
@@ -189,7 +195,8 @@ typedef struct {
     size_t step_count;    /* 0: nothing to send */
     uint32_t warmup_ms;   /* the device's own warm-up at the end of the steps, 0 when none */
     size_t power_steps;   /* the first steps that are the device's power commands and their waits
-                           * (before the warm-up and the close of the Bluetooth link) */
+                           * (before the warm-up and a close of the Bluetooth link that comes last;
+                           * one that comes first counts, #1268) */
     int toggles;          /* one of them is a power toggle, or a macro with one in it */
     int discrete;         /* one of them is a discrete power command that way */
     int state_other;      /* the device state, one that counts, says the device is the other way */
@@ -271,6 +278,8 @@ int orch_input_position(const char *id, const char *set, char current[64]);
 /* Current activity ID string ("-1" = PowerOff): a per-thread copy, valid until the same
  * thread calls again */
 const char *orch_get_current_activity(void);
+/* 1: the activity has the device, or the activities cannot be read; else 0 */
+int orch_activity_uses(const char *activity_id, const char *device_id);
 
 /* Get current state enum */
 orch_state_t orch_get_state(void);

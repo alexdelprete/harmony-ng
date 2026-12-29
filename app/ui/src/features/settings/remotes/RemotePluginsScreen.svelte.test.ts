@@ -290,6 +290,28 @@ describe('RemotePluginsScreen', () => {
     );
   });
 
+  it('names the Hub plugins an app asks before it is allowed', async () => {
+    setup({
+      catalog: [entry({ id: 'music', type: 'app', name: 'Music', permissions: ['plugin.call'] })],
+      installReply: {
+        ok: false,
+        status: 'needs_acceptance',
+        id: 'music',
+        permissions: ['plugin.call'],
+        sensitive: ['plugin.call'],
+        plugins: ['roon', 'lyrion'],
+      },
+    });
+    await installedList();
+    await userEvent.click(screen.getByRole('tab', { name: 'Apps' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Browse the marketplace' }));
+    await userEvent.click(
+      within(await marketList()).getByRole('button', { name: 'Install Music' }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('It asks these Hub plugins: roon, lyrion')).toBeVisible();
+  });
+
   it('refuses a file the remote has no room for without sending it', async () => {
     const { posts, snackbar } = setup({
       info: state({

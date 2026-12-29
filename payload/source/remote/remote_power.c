@@ -635,11 +635,15 @@ bool remote_deep_standby_due(uint64_t standby_s) {
     return standby_s >= (uint64_t)g_deep_standby_min * 60;
 }
 
+/* tests that link remote_power.c without remote_picture.c get false */
+__attribute__((weak)) bool remote_picture_active(void) { return false; }
+
 /* The stock firmware also holds the screen on while pairing is open or an activity starts: a
  * remote that sleeps stops its pairing requests, and wakes into a locked switch overlay */
 bool remote_suspend_blocked(void) {
     return g_pairing_state == 1 || g_is_switching_activity || g_is_syncing_config || g_is_ota_updating ||
-           remote_key_held() || gestures_key_held() || screen_btn_keeps_awake() || remote_ir_busy();
+           remote_key_held() || gestures_key_held() || screen_btn_keeps_awake() || remote_ir_busy() ||
+           remote_picture_active();
 }
 
 bool remote_should_suspend(uint64_t standby_s, uint64_t now_ms) {

@@ -45,8 +45,12 @@
   const hasInstance = $derived(Boolean(bridge?.instance));
   const canForget = $derived(isAdmin && hasInstance);
   const stateTone = $derived(bridge?.connected ? 'live' : hasInstance ? 'attention' : 'inactive');
+  // The Hub links an instance with its first export (12.1): until then the integration can work
+  // without being the bridge, so "Not connected" would read as a fault.
   const stateLabel = $derived(
-    t(bridge?.connected ? 'ha_bridge.connected' : 'ha_bridge.disconnected'),
+    bridge?.connected
+      ? t('ha_bridge.connected')
+      : t(hasInstance ? 'ha_bridge.disconnected' : 'ha_bridge.not_set_up'),
   );
   // The app has no display time zone setting; Hub's time zone setting is for its system clock.
   const sinceText = $derived.by(() => {

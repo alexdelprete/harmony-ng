@@ -71,6 +71,7 @@
     type RemoteSettings as Settings,
   } from './remote-config';
   import { remoteModel } from './remote-drawings';
+  import { readRemoteApps, type RemoteApp } from './remote-apps';
   import { rememberSlot } from './remote-page';
   import RemoteSettings from './RemoteSettings.svelte';
   import RemoteTabs from './RemoteTabs.svelte';
@@ -123,6 +124,7 @@
   const settingsOnly = $derived(tabbed && view === 'settings');
 
   let activities = $state<Activity[]>([]);
+  let apps = $state.raw<RemoteApp[] | null>(null);
   /** The activity the map shows: the address's at first, kept when another slot is picked. */
   let activityId = $state(untrack(() => params['activity'] ?? OFF_ID));
   /** The settings file as the Hub stored it, null while it could not be read, and the edits. */
@@ -155,12 +157,13 @@
   // svelte-ignore state_referenced_locally
   inventory.follow();
 
-  /** One read of the slot: its map, the activities and its settings. */
+  /** One read of the slot: its map, the activities, its settings and the remote's apps. */
   interface Read {
     readonly run: number;
     readonly map: RemoteSlotMap;
     readonly activities: Activity[];
     readonly config: RfRemoteConfig | null;
+    readonly apps: RemoteApp[] | null;
   }
 
   /** Only the touch remotes have settings; a slot without them still has its map. */
@@ -170,16 +173,18 @@
     const run = ++reads;
     const asked = slot;
     try {
-      const [map, list, config] = await Promise.all([
+      const [map, list, config, apps] = await Promise.all([
         getButtonMap(http, asked),
         getActivities(http),
         readConfig(asked),
+        readRemoteApps(http, asked),
       ]);
       return {
         run,
         map,
         activities: Array.isArray(list?.activities) ? list.activities : [],
         config,
+        apps,
       };
     } catch (error) {
       const reason = errorMessage(error);
@@ -209,6 +214,7 @@
   function show(answer: Read): void | false {
     if (answer.run !== reads) return false;
     activities = answer.activities;
+    apps = answer.apps;
     // An old link may name a deleted activity: the map opens on Off rather than store keys
     // under that id.
     if (!activities.some(({ id }) => String(id) === activityId)) activityId = OFF_ID;
@@ -605,6 +611,7 @@
           devices={inventory.devices ?? []}
           {http}
           {loadRenderer}
+          {apps}
           bind:activityId
           button={hub.lastButton ?? null}
         >

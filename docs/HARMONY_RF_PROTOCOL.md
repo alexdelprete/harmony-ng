@@ -282,9 +282,12 @@ All application messages are encapsulated in the payload section of Report `0x12
 | `0x45` | `RF_MSG_PLUGIN_DATA` | Both | Remote plugins: fragments of one gateway message between an app on the remote and the Hub (ACK'd) |
 | `0x46` | `RF_MSG_DEVICE_CMD_ICONS` | Hub -> Remote | Icons and `icon_only`/`confirm` flags for up to 7 consecutive device-page entries (ACK'd, not a config chunk); only to remotes that report `RF_CAP9_DEVICE_ICONS` in `VERSION_REPORT` `payload[9]` |
 | `0x47` | `RF_MSG_KEY_FEEDBACK` | Hub -> Remote | A key's long press fired: the remote gives a pulse of its vibration motor (issue #748). Sent once, no ACK; only to remotes that report `RF_CAP_KEY_FEEDBACK` |
+| `0x49` | `RF_MSG_RECEIVER_INFO` | Hub -> Remote | Volume, mute, sound mode, input and incoming signal of the device on the remote's volume keys (ACK'd); only to remotes that report `RF_CAP9_RECEIVER` in `VERSION_REPORT` `payload[9]` |
 | `0x4A` | `RF_MSG_STEP_STATE` | Hub -> Remote | The step a running activity switch is at, and its result (no ACK); only to remotes that report `RF_CAP9_STEP_STATE` in `VERSION_REPORT` `payload[9]` |
 | `0x4B` | `RF_MSG_FIX_REQUEST` | Remote -> Hub | Help: the list of single fixes of the running activity, or one fix of it |
 | `0x4C` | `RF_MSG_FIX_STATUS` | Hub -> Remote | Help: the list's entries, or what came of a fix (ACK'd except `heard`); sent only in reply to `RF_MSG_FIX_REQUEST` |
+| `0x4D` | `RF_MSG_ACT_PAGE` | Hub -> Remote | A page of the activity list: its name and its activities (ACK'd); only to remotes that report `RF_CAP9_ACT_PAGES` in `VERSION_REPORT` `payload[9]` |
+| `0x4E` | `RF_MSG_ACT_APP` | Hub -> Remote | The app that opens when the remote started an activity (ACK'd); only to remotes that report `RF_CAP9_ACT_APPS` in `VERSION_REPORT` `payload[9]` |
 
 The remote sets no ACK request flag on `RF_MSG_BATTERY_STATUS`, `RF_MSG_REMOTE_CONFIG_BACKUP`, `RF_MSG_VERSION_REPORT`, `RF_MSG_UNIT_ID` and `RF_MSG_OTA_REQUEST`; the Hub answers each of them with `RF_MSG_ACK` all the same (not the first two while an RF OTA runs).
 
@@ -371,6 +374,7 @@ The remote sets no ACK request flag on `RF_MSG_BATTERY_STATUS`, `RF_MSG_REMOTE_C
   - `0x02` (`RF_CAP9_STEP_STATE`): shows `RF_MSG_STEP_STATE` (`0x4A`) on its switch screen, and
     opens Help with the list of single fixes (`0x4B`, `0x4C`). No pushed data
     depends on it, so it raises no config version.
+  - `0x04` (`RF_CAP9_RECEIVER`): shows and ACKs `RF_MSG_RECEIVER_INFO` (`0x49`).
   - `0x08` (`RF_CAP9_HA_LIGHT_COLOR`): knows the state fields `color_temp` and `hue` of
     `RF_MSG_HA_DEVICE`. The Hub sends them to every remote with `RF_CAP_HA_DEVICES`; an older one
     keeps them as `0`, so the bit makes the Hub push again after its update (below).
@@ -381,16 +385,18 @@ The remote sets no ACK request flag on `RF_MSG_BATTERY_STATUS`, `RF_MSG_REMOTE_C
     (`RF_MSG_HA_TEXT` `4`), and the state fields `mode` and `fan_mode`. To a remote without the bit
     the Hub sends such a slider as not sendable (`0xF`), since it would set the target by the percent,
     and no `4`. The bit makes the Hub push again too.
+  - `0x40` (`RF_CAP9_ACT_PAGES`): takes `RF_MSG_ACT_PAGE`. The bit makes the Hub push again too.
+  - `0x80` (`RF_CAP9_ACT_APPS`): takes `RF_MSG_ACT_APP`. The bit makes the Hub push again too.
 - `payload[10]`: the remote plugin (app) API the remote runs (`RF_REMOTE_PLUGIN_API`), `0` = none.
 - `payload[11]`: the theme package API (`RF_REMOTE_THEME_API`), `0` = none. Both are `0` on the
   stock kernel (read from `uname` at each report, like `RF_CAP_TIME64_KERNEL`): the Hub offers
-  such a remote neither themes nor apps. The Hub keeps them in memory only and shows them as
+  such a remote neither themes nor apps. The Hub keeps them in the slot's version file and shows them as
   `plugin_api` and `theme_api` in `GET /api/rf/status`. Versions, not capability bits: a newer
   API (more gateway calls, more theme fields) raises the number, and the Hub sends a package only
   to a remote whose number is at least the manifest's `api` (`theme_api` for a theme). Such a
   remote sends 12 bytes.
 
-The remote sends this report when its link first comes up, every 24 hours, and before each full config request, so a Hub that restarted learns the capabilities before it builds the push. The Hub keeps them in `/data/harmony/remote_slot<N>_version.json` (`caps`, and `caps9` when it is not 0). A remote drops frame types it doesn't know without an ACK, so the Hub must not send newer frame types to a remote that doesn't report them. The config push depends on the capabilities (Warmup steps, Help keys, device-page icons, Home Assistant pages): when a known remote reports other capabilities (`caps`, or `RF_CAP9_DEVICE_ICONS`, `RF_CAP9_HA_LIGHT_COLOR`, `RF_CAP9_HA_OWN_ORDER` or `RF_CAP9_HA_CLIMATE` of `caps9`) with the current config version (an update, or `init.sh` falling back to `remote_ui.bak`), the Hub raises its config version, so the remote asks for a new push. An update of the Hub that pushes something new about the same settings raises it too: `hub_rf` keeps the number `RF_PUSH_REVISION` (`rf_config_push.h`) behind the config version in `/data/harmony/config_version` and raises the version once at its start when that number is another one or missing.
+The remote sends this report when its link first comes up, every 24 hours, and before each full config request, so a Hub that restarted learns the capabilities before it builds the push. The Hub keeps them in `/data/harmony/remote_slot<N>_version.json` (`caps`, and `caps9`, `plugin_api` and `theme_api` when they are not 0). A remote drops frame types it doesn't know without an ACK, so the Hub must not send newer frame types to a remote that doesn't report them. The config push depends on the capabilities (Warmup steps, Help keys, device-page icons, Home Assistant pages): when a known remote reports other capabilities (`caps`, or `RF_CAP9_DEVICE_ICONS`, `RF_CAP9_HA_LIGHT_COLOR`, `RF_CAP9_HA_OWN_ORDER` or `RF_CAP9_HA_CLIMATE` of `caps9`) with the current config version (an update, or `init.sh` falling back to `remote_ui.bak`), the Hub raises its config version, so the remote asks for a new push. An update of the Hub that pushes something new about the same settings raises it too: `hub_rf` keeps the number `RF_PUSH_REVISION` (`rf_config_push.h`) behind the config version in `/data/harmony/config_version` and raises the version once at its start when that number is another one or missing.
 
 #### `RF_MSG_DEVICE_CMD_ICONS` (`0x46`, Hub -> Remote, ACK'd)
 Sent only to remotes reporting `RF_CAP9_DEVICE_ICONS` (`0x01` in `VERSION_REPORT` `payload[9]`), and only for runs of consecutive entries that have an icon or a flag. Each frame follows the `RF_MSG_DEVICE_CMD_CHUNK` (`0x12`) frames of the entries it covers: the Hub sends a run when a later entry with an icon or a flag does not follow it directly, after its seventh entry, or at the end of the page, so the frame can come between the `0x12` frames of one device (for entries 0 to 6, after entry 7's `0x12`):
@@ -400,6 +406,15 @@ Sent only to remotes reporting `RF_CAP9_DEVICE_ICONS` (`0x01` in `VERSION_REPORT
 - `payload[3 + 3k .. 5 + 3k]`: entry `k`: `icon_id` little endian (stock id, or custom id with `0x8000` as in `0x32`), `flags` (`RF_BTN_FLAG_ICON_ONLY` `0x04`, `RF_BTN_FLAG_CONFIRM` `0x08`).
 
 An entry's icon is its own `icon`, else the `icon` of the command it sends (the device and command it names, else the page's device; `commandId` before `command`). Not counted as a config chunk (`CONFIG_END` total unchanged). A `0x12` for an entry clears its stored `icon_id` and `flags`. The remote keeps them in its config file as `devices[].command_icons`, a list of `[cmd_idx, icon_id, flags]`.
+
+#### `RF_MSG_RECEIVER_INFO` (`0x49`, Hub -> Remote, ACK'd)
+What the device on the remote's volume keys reports (`docs/API.md` 13.4). The Hub finds the device for each slot from what its `VolumeUp` key sends in the running activity: the key layer, the activity's keys, then the fallback's. It sends an update when something changed, and the whole state again after every `RF_MSG_VERSION_REPORT`. A remote that did not acknowledge an update gets nothing more until it is heard, then the latest state. No frame goes out during a config push, an RF OTA or a blob transfer (remote plugins, the IR configuration).
+- `payload[0]`: part, `payload[1]`: sequence number of the update
+- part `0`: `payload[2]` flags, `payload[3]` volume (`0` to `100`, `0xFF` none), `payload[4..7]` device id (its first 4 bytes, as in `0x0C`), `payload[8..18]` the volume on the device's own scale
+- part `1`: `payload[2..24]` sound mode; part `2`: `payload[2..24]` incoming signal; part `3`: `payload[2..24]` the name of the selected input (`input` of `docs/API.md` 13.4, cut to 23 bytes)
+- flags: `0x01` something to show, `0x02` muted, `0x04` part 1 follows, `0x08` part 2 follows, `0x10` keep the texts of the last update (a change of the volume alone is one frame), `0x20` part 3 follows
+
+The remote shows an update once all its announced parts are there. Texts are UTF-8, NUL-padded.
 
 #### `RF_MSG_KEY_FEEDBACK` (`0x47`)
 - `payload[0]`: What happened: `0x01` (`RF_KEY_FEEDBACK_LONG`) the key's long press fired. A remote
@@ -459,6 +474,23 @@ music activity, in the config push after the button list; only to remotes that r
   `RF_MSG_BUTTON_PRESS`), in the order Up, Down, Left (previous page), Right (next page), Select,
   Back (`RF_NAV_ROLE_UP`..`RF_NAV_ROLE_BACK`); `0` for a role without a key. The frame is then 25
   bytes long. A remote whose software predates it ignores the bit and the bytes
+
+#### `RF_MSG_ACT_PAGE` (`0x4D`)
+Hub -> remote, in the config push after the activities, one frame per page the user named (`page` of the
+activities, docs/API.md 4.6); only to remotes that report `RF_CAP9_ACT_PAGES`, none when no activity
+has a page. The remote's **Activity Pages** setting then shows these instead of Watch and Music:
+- `payload[0]`: page, `0` first; `payload[1]`: pages, at most 4 (`RF_ACT_PAGES_MAX`)
+- `payload[2..5]`: its activities, little-endian, bit `n` for activity `n` of `RF_MSG_ACTIVITY_LIST_CHUNK`
+- `payload[6..24]`: its name, UTF-8, NUL-padded
+
+The pages are in the order in which the activities first name them. An activity without a page, or
+with a fifth name, is on the first page.
+
+#### `RF_MSG_ACT_APP` (`0x4E`)
+The app of an activity (`startApp` in the remote map, docs/API.md), one frame for each activity that
+names one, not for Off; only to remotes that report `RF_CAP9_ACT_APPS`:
+- `payload[0]`: the activity, its place in the activity list
+- `payload[1..16]`: the app's id, NUL-padded
 
 #### `RF_MSG_CONFIRM_KEY` (`0x36`)
 Hub -> remote, in the config push after `RF_MSG_ACT_FLAGS`; only to remotes that report
@@ -917,7 +949,7 @@ The remote shows its own estimate, as before, until the first of these frames co
 #### RF OTA transfer (`0x22`..`0x25` and the `0x60` data frame)
 - `RF_MSG_OTA_START` (`0x22`, ACK'd): `payload[0..3]` image size, `payload[4..5]` chunk count for the stop-and-wait transfer (22-byte chunks), `payload[6..9]` CRC32 of the image (identifies a checkpoint). The remote's ACK: `payload[1]` status (`0x02` battery under 40 % and not charging, `0x03` cannot write, also when `/tmp` has no room for the image or the image size is outside 1..1,441,770 bytes, `RF_OTA_MAX_BYTES` = 65535 chunks of 22 bytes), `payload[2..3]` the 22-byte chunk to resume from (checkpoint made by a stop-and-wait transfer), `payload[4]` = `0xF1` (`RF_OTA_WINDOWED`) if the remote supports the windowed transfer, `payload[6..7]` the 26-byte chunk to resume from (checkpoint made by a windowed transfer). A remote cannot continue a checkpoint with the other kind of frames; it starts over. Before `RF_MSG_OTA_START` the Hub sets its CC2544 to power mode `0x30` (section 4.2) and sends up to 4 `RF_MSG_WAKE` frames; it then sends `RF_MSG_OTA_START` up to 10 times (1 s wait for the ACK, 0.8 s pause). The remote sets its own radio to `0x30` when it accepts the frame, and leaves OTA mode (keeping its checkpoint) after 60 s without a frame.
 - Stop-and-wait transfer (`RF_MSG_OTA_CHUNK` `0x23`): `payload[0..1]` chunk index, `payload[2]` length, `payload[3..24]` up to 22 data bytes. The Hub asks for an ACK on every 4th chunk and waits for it (15 retries with backoff and CC2544 wake pulses), 15 ms between chunks. About 20 chunks/s (440 B/s) on a Harmony Ultimate. Used for remotes that do not announce `0xF1`.
-- Windowed transfer (remote announced `0xF1`): the Hub streams **OTA data frames**, which have no message type: like Logitech's own HOT continuation packets they use the header byte `0x60`: `12 <slot> <0x60 | idx[3:0] | ack> <idx[11:4]> <data[26]>` (30-byte Hub frame; the remote reads it as `20 <pipe> 12 <slot> <hdr> <idx[11:4]> <data[26]>`). `ack` = `0x10` asks for an ACK; the chunk index is 12 bits and the remote completes it from the chunk it expects next; the last chunk is shorter (the remote knows the image size). Every ACK carries the remote's contiguous chunk count in `payload[2..3]`, its bits 16..23 in `payload[5]` (0 from older remotes), and `0xF1` in `payload[4]`. The Hub's CC2544 queues 8 frames and drops frames beyond that, so the Hub keeps at most 6 in its queue: it counts the radio's report for each frame that left the queue (delivered, or refused with `0x8F`). When no report comes for 100 ms (an older Hub driver), it sends with 3 ms between frames instead, and goes back to the reports as soon as one comes (at 2 ms a Harmony Elite still lost frames in bursts). It asks for an ACK every 16th chunk without waiting, stays at most 64 chunks ahead of the contiguous count, and resends from that count when it has not advanced for 300 ms (go-back-N). It gives up (resumable) after 20 s without progress. A remote accepts these frames only while in OTA mode. Measured on a Harmony Ultimate at 2 ms: about 250 frames/s, 6.5 KB/s, the 667 KB image in about 100 s.
+- Windowed transfer (remote announced `0xF1`): the Hub streams **OTA data frames**, which have no message type: like Logitech's own HOT continuation packets they use the header byte `0x60`: `12 <slot> <0x60 | idx[3:0] | ack> <idx[11:4]> <data[26]>` (30-byte Hub frame; the remote reads it as `20 <pipe> 12 <slot> <hdr> <idx[11:4]> <data[26]>`). `ack` = `0x10` asks for an ACK; the chunk index is 12 bits and the remote completes it from the chunk it expects next; the last chunk is shorter (the remote knows the image size). Every ACK carries the remote's contiguous chunk count in `payload[2..3]`, its bits 16..23 in `payload[5]` (0 from older remotes), and `0xF1` in `payload[4]`. The Hub's CC2544 queues 8 frames and drops frames beyond that, so the Hub keeps at most 6 in its queue: it counts the radio's report for each frame that left the queue (delivered, or refused with `0x8F`). When no report comes for 100 ms (an older Hub driver), it sends with 3 ms between frames instead, and goes back to the reports as soon as one comes (at 2 ms a Harmony Elite still lost frames in bursts). It asks for an ACK every 16th chunk without waiting, stays at most 64 chunks ahead of the contiguous count (112 with a radio that has report `0x13`, see the blob transfer), and resends from that count when it has not advanced for 300 ms (go-back-N). It gives up (resumable) after 20 s without progress. A remote accepts these frames only while in OTA mode. Measured on a Harmony Ultimate at 2 ms: about 250 frames/s, 6.5 KB/s, the 667 KB image in about 100 s.
 - `RF_MSG_OTA_END` (`0x25`, ACK'd): `payload[0]` = `0x01`, `payload[1..20]` first 20 bytes of the image's SHA-256. The remote checks it has every chunk (`0x05` otherwise) and that the image was written to `/tmp` (`0x03` otherwise), verifies the digest (`0x06` on mismatch, and also when `payload[0]` is not `0x01`: an image is never installed without the digest; Hubs send it since v2.0.0), checks that the unpacked `remote_ui` is an ELF file (`0x05` otherwise), installs (`0x07` when the image is good but cannot be put in place, for example no space left on `/data`, or a shared-library build that does not start there: the current binary is kept, and after the shared-library image the Hub sends the static one at the next update) and then reboots when it is on external power (cradle, USB port or wall charger); on battery it starts the new `remote_ui` in place instead (a reboot on battery switches the remote off), and a changed boot script applies at the next boot. The ACK comes after the install, so the Hub sends the same frame (same sequence number) up to 3 times, waiting 6 s each; a remote that already took it ignores the others. A remote whose checkpoint holds every chunk (its OTA_END was lost) answers OTA_START with the chunk count as the resume chunk, and the Hub then sends only OTA_END.
 
 ### 5.3 Home Assistant devices (step 2 of discussion #351)
@@ -1276,8 +1308,18 @@ bit `0x80` ("RF remote", `IR_PORT_REMOTE`) is sent from the remote, not from the
   while the other runs. Kinds (`RF_BLOB_KIND_*`): `0x01` a remote plugin package (`tar.gz`),
   `0x02` the IR protocol table (`ir_tables.h`, `HIRT` 1), `0x03` the remote's IR config
   (`ir_remote_config.h`, format 1, its own config version in byte 1), `0x04` a learned code (raw
-  timings as text, remote to Hub), `0x05` a system update of the remote. Formats: `0x01` `tar.gz`, `0x02` raw (the IR kinds: the data
-  names its format; a wrong one fails at the install).
+  timings as text, remote to Hub), `0x05` a system update of the remote, `0x07` an icon (below),
+  `0x08` a config push (below). Formats: `0x01` `tar.gz`, `0x02` raw (the IR kinds: the data names
+  its format; a wrong one fails at the install).
+  - **Icon (`0x07`, raw).** A remote that takes it answers `RF_MSG_ICON_START` with `0x00` and `0xF3`
+    (`RF_ICON_BY_BLOB`) in `payload[2]`. The Hub then sends the PNG as one blob in place of
+    `RF_MSG_ICON_CHUNK` and `RF_MSG_ICON_END`; the id is the one of that `RF_MSG_ICON_START`. A
+    2 KB icon takes 0.1 s this way and about 4 s as chunks.
+  - **Config push (`0x08`, raw).** Only from a Hub radio with large frames, after the `CONFIG_END`
+    clear: the frames of the push, up to and with `CONFIG_END` complete, as records of message type,
+    payload length (the zeros at the end left out) and payload. The remote handles them in order and
+    answers the END with `0x00` only when it holds the new version. A remote that refuses the kind
+    (`0x05`), is busy (`0x01`) or has no room (`0x03`) gets the push as streamed frames.
   - `RF_MSG_BLOB_START` (ACK'd): `[0]` kind, `[1]` format, `[2..5]` size (LE, at most 16 MB; a plugin package at most 4 MB),
     `[6..9]` CRC-32 of the blob (LE); size and CRC name the transfer for a resume. ACK
     `payload[1]` status (`RF_BLOB_*`): `0x00` send it, `0x01` busy (an update, another blob),
@@ -1324,8 +1366,8 @@ bit `0x80` ("RF remote", `IR_PORT_REMOTE`) is sent from the remote, not from the
 docs/REMOTE_PLUGINS.md describes the packages; these frames carry them. Only a remote that reports
 a theme or plugin API (`payload[10..11]` of `RF_MSG_VERSION_REPORT`) gets them; `0x43` is not used.
 - `RF_MSG_BLOB_START` (`0x40`, ACK'd): `payload[0]` kind (`0x01` plugin package, `0x05` the remote's
-  Linux 6.18 system, see below; a kind the remote does not know is refused with `0x05`), `payload[1]`
-  format (`0x01` tar.gz, `0x03` tar), `payload[2..5]` size (1 to 16,777,216 bytes, `RF_BLOB_MAX_BYTES`;
+  Linux 6.18 system, `0x06` a picture for the screen, see below; a kind the remote does not know is
+  refused with `0x05`), `payload[1]` format (`0x01` tar.gz, `0x02` raw, `0x03` tar), `payload[2..5]` size (1 to 16,777,216 bytes, `RF_BLOB_MAX_BYTES`;
   a plugin package at most 4,194,304, and 1,048,576 for both on remotes up to 4.1.0, which answer
   `0x04`), `payload[6..9]` CRC32 (with the size it names the blob for a resume). The
   ACK's `payload[1]`: `0x00` ready, `0x01` busy (an update runs), `0x03` no room in `/tmp`, `0x04`
@@ -1334,12 +1376,32 @@ a theme or plugin API (`payload[10..11]` of `RF_MSG_VERSION_REPORT`) gets them; 
   older remotes), `payload[2..3]` the
   22-byte chunk to resume from. The Hub sends up to 4 `RF_MSG_WAKE` first and both sides use power
   mode `0x30` for the transfer, as for an OTA.
+- Large frames, bursts: the same data frames with 59 data bytes, for a remote whose CC2544 has the fast
+  receive loop (a Hub and a remote with stock CC2544 firmware keep 26-byte frames and window 64; window
+  112 is for the nRF52840 dongle only). `remote_ui` offers large frames in the START ACK
+  (`payload[9]` = 59, `[10..12]` = the chunk to resume from in that size). The remote cannot tell which
+  CC2544 firmware it runs, so if no large chunk is confirmed within 2 s, the Hub falls back to small
+  frames and retries large frames after 10 minutes.
+  - `hub_rf` writes 64-byte records, `B5 <pipe> <0x60 | idx[3:0] | ack> <idx[11:4]> <data[59]> 00`,
+    to the dongle's second serial port or `/dev/rfspi` (returns 64, or `EAGAIN` when full).
+  - Report `0x13` (`13 <slot> <28-byte data frame> <28-byte data frame>`) carries two consecutive
+    26-byte chunks. Only the nRF52840 dongle has it: its USB report descriptor names the report. It
+    answers with one `0x42` for several frames, their number in byte 4.
+  - `hub_rf` asks `/dev/rfspi` at its start with a record for remote 0 (`B5 00 ...`): 64 when the
+    CC2544 has large frames, an error or 0 when it does not, `EAGAIN` while a frame of a remote waits.
+  - Data ACKs carry `payload[13]` = `0xDA` so a late data ACK is never taken for the answer to START
+    or END, and `payload[14]` = the data bytes of the chunks it counts (0 from older remotes): the Hub
+    ignores a late one of the large try in the small transfer.
+  - Hub's SPI: `2D <session << 4 | address entry, 0 to 5> 00 00 <61 bytes>`. The third byte back is `0xA0` + free
+    slots of 11, 7 for more; with none free the exchange ends after 4 bytes.
+  - On the remote, `RF_LARGE_MIXED` frames are XOR-unmixed before handling.
 - Data: the OTA data frames (header `0x60`, 26 bytes, windowed, see the RF OTA transfer above),
   which a remote takes while a blob is open and no OTA runs; or `RF_MSG_BLOB_CHUNK` (`0x41`, ACK'd,
   `payload[0..1]` chunk index, `payload[2]` length, `payload[3..24]` up to 22 bytes; the ACK carries
   the contiguous count in `payload[2..3]`, and its bits 16 to 23 in `payload[5]`). The Hub's sender
   keeps at most 6 frames in its radio's queue of 8, counted from the radio's own reports (`0x42`
-  delivered, `0x8F` refused), and at most 64 chunks ahead of the remote's count. A blob without data for 60 s is closed; the received
+  delivered, `0x8F` refused), and at most 64 chunks ahead of the remote's count (112, and 16 frames in the queue, with a radio
+  that has report `0x13`; 640 large frames). A blob without data for 60 s is closed; the received
   chunks stay in RAM for a resume of the same blob.
 - `RF_MSG_BLOB_END` (`0x42`, ACK'd): `payload[0]` = `0x01`, `payload[1..20]` the first 20 bytes of
   the blob's SHA-256. The remote checks it has every chunk and the digest (`0x06` otherwise), then
@@ -1347,6 +1409,12 @@ a theme or plugin API (`payload[10..11]` of `RF_MSG_VERSION_REPORT`) gets them; 
   `payload[2]` an `RF_PLUGIN_ERR_*` (`rf_proto.h`: archive, manifest, id, reserved name, missing
   feature, file check, space, type, API, platform). The Hub sends the same frame up to 3 times,
   waiting 8 s each; a remote answers a repeated END with the result of the first.
+- Kind `0x06`, a picture for the screen (`POST /api/rf/picture`): at most 64 KB, format `0x02`, shown full
+  screen: a baseline JPEG, or one or more whole pictures of an MPEG-1 video stream without B pictures (at most
+  240x320, even sides; drawn at twice the size when that fits). A stream starts with a sequence header; after a
+  refused END it has to start again with one. The END is answered while it is decoded (a picture that cannot be decoded fails the END of the next one). START is refused with `0x0A` for 5 s after the user
+  closed the view, counted from the last START, so a stream learns of it. A view without a new picture for 15 s
+  closes. Nothing is kept.
 - Kind `0x05`, a system update: the tar of `build/build_remote_system.sh` (kernel, root file system,
   `init` and the `install.sh` that installs them). START is refused with `0x09` when the remote is not on
   external power, `0x01` while its last system update is not confirmed, `0x03` without room on the data

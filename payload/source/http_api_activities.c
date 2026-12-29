@@ -15,6 +15,7 @@
 #include "hub_ws.h"
 #include "sleep_timer.h"
 #include "cJSON.h"
+#include "rf_proto.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1275,6 +1276,16 @@ int http_api_activities_handle(int client_fd, const char *method, const char *cl
             cJSON *p_icon = cJSON_GetObjectItemCaseSensitive(params, "icon");
             const char *icon_str = (p_icon && cJSON_IsString(p_icon)) ? p_icon->valuestring : "";
 
+            /* its page of the activity list on a touchscreen remote: absent keeps it, "" takes it off */
+            cJSON *p_page = cJSON_GetObjectItemCaseSensitive(params, "page");
+            if (p_page && (!cJSON_IsString(p_page) || strlen(p_page->valuestring) >= RF_ACT_PAGE_NAME_SIZE ||
+                           (p_page->valuestring[0] && !command_names_same(p_page->valuestring, p_page->valuestring)))) {
+                cJSON_Delete(params);
+                send_json_error(client_fd, 400, "page must be a name of at most 19 bytes, or empty");
+                close(client_fd);
+                return 1;
+            }
+
             cJSON *p_order = cJSON_GetObjectItemCaseSensitive(params, "order");
             /* absent (the new web UI, API clients): an activity keeps its order, a new one is
              * put last by the sanitizer */
@@ -1457,6 +1468,10 @@ int http_api_activities_handle(int client_fd, const char *method, const char *cl
                         cJSON_AddItemToObject(matched, "startSequence", enter_steps);
                         cJSON_AddItemToObject(matched, "stopSequence", leave_steps);
                         cJSON_AddItemToArray(acts, matched);
+                    }
+                    if (p_page) {
+                        cJSON_DeleteItemFromObject(matched, "page");
+                        if (p_page->valuestring[0]) cJSON_AddStringToObject(matched, "page", p_page->valuestring);
                     }
 
                     /* Partial edits from older clients keep targets for participating devices. */

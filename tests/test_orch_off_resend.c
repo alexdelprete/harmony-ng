@@ -58,7 +58,15 @@ void device_state_view(const char *device, device_view_t *v) {
     memset(v, 0, sizeof(*v));
     v->power = v->shown_power = -1;
 }
+uint32_t device_state_link_close_rest(const char *bdaddr, uint32_t close_ms) { (void)bdaddr; (void)close_ms; return 0; }
 uint32_t hw_hold_clamp_ms(long ms) { return ms < 0 ? 0 : (uint32_t)ms; }
+int hw_device_command_is_bt_ref(const char *target, int match_mode, const char *command_id, const char *command,
+                                const char *transport, const char *plugin_id) {
+    (void)match_mode; (void)command_id; (void)command; (void)plugin_id;
+    if (transport && transport[0]) return strcasecmp(transport, "bt") == 0;
+    char addr[32];
+    return target && hw_device_bt_host(target, addr, sizeof(addr));
+}
 int hw_device_command_unconfirmed_ref(const char *target, int match_mode, const char *command_id, const char *command,
                                       const char *transport, const char *plugin_id) {
     (void)target; (void)match_mode; (void)command_id; (void)command; (void)transport; (void)plugin_id;

@@ -292,6 +292,7 @@ void handle_ws_client_message(int cfd) {
 
     /* Every action runs through the shared executor (same actions and codes as the MQTT
      * command channel); get_snapshot is answered here so the frame goes to this client only */
+    if (hub_cmd_submit(root, role, cfd)) return; /* what sends: on the clients' thread */
     cJSON *resp = hub_cmd_execute_from(root, role, cfd); /* NULL: replied later */
     cJSON_Delete(root);
     if (!resp) return;

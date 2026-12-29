@@ -168,6 +168,12 @@ static cJSON *record_plugins(cJSON *rec, const char *key, bool create) {
     return p;
 }
 
+/* "plugins": the Hub plugins the app asks */
+static void add_plugins(cJSON *o, const rpkg_manifest_t *m) {
+    cJSON *a = cJSON_AddArrayToObject(o, "plugins");
+    for (int i = 0; i < m->plugin_count; i++) cJSON_AddItemToArray(a, cJSON_CreateString(m->plugins[i]));
+}
+
 static void record_put(const char *key, const rpkg_manifest_t *m, const char *sha, bool accepted) {
     pthread_mutex_lock(&s_rec_lock);
     cJSON *rec = record_load();
@@ -182,6 +188,7 @@ static void record_put(const char *key, const rpkg_manifest_t *m, const char *sh
     if (m->type == RF_PLUGIN_TYPE_APP) {
         cJSON *perms = cJSON_AddArrayToObject(e, "permissions");
         for (int i = 0; i < m->permission_count; i++) cJSON_AddItemToArray(perms, cJSON_CreateString(m->permissions[i]));
+        if (m->plugin_count) add_plugins(e, m);
         cJSON_AddBoolToObject(e, "accepted", accepted);
     }
     if (record_save(rec) != 0) fprintf(stderr, "[-] %s not saved\n", REMOTE_PLUGINS_FILE);
@@ -376,7 +383,7 @@ static int unpack_checked(const char *archive, const char *dir, char *err, size_
 }
 
 static bool sensitive_permission(const char *p) {
-    static const char *const s[] = { "bt.pair", "plugin.pair", "ir.raw", "mqtt.any", "rf.sleep", NULL };
+    static const char *const s[] = { "bt.pair", "plugin.call", "plugin.pair", "ir.raw", "mqtt.any", "rf.sleep", NULL };
     for (int i = 0; s[i]; i++) {
         if (strcmp(p, s[i]) == 0) return true;
     }
@@ -394,7 +401,7 @@ static bool app_platform_ok(const rpkg_manifest_t *m, const slot_info_t *si, cha
     uint8_t v[3];
     if (rpkg_parse_version(m->libc, v) == 0 && v[0] == 1 && v[1] == 0 && si->libc && v[2] == si->libc) return true;
     snprintf(err, err_sz, "built against uClibc-ng %s; the remote has %s", m->libc,
-             si->libc ? "another version" : "no shared C library (build it static)");
+             si->libc ? "another version" : "not reported a shared C library since the Hub started, or has none (a static app needs none)");
     return false;
 }
 
@@ -522,7 +529,7 @@ int remote_plugins_install_file(int slot, const char *tar_path, const char *want
     }
     if (m.type == RF_PLUGIN_TYPE_THEME && si.theme_api < m.theme_api) {
         snprintf(err, err_sz, si.theme_api ? "the remote's firmware is too old for this theme: update the remote"
-                                           : "themes need a Linux 6.18 remote with a current remote_ui");
+                                           : "themes need a Linux 6.18 remote with a current remote_ui (or the remote has not reported its capabilities yet)");
         status = 409;
         goto out;
     }
@@ -534,7 +541,7 @@ int remote_plugins_install_file(int slot, const char *tar_path, const char *want
         }
         if (si.plugin_api < m.api) {
             snprintf(err, err_sz, si.plugin_api ? "the remote's firmware is too old for this app: update the remote"
-                                                : "apps need a Linux 6.18 remote with a current remote_ui");
+                                                : "apps need a Linux 6.18 remote with a current remote_ui (or the remote has not reported its capabilities yet)");
             status = 409;
             goto out;
         }
@@ -551,6 +558,7 @@ int remote_plugins_install_file(int slot, const char *tar_path, const char *want
                 cJSON_AddItemToArray(p, cJSON_CreateString(m.permissions[i]));
                 if (sensitive_permission(m.permissions[i])) cJSON_AddItemToArray(sp, cJSON_CreateString(m.permissions[i]));
             }
+            if (m.plugin_count) add_plugins(o, &m);
             *resp = o;
             status = 409;
             goto out;
@@ -749,7 +757,7 @@ int http_api_remote_plugins_handle(int client_fd, const char *method, const char
         cJSON_AddBoolToObject(r, "themes", si.theme_api > 0);
         cJSON_AddBoolToObject(r, "apps", si.plugin_api > 0);
         if (!si.theme_api)
-            cJSON_AddStringToObject(r, "reason", "Remote plugins need a Linux 6.18 remote with a current remote_ui");
+            cJSON_AddStringToObject(r, "reason", "Remote plugins need a Linux 6.18 remote with a current remote_ui (or the remote has not reported its capabilities yet)");
         char key[40];
         record_key(slot, &si, key, sizeof(key));
         pthread_mutex_lock(&s_rec_lock);

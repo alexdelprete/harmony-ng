@@ -73,16 +73,55 @@ class BtReconnectPidFile(unittest.TestCase):
         self.assertFalse(alive(earlier))
 
     def test_seconds_reach_hub_btstack(self):
-        """connect_host gets the seconds given, and 0 (no limit) without them"""
+        """connect_host gets the seconds given, 0 (no limit) without them, and "once" of an activity start"""
         bin_dir = self.script.parent / "bin"
         bin_dir.mkdir()
         for name, body in (("pidof", "exit 0"), ("sleep", "exit 0")):
             (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
             (bin_dir / name).chmod(0o755)
         env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
-        for args, line in ((["45", "0"], "45"), (["0", "0"], "0"), ([], "0")):
+        for args, line in ((["45", "0"], "45"), (["0", "0"], "0"), ([], "0"),
+                           (["120", "0", "default", "once"], "120 once")):
             subprocess.run(["sh", str(self.script), "00:11:22:33:44:55", *args], env=env, capture_output=True, timeout=30)
             self.assertEqual((self.root / "tmp" / "hub_btstack_cmd").read_text(), f"connect_host 00:11:22:33:44:55 {line}\n")
+
+    def delayed(self, before: dict[str, str], after: dict[str, str]) -> bool:
+        """Runs it with a delay in which /tmp/activity_target and current_activity go from before to after;
+        True when it connects"""
+        tmp = self.root / "tmp"
+
+        def commands(files: dict[str, str]) -> str:
+            return "".join(f"echo {files[n]} > {tmp}/{n}\n" if n in files else f"rm -f {tmp}/{n}\n"
+                           for n in ("activity_target", "current_activity"))
+
+        bin_dir = self.script.parent / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        for name, body in (("pidof", "exit 0"), ("sleep", f'[ "$1" = 5 ] || exit 0\n{commands(after)}')):
+            (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+            (bin_dir / name).chmod(0o755)
+        subprocess.run(["sh", "-c", commands(before)], check=True)
+        cmd_file = tmp / "hub_btstack_cmd"
+        cmd_file.unlink(missing_ok=True)
+        subprocess.run(["sh", str(self.script), "00:11:22:33:44:55", "120", "5", "default", "once"],
+                       env=dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}"), capture_output=True, timeout=30)
+        return cmd_file.exists()
+
+    def test_power_off_ends_the_wait(self):
+        off = {"current_activity": "-1"}
+        starting = {"activity_target": "20", "current_activity": "-1"}
+        running = {"current_activity": "20"}
+        stopping = {"activity_target": "-1", "current_activity": "20"}
+        for name, before, after, connects in (
+                ("a start from off", starting, running, True),
+                ("a start from off that still goes on", starting, starting, True),
+                ("a start from off, then a power off", starting, off, False),
+                ("a power off that still goes on", running, stopping, False),
+                ("a running activity, then a power off", running, off, False),
+                ("another activity meanwhile", running, {"current_activity": "21"}, True),
+                ("off all the time: asked for by itself", off, off, True),
+                ("asked for while off, then a start", off, running, True)):
+            with self.subTest(name):
+                self.assertEqual(self.delayed(before, after), connects)
 
 
 if __name__ == "__main__":

@@ -143,6 +143,12 @@ static int permission_ok(const char *p) {
     return 1;
 }
 
+/* A Hub plugin's id (plugin_mgr_is_safe_id() of the Hub) */
+static int hub_plugin_id_ok(const char *id) {
+    size_t n = strlen(id);
+    return n > 0 && n < 64 && strspn(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") == n;
+}
+
 /* "bundled", blanks, ':', blanks and true anywhere in the text (what a grep for it finds) */
 static bool bundled_text(const char *json) {
     for (const char *p = strstr(json, "\"bundled\""); p; p = strstr(p + 1, "\"bundled\"")) {
@@ -293,6 +299,7 @@ int rpkg_parse_manifest(const char *json, rpkg_manifest_t *m, char *err, size_t 
         const cJSON *perms = cJSON_GetObjectItemCaseSensitive(root, "permissions");
         if (perms && !cJSON_IsArray(perms)) { SET_ERR("manifest.json: \"permissions\" must be a list"); goto out; }
         const cJSON *p;
+        int asks = 0;
         cJSON_ArrayForEach(p, perms) {
             if (!cJSON_IsString(p) || !permission_ok(p->valuestring)) {
                 SET_ERR("manifest.json: a permission is not a name like devices.read");
@@ -300,6 +307,18 @@ int rpkg_parse_manifest(const char *json, rpkg_manifest_t *m, char *err, size_t 
             }
             if (m->permission_count == RPKG_PERMISSIONS_MAX) { SET_ERR("manifest.json: more than %d permissions", RPKG_PERMISSIONS_MAX); goto out; }
             snprintf(m->permissions[m->permission_count++], sizeof(m->permissions[0]), "%s", p->valuestring);
+            if (strcmp(p->valuestring, "plugin.call") == 0) asks = 1;
+        }
+        const cJSON *plugins = cJSON_GetObjectItemCaseSensitive(root, "plugins");
+        if (plugins && !cJSON_IsArray(plugins)) { SET_ERR("manifest.json: \"plugins\" must be a list"); goto out; }
+        cJSON_ArrayForEach(p, plugins) {
+            if (!cJSON_IsString(p) || !hub_plugin_id_ok(p->valuestring)) { SET_ERR("manifest.json: \"plugins\" holds ids of Hub plugins"); goto out; }
+            if (m->plugin_count == RPKG_PLUGINS_MAX) { SET_ERR("manifest.json: more than %d plugins", RPKG_PLUGINS_MAX); goto out; }
+            snprintf(m->plugins[m->plugin_count++], sizeof(m->plugins[0]), "%s", p->valuestring);
+        }
+        if (asks != (m->plugin_count > 0)) {
+            SET_ERR("manifest.json: the permission plugin.call and \"plugins\", the Hub plugins the app asks, go together");
+            goto out;
         }
     }
     rc = 0;

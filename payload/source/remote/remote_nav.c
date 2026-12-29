@@ -13,9 +13,9 @@
 /* To the main page before the one shown (ui_top_nav_pages()); false on the first. A page that is
  * not in the list (index -1) goes to the first one, so it is never a dead end. */
 static bool previous_page(void) {
-    ui_view_t pages[8];
+    ui_view_t pages[TOP_NAV_MAX];
     int cur = 0;
-    if (ui_top_nav_pages(pages, 8, &cur) == 0) return false;
+    if (ui_top_nav_pages(pages, TOP_NAV_MAX, &cur) == 0) return false;
     if (cur <= 0) {
         if (pages[0] == ui_current_page()) return false;
         cur = 1;
@@ -25,7 +25,9 @@ static bool previous_page(void) {
         case VIEW_FAVORITES:      favorites_open(); break;
         case VIEW_NUMPAD:         numpad_open(); break;
         case VIEW_ACTIVITIES:
-        case VIEW_MUSIC:          home_open_page(pages[cur - 1]); break;
+        case VIEW_PAGE_2:
+        case VIEW_PAGE_3:
+        case VIEW_PAGE_4:         home_open_page(pages[cur - 1]); break;
         default: g_current_view = pages[cur - 1]; break;
     }
     return true;
@@ -34,7 +36,7 @@ static bool previous_page(void) {
 static bool go_back(void) {
     switch (g_current_view) {
         case VIEW_ACTIVITIES:
-            return ui_current_page() == VIEW_MUSIC && previous_page();
+            return home_page_index(ui_current_page()) > 0 && previous_page();
         case VIEW_APP:
             return previous_page();
         case VIEW_DEVICE_BROWSER:

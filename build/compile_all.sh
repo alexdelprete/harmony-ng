@@ -135,6 +135,15 @@ esac
 COMPAT_SRC=""
 # Build date in UTC (YYYYMMDD) for the time sync in hub_ntp.c: a clock before it is not set yet
 CFLAGS="$CFLAGS -DHUB_BUILD_DATE_UTC=$(date -u +%Y%m%d)"
+# hub_util is in the Hub's root file system too: there the day is the one of the image's time stamps
+# (SOURCE_DATE_EPOCH, the same commits as build/build_rootfs6.sh), so that two releases with the same
+# system sources carry the same image and update.sh need not write it again. The date is only the
+# lowest clock value it accepts: an older one is safe.
+UTIL_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$REPO_ROOT" log -1 --format=%ct -- build/kernel6 build/build_kernel6.sh \
+    build/build_rootfs6.sh payload/scripts/update.sh 2>/dev/null || true)}"
+UTIL_DATE=""
+[ -z "$UTIL_EPOCH" ] || UTIL_DATE="$(date -u -d "@$UTIL_EPOCH" +%Y%m%d 2>/dev/null || true)"
+UTIL_DATE="${UTIL_DATE:-$(date -u +%Y%m%d)}"
 
 TARGET="${1:-all}"
 
@@ -238,7 +247,7 @@ build_util() {
     # unused functions are left out (the Wi-Fi code shares http_util.c with hub_daemon).
     # Static so hub_util in hub_ota.tar.gz also runs on an older rootfs (uClibc-ng 1.0.24)
     # during pre-reboot OTA (update.sh apply_kernel6) before rebooting into 1.0.59.
-    "$CC" $CFLAGS -static $OTA_KEY_CFLAGS -Ipayload/source -o "$BIN/hub_util" payload/source/hub_util.c payload/source/flash_image.c payload/source/ubootng.c payload/source/mfg_id.c payload/source/usb_hid_relay.c payload/source/hub_ntp.c payload/source/ota_verify.c payload/source/tweetnacl.c payload/source/sha256.c payload/source/cJSON.c payload/source/usb_wifi.c payload/source/wifi_config.c payload/source/http_util.c $COMPAT_SRC -lm -lcrypt
+    "$CC" $CFLAGS -UHUB_BUILD_DATE_UTC -DHUB_BUILD_DATE_UTC=$UTIL_DATE -static $OTA_KEY_CFLAGS -Ipayload/source -o "$BIN/hub_util" payload/source/hub_util.c payload/source/flash_image.c payload/source/ubootng.c payload/source/mfg_id.c payload/source/usb_hid_relay.c payload/source/hub_ntp.c payload/source/ota_verify.c payload/source/tweetnacl.c payload/source/sha256.c payload/source/cJSON.c payload/source/usb_wifi.c payload/source/wifi_config.c payload/source/http_util.c $COMPAT_SRC -lm -lcrypt
     rm -f "$BIN/hub_sync" "$BIN/sync" "$BIN/mknod" "$BIN/register_ehci" "$BIN/eth_fix" \
           "$OUT/hub_sync" "$OUT/sync" "$OUT/mknod" "$OUT/register_ehci" "$OUT/eth_fix" 2>/dev/null || true
     for app in hub_sntp hub_usbwifi; do
@@ -324,6 +333,7 @@ build_daemon() {
         payload/source/hbus_config.c \
         payload/source/hbus_server.c \
         payload/source/hub_cmd.c \
+        payload/source/cmd_worker.c \
         payload/source/mfg_id.c \
         payload/source/mqtt_client.c \
         payload/source/sha256.c \
@@ -366,7 +376,7 @@ build_sync() {
 
 build_rf() {
     echo "[-] Building hub_rf..."
-    RF_SRCS="payload/source/rf_state.c payload/source/rf_spi.c payload/source/rf_keymap.c payload/source/rf_ota.c payload/source/rf_sync.c payload/source/rf_pairing.c payload/source/rf_config_push.c payload/source/rf_button_list.c payload/source/rf_push_queue.c payload/source/rf_pending.c payload/source/rf_help.c payload/source/rf_sleep.c payload/source/rf_cmdstate.c payload/source/rf_step_state.c payload/source/rf_fix.c payload/source/rf_ha.c payload/source/rf_ha_page.c payload/source/rf_ir_push.c payload/source/rf_blob.c payload/source/rf_plugin.c payload/source/ir_tables.c payload/source/ir_tables_builtin.c payload/source/rf_api.c payload/source/rf_main.c payload/source/remote_stock_icons.c payload/source/custom_icon_registry.c payload/source/icon_pack.c payload/source/timezone_db.c payload/source/sha256.c payload/source/ota_verify.c payload/source/tweetnacl.c"
+    RF_SRCS="payload/source/rf_state.c payload/source/rf_spi.c payload/source/rf_keymap.c payload/source/rf_ota.c payload/source/rf_sync.c payload/source/rf_pairing.c payload/source/rf_config_push.c payload/source/rf_button_list.c payload/source/rf_push_queue.c payload/source/rf_pending.c payload/source/rf_help.c payload/source/rf_sleep.c payload/source/rf_receiver.c payload/source/rf_cmdstate.c payload/source/rf_step_state.c payload/source/rf_fix.c payload/source/rf_ha.c payload/source/rf_ha_page.c payload/source/rf_ir_push.c payload/source/rf_blob.c payload/source/rf_plugin.c payload/source/ir_tables.c payload/source/ir_tables_builtin.c payload/source/rf_api.c payload/source/rf_main.c payload/source/remote_stock_icons.c payload/source/custom_icon_registry.c payload/source/icon_pack.c payload/source/timezone_db.c payload/source/sha256.c payload/source/ota_verify.c payload/source/tweetnacl.c"
     "$CC" $CFLAGS $OTA_KEY_CFLAGS -Ipayload/source -o "$BIN/hub_rf" $RF_SRCS payload/source/cJSON.c payload/source/uclibc_static_locks.c $COMPAT_SRC -lpthread -lm
 }
 

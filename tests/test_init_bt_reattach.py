@@ -20,10 +20,10 @@ INIT = REPO_DIR / "payload" / "scripts" / "init.sh"
 DEVICE_DIRS = "data|tmp|lib|sys|proc|usr|dev"
 
 
-def bt_block() -> str:
+def bt_block(end_mark: str = "# 6.4 CC2544 RF Daemon") -> str:
     text = INIT.read_text(encoding="utf-8")
     start = text.index("# 6.3 BTstack Bluetooth Engine")
-    end = text.index("# 6.4 CC2544 RF Daemon", start)
+    end = text.index(end_mark, start)
     inner = text[start:end]
     return (
         "_started_btstack=0; _delay_btstack=0; _backoff_btstack=5\n"
@@ -258,6 +258,56 @@ class TestInitBtReattach(unittest.TestCase):
         self.assertIn("hciattach ttyS0 bcsp", calls)
         self.assertNotIn("\nhub_btstack\n", calls)
         self.assertIn("did not attach, retry in 5s", (self.root / "tmp" / "harmony-init.log").read_text())
+
+    def run_rf(self, passes: int, lock: bool = False) -> list[int]:
+        """Sections 6.3 and 6.4 for some passes, 30 s apart, with a CC2544 that answers only 0xff.
+        Returns the uptime of each reset pulse."""
+        root = self.root.as_posix()
+        rst = self.root / "sys" / "bus" / "spi" / "devices" / "spi0.1" / "reset"
+        rst.parent.mkdir(parents=True)
+        rst.write_text("12\n")
+        (self.root / "tmp" / "pskeys.psr").write_text("PSKEYS_EXIST\n")
+        (self.root / "tmp" / "attached").touch()
+        (self.root / "proc" / "uptime").write_text("300.00 250.00\n")
+        if lock:
+            (self.root / "tmp" / "hub_btstack.lock").touch()
+        for name in ("hub_btstack", "hub_rf"):
+            p = self.root / "data" / "harmony" / "bin" / name
+            p.write_text(f'#!/bin/sh\necho "{name}" >> "{self.calls.as_posix()}"\n')
+            p.chmod(0o755)
+        self.make_stub("pidof", f'[ "$1" = hciattach ] && [ -f "{root}/tmp/attached" ]')
+        self.make_stub("hciconfig", f'[ -f "{root}/tmp/attached" ] && echo "hci0: UP RUNNING"')
+        self.make_recorder("bccmd")
+        self.make_recorder("hciattach", f'touch "{root}/tmp/attached"')
+        self.make_recorder("killall", f'case "$*" in *hciattach*) rm -f "{root}/tmp/attached" ;; esac')
+        # the end of a pass: note a pulse (the file holds the 1 written), 30 s later still stuck
+        self.make_stub("sleep", f"""[ "$1" = 5 ] || exit 0
+read -r t _ < "{root}/proc/uptime"; t=${{t%.*}}
+[ "$(cat "{rst.as_posix()}")" = 1 ] && echo "pulse $t" >> "{self.calls.as_posix()}"
+echo 12 > "{rst.as_posix()}"
+echo "$((t + 30)).00 0.00" > "{root}/proc/uptime"
+[ "$t" -lt {300 + 30 * (passes - 1)} ] || touch {root}/tmp/harmony_stop""")
+        res = self.run_supervisor(bt_block("# 6.5 "))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        calls = self.calls.read_text() if self.calls.exists() else ""
+        return [int(c.split()[1]) for c in calls.splitlines() if c.startswith("pulse ")]
+
+    def test_stuck_cc2544_reset_attaches_bluetooth_again(self):
+        """A CC2544 that answers only 0xff (#1146): two resets, 60 s apart, and Bluetooth attached after each."""
+        self.assertEqual(self.run_rf(8), [300, 360])
+        calls = self.calls.read_text().splitlines()
+        for pulse in ("pulse 300", "pulse 360"):
+            at = calls.index(pulse)
+            self.assertIn("killall -9 hub_btstack hub_rf hciattach bccmd", calls[:at])
+            after = calls[at + 1:]
+            self.assertLess(after.index("bccmd -t bcsp -b 115200 psload -r " + self.root.as_posix() + "/tmp/pskeys.psr"),
+                            after.index("hciattach ttyS0 bcsp"))
+            self.assertLess(after.index("hciattach ttyS0 bcsp"), after.index("hub_btstack"))
+            self.assertIn("hub_rf", after)
+
+    def test_no_cc2544_reset_while_a_helper_uses_bluetooth(self):
+        """/tmp/hub_btstack.lock: the pulse, which also resets the Bluetooth chip, waits."""
+        self.assertEqual(self.run_rf(3, lock=True), [])
 
 
 if __name__ == "__main__":

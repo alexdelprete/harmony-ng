@@ -18,6 +18,8 @@ hub_rf (HARMONY_TEST_RF_PORT):
  8  a catalog install: an entry of an added repository installs only the package it names (an
     entry "foo" carrying "tide" is refused), and never an official id, also while the official
     catalog cannot be read (the downloads go to a fake hub_fetch)
+ 9  an app that asks Hub plugins (plugin.call): the answer that wants acceptance names them, and so
+    does the Hub's record
 """
 
 import atexit
@@ -186,10 +188,11 @@ def theme(tid="neon", version="1.0.0", extra=b""):
     return package(files)
 
 
-def app():
+def app(**kw):
     manifest = {"target": "remote", "type": "app", "api": 1, "id": "game", "name": "Game", "version": "1.0.0",
                 "platform": "v4-time64", "libc": "static", "entrypoint": "bin/game", "draw": "canvas",
                 "entries": ["apps"], "keys": ["back"], "memory_kb": 1024, "permissions": []}
+    manifest.update(kw)
     return package({"manifest.json": json.dumps(manifest), "bin/game": b"\x7fELF" + bytes(60)})
 
 
@@ -263,6 +266,29 @@ def catalog_install(rf_port):
               "8 an official id from an added repository is refused while the official catalog is unread", str(r))
     if os.path.exists("/tmp/remote_plugin_catalog.json"):
         os.unlink("/tmp/remote_plugin_catalog.json")
+
+
+def app_that_asks(rf_port):
+    """9: an app that asks Hub plugins: the admin sees which, and the record names them"""
+    users = {"auth_enabled": True, "users": [{"username": "admin", "password": "secret123", "role": "admin"}]}
+    with HubHarness(port=PORT, env={"HARMONY_TEST_RF_PORT": str(rf_port)},
+                    extra_config_files={"users.json": users}) as hub:
+        Rf.installs.clear()
+        asks = app(permissions=["devices.read", "plugin.call"], plugins=["roon", "lyrion"])
+        st, r = hub.http_post("/api/remote-plugins/install", install_body(asks))
+        check(st == 409 and r.get("status") == "needs_acceptance" and r.get("plugins") == ["roon", "lyrion"]
+              and r.get("sensitive") == ["plugin.call"] and not Rf.installs,
+              "9 plugin.call is sensitive, and the admin sees which Hub plugins the app asks", str(r))
+        st, r = hub.http_post("/api/remote-plugins/install", install_body(app(permissions=["devices.read"])))
+        check(st == 409 and "plugins" not in r and r.get("sensitive") == [], "9 an app that asks none names none", str(r))
+        st, r = hub.http_post("/api/remote-plugins/install", install_body(app(permissions=["plugin.call"])))
+        check(st == 400 and "go together" in str(r), "9 plugin.call without plugins is refused", str(r))
+        st, r = hub.http_post("/api/remote-plugins/install", install_body(asks, accept_permissions=True))
+        check(st == 202 and Rf.installs, "9 accepted: it goes to the remote", str(r))
+        wait_progress(hub, "done")
+        st, r = hub.http_get("/api/remote-plugins?slot=1")
+        e = next((e for e in r.get("installed", []) if e.get("id") == "game"), {})
+        check(e.get("plugins") == ["roon", "lyrion"], "9 the Hub's record names them", str(r))
 
 
 def wait_progress(hub, state, seconds=8):
@@ -427,6 +453,7 @@ def main():
 
     # 8 catalog installs
     catalog_install(RF_PORT)
+    app_that_asks(RF_PORT)
     rf.shutdown()
 
     if failures:

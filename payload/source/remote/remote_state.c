@@ -26,12 +26,16 @@ int g_selected_activity = 0;
 char g_active_activity_id[32] = "-1";
 char g_active_activity_name[48] = "PowerOff";
 bool g_initial_sync_received = false;
+remote_receiver_t g_receiver = {0};
 
 int g_selected_device_cmd = 0;
 int g_numpad_sel = 0;
 int g_fav_sel = 0;
 rf_activity_t g_rf_activities[MAX_RF_ACTIVITIES];
 int g_rf_activity_count = 0;
+rf_act_page_t g_rf_act_pages[RF_ACT_PAGES_MAX];
+int g_rf_act_page_count = 0;
+const char *g_home_page_names[RF_ACT_PAGES_MAX];
 rf_device_t g_rf_devices[MAX_RF_DEVICES];
 int g_rf_device_count = 0;
 rf_dev_cmd_t g_rf_dev_cmds[MAX_RF_DEV_CMDS];
@@ -465,6 +469,11 @@ const char *nav_key_label(uint16_t rf_code) {
 uint8_t activity_start_page(void) {
     const rf_activity_t *a = active_rf_act();
     return a ? (uint8_t)(a->ui_flags & RF_ACT_START_PAGE_MASK) : RF_ACT_START_COMMANDS;
+}
+
+const char *activity_start_app(void) {
+    const rf_activity_t *a = active_rf_act();
+    return a ? a->start_app : "";
 }
 
 bool activity_favorites_enabled(void) {

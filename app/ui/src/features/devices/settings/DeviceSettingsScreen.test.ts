@@ -10,6 +10,8 @@ import type { ActivityStep, BtStatusEvent, Device, HubSnapshot } from '../../../
 import { btStatusFixture } from '../../../test/fixtures/btStatus';
 import { inventoryFixture } from '../../../test/fixtures/inventory';
 import { pluginsFixture } from '../../../test/fixtures/plugins';
+import { deviceStatesFromSnapshot } from '../../../lib/services/wsProtocol';
+import { deviceStateOnFixture } from '../../../test/fixtures/deviceState';
 import { snapshotWith } from '../../../test/fixtures/snapshot';
 import { devicesTab } from '../../../test/harness/devices-tab.svelte';
 import { holdNextCall, mockHubHttp } from '../../../test/mock-hub-http';
@@ -73,7 +75,8 @@ function setup(
   );
   const router = createRouter();
   const snackbar = { show: vi.fn(() => 1) };
-  const hub = { btStatus: null as BtStatusEvent | null, snapshot };
+  const deviceStates = snapshot ? deviceStatesFromSnapshot(snapshot) : {};
+  const hub = { btStatus: null as BtStatusEvent | null, snapshot, deviceStates };
   render(DeviceSettingsScreen, {
     props: { params: { id }, inventory: tab.inventory, hub, http, snackbar },
     context: routerContext(router),
@@ -384,6 +387,38 @@ describe('DeviceSettingsScreen', () => {
     expect(again()).toBeNull();
     await userEvent.click(screen.getByRole('radio', { name: /^Its Bluetooth link/ }));
     expect(again()).not.toBeNull();
+  });
+
+  it('suggests that a power toggle waits for the state too, by the way it switches', async () => {
+    const toggle = [{ type: 'Command', deviceId: '2001', command: 'PowerToggle', delay: 4000 }];
+    const { http } = setup(
+      '2001',
+      undefined,
+      (device) => ({
+        ...device,
+        commands: [{ name: 'PowerToggle' }],
+        stateSource: 'ha',
+        powerOnSequence: toggle,
+        powerOffSequence: toggle,
+      }),
+      [],
+      { ...snapshotWith('fsm'), device_state: [{ ...deviceStateOnFixture, power: 'off' }] },
+    );
+    await userEvent.click(await screen.findByRole('radio', { name: /Custom steps/ }));
+    const take = () => screen.getByRole('button', { name: 'Also wait for the state' });
+    expect(take()).toHaveAccessibleDescription(/shows “On”/);
+    await userEvent.click(screen.getByRole('tab', { name: 'Turn off' }));
+    expect(take()).toHaveAccessibleDescription(/shows “Off”/);
+    await userEvent.click(take());
+    await userEvent.click(save());
+    const verify = { condition: 'off', timeout_ms: 45000 };
+    expect(http.post).toHaveBeenCalledWith(
+      '/api/device-save',
+      expect.objectContaining({
+        powerOnSequence: toggle,
+        powerOffSequence: [{ ...toggle[0], complete: 'verified', verify }],
+      }),
+    );
   });
 
   it('waits for the state and the inputs as they are edited', async () => {
@@ -1007,6 +1042,193 @@ describe('DeviceSettingsScreen, Bluetooth', () => {
       btReconnectDelaySec: 5,
       btTriggerDeviceId: '2001',
       btTriggerCommandName: 'PowerOn',
+    });
+  });
+
+  describe('linked devices (docs/API.md 3.12)', () => {
+    const hub = snapshotWith('linked_devices');
+    const links = () => screen.findByRole('region', { name: 'Linked devices' });
+    const names = (section: HTMLElement) =>
+      within(section)
+        .queryAllByRole('button', { name: /^Remove / })
+        .map((button) => button.getAttribute('aria-labelledby')!)
+        .map((ids) => ids.split(' ').map((id) => document.getElementById(id)!.textContent!.trim()))
+        .map(([, name]) => name);
+    const other = (id: string) => inventoryFixture.devices.find((device) => device.id === id)!;
+    const saved = (http: ReturnType<typeof setup>['http']) =>
+      http.post.mock.calls.filter(([path]) => path === '/api/device-save').map(([, body]) => body);
+
+    it('are not offered by a Hub without them', async () => {
+      setup('2001', undefined, undefined, [], snapshotWith());
+      await screen.findByRole('textbox', { name: 'Name' });
+      expect(screen.queryByRole('region', { name: 'Linked devices' })).toBeNull();
+    });
+
+    it('are ticked in a sheet that leaves out the device itself, and saved as the whole list', async () => {
+      const { http } = setup(
+        '2001',
+        undefined,
+        (device) => ({ ...device, linkedDevices: ['2002'] }),
+        [],
+        hub,
+      );
+      const section = await links();
+      expect(names(section)).toEqual([other('2002').name]);
+
+      await userEvent.click(within(section).getByRole('button', { name: 'Link a device' }));
+      const sheet = await screen.findByRole('dialog');
+      expect(within(sheet).queryByRole('checkbox', { name: other('2001').name })).toBeNull();
+      expect(within(sheet).getByRole('checkbox', { name: other('2002').name })).toBeChecked();
+      await userEvent.click(within(sheet).getByRole('checkbox', { name: 'Streamer' }));
+      await userEvent.click(within(sheet).getByRole('button', { name: 'Done' }));
+      expect(names(section)).toEqual([other('2002').name, 'Streamer']);
+
+      await userEvent.click(save());
+      await waitFor(() =>
+        expect(saved(http)).toEqual([{ deviceId: '2001', linkedDevices: ['2002', '2006'] }]),
+      );
+    });
+
+    it('removes the last link with an empty list, and a sheet closed without Done changes nothing', async () => {
+      const { http } = setup(
+        '2001',
+        undefined,
+        (device) => ({ ...device, linkedDevices: ['2006'] }),
+        [],
+        hub,
+      );
+      const section = await links();
+      await userEvent.click(within(section).getByRole('button', { name: 'Link a device' }));
+      const sheet = await screen.findByRole('dialog');
+      await userEvent.click(within(sheet).getByRole('checkbox', { name: 'Streamer' }));
+      await userEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
+      expect(names(section)).toEqual(['Streamer']);
+      expect(save()).toBeDisabled();
+      await userEvent.click(within(section).getByRole('button', { name: 'Link a device' }));
+      expect(await screen.findByRole('checkbox', { name: 'Streamer' })).toBeChecked();
+      await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+      await userEvent.click(within(section).getByRole('button', { name: 'Remove Streamer' }));
+      expect(names(section)).toEqual([]);
+      await userEvent.click(save());
+      await waitFor(() => expect(saved(http)).toEqual([{ deviceId: '2001', linkedDevices: [] }]));
+    });
+
+    it('has nothing to save when a device is unticked and ticked again', async () => {
+      setup(
+        '2001',
+        undefined,
+        (device) => ({ ...device, linkedDevices: ['2006', '2002'] }),
+        [],
+        hub,
+      );
+      const section = await links();
+      await userEvent.click(within(section).getByRole('button', { name: 'Link a device' }));
+      const sheet = await screen.findByRole('dialog');
+      const box = within(sheet).getByRole('checkbox', { name: other('2002').name });
+      await userEvent.click(box);
+      await userEvent.click(box);
+      await userEvent.click(within(sheet).getByRole('button', { name: 'Done' }));
+      expect(names(section)).toEqual([other('2002').name, 'Streamer']);
+      expect(save()).toBeDisabled();
+    });
+
+    it('keeps a link made elsewhere while the sheet is open', async () => {
+      const { http, hub: fakeHub, devices } = setup('2001', undefined, undefined, [], hub);
+      const section = await links();
+      await userEvent.click(within(section).getByRole('button', { name: 'Link a device' }));
+      const sheet = await screen.findByRole('dialog');
+      await userEvent.click(within(sheet).getByRole('checkbox', { name: 'Streamer' }));
+
+      devices[0] = { ...devices[0], linkedDevices: ['2002'] };
+      fakeHub.changeDevices();
+      await waitFor(() =>
+        expect(within(sheet).getByRole('checkbox', { name: other('2002').name })).toBeChecked(),
+      );
+      await userEvent.click(within(sheet).getByRole('button', { name: 'Done' }));
+      expect(names(section)).toEqual([other('2002').name, 'Streamer']);
+      await userEvent.click(save());
+      await waitFor(() =>
+        expect(saved(http)).toEqual([{ deviceId: '2001', linkedDevices: ['2002', '2006'] }]),
+      );
+    });
+
+    it('has nothing to save when the device ticked is deleted elsewhere', async () => {
+      const { hub: fakeHub, inventoryHttp, devices } = setup('2001', undefined, undefined, [], hub);
+      const section = await links();
+      await userEvent.click(within(section).getByRole('button', { name: 'Link a device' }));
+      const sheet = await screen.findByRole('dialog');
+      await userEvent.click(within(sheet).getByRole('checkbox', { name: 'Streamer' }));
+      await userEvent.click(within(sheet).getByRole('button', { name: 'Done' }));
+
+      // A read that fails says nothing about the devices: the link stays.
+      inventoryHttp.get.mockRejectedValueOnce(new Error('timeout'));
+      fakeHub.changeDevices();
+      await screen.findByText('This list may be out of date: the Hub could not be read again.');
+      expect(names(section)).toEqual(['Streamer']);
+      expect(save()).toBeEnabled();
+
+      devices.splice(
+        devices.findIndex((device) => device.id === '2006'),
+        1,
+      );
+      fakeHub.changeDevices();
+      await waitFor(() => expect(names(section)).toEqual([]));
+      expect(save()).toBeDisabled();
+    });
+
+    it('lets a linked device that has 16 links be unticked and ticked again', async () => {
+      const theirs = ['2001', ...Array.from({ length: 15 }, (_, i) => String(3001 + i))];
+      const soundbar: Device = {
+        id: '2007',
+        name: 'Soundbar',
+        type: 'IR',
+        commands: [],
+        linkedDevices: theirs,
+      };
+      const linkIt = (device: Device) => ({ ...device, linkedDevices: ['2007'] });
+      setup('2001', undefined, linkIt, [soundbar], hub);
+      await userEvent.click(within(await links()).getByRole('button', { name: 'Link a device' }));
+      const box = await screen.findByRole('checkbox', { name: 'Soundbar' });
+      expect(box).not.toHaveAccessibleDescription();
+      await userEvent.click(box);
+      expect(box).toBeEnabled();
+      await userEvent.click(box);
+      expect(box).toBeChecked();
+    });
+
+    it('stops at 16 links, on this device and on the other one, and says why', async () => {
+      const many: Device[] = Array.from({ length: 17 }, (_, i) => ({
+        id: String(3001 + i),
+        name: `Extra ${i + 1}`,
+        type: 'IR',
+        commands: [],
+      }));
+      const ids = many.map((device) => device.id);
+      many[16].linkedDevices = [...ids.slice(0, 15), '2002'];
+      setup(
+        '2001',
+        undefined,
+        (device) => ({ ...device, linkedDevices: ids.slice(0, 15) }),
+        many,
+        hub,
+      );
+      await userEvent.click(within(await links()).getByRole('button', { name: 'Link a device' }));
+      const sheet = await screen.findByRole('dialog');
+      const box = (name: string) => within(sheet).getByRole('checkbox', { name });
+      const status = within(sheet).getByRole('status');
+      expect(box('Extra 17')).toBeDisabled();
+      expect(box('Extra 17')).toHaveAccessibleDescription('Already has 16 links.');
+      expect(box('Streamer')).toBeEnabled();
+      expect(status).toHaveTextContent(/^$/);
+      await userEvent.click(box('Extra 16'));
+      expect(box('Streamer')).toBeDisabled();
+      expect(box('Streamer')).not.toHaveAccessibleDescription();
+      expect(status).toHaveTextContent(/^TV has 16 links/);
+      expect(box('Extra 16')).toBeEnabled();
+      await userEvent.click(box('Extra 1'));
+      expect(box('Streamer')).toBeEnabled();
+      expect(status).toHaveTextContent(/^$/);
     });
   });
 });

@@ -1120,6 +1120,11 @@ const es: Catalog = {
     start_page_commands: 'Comandos',
     start_page_numpad: 'Teclado numérico',
     start_page_favorites: 'Favoritos',
+    start_app: 'Aplicación',
+    start_app_hint:
+      'Se abre sobre esa página cuando la actividad se inicia en este mando, y se cierra con la actividad.',
+    start_app_none: 'Ninguna',
+    start_app_missing: '{app} (no está en este mando)',
     numpad_device: 'Las teclas numéricas van a',
     numpad_device_hint:
       'Una tecla asignada aquí tiene prioridad; las demás envían el comando del mismo nombre del dispositivo.',
@@ -2251,6 +2256,16 @@ const es: Catalog = {
     command_missing: 'El dispositivo no tiene ningún comando con ese nombre.',
     invalid: 'Corrija primero las entradas.',
   },
+  device_links: {
+    title: 'Dispositivos vinculados',
+    help: 'Vincula dispositivos que trabajan juntos, como un televisor y su barra de sonido. Sus plugins pueden usar entonces el estado del otro. Un vínculo nunca enciende ni apaga un dispositivo.',
+    add: 'Vincular un dispositivo',
+    remove: 'Quitar',
+    pick_title: 'Vincular con {name}',
+    none: 'No hay ningún otro dispositivo.',
+    full: '{name} tiene {max} vínculos, el máximo de un dispositivo. Desmarca uno para vincular otro dispositivo.',
+    other_full: 'Ya tiene {max} vínculos.',
+  },
   device_settings: {
     details: 'Detalles',
     name: 'Nombre',
@@ -2375,7 +2390,8 @@ const es: Catalog = {
       'Inicie el emparejamiento y, en la TV o el reproductor, busque dispositivos Bluetooth y elija el nombre de arriba. Una vez emparejado, el host queda enlazado con este dispositivo.',
     bt_reconnect: 'Reconexión',
     bt_auto_reconnect: 'Reconectar solo',
-    bt_auto_reconnect_detail: 'El Hub vuelve a conectarse al host cuando un comando lo despierta.',
+    bt_auto_reconnect_detail:
+      'El Hub se conecta al host cuando se inicia una actividad con este dispositivo y cuando se le envía una tecla.',
     bt_identity: 'Identidad anunciada',
     bt_identity_help:
       'Lo que el Hub presenta al host cuando se conecta como teclado: su nombre Bluetooth y los identificadores de fabricante y producto de su registro SDP Device ID. Deje un campo vacío para el valor predeterminado del Hub. Cámbielos antes de emparejar o conectar un host al dispositivo.',
@@ -2390,14 +2406,15 @@ const es: Catalog = {
       'Un ID de fabricante o producto tiene de 1 a 4 dígitos hexadecimales, por ejemplo 0x000D.',
     bt_trigger: 'Reconectar tras',
     bt_trigger_hint:
-      'El comando que despierta al host, como el PowerOn del enchufe inteligente al que está conectado.',
-    bt_trigger_any: 'Cualquier tecla enviada a este dispositivo',
+      'El comando que despierta al host, como el PowerOn del enchufe inteligente al que está conectado. El Hub lo espera entonces en lugar del inicio de la actividad.',
+    bt_trigger_any: 'El inicio de la actividad o cualquier tecla enviada a este dispositivo',
     bt_trigger_any_device: '{command} en cualquier dispositivo',
     bt_delay: 'Espera antes de reconectar (s)',
     bt_delay_hint:
-      'Tras el comando de arriba. Una tecla enviada al dispositivo reconecta enseguida.',
+      'Tras el comando de arriba. El inicio de la actividad y una tecla enviada al dispositivo conectan enseguida.',
     bt_duration: 'Seguir intentando durante (s)',
-    bt_duration_hint: '0: mientras la actividad esté en marcha.',
+    bt_duration_hint:
+      '0: mientras la actividad esté en marcha, pero como máximo 120 s para la conexión al inicio de la actividad.',
     calibrate: 'Medir el retardo',
     calibrate_intro:
       'Apague el dispositivo e inicie: el Hub envía el comando de abajo y mide cuánto tarda el host en conectarse.',
@@ -2513,6 +2530,17 @@ const es: Catalog = {
     name_required: 'Pon un nombre a la actividad.',
     order: 'Orden de visualización',
     order_hint: 'Los números más bajos van primero, también en los mandos.',
+    page: 'Página en el mando',
+    page_hint_first:
+      'Por ejemplo, Películas: da páginas propias a la lista de actividades de un mando con pantalla táctil. Active «Páginas aparte» en el mando.',
+    page_hint_none: 'Sin página, está en la primera, {page}.',
+    page_hint:
+      'Hasta {max} páginas, en los mandos con pantalla táctil que tienen activado «Páginas aparte».',
+    page_hint_full: 'Ya hay {max} páginas, así que estaría en la primera, {page}.',
+    page_hint_pushes_out:
+      'Solo caben {max} páginas: {page} no se mostraría y sus actividades estarían en la primera, {first}.',
+    page_too_long: 'Este nombre es demasiado largo para el mando.',
+    pages_used: 'Páginas en uso',
     more_icons: 'Más iconos',
     icon: 'Icono',
     power_order: 'Orden de encendido',
@@ -2685,6 +2713,9 @@ const es: Catalog = {
     state_seconds: 'Durante como máximo (segundos)',
     state_seconds_hint:
       'Una comprobación de red o Home Assistant puede notar un cambio con unos segundos de retraso.',
+    suggest_wait:
+      'Tras este comando, el Hub solo espera {wait} s. También puede esperar a que el estado del dispositivo muestre «{state}», durante {limit} s como máximo. La espera fija se mantiene.',
+    suggest_wait_take: 'Esperar también el estado',
     if_it_fails: 'Si falla',
     fail_go_on: 'Continuar con el paso siguiente',
     fail_retry: 'Enviarlo una vez más',
@@ -2721,6 +2752,7 @@ const es: Catalog = {
     },
     inputs: 'Entradas',
     problem_name_missing: 'La actividad no tiene nombre.',
+    problem_page_too_long: 'El nombre de la página es demasiado largo.',
     problem_device_missing:
       'El dispositivo {device} ya no está en el Hub: quítalo de los dispositivos.',
     problem_step_device_missing:
@@ -3350,12 +3382,13 @@ const es: Catalog = {
     state: 'Puente',
     connected: 'Conectado',
     disconnected: 'No conectado',
+    not_set_up: 'Sin configurar',
     connected_since: 'Conectado desde {time}',
     left_at: 'Desconectado en {time}',
     instance: 'Instancia',
     none_linked: 'Ninguna vinculada',
     link_hint:
-      'No hay ninguna instancia de Home Assistant vinculada. Para vincular una, activa el inicio de sesión, crea un token de acceso con el rol Administrador en Usuarios y acceso y añade la integración Harmony-NG en Home Assistant.',
+      'No hay ninguna instancia de Home Assistant vinculada. Para vincular una, activa el inicio de sesión, crea un token de acceso con el rol Administrador en Usuarios y acceso y añade la integración Harmony-NG en Home Assistant. Después abre allí Configurar en la integración, elige «Export to Harmony-NG» y selecciona al menos una entidad: el puente se conecta con la primera exportación.',
     copy_id: 'Copiar ID de instancia',
     devices: 'Dispositivos',
     devices_count: {
@@ -3874,6 +3907,29 @@ const es: Catalog = {
     theme_plugin_hint: 'Un plugin de tema de este Hub.',
     theme_plugin_missing:
       'Este Hub no ofrece este tema ahora. Vuelve cuando el Hub lo tenga de nuevo.',
+    theme_import: 'Importar un tema',
+    theme_import_replace: 'Sustituir el tema importado',
+    theme_import_remove: 'Quitar el tema importado',
+    theme_imported_hint: 'Importado de un archivo, solo en este dispositivo.',
+    theme_file_too_large: 'Este archivo es demasiado grande para un tema.',
+    theme_file_not_json: 'Este archivo no es un tema: no es JSON válido.',
+    theme_file_not_theme:
+      'Este archivo no es un tema para esta app. Necesita «name», «base» («dark» o «light») y «tokens».',
+    theme_file_no_colour: 'Este tema no tiene ningún color que esta app pueda usar.',
+    theme_file_bad_value: 'El tema no se ha importado: la app no puede usar su valor para {token}.',
+    theme_contrast_title: 'Este tema puede ser difícil de leer',
+    theme_contrast_message: 'Algunas partes tienen muy poco contraste con su fondo.',
+    theme_contrast_ratio: '{part}: {ratio}:1, se necesita al menos {target}:1',
+    theme_contrast_use: 'Usarlo de todos modos',
+    theme_part_text: 'Texto',
+    theme_part_secondary: 'Texto secundario',
+    theme_part_links: 'Enlaces, títulos de sección y foco del teclado',
+    theme_part_status: 'Colores de estado y de error',
+    theme_part_buttons: 'Botones y elementos seleccionados',
+    theme_part_power: 'Botones de apagar y eliminar',
+    theme_part_messages: 'Mensajes breves de la parte inferior',
+    theme_part_borders: 'Bordes de campos y botones',
+    theme_part_equipment: 'Panel de control de los dispositivos',
     about: 'Acerca de',
     version: 'Versión',
     licences: 'Licencias',
@@ -4019,6 +4075,7 @@ const es: Catalog = {
     running: 'En ejecución',
     permissions_title: 'Permitir que {name} use:',
     permissions_sensitive: 'Algunos van más allá del mando: permítelos solo a apps de confianza.',
+    permissions_plugins: 'Consulta estos plugins del Hub: {plugins}',
     accept: 'Permitir e instalar',
     apps_need_auth: 'Activa el inicio de sesión en el Hub antes de instalar apps.',
     version: 'Versión {version}',

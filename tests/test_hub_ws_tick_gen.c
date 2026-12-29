@@ -60,6 +60,10 @@ void hub_info_add_status_fields(cJSON *obj, const struct hub_settings *settings)
     (void)obj;
     (void)settings;
 }
+int hub_cmd_submit(cJSON *req, int role, int origin) {
+    (void)req; (void)role; (void)origin;
+    return 0;
+}
 cJSON *hub_cmd_execute_from(const cJSON *req, int role, int origin) {
     (void)req;
     (void)role;

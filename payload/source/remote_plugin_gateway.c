@@ -25,7 +25,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -33,6 +35,7 @@
 #include "bt_route.h"
 #include "cJSON.h"
 #include "config_store.h"
+#include "device_state.h"
 #include "harmony_version.h"
 #include "http_api_remote_plugins.h"
 #include "http_api_remotes.h"
@@ -42,6 +45,8 @@
 #include "hub_cmd.h"
 #include "hub_events.h"
 #include "hub_mqtt.h"
+#include "plugin_ipc.h"
+#include "plugin_mgr.h"
 #include "rf_proto.h"
 
 #define GW_SLOTS        6
@@ -56,6 +61,7 @@
 #define GW_STORAGE_DIR  "/data/harmony/remote_plugin_storage"
 #endif
 #define GW_STORAGE_MAX  16384
+#define GW_LATER        0       /* a service's code: the answer comes when it is there */
 #define GW_ANSWER_MAX   (RF_PLUGIN_MSG_MAX - RF_PLUGIN_ID_MAX - 1)
 
 typedef struct {
@@ -105,6 +111,7 @@ typedef struct {
     const char *plugin;
     char key[48];       /* the remote's record key */
     cJSON *entry;       /* the Hub's record of the app, NULL when it has none */
+    const cJSON *id;    /* the app's id for the call */
 } gw_ctx_t;
 
 static bool record_key_for(int slot, char *out, size_t sz) {
@@ -364,8 +371,29 @@ static int svc_devices_command(gw_ctx_t *c, const cJSON *a, cJSON **r, char *e, 
 
 static int svc_devices_state(gw_ctx_t *c, const cJSON *a, cJSON **r, char *e, size_t es) {
     (void)c;
-    static const char *const f[] = { "deviceId", NULL };
-    return run_action("device_state", a, f, NULL, r, e, es);
+    const cJSON *jid = cJSON_GetObjectItemCaseSensitive(a, "deviceId");
+    char idbuf[64] = "";
+    const char *want = NULL;
+    if (cJSON_IsString(jid) && jid->valuestring && jid->valuestring[0]) {
+        want = jid->valuestring;
+    } else if (cJSON_IsNumber(jid)) {
+        snprintf(idbuf, sizeof(idbuf), "%ld", (long)jid->valuedouble);
+        want = idbuf;
+    } else if (jid) {
+        snprintf(e, es, "args.deviceId: a device id");
+        return 400;
+    }
+    cJSON *arr = device_state_entries(want);
+    *r = cJSON_CreateObject();
+    if (!*r || !arr) {
+        cJSON_Delete(*r);
+        *r = NULL;
+        cJSON_Delete(arr);
+        snprintf(e, es, "Out of memory");
+        return 500;
+    }
+    cJSON_AddItemToObject(*r, "devices", arr);
+    return 200;
 }
 
 static int svc_ir_raw(gw_ctx_t *c, const cJSON *a, cJSON **r, char *e, size_t es) {
@@ -665,6 +693,135 @@ static int svc_storage_delete(gw_ctx_t *c, const cJSON *a, cJSON **r, char *e, s
     return storage_change(c, a, false, r, e, es);
 }
 
+/* A question an app asked a Hub plugin (plugin.call), one for each remote, which runs one app at a
+ * time. The worker does not wait for the reply: plugin_replied() leaves the answer here, and the
+ * worker sends it. */
+typedef struct {
+    unsigned seq;                       /* 0: none */
+    char plugin[RF_PLUGIN_ID_MAX + 1];  /* the app */
+    cJSON *id;                          /* its id for the call */
+    cJSON *answer;                      /* what is to be sent, NULL while the plugin thinks */
+} gw_ask_t;
+static gw_ask_t s_asks[GW_SLOTS];       /* under s_lock */
+static unsigned s_ask_seq;
+
+static void ask_clear(gw_ask_t *q) {
+    cJSON_Delete(q->id);
+    cJSON_Delete(q->answer);
+    memset(q, 0, sizeof(*q));
+}
+
+/* The answer to the call with this id; takes result */
+static cJSON *answer_of(const cJSON *id, int code, cJSON *result, const char *err) {
+    cJSON *ans = cJSON_CreateObject();
+    if (cJSON_IsNumber(id) || cJSON_IsString(id)) cJSON_AddItemToObject(ans, "id", cJSON_Duplicate(id, 1));
+    cJSON_AddBoolToObject(ans, "ok", code == 200);
+    if (code == 200) {
+        cJSON_AddItemToObject(ans, "result", result ? result : cJSON_CreateObject());
+    } else {
+        cJSON_Delete(result);
+        cJSON_AddNumberToObject(ans, "code", code);
+        cJSON_AddStringToObject(ans, "error", err[0] ? err : "refused");
+    }
+    return ans;
+}
+
+/* The plugin replied, or did not in time (plugin_ipc_reply_fn, on the main loop) */
+static void plugin_replied(void *arg, int ok, const char *reason, const cJSON *data) {
+    pthread_mutex_lock(&s_lock);
+    for (int i = 0; i < GW_SLOTS; i++) {
+        gw_ask_t *q = &s_asks[i];
+        if (!q->seq || q->seq != (unsigned)(uintptr_t)arg || q->answer) continue;
+        q->answer = ok > 0 ? answer_of(q->id, 200, data ? cJSON_Duplicate(data, 1) : NULL, "")
+                           : answer_of(q->id, ok == 0 ? 400 : 504, NULL, ok == 0 ? reason : "no reply from the plugin");
+        pthread_cond_signal(&s_cond);
+    }
+    pthread_mutex_unlock(&s_lock);
+}
+
+/* The app's manifest names the Hub plugins it asks, and the admin accepted them */
+static bool may_ask(const gw_ctx_t *c, const char *plugin) {
+    const cJSON *p, *named = cJSON_GetObjectItemCaseSensitive(c->entry, "plugins");
+    cJSON_ArrayForEach(p, named) {
+        if (cJSON_IsString(p) && strcmp(p->valuestring, plugin) == 0) return true;
+    }
+    return false;
+}
+
+/* plugin.call {"plugin": "roon", "action": "zones", "params": {...}}: a question for a running Hub
+ * plugin whose manifest has "apps": true. It gets the datagram {"command":"app"}, where the app's
+ * word is "ask": "action" says what the Hub wants of a plugin (start_pair, finish_pair), and stays
+ * the Hub's. Plugins look for a key by its text in the whole datagram, so the Hub's own come before
+ * the app's params. The reply's "data" is the result. */
+static int svc_plugin_call(gw_ctx_t *c, const cJSON *a, cJSON **r, char *e, size_t es) {
+    (void)r;
+    const char *plugin = arg_str(a, "plugin"), *action = arg_str(a, "action");
+    if (!plugin || !plugin_mgr_is_safe_id(plugin) || !action || !action[0] || strlen(action) > 63) {
+        snprintf(e, es, "args.plugin and args.action (at most 63 characters) required");
+        return 400;
+    }
+    if (!may_ask(c, plugin)) {
+        snprintf(e, es, "the app's manifest does not name the plugin %.64s", plugin);
+        return 403;
+    }
+    struct sockaddr_un to = { .sun_family = AF_UNIX };
+    int n = snprintf(to.sun_path, sizeof(to.sun_path), "%s/%s.sock", HARMONY_PLUGINS_RUN_DIR, plugin);
+    if (!plugin_mgr_is_running(plugin) || n >= (int)sizeof(to.sun_path)) {
+        snprintf(e, es, "the plugin %.64s is not running", plugin);
+        return 503;
+    }
+    if (!plugin_mgr_takes_apps(plugin)) {
+        snprintf(e, es, "the plugin %.64s takes no questions from apps", plugin);
+        return 403;
+    }
+
+    pthread_mutex_lock(&s_lock);
+    gw_ask_t *q = &s_asks[c->slot - 1];
+    if (q->seq && strcmp(q->plugin, c->plugin) == 0) {
+        pthread_mutex_unlock(&s_lock);
+        snprintf(e, es, "one question at a time: the last one has no answer yet");
+        return 429;
+    }
+    ask_clear(q); /* of an app that ran before this one */
+    if (++s_ask_seq == 0) s_ask_seq = 1;
+    unsigned seq = q->seq = s_ask_seq;
+    snprintf(q->plugin, sizeof(q->plugin), "%s", c->plugin);
+    q->id = cJSON_Duplicate(c->id, 1);
+    pthread_mutex_unlock(&s_lock);
+
+    char id[PLUGIN_IPC_REQ_ID_MAX] = "";
+    plugin_ipc_track_begin();
+    plugin_ipc_alloc_req(plugin, "", "app", id, sizeof(id));
+    plugin_ipc_track_end();
+    bool sent = plugin_ipc_on_reply(id, plugin_replied, (void *)(uintptr_t)seq) == 0;
+    if (sent) {
+        cJSON *m = cJSON_CreateObject();
+        cJSON_AddStringToObject(m, "id", id);
+        cJSON_AddStringToObject(m, "request_id", id);
+        cJSON_AddStringToObject(m, "plugin_id", plugin);
+        cJSON_AddStringToObject(m, "command", "app");
+        cJSON_AddStringToObject(m, "action", "ask");
+        cJSON_AddStringToObject(m, "ask", action);
+        cJSON_AddStringToObject(m, "app", c->plugin);
+        cJSON_AddNumberToObject(m, "slot", c->slot);
+        const cJSON *params = cJSON_GetObjectItemCaseSensitive(a, "params");
+        if (params) cJSON_AddItemToObject(m, "params", cJSON_Duplicate(params, 1));
+        char *txt = cJSON_PrintUnformatted(m);
+        cJSON_Delete(m);
+        int s = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+        sent = txt && s >= 0 && sendto(s, txt, strlen(txt), MSG_DONTWAIT, (struct sockaddr *)&to, sizeof(to)) >= 0;
+        if (s >= 0) close(s);
+        free(txt);
+    }
+    if (sent) return GW_LATER;
+    plugin_ipc_forget(id);
+    pthread_mutex_lock(&s_lock);
+    if (q->seq == seq) ask_clear(q);
+    pthread_mutex_unlock(&s_lock);
+    snprintf(e, es, "the plugin %.64s takes no messages now", plugin);
+    return 503;
+}
+
 /* The contract: a name never changes meaning; a later version only adds (hub.services). A new
  * service is one row here, its permission in docs/REMOTE_PLUGINS.md and, when it is sensitive,
  * in sensitive_permission() of http_api_remote_plugins.c. */
@@ -690,6 +847,7 @@ static const gw_service_t SERVICES[] = {
     { "rf.wake", 1, "rf.sleep", svc_rf_wake },
     { "rf.sleep", 1, "rf.sleep", svc_rf_sleep },
     { "mqtt.publish", 1, "mqtt", svc_mqtt_publish },
+    { "plugin.call", 1, "plugin.call", svc_plugin_call },
     { "events.subscribe", 1, "events", svc_events_subscribe },
     { "storage.get", 1, "storage", svc_storage_get },
     { "storage.set", 1, "storage", svc_storage_set },
@@ -726,9 +884,7 @@ static void handle(int slot, const char *plugin, const char *msg) {
     }
     const cJSON *id = cJSON_GetObjectItemCaseSensitive(req, "id");
     const cJSON *args = cJSON_GetObjectItemCaseSensitive(req, "args");
-    cJSON *ans = cJSON_CreateObject();
-    if (cJSON_IsNumber(id) || cJSON_IsString(id)) cJSON_AddItemToObject(ans, "id", cJSON_Duplicate(id, 1));
-    gw_ctx_t c = { .slot = slot, .plugin = plugin };
+    gw_ctx_t c = { .slot = slot, .plugin = plugin, .id = id };
     char err[200] = "";
     int code;
     cJSON *result = NULL;
@@ -754,17 +910,27 @@ static void handle(int slot, const char *plugin, const char *msg) {
         }
         cJSON_Delete(c.entry);
     }
-    cJSON_AddBoolToObject(ans, "ok", code == 200);
-    if (code == 200) {
-        cJSON_AddItemToObject(ans, "result", result ? result : cJSON_CreateObject());
-    } else {
-        cJSON_Delete(result);
-        cJSON_AddNumberToObject(ans, "code", code);
-        cJSON_AddStringToObject(ans, "error", err[0] ? err : "refused");
+    if (code != GW_LATER) {
+        cJSON *ans = answer_of(id, code, result, err);
+        send_answer(slot, plugin, ans);
+        cJSON_Delete(ans);
     }
-    send_answer(slot, plugin, ans);
-    cJSON_Delete(ans);
     cJSON_Delete(req);
+}
+
+/* A plugin's answer waiting for its app (under s_lock): taken out, sent without the lock */
+static cJSON *next_answer(int *slot, char *plugin) {
+    for (int i = 0; i < GW_SLOTS; i++) {
+        gw_ask_t *q = &s_asks[i];
+        if (!q->answer) continue;
+        cJSON *ans = q->answer;
+        q->answer = NULL;
+        *slot = i + 1;
+        snprintf(plugin, RF_PLUGIN_ID_MAX + 1, "%s", q->plugin);
+        ask_clear(q);
+        return ans;
+    }
+    return NULL;
 }
 
 /* An event waiting for a subscriber (under s_lock): taken out, sent without the lock */
@@ -800,17 +966,23 @@ static void *worker(void *arg) {
     for (;;) {
         gw_job_t job = { 0 };
         char *ev = NULL;
+        cJSON *ans = NULL;
         int ev_slot = 0;
         char ev_plugin[RF_PLUGIN_ID_MAX + 1] = "";
         pthread_mutex_lock(&s_lock);
-        /* requests first: an answer is awaited, an event can wait */
-        while (!s_count && !next_event(&ev_slot, ev_plugin, &ev)) pthread_cond_wait(&s_cond, &s_lock);
-        if (s_count && !ev) {
+        /* answers and requests first: an answer is awaited, an event can wait */
+        while (!(ans = next_answer(&ev_slot, ev_plugin)) && !s_count && !next_event(&ev_slot, ev_plugin, &ev))
+            pthread_cond_wait(&s_cond, &s_lock);
+        if (!ans && s_count && !ev) {
             job = s_queue[s_head];
             s_head = (s_head + 1) % GW_QUEUE;
             s_count--;
         }
         pthread_mutex_unlock(&s_lock);
+        if (ans) {
+            send_answer(ev_slot, ev_plugin, ans);
+            cJSON_Delete(ans);
+        }
         if (job.msg) {
             handle(job.slot, job.plugin, job.msg);
             free(job.msg);
@@ -897,5 +1069,7 @@ void remote_plugin_gateway_init(void) {
 void remote_plugin_gateway_app_ended(int slot, const char *plugin) {
     pthread_mutex_lock(&s_lock);
     drop_subs(slot, plugin);
+    if (slot >= 1 && slot <= GW_SLOTS && (!plugin || strcmp(s_asks[slot - 1].plugin, plugin) == 0))
+        ask_clear(&s_asks[slot - 1]);
     pthread_mutex_unlock(&s_lock);
 }

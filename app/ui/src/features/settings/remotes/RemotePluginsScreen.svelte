@@ -483,6 +483,11 @@
         </li>
       {/each}
     </ul>
+    {#if accepting?.reply.plugins?.length}
+      <p class="asks">
+        {t('remote_plugins.permissions_plugins', { plugins: accepting.reply.plugins.join(', ') })}
+      </p>
+    {/if}
   </Dialog>
 {/if}
 
@@ -519,6 +524,10 @@
   .permissions {
     margin: var(--space-2) 0 0;
     padding-left: var(--space-4);
+  }
+
+  .asks {
+    margin: var(--space-2) 0 0;
   }
 
   .permissions .sensitive {

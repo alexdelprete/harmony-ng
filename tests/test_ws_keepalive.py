@@ -5,6 +5,7 @@ Server keepalive and dead-client reaping (spec 3.10), against a hub_daemon_test 
 keeps receiving events; one that ignores them is closed within the interval plus the timeout.
 The pong to a client's own ping holds the ping's data: a client that looks for it, such as Python's
 websockets, took the empty one for no answer and closed the connection.
+A client whose commands wait is not read for a while (cmd_worker.h): that is not silence.
 """
 
 import os
@@ -14,6 +15,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_harness import HubHarness, build_hub_daemon_test, BUILD_DIR  # noqa: E402
+from test_live_key_gaps import devices_with_bt  # noqa: E402
 
 PORT = 8993
 KEEPALIVE_BIN = os.path.join(BUILD_DIR, "hub_daemon_test_keepalive")
@@ -33,7 +35,8 @@ def main():
     build_hub_daemon_test(force=not os.path.exists(KEEPALIVE_BIN),
                           extra_cflags=["-DWS_PING_INTERVAL_S=2", "-DWS_PONG_TIMEOUT_S=1"], out=KEEPALIVE_BIN)
     print("[-] 3.10 keepalive (ping after 2 s idle, drop 1 s later)")
-    with HubHarness(port=PORT, hub_bin=KEEPALIVE_BIN) as hub:
+    with HubHarness(port=PORT, hub_bin=KEEPALIVE_BIN,
+                    extra_config_files={"devices.json": devices_with_bt()}) as hub:
         good = hub.ws()
         good.recv_json(3)  # snapshot
         for data in (b"abcd", b"", bytes(range(125))):
@@ -100,6 +103,27 @@ def main():
             alive = False
         check(alive, "a client that sends frames is never dropped")
         chatty.close()
+
+        # One whose 16 commands wait 4 s behind another client's: not read meanwhile
+        other = hub.ws()
+        for i in range(8):
+            other.send_json({"action": "send_command", "deviceId": "78"[i % 2], "command": ["DirectionUp", "Home"][i % 2]})
+        time.sleep(0.2)
+        waiting = hub.ws()
+        for i in range(1, 17):
+            waiting.send_json({"action": "send_command", "deviceId": "7", "command": "DirectionUp", "msgId": i})
+        last = None
+        t0 = time.time()
+        try:
+            while time.time() - t0 < 15 and last is None:
+                last, _ = waiting.wait_for("ack", 0.2, lambda m: m.get("msgId") == 16)
+                other.recv_json(0.05)
+        except (ConnectionError, OSError) as e:
+            last = None
+            print("       %r after %.1f s" % (e, time.time() - t0))
+        check(last is not None, "a client whose commands wait is not dropped")
+        waiting.close()
+        other.close()
         good.close()
     print("\n%s" % ("%d check(s) failed" % failed if failed else "all keepalive checks passed"))
     return 1 if failed else 0

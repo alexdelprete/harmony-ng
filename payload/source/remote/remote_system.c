@@ -15,17 +15,32 @@
 #include <unistd.h>
 
 #define SYS_DIR         "/mnt/data/kernel6"
-#define SYS_PART        SYS_DIR "/system.part" /* not in /tmp: larger than the free RAM */
+/* in RAM: flash is written once, by the unpacking, and does not hold up the transfer */
+#define SYS_PART        "/tmp/remote_system.part"
+#define SYS_PART_OLD    SYS_DIR "/system.part"
 #define SYS_NEW         SYS_DIR "/system.new"
 #define SYS_BUSYBOX     SYS_DIR "/busybox"
 #define SYS_UNCONFIRMED SYS_DIR "/rootfs.unconfirmed"
 #define SYS_BY_RF       SYS_DIR "/system.rf"
 #define SYS_CONFIRM_MS  (10u * 60u * 1000u)
-/* besides the bundle and its unpacked files: the previous kernel (3 MB at most), the settings */
+/* besides the unpacked files: the previous kernel (3 MB at most), the settings */
 #define SYS_ROOM_BYTES  (6u * 1024u * 1024u)
+
+/* RAM left to remote_ui and the installer while the bundle is in /tmp */
+#define SYS_RAM_BYTES   (12u * 1024u * 1024u)
 
 static bool s_unconfirmed;
 static uint64_t s_start_ms;
+
+static uint64_t ram_available(void) {
+    unsigned long kb = 0;
+    char line[96];
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return 0;
+    while (fgets(line, sizeof(line), f) && sscanf(line, "MemAvailable: %lu", &kb) != 1) {}
+    fclose(f);
+    return (uint64_t)kb * 1024;
+}
 
 static uint8_t accept_system(uint8_t fmt, uint32_t size, uint32_t crc) {
     (void)crc;
@@ -38,7 +53,12 @@ static uint8_t accept_system(uint8_t fmt, uint32_t size, uint32_t crc) {
     if (!remote_on_external_power()) return RF_BLOB_NO_POWER;
     struct statvfs sv;
     if (statvfs(SYS_DIR, &sv) != 0 ||
-        (uint64_t)sv.f_bavail * sv.f_frsize < 2ull * size + SYS_ROOM_BYTES)
+        (uint64_t)sv.f_bavail * sv.f_frsize < (uint64_t)size + SYS_ROOM_BYTES)
+        return RF_BLOB_NO_SPACE;
+    /* flash gets the whole bundle, unpacked; /tmp has a part of it already on a resume */
+    uint32_t left = size - remote_blob_held();
+    if (statvfs("/tmp", &sv) != 0 || (uint64_t)sv.f_bavail * sv.f_frsize < left ||
+        ram_available() < (uint64_t)left + SYS_RAM_BYTES)
         return RF_BLOB_NO_SPACE;
     return RF_BLOB_OK;
 }
@@ -68,6 +88,7 @@ static const remote_blob_kind_t s_kind = { RF_BLOB_KIND_SYSTEM, SYS_PART, accept
 
 void remote_system_init(void) {
     unlink(SYS_PART); /* of an earlier run: its chunk list is gone, it cannot be resumed */
+    unlink(SYS_PART_OLD);
     s_unconfirmed = access(SYS_BY_RF, F_OK) == 0 && access(SYS_UNCONFIRMED, F_OK) == 0;
     /* system.new of a refused or cut install, from before this boot (a running install.sh apply
      * changes it after the boot) */

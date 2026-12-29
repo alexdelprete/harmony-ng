@@ -8,6 +8,7 @@ __copy_overflow
 __devm_reset_control_get
 __init_waitqueue_head
 __mutex_init
+__ndelay
 __platform_driver_register
 __raw_copy_from_user
 __raw_copy_to_user

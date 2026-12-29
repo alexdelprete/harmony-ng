@@ -18,7 +18,8 @@ typedef hw_macro_step_t macro_step_t;
 
 /* Who started the macro, for its Home Assistant steps (docs/API.md 12.1, 12.4): the route and
  * the broker login decide the refusals, the origin and slot go into the frame. Kept with the
- * running macro, as its steps are sent later by the main loop, where no caller's context is. */
+ * running macro, as its steps are sent later by the clients' thread (cmd_worker.h), where no
+ * caller's context is. */
 typedef struct {
     int origin;
     int route;

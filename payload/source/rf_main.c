@@ -9,6 +9,7 @@
 #include "rf_config_push.h"
 #include "rf_help.h"
 #include "rf_sleep.h"
+#include "rf_receiver.h"
 #include "rf_cmdstate.h"
 #include "rf_ha.h"
 #include "rf_fix.h"
@@ -194,13 +195,15 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
             }
             /* Counts the key frames that did not arrive (rf_proto.h RF_KEY_COUNTER_OFF);
              * suppress duplicate execution when the remote retries an unacknowledged key frame. */
-            if (!rf_key_note_event_dedup(slot, f->payload[RF_KEY_COUNTER_OFF], key_code, state, name)) {
+            if (!rf_key_note_event_dedup(slot, f->payload[RF_KEY_COUNTER_OFF], key_code, state, name) &&
+                !rf_picture_key(slot, name, action)) {
                 enqueue_remote_button(slot, name, action, dev_id);
             }
             if (!is_ota_busy()) {
                 rf_sleep_remote_heard(slot, 0);
                 rf_cmdstate_remote_heard(slot, 0);
             }
+            rf_receiver_remote_heard(slot, 0);
             rf_ha_heard(slot); /* awake: the Home Assistant states it missed */
 
             static uint32_t s_last_sync_ms = 0;
@@ -358,6 +361,7 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
 
             rf_send_hub_activity_query_reply(f->seq, slot);
             rf_sleep_remote_heard(slot, 0);
+            rf_receiver_remote_heard(slot, 0);
             rf_cmdstate_remote_heard(slot, 0);
             rf_ha_heard(slot & 0x0F); /* awake: the Home Assistant states it missed */
 
@@ -417,6 +421,8 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
             /* [5] and [7]: 0 from older remotes ([6] is the C library, not a capability) */
             uint32_t caps = (uint32_t)f->payload[4] | ((uint32_t)f->payload[5] << 8) | ((uint32_t)f->payload[7] << 16);
             uint8_t caps9 = f->payload[9]; /* [9]: RF_CAP9_*, 0 from older remotes */
+            uint8_t plugin_api = f->payload[10];
+            uint8_t theme_api = f->payload[11];
             int idx = slot - 1;
             char new_ver[sizeof(g_remote_versions[idx].sw_version)];
             snprintf(new_ver, sizeof(new_ver), "%u.%u.%u", maj, min, pat);
@@ -425,7 +431,9 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
             bool ver_changed = strcmp(g_remote_versions[idx].sw_version, new_ver) != 0 ||
                                g_remote_versions[idx].config_version != cfg_ver ||
                                g_remote_versions[idx].caps != caps ||
-                               g_remote_versions[idx].caps9 != caps9;
+                               g_remote_versions[idx].caps9 != caps9 ||
+                               g_remote_versions[idx].plugin_api != plugin_api ||
+                               g_remote_versions[idx].theme_api != theme_api;
             /* The push depends on the caps (Warmup steps, Help keys) and on some bits of the second byte: a remote whose caps changed
                (an update, or init.sh falling back to remote_ui.bak) keeps a list built for the old
                ones. A new config version makes it ask for the push. Not for a remote not heard
@@ -433,7 +441,7 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
             bool caps_changed = (g_remote_versions[idx].caps != caps ||
                                  ((g_remote_versions[idx].caps9 ^ caps9) &
                                   (RF_CAP9_DEVICE_ICONS | RF_CAP9_HA_LIGHT_COLOR | RF_CAP9_HA_OWN_ORDER |
-                                   RF_CAP9_HA_CLIMATE))) &&
+                                   RF_CAP9_HA_CLIMATE | RF_CAP9_ACT_PAGES | RF_CAP9_ACT_APPS))) &&
                                 strcmp(g_remote_versions[idx].sw_version, "unknown") != 0;
             snprintf(g_remote_versions[idx].sw_version, sizeof(g_remote_versions[idx].sw_version), "%s", new_ver);
             /* the version the last RF update sent counts while the report matches its first three
@@ -458,6 +466,7 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
             printf("[*] VERSION_REPORT: Slot %d -> SW v%s, Config v%d, caps 0x%06X, caps9 0x%02X, libc %u\n", slot,
                    g_remote_versions[idx].sw_version, cfg_ver, (unsigned)caps, caps9, g_remote_versions[idx].libc);
             if (!is_ota_busy()) rf_sleep_remote_heard(slot, 1);
+            rf_receiver_remote_heard(slot, 1);
             /* also while another remote is updated: it draws nothing now, and the hold sends after that */
             rf_cmdstate_remote_heard(slot, 1);
             if (caps_changed && cfg_ver == g_config_version) {
@@ -508,6 +517,7 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
             if (get_monotonic_ms() - g_remote_versions[slot - 1].last_report_ms > 5000) {
                 rf_ha_states_lost(slot); /* it was: remote_ui may have started */
                 rf_ha_heard(slot);
+                rf_receiver_remote_heard(slot, 1);
                 rf_cmdstate_remote_heard(slot, 1);
             }
             rf_frame_t ack;

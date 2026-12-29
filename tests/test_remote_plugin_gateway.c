@@ -2,12 +2,16 @@
  * permission, an app the Hub does not know, an unknown service, the fields that reach
  * hub_cmd_execute, MQTT topics (the Hub's own always refused), the rate limit, storage and its
  * limit, the caller's own slot for rf.*, event subscriptions, and an answer too large for the
- * radio. The Hub around it is stubbed below; handle() runs without the worker thread. */
+ * radio. plugin.call goes over the real plugin sockets (plugin_ipc.c) to a stand-in for a plugin.
+ * The Hub around it is stubbed below; handle() runs without the worker thread, but for the last test. */
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 static char g_storage_dir[128];
@@ -26,7 +30,11 @@ int g_dry_run; /* mqtt_client.c (its subscription list is real) */
 static cJSON *s_entry;          /* the Hub's record of the app, NULL: unknown */
 static char s_sent[8192];       /* the last answer sent to the app */
 static int s_sent_slot;
+static char s_out[GW_SLOTS + 1][512]; /* and to each remote */
+static pthread_mutex_t s_out_lock = PTHREAD_MUTEX_INITIALIZER;
 static cJSON *s_last_req;       /* the last request given to hub_cmd_execute */
+static char s_ds_want[64];      /* the last device passed to device_state_entries */
+static int s_ds_had_arg;
 static char s_published[256];
 static cJSON *s_bt_in;
 
@@ -48,6 +56,9 @@ int remote_plugins_send_to_app(int slot, const char *id, const char *msg) {
     (void)id;
     s_sent_slot = slot;
     snprintf(s_sent, sizeof(s_sent), "%s", msg);
+    pthread_mutex_lock(&s_out_lock);
+    snprintf(s_out[slot], sizeof(s_out[slot]), "%s", msg);
+    pthread_mutex_unlock(&s_out_lock);
     return 0;
 }
 
@@ -69,6 +80,17 @@ cJSON *hub_cmd_execute(const cJSON *req, int role) {
         free(pad);
     }
     return r;
+}
+
+cJSON *device_state_entries(const char *device) {
+    s_ds_had_arg = device != NULL;
+    snprintf(s_ds_want, sizeof(s_ds_want), "%s", device ? device : "");
+    cJSON *arr = cJSON_CreateArray();
+    cJSON *e = cJSON_CreateObject();
+    cJSON_AddStringToObject(e, "device", device ? device : "5");
+    cJSON_AddStringToObject(e, "power", "on");
+    cJSON_AddItemToArray(arr, e);
+    return arr;
 }
 
 static cJSON *s_devices;
@@ -117,6 +139,11 @@ const char *hub_event_type_name(hub_event_type_t type) {
                                                  [HUB_EV_DEVICE_STATE] = "device_state" };
     return (type < HUB_EV_COUNT && n[type]) ? n[type] : "other";
 }
+
+static bool s_takes_apps = true;
+int plugin_mgr_is_running(const char *plugin_id) { return strcmp(plugin_id, "lamp") == 0 || strcmp(plugin_id, "quiet") == 0; }
+int plugin_mgr_takes_apps(const char *plugin_id) { (void)plugin_id; return s_takes_apps; }
+int device_state_report(const cJSON *body, int sender, cJSON **answer) { (void)body; (void)sender; (void)answer; return 200; }
 
 char *read_file_text_alloc(const char *path, size_t max_sz, size_t *out_len) {
     FILE *f = fopen(path, "rb");
@@ -251,6 +278,21 @@ static void test_devices_and_bt(void) {
     s_devices = NULL;
 }
 
+static void test_devices_state(void) {
+    app(true, "devices.read");
+    CHECK(call("{\"id\":1,\"call\":\"devices.state\",\"args\":{\"deviceId\":\"5\"}}") == 200);
+    CHECK(s_ds_had_arg && strcmp(s_ds_want, "5") == 0);
+    CHECK(strstr(s_sent, "\"devices\":[{\"device\":\"5\",\"power\":\"on\"}]"));
+    CHECK(call("{\"id\":1,\"call\":\"devices.state\",\"args\":{\"deviceId\":7}}") == 200);
+    CHECK(s_ds_had_arg && strcmp(s_ds_want, "7") == 0);
+    CHECK(call("{\"id\":1,\"call\":\"devices.state\"}") == 200);
+    CHECK(!s_ds_had_arg);
+    CHECK(call("{\"id\":1,\"call\":\"devices.state\",\"args\":{\"deviceId\":\"\"}}") == 400);
+    CHECK(call("{\"id\":1,\"call\":\"devices.state\",\"args\":{\"deviceId\":[\"5\"]}}") == 400);
+    app(true, "devices");
+    CHECK(call("{\"id\":1,\"call\":\"devices.state\",\"args\":{\"deviceId\":\"5\"}}") == 403);
+}
+
 static void test_rf_own_slot(void) {
     app(true, "rf.sleep");
     CHECK(call("{\"id\":1,\"call\":\"rf.sleep\",\"args\":{\"slot\":5}}") == 200);
@@ -366,6 +408,191 @@ static void test_events(void) {
     CHECK(call("{\"id\":1,\"call\":\"events.subscribe\",\"args\":{\"events\":[\"activity_state\"]}}") == 403);
 }
 
+/* The plugin "lamp" hears a question on its socket and replies as the Hub's main loop reads it */
+static int s_lamp = -1;
+static char s_asked[8192];
+
+static cJSON *lamp_hears(void) {
+    ssize_t n = recv(s_lamp, s_asked, sizeof(s_asked) - 1, MSG_DONTWAIT);
+    s_asked[n > 0 ? n : 0] = '\0';
+    return cJSON_Parse(s_asked);
+}
+
+static void lamp_replies(const cJSON *q, const char *answer) {
+    static char msg[9000];
+    snprintf(msg, sizeof(msg), "{\"id\":\"%s\",%s}", arg_str(q, "id"), answer);
+    struct sockaddr_un to = { .sun_family = AF_UNIX };
+    snprintf(to.sun_path, sizeof(to.sun_path), "%s/%s", HARMONY_PLUGINS_RUN_DIR, PLUGIN_IPC_SOCK_NAME);
+    CHECK(sendto(s_lamp, msg, strlen(msg), 0, (struct sockaddr *)&to, sizeof(to)) == (ssize_t)strlen(msg));
+    plugin_ipc_poll();
+}
+
+/* What the worker does with an answer that is there; false: none is */
+static bool deliver(void) {
+    int slot;
+    char plugin[RF_PLUGIN_ID_MAX + 1];
+    cJSON *ans = next_answer(&slot, plugin);
+    if (!ans) return false;
+    send_answer(slot, plugin, ans);
+    cJSON_Delete(ans);
+    return true;
+}
+
+static int call_lamp(const char *msg, const char *answer) {
+    CHECK(call(msg) == -1 && !s_sent[0]); /* nothing to tell yet */
+    cJSON *q = lamp_hears();
+    CHECK(q != NULL);
+    if (!q) return -1;
+    lamp_replies(q, answer);
+    cJSON_Delete(q);
+    CHECK(deliver() && s_sent_slot == 2);
+    cJSON *a = cJSON_Parse(s_sent);
+    const cJSON *code = cJSON_GetObjectItemCaseSensitive(a, "code");
+    int c = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(a, "ok")) ? 200 : cJSON_IsNumber(code) ? code->valueint : -1;
+    cJSON_Delete(a);
+    return c;
+}
+
+/* An app that may ask, and names lamp, quiet and other */
+static void asking_app(void) {
+    app(true, "plugin.call");
+    cJSON_AddItemToObject(s_entry, "plugins", cJSON_Parse("[\"lamp\",\"quiet\",\"other\"]"));
+}
+
+#define PCALL(args) "{\"id\":5,\"call\":\"plugin.call\",\"args\":{" args "}}"
+static const char ASK[] = PCALL("\"plugin\":\"lamp\",\"action\":\"zones\",\"params\":{\"at\":3},"
+                                "\"command\":\"setup\",\"app\":\"admin\",\"slot\":5");
+
+static void lamp_open(void) {
+    struct sockaddr_un at = { .sun_family = AF_UNIX };
+    snprintf(at.sun_path, sizeof(at.sun_path), "%s/lamp.sock", HARMONY_PLUGINS_RUN_DIR);
+    unlink(at.sun_path);
+    s_lamp = socket(AF_UNIX, SOCK_DGRAM, 0);
+    CHECK(bind(s_lamp, (struct sockaddr *)&at, sizeof(at)) == 0);
+}
+
+static void test_plugin_call(void) {
+    CHECK(plugin_ipc_init() == 0);
+    lamp_open();
+
+    /* who may ask whom; the plugin hears nothing of a refused one */
+    app(true, "devices,activity");
+    CHECK(call(ASK) == 403);
+    CHECK(strstr(s_sent, "needs the permission plugin.call"));
+    app(true, "plugin.call");
+    CHECK(call(ASK) == 403);
+    CHECK(strstr(s_sent, "does not name the plugin lamp"));
+    asking_app();
+    s_takes_apps = false;
+    CHECK(call(ASK) == 403);
+    CHECK(strstr(s_sent, "lamp takes no questions from apps"));
+    s_takes_apps = true;
+    CHECK(lamp_hears() == NULL);
+
+    /* the app chooses its word and the params; who asks and what kind of datagram it is, the Hub says */
+    CHECK(call_lamp(ASK, "\"ok\":true,\"data\":{\"zones\":[\"Attic\"]}") == 200);
+    CHECK(strstr(s_sent, "\"id\":5") && strstr(s_sent, "\"result\":{\"zones\":[\"Attic\"]}"));
+    cJSON *q = cJSON_Parse(s_asked);
+    CHECK(q && strcmp(arg_str(q, "plugin_id"), "lamp") == 0 && strcmp(arg_str(q, "command"), "app") == 0);
+    CHECK(q && strcmp(arg_str(q, "ask"), "zones") == 0 && strcmp(arg_str(q, "app"), "demo") == 0);
+    CHECK(q && strcmp(arg_str(q, "request_id"), arg_str(q, "id")) == 0);
+    CHECK(q && cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(q, "slot")) == 2);
+    CHECK(q && cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(q, "params"), "at")) == 3);
+    cJSON_Delete(q);
+
+    /* a plugin finds "action" by its text in the whole datagram: never the app's word */
+    CHECK(call_lamp(PCALL("\"plugin\":\"lamp\",\"action\":\"start_pair\",\"params\":{\"action\":\"start_pair\",\"command\":\"setup\"}"),
+                    "\"ok\":true") == 200);
+    CHECK(strncmp(strstr(s_asked, "\"action\"") ? strstr(s_asked, "\"action\"") : "", "\"action\":\"ask\"", 14) == 0);
+    CHECK(strncmp(strstr(s_asked, "\"command\"") ? strstr(s_asked, "\"command\"") : "", "\"command\":\"app\"", 15) == 0);
+    CHECK(strstr(s_sent, "\"result\":{}")); /* the reply had no data */
+
+    CHECK(call_lamp(ASK, "\"ok\":false,\"reason\":\"no such zone\"") == 400);
+    CHECK(strstr(s_sent, "no such zone"));
+
+    /* what fits the plugin's datagram and not the radio */
+    static char big[6000];
+    int n = snprintf(big, sizeof(big), "\"ok\":true,\"data\":\"");
+    memset(big + n, 'x', 5000);
+    strcpy(big + n + 5000, "\"");
+    CHECK(call_lamp(ASK, big) == 413);
+
+    asking_app();
+    CHECK(call(PCALL("\"plugin\":\"../lamp\",\"action\":\"x\"")) == 400);
+    CHECK(call(PCALL("\"plugin\":\"lamp\"")) == 400);
+    CHECK(call(PCALL("\"plugin\":\"lamp\",\"action\":\"\"")) == 400);
+#define A63 "aaaaaaaaabaaaaaaaaabaaaaaaaaabaaaaaaaaabaaaaaaaaabaaaaaaaaabaaa"
+    CHECK(sizeof(A63) == 64);
+    CHECK(call(PCALL("\"plugin\":\"lamp\",\"action\":\"" A63 "a\"")) == 400);
+    CHECK(call(PCALL("\"plugin\":\"other\",\"action\":\"x\"")) == 503);
+    CHECK(lamp_hears() == NULL);
+    CHECK(call_lamp(PCALL("\"plugin\":\"lamp\",\"action\":\"" A63 "\""), "\"ok\":true") == 200);
+
+    /* the app ends with a question open: its reply goes to nobody, and the next app may ask */
+    asking_app();
+    CHECK(call(ASK) == -1);
+    q = lamp_hears();
+    remote_plugin_gateway_app_ended(2, "demo");
+    lamp_replies(q, "\"ok\":true");
+    cJSON_Delete(q);
+    CHECK(!deliver());
+    CHECK(call_lamp(ASK, "\"ok\":true") == 200);
+
+    /* it runs, but its socket is gone: refused at once, and nothing stays open */
+    CHECK(call(PCALL("\"plugin\":\"quiet\",\"action\":\"x\"")) == 503);
+    CHECK(call_lamp(ASK, "\"ok\":true") == 200);
+}
+
+static int sent_to(int slot, const char *what, int within_ms) {
+    for (int t = 0; t <= within_ms; t += 10) {
+        pthread_mutex_lock(&s_out_lock);
+        bool there = strstr(s_out[slot], what) != NULL;
+        pthread_mutex_unlock(&s_out_lock);
+        if (there) return 1;
+        usleep(10000);
+    }
+    return 0;
+}
+
+/* With the worker: a plugin that takes its time holds up nobody else, and has its whole time
+ * (PLUGIN_IPC_REPLY_MAX_MS, 2.6 s here: a sequence step gives up after 2 s) */
+static void test_plugin_call_worker(void) {
+    asking_app();
+    memset(s_out, 0, sizeof(s_out));
+    s_started = false; /* test_events() said it runs */
+    uint64_t start = now_ms();
+    CHECK(remote_plugin_gateway_message(2, "demo", ASK) == 0);
+    CHECK(remote_plugin_gateway_message(4, "demo", ASK) == 0);
+    CHECK(remote_plugin_gateway_message(3, "demo", "{\"id\":8,\"call\":\"hub.info\"}") == 0);
+    CHECK(sent_to(3, "\"id\":8,\"ok\":true", 1000)); /* another remote's app */
+    CHECK(remote_plugin_gateway_message(2, "demo", "{\"id\":9,\"call\":\"hub.info\"}") == 0);
+    CHECK(sent_to(2, "\"id\":9,\"ok\":true", 1000)); /* and the one that asked */
+    CHECK(remote_plugin_gateway_message(2, "demo", ASK) == 0);
+    CHECK(sent_to(2, "\"code\":429", 1000)); /* one question at a time */
+    cJSON *q2 = lamp_hears(), *q4 = lamp_hears();
+    CHECK(q2 && q4 && cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(q2, "slot")) == 2);
+    CHECK(lamp_hears() == NULL);
+    while (now_ms() - start < 2200) {
+        plugin_ipc_tick();
+        usleep(20000);
+    }
+    CHECK(!s_out[4][0]);
+    if (q2) lamp_replies(q2, "\"ok\":true,\"data\":[7]");
+    CHECK(sent_to(2, "\"result\":[7]", 1000));
+    usleep((useconds_t)(PLUGIN_IPC_REPLY_MAX_MS + 50 - 2200) * 1000);
+    plugin_ipc_tick();
+    CHECK(sent_to(4, "\"code\":504", 1000));
+    cJSON_Delete(q2);
+    cJSON_Delete(q4);
+
+    close(s_lamp);
+    plugin_ipc_shutdown();
+    char path[128];
+    snprintf(path, sizeof(path), "%s/lamp.sock", HARMONY_PLUGINS_RUN_DIR);
+    unlink(path);
+    rmdir(HARMONY_PLUGINS_RUN_DIR);
+}
+
 int main(void) {
     const char *tmp = getenv("TMPDIR");
     snprintf(g_storage_dir, sizeof(g_storage_dir), "%s/test_gw_%d", tmp && tmp[0] ? tmp : "/tmp", (int)getpid());
@@ -374,11 +601,14 @@ int main(void) {
     test_rf_busy();
     test_permissions();
     test_devices_and_bt();
+    test_devices_state();
     test_rf_own_slot();
     test_mqtt();
     test_rate_limit();
     test_storage();
     test_events();
+    test_plugin_call();
+    test_plugin_call_worker(); /* last: the worker runs from here on */
     char cmd[200];
     snprintf(cmd, sizeof(cmd), "rm -rf %s", g_storage_dir);
     if (system(cmd) != 0) fprintf(stderr, "could not remove %s\n", g_storage_dir);

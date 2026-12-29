@@ -125,6 +125,8 @@ export type RemoteInstallReply =
       id: string;
       permissions: string[];
       sensitive: string[];
+      /** The Hub plugins the app asks (`plugin.call`); absent when it asks none. */
+      plugins?: string[];
     };
 
 export function getRemotePlugins(

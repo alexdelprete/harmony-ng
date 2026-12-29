@@ -11,6 +11,8 @@ python3 "$SCRIPT_DIR/test_hub_led_scripts.py"
 python3 "$SCRIPT_DIR/test_rf_key_channel.py"
 # A held infrared key repeats until its release (real sends through the mock transmitter, timed)
 python3 "$SCRIPT_DIR/test_ir_hold.py"
+# hub_daemon: a key for a network or Bluetooth device passes an infrared code on air (real time)
+python3 "$SCRIPT_DIR/test_live_key_passes_ir.py"
 # GET /api/latency: a key's times from the key channel to the first frame on the mock bus
 python3 "$SCRIPT_DIR/test_key_latency_api.py"
 # An infrared press sends start + the device's pressMinRepeats repeat parts, as a stock Hub does

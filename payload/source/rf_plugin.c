@@ -72,11 +72,10 @@ static void job_set(job_state_t st, const char *err) {
     if (st == JOB_FAILED) printf("[-] Remote plugin transfer to slot %d failed: %s\n", s_job.slot, err ? err : "?");
 }
 
-static void job_progress(uint32_t contig, uint32_t tot_chunks, uint32_t tot_bytes) {
-    (void)tot_chunks;
-    uint64_t done = (uint64_t)contig * RF_OTA_DATA_BYTES;
+static void job_progress(uint32_t sent, uint32_t total) {
+    (void)total;
     pthread_mutex_lock(&s_job_lock);
-    s_job.sent = done > tot_bytes ? tot_bytes : (uint32_t)done;
+    s_job.sent = sent;
     pthread_mutex_unlock(&s_job_lock);
 }
 
@@ -247,11 +246,7 @@ static void *install_worker(void *arg) {
         pthread_mutex_unlock(&s_job_lock);
         snprintf(err, sizeof(err), "%s", blob_status_text((uint8_t)g_ack_status));
     } else if (g_ack_payload[4] == RF_OTA_WINDOWED) {
-        uint32_t tot = ((uint32_t)size + RF_OTA_DATA_BYTES - 1) / RF_OTA_DATA_BYTES;
-        uint32_t resume = rf_get_resume(g_ack_payload);
-        if (resume > tot) resume = 0;
-        if (resume) printf("[*] Remote plugin transfer: resuming at chunk %u of %u\n", resume, tot);
-        ok = rf_send_windowed(f, (uint8_t)slot, resume, tot, (uint32_t)size, job_progress, "plugin", err, sizeof(err));
+        ok = rf_send_windowed(f, (uint8_t)slot, g_ack_payload, (uint32_t)size, job_progress, "plugin", err, sizeof(err));
     } else {
         uint32_t resume = (uint32_t)g_ack_payload[2] | ((uint32_t)g_ack_payload[3] << 8);
         ok = send_stop_and_wait(f, (uint8_t)slot, resume, (uint32_t)size, err, sizeof(err));

@@ -22,25 +22,34 @@ typedef struct {
     const char *path;      /* where the blob is received (in /tmp); the install function gets it */
     /* START: RF_BLOB_OK to take a blob of fmt, size bytes and that CRC32, RF_BLOB_HAVE when this
      * one is held already, else the status to refuse it with (RF_BLOB_BAD_KIND, RF_BLOB_NO_SPACE,
-     * RF_BLOB_TOO_LARGE, RF_BLOB_BUSY). On the RF thread: no long work. */
+     * RF_BLOB_TOO_LARGE, RF_BLOB_BUSY). On the RF thread: no long work. On a resume too: the file at
+     * path has remote_blob_held() bytes then. */
     uint8_t (*accept)(uint8_t fmt, uint32_t size, uint32_t crc);
     /* END, after the checks: installs the file at path (and removes it); RF_BLOB_OK, or a status
      * (RF_BLOB_INSTALL_FAILED with *detail). On the RF thread, before the ACK: the Hub waits
      * 8 s for it, three times. */
     uint8_t (*install)(const char *path, uint8_t *detail);
+    bool stream; /* more of them follow: the radio stays in the transfer mode for a second */
 } remote_blob_kind_t;
 
 /* Adds a kind (at most 8; k must stay valid). From remote_ui's start. */
 void remote_blob_register(const remote_blob_kind_t *k);
 
+/* In accept(): the bytes of this blob that are in its file already, 0 unless it is a resume */
+uint32_t remote_blob_held(void);
+
 /* RF thread: RF_MSG_BLOB_START/CHUNK/END from the Hub; true when f was one (and is answered) */
 bool remote_blob_handle_frame(const rf_frame_t *f);
 
-/* RF thread: a windowed data frame (header RF_OTA_HDR_DATA) while a blob is open; true when taken */
-bool remote_blob_data(const uint8_t *pkt);
+/* RF thread: a windowed data frame from its header RF_OTA_HDR_DATA on, with <bytes> data bytes, while a
+ * blob is open; true when taken */
+bool remote_blob_data(const uint8_t *d, uint16_t bytes);
 
 /* A blob from the Hub is open (the streamed config push leaves the power mode alone then) */
 bool remote_blob_active(void);
+
+/* Or one of a stream ended a moment ago: the radio stays in the transfer mode for the next */
+bool remote_blob_streaming(void);
 
 /* Main loop: closes a blob that went quiet (kept for a resume) */
 void remote_blob_tick(uint64_t now_ms);

@@ -19,10 +19,10 @@ void __wrap_fb_draw_text_aa(int x, int y, const char *text, uint16_t color, cons
     size_t n = text ? strlen(text) : 0;
     assert(n == 0 || (unsigned char)text[n - 1] < 0xc0);
     if (text && !strcmp(text, "מאור כניסה")) {
-        assert(x == (FB_WIDTH - fb_text_width_aa(text, font)) / 2); seen_he++;
+        assert(x + fb_text_width_aa(text, font) == FB_WIDTH - 14); seen_he++;
     }
     if (text && !strcmp(text, "Entry Light")) {
-        assert(x == (FB_WIDTH - fb_text_width_aa(text, font)) / 2); seen_en++;
+        assert(x == 14); seen_en++;
     }
     if (text && !strcmp(text, "Aאבגדהוזחטי")) seen_trunc++;
 }

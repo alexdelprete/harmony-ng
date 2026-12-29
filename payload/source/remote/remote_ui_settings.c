@@ -740,7 +740,9 @@ static void render_settings_view(settings_subview_t page, int selected) {
             /* Voltage and charging details remain available by tapping Battery level. */
             read_remote_battery();
             snprintf(values[SETTINGS_POWER_BATTERY], sizeof(values[0]), "%d%%", g_battery_info.percent);
-            const remote_str_id_t modes[] = { STR_BATTERY_ICON, STR_BATTERY_PERCENT };
+            const remote_str_id_t modes[] = { STR_BATTERY_ICON, STR_BATTERY_PERCENT, STR_BATTERY_FILLED,
+                                              STR_BATTERY_LEVEL_NUMBER };
+            _Static_assert(sizeof(modes) / sizeof(modes[0]) == BATTERY_DISPLAY_COUNT, "a name for every battery display");
             snprintf(values[SETTINGS_POWER_BATTERY_DISPLAY], sizeof(values[0]), "%s", tr(modes[g_battery_display]));
             uint16_t cols[SETTINGS_POWER_COUNT] = {
                 g_gyro_enabled ? RGB_TEAL : RGB_TEXT_MUTED,

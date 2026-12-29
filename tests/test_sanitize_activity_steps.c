@@ -318,6 +318,19 @@ int main(void) {
     }
     cJSON_Delete(acts);
 
+    /* The page of an activity loses markup signs, control characters and the spaces around it; nothing
+     * left is no page. The change is reported, as hub_rf reads the file; a clean one is left alone */
+    cJSON *paged = cJSON_Parse("{\"activities\":[{\"id\":\"1\",\"order\":1,\"page\":\"<b>TV</b>\"},{\"id\":\"2\",\"order\":2,\"page\":\"a\\nb\"},"
+                               "{\"id\":\"3\",\"order\":3,\"page\":\"  Big Room \"},{\"id\":\"4\",\"order\":4,\"page\":\"  \"},{\"id\":\"5\",\"order\":5,\"page\":\"\"}]}");
+    static const char *const page_want[] = { "bTV/b", "ab", "Big Room", NULL, NULL };
+    assert(paged && sanitize_activities_json_changed(paged) == 1);
+    for (int i = 0; i < 5; i++) {
+        const cJSON *pg = cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(cJSON_GetObjectItem(paged, "activities"), i), "page");
+        assert(page_want[i] ? cJSON_IsString(pg) && strcmp(pg->valuestring, page_want[i]) == 0 : !pg);
+    }
+    assert(sanitize_activities_json_changed(paged) == 0);
+    cJSON_Delete(paged);
+
     /* The fixed value of a step (12.4): a number or a text that fits a stored step is kept, a
      * longer text, an object or a boolean becomes false (the save's check refuses it), null and a
      * Bluetooth step's value go; nothing large is stored */

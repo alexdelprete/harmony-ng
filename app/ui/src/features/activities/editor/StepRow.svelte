@@ -2,6 +2,7 @@
   import downIcon from '@phosphor-icons/core/assets/regular/arrow-down.svg?raw';
   import upIcon from '@phosphor-icons/core/assets/regular/arrow-up.svg?raw';
   import trashIcon from '@phosphor-icons/core/assets/regular/trash.svg?raw';
+  import { tick } from 'svelte';
   import Icon from '../../../lib/components/Icon.svelte';
   import IconButton from '../../../lib/components/IconButton.svelte';
   import SelectField, { type SelectOption } from '../../../lib/components/SelectField.svelte';
@@ -10,6 +11,7 @@
   import { phosphorPaths } from '../../../lib/icons/phosphor';
   import { commandIndex, commandOf, commandSlot } from '../../../lib/services/devices';
   import type { ActivityStep, Device } from '../../../lib/services/types';
+  import type { DeviceStates } from '../../../lib/services/wsProtocol';
   import HaValueField from '../../devices/HaValueField.svelte';
   import { bindingValueSpec, formValue, valueText } from '../../devices/ha-value';
   import { commandChoices } from '../../settings/remotes/command-options';
@@ -29,6 +31,7 @@
   import { powersDevice, stepPowers, withoutLostWait } from '../step-rules';
   import ConditionStep from './ConditionStep.svelte';
   import StepRules from './StepRules.svelte';
+  import SuggestedWait from './SuggestedWait.svelte';
 
   /**
    * One step of a sequence (docs/UI_INVENTORY.md 6.10): a device command tapped or held, with the
@@ -56,6 +59,10 @@
     turnsOff?: boolean;
     /** Offers when the step is done and what its failure does (capability `fsm`). */
     rules?: boolean;
+    /** The states of the devices, for the wait the rules suggest. */
+    states?: DeviceStates;
+    /** The steps after it in its list, for the same. */
+    later?: readonly ActivityStep[];
     /** Lets an If step be edited (capability `step_conditions`); without it, it is only shown. */
     conditions?: boolean;
     /** The number of the If step whose branch the step is in (SequenceList). */
@@ -77,6 +84,8 @@
     background = false,
     turnsOff = false,
     rules = false,
+    states,
+    later = [],
     conditions = false,
     branchOf,
     unfolded = $bindable(false),
@@ -205,6 +214,16 @@
     onchange(press === 'hold' ? { ...step, hold: DEFAULT_HOLD_MS } : tap);
   }
 
+  let rulesElement = $state<HTMLElement>();
+
+  /** Unfolds the rules it set. Its button goes with the suggestion: their line gets the focus. */
+  async function takeSuggestion(next: ActivityStep): Promise<void> {
+    unfolded = true;
+    onchange(next);
+    await tick();
+    rulesElement?.querySelector('summary')?.focus();
+  }
+
   const seconds = (ms: number): number => Math.round(ms / 100) / 10;
 </script>
 
@@ -225,6 +244,7 @@
             {background}
             {turnsOff}
             {rules}
+            {states}
             {onchange}
           />
         {/if}
@@ -291,7 +311,16 @@
         onchange={(delay) => onchange({ ...step, delay })}
       />
       {#if rules && !commandMissing(step)}
-        <div class="rules">
+        <div class="rules" bind:this={rulesElement}>
+          <SuggestedWait
+            {step}
+            {device}
+            state={states?.[step.deviceId ?? '']}
+            {later}
+            powerSteps={!switched}
+            {turnsOff}
+            ontake={(next) => void takeSuggestion(next)}
+          />
           <StepRules
             {step}
             {device}

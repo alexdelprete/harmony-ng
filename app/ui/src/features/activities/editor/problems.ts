@@ -4,6 +4,7 @@ import { sequenceTexts } from './steps';
 
 const PROBLEM_KEYS: Record<ProblemCode, MessageKey> = {
   name_missing: 'activity_editor.problem_name_missing',
+  page_too_long: 'activity_editor.problem_page_too_long',
   device_missing: 'activity_editor.problem_device_missing',
   step_device_missing: 'activity_editor.problem_step_device_missing',
   step_command_missing: 'activity_editor.problem_step_command_missing',

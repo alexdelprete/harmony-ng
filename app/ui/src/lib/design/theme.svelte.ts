@@ -1,5 +1,7 @@
 import { appStorage, type KeyValueStorage } from '../services/storage';
 import {
+  IMPORTED_THEME,
+  THEME_IMPORTED_STORAGE_KEY,
   THEME_PLUGIN_STORAGE_KEY,
   pluginThemeId,
   sanitizeAppTheme,
@@ -7,8 +9,8 @@ import {
 } from './app-theme';
 
 export type BuiltInTheme = 'system' | 'dark' | 'light' | 'signature' | 'signature-glass';
-/** A built-in theme, or an app theme plugin of the Hub (`plugin:<id>`, app-theme.ts). */
-export type ThemePreference = BuiltInTheme | `plugin:${string}`;
+/** A built-in theme, an app theme plugin of the Hub (`plugin:<id>`, app-theme.ts), or the imported one. */
+export type ThemePreference = BuiltInTheme | `plugin:${string}` | typeof IMPORTED_THEME;
 export type ResolvedTheme = 'dark' | 'light';
 
 /** Key within the app storage prefix. */
@@ -32,6 +34,8 @@ export interface ThemeStore {
   readonly missing: ThemePreference | null;
   /** The Hub's app themes the user can pick, once `setAppThemes` has been called. */
   readonly appThemes: readonly AppTheme[];
+  /** The theme imported from a file, kept on this device until it is replaced or removed. */
+  readonly imported: AppTheme | null;
   /** Applies a preference and saves it, unless `persist` is false (a preview, as in the gallery). */
   setPreference(preference: ThemePreference, options?: { persist?: boolean }): void;
   /**
@@ -41,27 +45,37 @@ export interface ThemeStore {
    * Its saved colours go, so the next start does not paint a theme that is gone.
    */
   setAppThemes(themes: readonly AppTheme[]): void;
+  /** Keeps a theme read from a file, in place of the one imported before, and chooses it. */
+  importTheme(theme: AppTheme): void;
+  /** Forgets the imported theme; System takes over when it was the chosen one. */
+  removeImported(): void;
   destroy(): void;
 }
 
 const DARK_QUERY = '(prefers-color-scheme: dark)';
-const BUILT_IN: readonly string[] = ['system', 'dark', 'light', 'signature', 'signature-glass'];
+const FIXED: readonly string[] = [
+  'system',
+  'dark',
+  'light',
+  'signature',
+  'signature-glass',
+  IMPORTED_THEME,
+];
 
 export function isThemePreference(value: unknown): value is ThemePreference {
-  return typeof value === 'string' && (BUILT_IN.includes(value) || pluginThemeId(value) !== null);
+  return typeof value === 'string' && (FIXED.includes(value) || pluginThemeId(value) !== null);
 }
 
 export function resolveTheme(
   preference: ThemePreference,
   systemPrefersDark: boolean | null,
-  pluginBase?: ResolvedTheme,
+  customBase?: ResolvedTheme,
 ): ResolvedTheme {
   if (preference === 'system') {
     return systemPrefersDark === false ? 'light' : 'dark';
   }
-  if (pluginThemeId(preference) !== null) return pluginBase ?? 'dark';
 
-  return preference === 'light' ? 'light' : 'dark';
+  return customBase ?? (preference === 'light' ? 'light' : 'dark');
 }
 
 function defaultRoot(): HTMLElement | null {
@@ -81,25 +95,20 @@ function readPreference(storage: ThemeStorage | null): ThemePreference {
   return isThemePreference(stored) ? stored : 'system';
 }
 
-/** The plugin theme applied last time, kept for the first paint (public/theme-boot.js). */
-function readCachedTheme(
-  storage: ThemeStorage | null,
-  preference: ThemePreference,
-): AppTheme | null {
-  const id = pluginThemeId(preference);
-  const text = id ? storage?.get(THEME_PLUGIN_STORAGE_KEY) : null;
+/** The theme saved under `key`, checked again. */
+function readSavedTheme(storage: ThemeStorage | null, key: string): AppTheme | null {
+  const text = storage?.get(key);
   if (!text) return null;
   try {
-    const theme = sanitizeAppTheme(JSON.parse(text));
-    return theme?.id === id ? theme : null;
+    return sanitizeAppTheme(JSON.parse(text));
   } catch {
     return null;
   }
 }
 
-/** The custom property names in the saved plugin theme, whatever else it holds. */
-function savedTokenNames(storage: ThemeStorage | null): string[] {
-  const text = storage?.get(THEME_PLUGIN_STORAGE_KEY);
+/** The custom property names in the theme saved under `key`, whatever else it holds. */
+function savedTokenNames(storage: ThemeStorage | null, key: string): string[] {
+  const text = storage?.get(key);
   if (!text) return [];
   try {
     const tokens = (JSON.parse(text) as { tokens?: unknown } | null)?.tokens;
@@ -122,32 +131,44 @@ export function createThemeStore(environment: Partial<ThemeEnvironment> = {}): T
 
   const media = matchMedia?.(DARK_QUERY) ?? null;
   const saved = readPreference(storage);
-  const cached = readCachedTheme(storage, saved);
-  const savedPlugin = pluginThemeId(saved) !== null;
+  const savedId = pluginThemeId(saved);
+  const savedPlugin = savedId !== null;
+  // The plugin theme applied last time, kept for the first paint (public/theme-boot.js)
+  const copy = savedPlugin ? readSavedTheme(storage, THEME_PLUGIN_STORAGE_KEY) : null;
+  const cached = copy?.id === savedId ? copy : null;
+  const savedImport = readSavedTheme(storage, THEME_IMPORTED_STORAGE_KEY);
   // A plugin theme without its saved colours starts as System, until the Hub lists it
-  let preference = $state<ThemePreference>(savedPlugin && !cached ? 'system' : saved);
+  let preference = $state<ThemePreference>(
+    (savedPlugin && !cached) || (saved === IMPORTED_THEME && !savedImport) ? 'system' : saved,
+  );
   let systemPrefersDark = $state<boolean | null>(media ? media.matches : null);
   let appThemes = $state<readonly AppTheme[]>([]);
+  let imported = $state<AppTheme | null>(savedImport);
   // The plugin theme in use: the Hub's copy once known, until then the one saved last time.
   let plugin = $state<AppTheme | null>(cached);
   // The custom properties set on root, to take them off again: at first those public/theme-boot.js
   // may have set from the saved copy, which the app may since have found unusable.
-  let applied: string[] = savedTokenNames(storage);
+  let applied: string[] = [THEME_PLUGIN_STORAGE_KEY, THEME_IMPORTED_STORAGE_KEY].flatMap((key) =>
+    savedTokenNames(storage, key),
+  );
   // The plugin theme the user chose, kept while the Hub does not list it
   let wanted = $state<ThemePreference | null>(savedPlugin ? saved : null);
 
-  // A plain function, not $derived: the app-wide store can be created inside a component (the
+  // Plain functions, not $derived: the app-wide store can be created inside a component (the
   // gallery), and a derived owned by that component would go stale once it unmounts.
-  const resolved = (): ResolvedTheme => resolveTheme(preference, systemPrefersDark, plugin?.base);
+  /** The theme that is not built in, when one is in use: the imported one or a plugin's. */
+  const custom = (): AppTheme | null => (preference === IMPORTED_THEME ? imported : plugin);
+  const resolved = (): ResolvedTheme => resolveTheme(preference, systemPrefersDark, custom()?.base);
 
   function apply(): void {
     if (!root) return;
     for (const name of applied) root.style.removeProperty(name);
     applied = [];
     const theme = resolved();
-    if (pluginThemeId(preference) !== null) {
+    const own = custom();
+    if (own) {
       root.dataset.theme = theme;
-      for (const [name, value] of Object.entries(plugin?.tokens ?? {})) {
+      for (const [name, value] of Object.entries(own.tokens)) {
         root.style.setProperty(name, value);
         applied.push(name);
       }
@@ -161,6 +182,7 @@ export function createThemeStore(environment: Partial<ThemeEnvironment> = {}): T
     const id = pluginThemeId(next);
     const theme = id === null ? null : (appThemes.find((t) => t.id === id) ?? null);
     if (id !== null && !theme) return; // not a theme of this Hub (any more)
+    if (next === IMPORTED_THEME && !imported) return;
     preference = next;
     plugin = theme;
     if (persist) {
@@ -192,6 +214,9 @@ export function createThemeStore(environment: Partial<ThemeEnvironment> = {}): T
     get appThemes() {
       return appThemes;
     },
+    get imported() {
+      return imported;
+    },
     setPreference(next: ThemePreference, { persist = true }: { persist?: boolean } = {}): void {
       choose(next, persist);
     },
@@ -210,6 +235,16 @@ export function createThemeStore(environment: Partial<ThemeEnvironment> = {}): T
         plugin = null;
         apply();
       }
+    },
+    importTheme(theme: AppTheme): void {
+      imported = theme;
+      storage?.set(THEME_IMPORTED_STORAGE_KEY, JSON.stringify(theme));
+      choose(IMPORTED_THEME, true);
+    },
+    removeImported(): void {
+      if (preference === IMPORTED_THEME) choose('system', true);
+      imported = null;
+      storage?.set(THEME_IMPORTED_STORAGE_KEY, '');
     },
     destroy(): void {
       media?.removeEventListener('change', onSystemChange);

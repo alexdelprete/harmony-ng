@@ -156,6 +156,17 @@ describe('deviceForm', () => {
 });
 
 describe('formChanges', () => {
+  it('leaves out the links to devices the Hub no longer has, once its list is known', () => {
+    const linked: Device = { ...tv, linkedDevices: ['2002', '3001'] };
+    const form = { ...deviceForm(linked), linkedDevices: ['2002', '3002'] };
+    expect(formChanges(linked, form, inventoryFixture.devices)).toEqual({});
+    expect(formChanges(linked, form, null)).toEqual({ linkedDevices: ['2002', '3002'] });
+    form.linkedDevices = ['2002', '2003', '3002'];
+    expect(formChanges(linked, form, inventoryFixture.devices)).toEqual({
+      linkedDevices: ['2002', '2003'],
+    });
+  });
+
   it.each([tv, player, projector, receiver, lamp, plugged])(
     'sends nothing for an untouched form of $name',
     (device) => {

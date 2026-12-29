@@ -576,6 +576,10 @@ export interface DeviceStateEntry {
   elapsedAt?: number | null;
   /** Total media duration in seconds, or null for live streams/radio. */
   duration?: number | null;
+  /** The device's own words for its volume, sound mode and signal (13.4, capability `device_state_audio`). */
+  volumeText?: string | null;
+  soundMode?: string | null;
+  signal?: string | null;
   /** Hub clock, seconds; null while the clock is not set. */
   since: number | null;
   age: number | null;
@@ -959,6 +963,8 @@ export interface Device {
   type: string;
   /** Its inputs, when it has a list (capability `device_inputs`). */
   inputs?: DeviceInput[];
+  /** The devices it works together with (docs/API.md 3.12, capability `linked_devices`). */
+  linkedDevices?: string[];
   /** How the inputs without a command are reached: the device's menu (docs/API.md 4.6a). */
   inputSwitching?: Record<string, unknown> | null;
   manufacturer?: string;

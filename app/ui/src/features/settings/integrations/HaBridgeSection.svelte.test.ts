@@ -104,8 +104,9 @@ describe('HaBridgeSection', () => {
   it('explains how to link when no instance is stored and hides Forget', () => {
     renderSection({ haBridge: haBridgeEmptyFixture });
 
-    expect(screen.getByText('Not connected')).toBeVisible();
-    expect(screen.getByText('Not connected').closest('[data-tone]')).toHaveAttribute(
+    expect(screen.getByText('Not set up')).toBeVisible();
+    expect(screen.queryByText('Not connected')).not.toBeInTheDocument();
+    expect(screen.getByText('Not set up').closest('[data-tone]')).toHaveAttribute(
       'data-tone',
       'inactive',
     );
@@ -113,6 +114,7 @@ describe('HaBridgeSection', () => {
     expect(screen.getByText(/No Home Assistant instance is linked/)).toBeVisible();
     expect(screen.getByText(/access token with the Administrator role/)).toBeVisible();
     expect(screen.getByText(/Harmony-NG integration/)).toBeVisible();
+    expect(screen.getByText(/Export to Harmony-NG and pick at least one entity/)).toBeVisible();
     expect(screen.getByText('0 devices')).toBeVisible();
     expect(screen.queryByText(/no longer exported/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Forget instance' })).not.toBeInTheDocument();
@@ -213,6 +215,7 @@ describe('HaBridgeSection', () => {
     hub.haBridge = haBridgeEmptyFixture;
     flushSync();
 
+    expect(screen.getByText('Not set up')).toBeVisible();
     expect(screen.getByText('None linked')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Forget instance' })).not.toBeInTheDocument();
   });

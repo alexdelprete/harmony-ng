@@ -437,10 +437,16 @@ def _stock_feature(item: Dict[str, Any], ftype: str) -> Dict[str, Any]:
     return {}
 
 
-def _stock_action_steps(actions: Any) -> List[Dict[str, Any]]:
+def _stock_action_steps(actions: Any, *, input_delays: bool = False) -> List[Dict[str, Any]]:
     """Convert stock IRPressAction lists (power, input) into harmony-ng Command steps."""
     steps: List[Dict[str, Any]] = []
     for a in sorted([x for x in actions or [] if isinstance(x, dict)], key=lambda x: _int(x.get("Order"), 0)):
+        if input_delays and a.get("__type") == "IRDelayAction":
+            # NG stores the wait on the preceding command, in milliseconds.
+            delay = _int(a.get("Delay"), 0)
+            if steps and delay > 0:
+                steps[-1]["delay"] += delay
+            continue
         cname = a.get("IRCommandName") or a.get("CommandName") or ""
         if not cname:
             continue
@@ -525,14 +531,13 @@ def _stock_input_is_walk(names: List[str]) -> bool:
 
 
 def _stock_input_macro_steps(steps: List[Dict[str, Any]], stored: List[str], delay: int) -> List[Dict[str, Any]]:
-    """The macroSteps of a stock input's actions: each command, and between two commands the wait
-    stock had after the first (its Duration, else the device's InputDelay, else 300 ms), as the
-    input's activity steps waited"""
+    """Use Duration plus explicit waits between commands, with InputDelay (or 300 ms)
+    as the minimum gap."""
     out: List[Dict[str, Any]] = []
     for i, (st, name) in enumerate(zip(steps, stored)):
         out.append({"type": "command", "command": name})
         if i + 1 < len(steps):
-            out.append({"type": "delay", "delay": st.get("delay") or delay})
+            out.append({"type": "delay", "delay": max(st.get("delay") or 0, delay)})
     return out
 
 
@@ -587,7 +592,7 @@ def stock_device_inputs(item: Dict[str, Any], commands: List[Dict[str, Any]], de
         iname = str(inp.get("InputName") or "").strip()
         if not iname:
             continue
-        steps = _stock_action_steps(inp.get("Actions"))
+        steps = _stock_action_steps(inp.get("Actions"), input_delays=True)
         names = [st["command"] for st in steps]
         distinct = {_fold(n) for n in names}
         key = "\x00".join(_fold(n) for n in names)
@@ -881,9 +886,11 @@ def migrate_stock_devices(device_list_path: str, function_list_path: Optional[st
         p_on = _stock_action_steps(power.get("PowerOnActions"))
         p_off = _stock_action_steps(power.get("PowerOffActions"))
         toggle = _stock_action_steps(power.get("PowerToggleActions"))
+        # Stock switches a manual PlayStation 4 only when it has explicit power actions.
+        manual = power.get("PowerTypeId") in (0, 3) and not (mdl == "PlayStation 4" and (p_on or p_off))
+        is_always_on = bool(power.get("IsPowerAlwaysOn")) or manual
         if toggle and not p_on and not p_off and toggle[0]["command"].lower() not in ("powertoggle", "power"):
             p_on, p_off = toggle, [dict(st) for st in toggle]
-        is_always_on = bool(power.get("IsPowerAlwaysOn"))
 
         dev_obj: Dict[str, Any] = {
             "id": raw_id,
@@ -953,7 +960,7 @@ def load_stock_device_inputs(device_list_path: Optional[str]) -> Dict[str, Dict[
         for inp in feat.get("Inputs") or []:
             iname = str(inp.get("InputName") or "").strip()
             if iname and iname.lower() not in inputs:
-                inputs[iname.lower()] = _stock_action_steps(inp.get("Actions"))
+                inputs[iname.lower()] = _stock_action_steps(inp.get("Actions"), input_delays=True)
         out[did] = {"delay": _int(feat.get("InputDelay"), 0), "type": feat.get("InputType"), "inputs": inputs,
                     "name": d.get("Name") or did}
     return out
@@ -1006,11 +1013,11 @@ def stock_input_steps(a: Dict[str, Any], device_inputs: Dict[str, Dict[str, Any]
         macro = _input_macro((devices or {}).get(did), iname)
         if macro:
             steps.append({"type": "Command", "deviceId": did, "command": macro,
-                          "delay": actions[-1]["delay"] or delay})
+                          "delay": max(actions[-1]["delay"], delay)})
             continue
         for st in actions:
             steps.append({"type": "Command", "deviceId": did, "command": st["command"],
-                          "delay": st["delay"] or delay})
+                          "delay": max(st["delay"], delay)})
     return steps
 
 

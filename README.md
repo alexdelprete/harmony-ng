@@ -621,6 +621,7 @@ This project was originally inspired by and based on the foundational research a
 - **BlueKitchen BTstack**: Dual-licensed; free for non-commercial open-source use.
 - **cJSON**: MIT License (Dave Gamble and contributors).
 - **stb libraries**: MIT / Public Domain (Sean Barrett).
+- **pl_mpeg**: MIT License (Dominic Szablewski), the MPEG-1 decoder of `remote_ui`.
 - **Dropbear**: MIT/X11-style license (Matt Johnston).
 - **BearSSL**: MIT License (Thomas Pornin).
 - **uClibc-ng**: LGPL-2.1.

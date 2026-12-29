@@ -35,6 +35,7 @@ int g_log_level = 3; /* hub_log.h: every line, as before the levels */
 /* ---- what hw_action.c needs from the rest of hub_daemon ---- */
 orch_state_t orch_get_state(void) { return ORCH_STATE_RUNNING; }
 const char *orch_get_current_activity(void) { return "1"; }
+int orch_activity_uses(const char *activity_id, const char *device_id) { (void)activity_id; (void)device_id; return 1; }
 void hub_events_emit(hub_event_type_t type, cJSON *payload) { (void)type; cJSON_Delete(payload); }
 /* HTTP/TCP devices (net_action.c): none in these tests */
 int net_action_send(const cJSON *dev, const cJSON *cmd, const char *dev_id, const char *dev_name, const char *command, int live_key, key_trace_t *trace) { (void)trace; (void)dev; (void)cmd; (void)dev_id; (void)dev_name; (void)command; (void)live_key; return 0; }

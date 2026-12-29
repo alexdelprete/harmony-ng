@@ -21,6 +21,9 @@
  *     last
  * 11. a cancel in Timed: None
  * 12. the time a device-power job still runs counts the step's wait only while Timed
+ * 13. the Bluetooth hosts of an activity are connected at the event that names it as current: once,
+ *     not while the Hub is busy, not for a power off, not when a stop or a switch has begun since;
+ *     again after every transition that ends in it; not after a restart of hub_daemon in it
  */
 #include "orch_sandbox.h"
 
@@ -46,11 +49,32 @@ void config_store_release(cfg_snap_t **snap) { *snap = NULL; }
 int config_input_position(const char *id, unsigned rev, int pos) { (void)id; (void)rev; (void)pos; return 1; }
 int config_sync_input(const char *id, const char *set, char current[64]) { (void)id; (void)set; (void)current; return 1; }
 #define ORCH_STATE_STUB_QUIET
+#define load_activity_inventory no_activity_inventory
 #include "orch_state_stub.h"
+#undef load_activity_inventory
+/* activity B has a device "box", A a device "tv" */
+int load_activity_inventory(struct activity_inventory *inv) {
+    static const char *const ids[2][2] = {{"A", "tv"}, {"B", "box"}};
+    for (int i = 0; i < 2; i++) {
+        snprintf(inv->items[i].id, sizeof(inv->items[i].id), "%s", ids[i][0]);
+        snprintf(inv->items[i].device_ids[0], sizeof(inv->items[i].device_ids[0]), "%s", ids[i][1]);
+        inv->items[i].device_count = 1;
+    }
+    inv->count = 2;
+    return 0;
+}
 int load_ir_inventory(struct ir_inventory *inv) { inv->device_count = 0; return 0; }
 void free_ir_inventory(struct ir_inventory *inv) { (void)inv; }
 int hub_events_subscribe(hub_event_sink_fn fn, void *user) { (void)fn; (void)user; return 0; }
 int hw_device_bt_disconnect(const char *device_id) { (void)device_id; return 0; }
+static char s_bt_connected[64]; /* the devices asked for, in order */
+void hw_bt_step_key(const char *device_id, const char *addr, const char *inst) { (void)device_id; (void)addr; (void)inst; }
+int hw_bt_connect_command(const char *device_id, const char *addr, const char *inst) { (void)device_id; (void)addr; (void)inst; return 0; }
+int hw_device_bt_connect(const char *device_id) {
+    size_t n = strlen(s_bt_connected);
+    snprintf(s_bt_connected + n, sizeof(s_bt_connected) - n, "%s ", device_id);
+    return 0;
+}
 int hw_device_bt_host(const char *device_id, char *out, size_t outlen) { (void)device_id; (void)out; (void)outlen; return 0; }
 int hw_device_bt_host_inst(const char *device_id, char *out, size_t outlen, char *inst) {
     if (inst) strcpy(inst, "default"); /* one adapter (bt_route.h) */
@@ -126,6 +150,7 @@ int orch_build_off_resend(orch_step_t *steps, size_t max, size_t *count_out) {
     return 0;
 }
 
+void hw_plugin_last_req_id(char *out, size_t len) { if (len) out[0] = '\0'; }
 /* the sends ("Missing" cannot be sent), the last progress frame */
 static char s_sent[512];
 static int s_nsent;
@@ -357,6 +382,55 @@ static void test_cancel_and_job(void) {
     orch_cancel();
 }
 
+/* One activity_state event with the machine in `now`; the devices whose hosts it connects */
+static const char *bt_event_to(const char *activity, const char *target, orch_state_t now) {
+    cJSON *p = cJSON_CreateObject();
+    cJSON_AddStringToObject(p, "activity", activity);
+    cJSON_AddBoolToObject(p, "busy", target != NULL);
+    if (target) cJSON_AddStringToObject(p, "target", target);
+    hub_event_t ev = {.type = HUB_EV_ACTIVITY_STATE, .payload = p};
+    s_bt_connected[0] = '\0';
+    orch_state_t was = g_state;
+    AT_SET(g_state, now);
+    snprintf(g_target_act, sizeof(g_target_act), "%s", now == ORCH_STATE_STOPPING ? ORCH_POWEROFF_ID : "B");
+    orch_event_sink(&ev, NULL);
+    AT_SET(g_state, was);
+    cJSON_Delete(p);
+    return s_bt_connected;
+}
+static const char *bt_event(const char *activity, orch_state_t now) { return bt_event_to(activity, NULL, now); }
+
+static void test_bt_hosts(void) {
+    printf("[*] the Bluetooth hosts of the activity that became current\n");
+    snprintf(g_bt_act, sizeof(g_bt_act), "%s", ORCH_POWEROFF_ID);
+    check(!bt_event_to(ORCH_POWEROFF_ID, "A", ORCH_STATE_STARTING)[0], "13. busy: nothing connected yet");
+    check(!strcmp(bt_event("A", ORCH_STATE_RUNNING), "tv "), "13. current: the hosts of its devices only");
+    check(!bt_event("A", ORCH_STATE_RUNNING)[0], "13. once, not at its next event");
+    check(!bt_event_to("A", "A", ORCH_STATE_STARTING)[0] && !strcmp(bt_event("A", ORCH_STATE_RUNNING), "tv "),
+          "13. asked for again while it runs: its hosts again");
+    check(!bt_event_to("A", "B", ORCH_STATE_STARTING)[0], "13. busy: the activity being left, nothing");
+    check(!strcmp(bt_event("B", ORCH_STATE_RUNNING), "box "), "13. another activity: its hosts");
+    check(!bt_event_to("B", ORCH_POWEROFF_ID, ORCH_STATE_STOPPING)[0] && !bt_event_to("B", "B", ORCH_STATE_STARTING)[0] &&
+          !strcmp(bt_event("B", ORCH_STATE_RUNNING), "box "), "13. a power off taken back: its hosts again");
+    check(!bt_event(ORCH_POWEROFF_ID, ORCH_STATE_IDLE)[0], "13. off: nothing");
+    check(!bt_event("B", ORCH_STATE_STOPPING)[0], "13. a stop has begun since: nothing");
+    check(!bt_event_to("B", ORCH_POWEROFF_ID, ORCH_STATE_STOPPING)[0] && !bt_event(ORCH_POWEROFF_ID, ORCH_STATE_IDLE)[0] &&
+          !strcmp(bt_event("B", ORCH_STATE_RUNNING), "box "), "13. the start after it: its hosts again");
+    check(!bt_event("A", ORCH_STATE_STARTING)[0], "13. another transition has begun since: nothing");
+    check(!bt_event_to("A", "A", ORCH_STATE_STARTING)[0] && !strcmp(bt_event("A", ORCH_STATE_RUNNING), "tv "),
+          "13. and it ends in the same activity: its hosts");
+}
+
+/* hub_btstack's own start connects the hosts of an activity that runs already */
+static void test_bt_hosts_restart(void) {
+    printf("[*] hub_daemon starts while an activity runs\n");
+    save_current_activity("B");
+    g_bt_act[0] = '\0';
+    check(orch_init() == 0 && !strcmp(orch_get_current_activity(), "B"), "13. the saved activity runs");
+    check(!bt_event("B", ORCH_STATE_RUNNING)[0], "13. its first event connects nothing");
+    check(!strcmp(bt_event("A", ORCH_STATE_RUNNING), "tv "), "13. another activity after it: its hosts");
+}
+
 int main(void) {
     sandbox_make();
     s_acts = cJSON_Parse("{\"activities\":[{\"id\":\"A\"},{\"id\":\"B\"}]}");
@@ -365,6 +439,8 @@ int main(void) {
     test_macro_stop();
     test_tail_track();
     test_cancel_and_job();
+    test_bt_hosts();
+    test_bt_hosts_restart();
     check(sandbox_remove(), "every file the orchestrator wrote was in the test's own folder, under a known name");
     cJSON_Delete(s_acts);
     if (g_fails) {

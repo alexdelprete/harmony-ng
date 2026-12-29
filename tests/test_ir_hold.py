@@ -50,6 +50,9 @@ Checks:
     UI (180 ms) step every other beat, a step's length of silence before each, and the key ends at
     the release; an RC5 "Toggle" code flips its toggle bit at every step, and the next press goes
     on from the last step; a timed hold still streams
+13. the same key pressed again quickly: each press starts two fifths of a frame's length after the
+    frame before it, and none is lost; another key, the other toggle bit of an RC5 code and a press
+    that comes later start at once
 """
 
 import errno
@@ -79,6 +82,7 @@ PLAYER = "2"   # its PowerToggle fires once (cmd_class.h)
 HELD = "10"   # the TV's codes at pressMinRepeats 1: a held key repeats from the press
 STEP = "11"   # the same with repeatPerHold: a held key steps once per hold
 AMP_STEP = "91"   # the Amp's codes with repeatPerHold
+AMP_ONCE = "92"   # the Amp's codes at pressMinRepeats 0: one frame per press
 PRONTO_REPEAT_MS = (0x0157 + 0x0056 + 0x0016 + 0x0E6C) * 0x6D * 0.241246 / 1000.0
 # A code without a repeat sequence: the whole frame repeats. GoVideoO1 32 Bit comes from the
 # archive table, which pads the frame to 108.0 ms from its start (ProtocolList.json)
@@ -109,6 +113,8 @@ def devices():
         "controlPort": 7, "interDeviceDelay": 0, "interKeyDelay": 0, "holdInterKeyDelay": 0,
         "commands": [
             {"name": "Whole", "keyCode": "G:GoVideoO1 32 Bit:()(0x%08X)():1" % WHOLE_CODE, "repeats": 1},
+            {"name": "WholeOnce", "keyCode": "G:GoVideoO1 32 Bit:()(0x%08X)():1" % WHOLE_CODE, "repeats": 1,
+             "commandClass": "fire_once"},
             {"name": "Nec", "keyCode": "G:Toshiba 32 Bit:(0x20DF40BF)(Repeat)():1", "repeats": 1},
             {"name": "Nec32", "keyCode": "G:NEC 32 Bit:(0x7A851AE5)(Repeat)():1", "repeats": 1},
             {"name": "Sony", "keyCode": "G:Sony 12 Bit:()(0x481)():3", "repeats": 3},
@@ -128,6 +134,9 @@ def devices():
     amp = json.loads(json.dumps(next(dev for dev in d["devices"] if dev["id"] == "9")))
     amp.update({"id": AMP_STEP, "name": "Amp step", "repeatPerHold": True})
     d["devices"].append(amp)
+    once = json.loads(json.dumps(next(dev for dev in d["devices"] if dev["id"] == "9")))
+    once.update({"id": AMP_ONCE, "name": "Amp once", "pressMinRepeats": 0})
+    d["devices"].append(once)
     return d
 
 
@@ -703,6 +712,57 @@ def test_drain_error_stops_hold(hub, tx, keys, log_path):
               new_log.strip())
 
 
+def test_quick_presses(hub, tx, keys):
+    print("[*] 13. the same key pressed again quickly")
+    quiet = WHOLE_MS * 2 / 5
+
+    def presses(every, commands):
+        time.sleep(0.4)
+        tx.mark()
+        ev = []
+        for i, c in enumerate(commands):
+            ev += [(i * every, "press", c, AMP_ONCE), (i * every + 40, "release", c, AMP_ONCE)]
+        t0 = keys.play(ev)
+        fr = tx.wait_quiet()
+        late = [(f.start - t0) / 1000.0 - at for f, at in zip(fr, keys.sent_ms[0::2])]
+        return fr, silences_ms(fr), late
+
+    fr, gaps, _ = presses(125, ["Whole"] * 4)
+    check(len(fr) == 4 and all(f.code() == WHOLE_CODE for f in fr), "four presses 125 ms apart: four frames (%d)" % len(fr))
+    check(len(gaps) == 3 and all(quiet - 1.5 <= g <= quiet + MARGIN_MS for g in gaps),
+          "%.0f ms of silence before each (%s)" % (quiet, ["%.0f" % g for g in gaps]))
+    fr, gaps, _ = presses(125, ["WholeOnce"] * 4)
+    check(len(fr) == 4 and all(quiet - 1.5 <= g <= quiet + MARGIN_MS for g in gaps),
+          "a key that fires once, sent without the player: the same silence (%s)" % ["%.0f" % g for g in gaps])
+    fr, gaps, _ = presses(125, ["Whole", "WholeOnce", "Whole"])
+    check(len(fr) == 3 and all(quiet - 1.5 <= g <= quiet + MARGIN_MS for g in gaps),
+          "the same signal by either way (%s)" % ["%.0f" % g for g in gaps])
+    fr, _, late = presses(250, ["Whole"] * 3)
+    check(len(fr) == 3 and all(x <= MARGIN_MS for x in late),
+          "250 ms apart: each starts at its press (%s ms after)" % ["%.0f" % x for x in late])
+    fr, gaps, _ = presses(100, ["Whole", "Nec", "Whole"])
+    check(len(fr) == 3 and all(g < quiet - 10 for g in gaps),
+          "another key does not wait (%s ms of silence)" % ["%.0f" % g for g in gaps])
+    fr, gaps, late = presses(125, ["Rc5"] * 3)
+    vals = [rc5_value(f) for f in fr]
+    check(len(fr) == 3 and None not in vals and len(set(vals)) == 2 and all(x <= MARGIN_MS for x in late),
+          "RC5 Toggle: the other toggle bit does not wait (%s, %s ms after the press)"
+          % (["None" if v is None else "0x%04X" % v for v in vals], ["%.0f" % x for x in late]))
+
+    # repeatPerHold: the press (one bit), a step (the other), and a press while the step is on air
+    # (the first bit again): the last signal is the step's, not the press's
+    time.sleep(0.4)
+    tx.mark()
+    keys.play([(0, "press", "Rc5", AMP_STEP), (600, "hold", "Rc5", AMP_STEP), (640, "release", "Rc5", AMP_STEP),
+               (660, "press", "Rc5", AMP_STEP), (700, "release", "Rc5", AMP_STEP)])
+    fr = tx.wait_quiet()
+    vals, gaps = [rc5_value(f) for f in fr], silences_ms(fr)
+    at = next((i for i in range(1, len(vals)) if vals[i] != vals[0]), 0)
+    check(at and at + 1 < len(vals) and vals[at + 1] == vals[0] and gaps[at] < 30,
+          "RC5 Toggle with repeatPerHold: a press after a step with the other bit does not wait (%s, %s)"
+          % (["None" if v is None else "0x%04X" % v for v in vals], ["%.0f" % g for g in gaps]))
+
+
 def log_text(log_path):
     with open(log_path, "rb") as f:
         return f.read().decode("utf-8", "replace")
@@ -921,6 +981,8 @@ def main():
             ws.close()
             time.sleep(0.3)
             test_repeat_per_hold_beats(hub, tx, keys)
+            time.sleep(0.3)
+            test_quick_presses(hub, tx, keys)
     if failed:
         print("[-] test_ir_hold: %d check(s) failed" % failed)
         sys.exit(1)

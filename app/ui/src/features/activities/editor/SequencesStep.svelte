@@ -5,6 +5,7 @@
   import { segmentTabId } from '../../../lib/components/segmented-tabs';
   import { t } from '../../../lib/i18n/index.svelte';
   import type { ActivityStep, Device } from '../../../lib/services/types';
+  import type { DeviceStates } from '../../../lib/services/wsProtocol';
   import { replacedPower, type ActivityDraft } from '../draft';
   import { commandMissing, stepKind } from '../sequence';
   import type { LiveTest } from './live-test.svelte';
@@ -28,6 +29,8 @@
     selected: SequenceId;
     /** Offers when a step is done and what its failure does (capability `fsm`). */
     rules?: boolean;
+    /** The states of the devices, for the waits the rules suggest. */
+    states?: DeviceStates;
     /** Offers If steps (capability `step_conditions`). */
     conditions?: boolean;
   }
@@ -39,6 +42,7 @@
     liveTest,
     selected = $bindable(),
     rules = false,
+    states,
     conditions = false,
   }: Props = $props();
 
@@ -83,6 +87,7 @@
       devices={choices}
       turnsOff={powerOff}
       {rules}
+      {states}
       {conditions}
     />
     {@render test(draft.startSequence)}
@@ -93,6 +98,7 @@
       devices={choices}
       turnsOff={!powerOff}
       {rules}
+      {states}
       {conditions}
     />
     {@render test(draft.stopSequence)}

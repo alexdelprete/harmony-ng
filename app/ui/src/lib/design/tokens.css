@@ -7,6 +7,8 @@
  * size belongs in a component.
  */
 
+/* Also by name: the contrast check reads the Dark values while the page shows another theme. */
+[data-theme='dark'],
 :root {
   /* Colours, section 3.1 of docs/UI_DESIGN.md. */
   --canvas: #0a0e17;

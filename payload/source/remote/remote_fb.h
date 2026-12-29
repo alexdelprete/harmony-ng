@@ -56,6 +56,8 @@ bool blit_png_logo(int x, int y, int w, int h, const char *path, bool fit, bool 
 bool blit_png_file_tinted(int x, int y, int w, int h, const char *path, uint16_t colour);
 /* The icon greyed and faded: a device that is switched off (a Home Assistant light) */
 bool blit_png_file_faded(int x, int y, int w, int h, const char *path);
+/* A JPEG of at most the screen's size, in the middle of FB_WIDTH x FB_HEIGHT pixels, black around it */
+bool fb_decode_jpeg(const char *path, uint16_t *out);
 void load_wallpaper_asset(void);
 void fb_invalidate_png_cache(const char *substr);
 /* PNG decodes and scalings since the last call, for the frame timing log */

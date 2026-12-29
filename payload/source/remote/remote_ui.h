@@ -89,6 +89,8 @@ const font_aa_t *ui_display_font(void);
 const font_aa_t *ui_device_font(void);
 void ui_label(int x, int y, int w, int h, const char *text, const font_aa_t *font,
               uint16_t color, bool center);
+void ui_label_side(int x, int y, int w, int h, const char *text, const font_aa_t *font,
+                   uint16_t color, bool right);
 /* Coordinates of the status title and the moving page marker. */
 typedef struct {
     int right, bottom; /* title fade area, mirrored about the LCD centre */
@@ -309,7 +311,10 @@ int gestures_threshold(void);
 /* (x, y) is on the activity screen's handle */
 bool gestures_pull_handle_at(int x, int y);
 /* The bottom of the activity screen's content: above the handle while it is drawn */
+#define HERO_DEVICE_ROWS 4
 int activity_screen_bottom(void);
+/* The page being drawn: during a slide also the one that comes in */
+ui_view_t ui_render_view(void);
 /* The main loop gives each touch here first: true when the gesture code takes it (a touch on the
  * gesture screen below the status bar, or on the activity screen's handle); its moves and its end
  * then come here too and nowhere else. gestures_touch_up() also releases a key a swipe holds. */
@@ -332,18 +337,19 @@ void ui_open_pairing_screen(void);
 void render_pairing_screen(void);
 void render_not_paired_screen(void);
 
-/* The page of ui_top_nav_pages() on the screen: g_current_view, or VIEW_MUSIC on the activity list
- * while its Music page is up */
+/* The page of ui_top_nav_pages() on the screen: g_current_view, or VIEW_PAGE_2 to _4 on the activity
+ * list while a further page of it is up */
 ui_view_t ui_current_page(void);
-/* The activity list is two pages, Watch (VIEW_ACTIVITIES) and Music (VIEW_MUSIC): Activity Pages is
- * on, there are activities of both kinds, and the layout is not the carousel, whose cards already
- * use the sideways swipe */
+/* The activity list is more than one page (VIEW_ACTIVITIES, VIEW_PAGE_2, ...): Activity Pages is on, the
+ * activities are on more than one, and the layout is not the carousel, whose cards already use the
+ * sideways swipe */
 bool home_has_pages(void);
-/* Opens a page of the activity list; without two pages, the list */
+int home_page_count(void);
+/* Opens a page of the activity list; without pages, the list */
 void home_open_page(ui_view_t page);
 /* The page of the activity list next to the running activity's commands and the device list */
 ui_view_t home_last_page(void);
-/* From the Watch page to the Music page; false when there is none to the right */
+/* To the next page of the activity list; false when there is none to the right */
 bool home_next_page(void);
 /* The activity a page of the list opens on: an index into g_activities */
 int home_page_selection(ui_view_t page);

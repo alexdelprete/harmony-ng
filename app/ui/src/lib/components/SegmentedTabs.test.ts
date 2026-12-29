@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { remoteIcon } from '../icons/remote';
 import SegmentedTabs from './SegmentedTabs.svelte';
 import { segmentTabId } from './segmented-tabs';
 
@@ -46,6 +47,28 @@ describe('SegmentedTabs', () => {
     panel.setAttribute('role', 'tabpanel');
     panel.setAttribute('aria-labelledby', segmentTabId('activity', 'running'));
     expect(panel.getAttribute('aria-labelledby')).toBe(running.id);
+  });
+
+  it('draws an icon beside the label, filled in the selected tab, and named by the label', () => {
+    const icon = remoteIcon;
+    render(SegmentedTabs, {
+      label: 'Remotes',
+      segments: [
+        { id: '1', label: 'Elite', icon },
+        { id: '2', label: 'Companion', icon },
+        { id: '3', label: 'Other' },
+      ],
+      selected: '1',
+      onselect: vi.fn(),
+    });
+
+    const paths = (name: string) =>
+      Array.from(screen.getByRole('tab', { name }).querySelectorAll('svg path'), (path) =>
+        path.getAttribute('d'),
+      );
+    expect(paths('Elite')).toEqual(icon.fill);
+    expect(paths('Companion')).toEqual(icon.regular);
+    expect(paths('Other')).toEqual([]);
   });
 
   it('selects a segment on click', async () => {

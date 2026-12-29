@@ -115,7 +115,7 @@ static struct {
 } s_tx;
 static int s_wake[2] = { -1, -1 };
 
-static void tx_wake(void) {
+void link_tx_wake(void) {
     if (s_wake[1] < 0) return;
     char c = 1;
     if (write(s_wake[1], &c, 1) < 0) {} /* full: the UI loop wakes anyway */
@@ -153,7 +153,7 @@ void link_tx_sent(int value, bool ack, uint64_t now_ms) {
         s_tx.ack_deadline = now_ms + 3 * LINK_TX_ACK_MS;
     }
     pthread_mutex_unlock(&s_lock);
-    tx_wake();
+    link_tx_wake();
 }
 
 void link_tx_ack_retry(uint64_t now_ms) {
@@ -167,7 +167,7 @@ void link_tx_acked(uint64_t now_ms) {
     s_tx.ack_wait = false;
     tx_update(now_ms);
     pthread_mutex_unlock(&s_lock);
-    tx_wake();
+    link_tx_wake();
 }
 
 link_tx_t link_tx_state(uint64_t now_ms) {

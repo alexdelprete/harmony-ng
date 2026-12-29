@@ -190,7 +190,7 @@ class StockHubWithoutHarmonyNG(unittest.TestCase):
             inst.stop_services = lambda: calls.append("stop")
 
             def make_room(top, need, prefix, always, if_short, first=""):
-                calls.append(("make_room", first))
+                calls.append(("make_room", first, if_short))
                 raise Stop
             inst.make_room = make_room
             with self.assertRaises(Stop):
@@ -198,6 +198,7 @@ class StockHubWithoutHarmonyNG(unittest.TestCase):
         self.assertEqual(calls[0], "stop")
         self.assertIn(ik.STOCK_ERA_BIN, calls[1][1])
         self.assertIn(ik.STOCK_COPIES_RM, calls[1][1])
+        self.assertEqual(calls[1][2][-1], "/pkg/moosehead")   # only when still short, and last (#1134)
 
 
 LS_WITHOUT_R = """#!/bin/sh
@@ -230,7 +231,7 @@ class LocalHub:
         if remote.startswith("walk()"):
             env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}")
             cmd = remote.replace("'/data'", f"'{self.root}/data'")
-            for prefix in ("/data/", "/mnt/", "/usr/", "/opt/"):
+            for prefix in ("/data/", "/mnt/", "/usr/", "/opt/", "/pkg/"):
                 cmd = cmd.replace(f"'{prefix}", f"'{self.root}{prefix}")
             out = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, env=env, check=False).stdout
             return out.replace(str(self.root), "")   # the paths as on the Hub
@@ -318,6 +319,21 @@ class RoomCheck(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 inst.from_stock_room()
             self.assertIn("Nothing was changed", str(ctx.exception))
+
+    def test_unused_stock_package_counted(self):
+        # /pkg/moosehead (#1134) is removed last and counts like the other files
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            v3_data_tree(root)
+            (root / "harmony-hub-rootfs.sqfs").write_bytes(b"R" * (3000 * 1024))
+            inst = ik.Installer(LocalHub(root, free="2000"), root, root, None, root / "bk")
+            inst.rescue_bb = None
+            with self.assertRaises(SystemExit) as ctx:   # 2000 + 600 < 3256
+                inst.from_stock_room()
+            self.assertIn("Nothing was changed", str(ctx.exception))
+            (root / "pkg" / "moosehead").mkdir(parents=True)
+            (root / "pkg" / "moosehead" / "fw.bin").write_bytes(b"m" * 1400 * 1024)
+            self.assertEqual(inst.from_stock_room(), 3256)   # 2000 + (1200 + 1400) / 2 = 3300
 
     def test_busybox_not_counted_in_the_switch(self):
         # the rescue BusyBox (1.3 MB) is staged only when it fits after the image, else after the

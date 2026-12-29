@@ -180,6 +180,24 @@ static DEVICE_ATTR_RO(version);
 static struct attribute *clearpad_attrs[] = { &dev_attr_version.attr, NULL };
 ATTRIBUTE_GROUPS(clearpad);
 
+/* Only while someone listens: remote_ui inhibits the device with the touchscreen and the touch keys
+ * both off, and a damaged panel that reports a finger 100 times a second then costs nothing. */
+static int clearpad_open(struct input_dev *in)
+{
+	struct clearpad *c = input_get_drvdata(in);
+
+	enable_irq(c->client->irq);
+	irq_wake_thread(c->client->irq, c);	/* the edge may have been missed: clears the line */
+	return 0;
+}
+
+static void clearpad_close(struct input_dev *in)
+{
+	struct clearpad *c = input_get_drvdata(in);
+
+	disable_irq(c->client->irq);
+}
+
 static int clearpad_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
@@ -258,12 +276,15 @@ static int clearpad_probe(struct i2c_client *client)
 			     3, 0);
 	input_set_abs_params(c->input, ABS_PRESSURE, 0, 255, 0, 0);
 	input_set_abs_params(c->input, ABS_TOOL_WIDTH, 0, 15, 0, 0);
-	ret = input_register_device(c->input);
+	c->input->open = clearpad_open;
+	c->input->close = clearpad_close;
+	input_set_drvdata(c->input, c);
+	/* stock: falling edge */
+	ret = devm_request_threaded_irq(dev, client->irq, NULL, clearpad_irq,
+					IRQF_ONESHOT | IRQF_NO_AUTOEN, "clearpad", c);
 	if (ret)
 		return ret;
-	/* stock: falling edge */
-	return devm_request_threaded_irq(dev, client->irq, NULL, clearpad_irq, IRQF_ONESHOT,
-					 "clearpad", c);
+	return input_register_device(c->input);
 }
 
 static int clearpad_suspend(struct device *dev)

@@ -93,7 +93,7 @@ await t.check('legacy envelopes, real bindings and screenless copy filtering', a
   const deviceOnly = { devices: { '1': { VolumeMute: { action: 'device_cmd', command: 'Mute' } } } };
   assert.equal(emptyMap(deviceOnly, true), true);
   assert.equal(emptyMap(deviceOnly), false);
-  for (const key of ['screen_buttons', 'favorites', 'favoritesEnabled', 'favoritesIconOnly', 'numpadFirst', 'startPage',
+  for (const key of ['screen_buttons', 'favorites', 'favoritesEnabled', 'favoritesIconOnly', 'numpadFirst', 'startPage', 'startApp',
     'SwipeUp', 'SwipeDown', 'SwipeLeft', 'SwipeRight', 'Tap', 'icon']) {
     const map = { ...legacy, activities: { a: { [key]: [1] } } };
     assert.equal(emptyMap(map), false, key);

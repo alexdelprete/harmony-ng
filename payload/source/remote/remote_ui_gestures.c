@@ -18,6 +18,7 @@
  * the other screens (remote_input.c): the main loop gives them to gestures_touch_down(), _move()
  * and _up() first. */
 #include "remote_ui.h"
+#include "remote_picture.h"
 #include "remote_fb.h"
 #include "remote_input.h"
 #include "remote_theme.h"
@@ -108,14 +109,15 @@ bool gestures_pull_handle_at(int x, int y) {
 }
 
 int activity_screen_bottom(void) {
-    return g_theme.footer_navigation ? STOCK_FOOTER_Y : (gestures_available() ? FB_HEIGHT - GESTURE_PULL_H : FB_HEIGHT);
+    int base = g_theme.footer_navigation ? STOCK_FOOTER_Y : (gestures_available() ? FB_HEIGHT - GESTURE_PULL_H : FB_HEIGHT);
+    return base - receiver_strip_h();
 }
 
 /* Overlays and states in which the screen takes no touch: the other handlers deal with them */
 static bool touch_blocked(void) {
     return !g_screen_on || g_is_switching_activity || g_is_syncing_config || g_is_ota_updating ||
            g_menu_open || ui_help_active() || ui_sleep_active() || g_link_panel_open || g_key_hint_pending ||
-           ui_charging_page_active();
+           ui_charging_page_active() || remote_picture_active();
 }
 
 static void release_held(void) {

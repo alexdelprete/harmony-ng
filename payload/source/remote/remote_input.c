@@ -1,3 +1,4 @@
+#include "remote_picture.h"
 #include "remote_input.h"
 #include "remote_plugin_app.h"
 #include "remote_fb.h"
@@ -659,6 +660,15 @@ void handle_screen_touch_tap(int x, int y) {
             render_screen();
         }
         return;
+    } else if (receiver_strip_hit(x, y) && receiver_strip_hit(g_touch_down_x, g_touch_down_y)) {
+        for (int i = 0; i < g_rf_device_count; i++) {
+            if (!receiver_row_is(g_rf_devices[i].id)) continue;
+            remote_haptic_tap();
+            open_device_from_card(i);
+            render_screen();
+            break;
+        }
+        return;
     } else if (g_current_view == VIEW_DEVICES) {
         int row = list_item_at(x, y);
         if (row >= 0) {
@@ -729,6 +739,7 @@ void handle_navigation_key(int code, int value) {
         ui_help_close();
         ui_sleep_close();
         ui_apps_close();
+        remote_picture_close();
         remote_plugin_app_leave();
     }
     if (code == 364 && value == 0) {
@@ -922,7 +933,7 @@ static void nav_step(int code) {
                     } else if (app_page_open()) {
                     } else if (has_configured_activities()) {
                         g_current_view = VIEW_ACTIVITIES;
-                        if (home_has_pages()) home_open_page(VIEW_MUSIC);
+                        if (home_has_pages()) home_open_page(home_last_page());
                     } else {
                         g_current_view = VIEW_SETTINGS;
                         g_settings_subview = SETTINGS_VIEW_CATEGORIES;
@@ -949,10 +960,10 @@ static void nav_step(int code) {
             } else if (g_current_view == VIEW_DEVICES) {
                 if (!app_page_open()) {
                     g_current_view = VIEW_ACTIVITIES;
-                    if (home_has_pages()) home_open_page(VIEW_MUSIC);
+                    if (home_has_pages()) home_open_page(home_last_page());
                 }
-            } else if (ui_current_page() == VIEW_MUSIC) {
-                home_open_page(VIEW_ACTIVITIES);
+            } else if (home_page_index(ui_current_page()) > 0) {
+                home_open_page(home_page_view(home_page_index(ui_current_page()) - 1));
             } else if (g_current_view == VIEW_ACTIVITIES) {
                 g_current_view = VIEW_SETTINGS;
                 g_settings_subview = SETTINGS_VIEW_CATEGORIES;

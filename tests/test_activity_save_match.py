@@ -109,6 +109,30 @@ def main():
         got = saved(stopSequence=[])
         check(got[3:] == (["2"], ["Home"], []), "an empty list clears a sequence", str(got))
 
+        # The page of the activity list
+        caps = (hub.http_get("/api/status")[1] or {}).get("capabilities", [])
+        check("activity_pages" in caps, "capability activity_pages in GET /api/status", str(caps))
+        page = lambda: by_id(activities(hub), "10").get("page")
+        saved(page="Theater")
+        check(page() == "Theater", "the page is saved", str(page()))
+        saved(name="Films 3")
+        check(page() == "Theater", "a rename alone keeps it", str(page()))
+        for bad in ("x" * 20, "<>", 3, None):
+            st, r = hub.http_post("/api/activity-save", {"id": "10", "name": "Refused", "page": bad})
+            act = by_id(activities(hub), "10")
+            check(st == 400 and act.get("page") == "Theater" and act.get("name") == "Films 3", "the page %r is refused, nothing changes" % (bad,), str((st, r)))
+        saved(page="x" * 19)
+        check(page() == "x" * 19, "19 bytes fit", str(page()))
+        saved(page="  <b>TV</b> ")
+        check(page() == "bTV/b", "a page is cleaned as a name is, without the spaces around it", repr(page()))
+        saved(page=" ")
+        check(page() is None, "only spaces are no page", repr(page()))
+        saved(page="Theater")
+        saved(page="")
+        check("page" not in by_id(activities(hub), "10"), "an empty one takes the activity off its page", str(page()))
+        hub.http_post("/api/activity-save", {"name": "Paged", "page": "TV", "startSequence": step})
+        check([a.get("page") for a in activities(hub) if a.get("name") == "Paged"] == ["TV"], "a new activity can have one")
+
     if failed:
         print("[-] %d check(s) failed" % failed)
         sys.exit(1)

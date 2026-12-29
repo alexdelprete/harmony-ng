@@ -53,7 +53,7 @@ use it to decide whether an install or update fits.
     "version": "2.2.0",
     "commit": "abc1234",
     "api_version": 2,
-    "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state", "sleep_timer", "device_state", "device_state_reports", "device_state_commands", "input_switching", "plugin_reply", "plugin_state", "bt_ack", "device_inputs", "device_power", "activity_help_fix", "activity_keys", "favorites", "ha_bridge", "sleep_timer_actions", "fsm", "step_conditions", "plugin_events", "linked_devices", "activity_target"],
+    "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state", "sleep_timer", "device_state", "device_state_reports", "device_state_commands", "input_switching", "plugin_reply", "plugin_state", "bt_ack", "device_inputs", "device_power", "activity_help_fix", "activity_keys", "favorites", "ha_bridge", "sleep_timer_actions", "fsm", "step_conditions", "plugin_events", "linked_devices", "activity_target", "activity_pages"],
     "ir_outputs": 3,
     "legacy_enabled": false,
     "mdns_enabled": true,
@@ -161,8 +161,9 @@ use it to decide whether an install or update fits.
     `range`, 12.2, and the fields `color_temp` and `hue` on `device_state` entries, 13.4 and 13.5),
     `ha_climate` (thermostats: `stateField` `mode` and `fan_mode`, a target's `range`, `step` and `unit`,
     12.2, and the fields `mode`, `fan_mode` and `temperature` on `device_state` entries, 13.4 and 13.5),
+    `device_state_audio` (`volumeText`, `soundMode` and `signal` on `device_state` entries, 13.4 and 13.5),
     `ha_value_by` (a binding or a send may change a slider by a step: `by` instead of `value`, 12.4, for
-    the sliders a catalog marks with `by`, 12.2), `backup_secrets` (exports leave the
+    the sliders a catalog marks with `by`, 12.2), `activity_pages` (`page` of an activity, 4.6), `backup_secrets` (exports leave the
     passwords and keys out unless `?secrets=1` asks for them, and an import keeps the Hub's, 9.1 and 9.2),
     `fsm` (the steps of a sequence take `complete`, `verify` and `on_fail`, 4.6, and a command `class`, 3.5;
     the device state leaves steps out, 4.6b;
@@ -1002,6 +1003,13 @@ Returns running version, commit hash, build date, architecture, and whether an u
   kernel from a PC removes both marks; when its write fails after the erase it sets
   `/tmp/harmony_kernel_incomplete`. A failed download, signature check or lack of room for
   the system image stops the update before anything is installed (`failed`, version unchanged).
+  **Same system image**: when the flash already holds the release's kernel and root file system
+  (their sizes and SHA-256 in the signed manifest, compared with the `kernel`, `kernel2` and `root`
+  partitions), neither is downloaded, staged or written, and the update ends with the services
+  restart instead of a reboot. A release has the image of the one before when neither the Hub
+  system's sources, the sources of `hub_util` (`http_util.c`, `wifi_config.c` and the others) nor
+  `update.sh` changed. The installed version's script updates the Hub, so this works from the
+  update after the one that brings it.
   **Room**: every room check keeps four erase blocks of the flash free beyond its estimate (256 KB
   on the Hub): JFFS2 needs them for its garbage collection, and a write into them fails although
   `df` still shows free space. Before measuring, the update removes the web UI files no page loads
@@ -1415,12 +1423,16 @@ Returns all registered devices and basic commands from `/data/harmony/config/dev
   `inputs` made from the `options` of its input `select` (12.2), in the same shape, so a client
   reads one format for every device. A device without a list has no `inputs` field.
   Any kind of device has `linkedDevices` when it is linked to others (3.12).
+  Planned (capability `plugin_controls`, #1246): a command of a plugin device whose manifest entry has a
+  `kind` (docs/PLUGINS.md, "Sliders and selects") gets its `kind`, `stateField`, `range`, `step`, `unit`
+  and `options` from the manifest here and in `GET /api/devices`, those the entry has. They are not stored:
+  a save that sends them back leaves them out, and while the plugin is not installed they are missing.
 - **Response `404`**: `{"ok": false, "error": "DeviceList not found"}` when the list cannot be loaded.
 
 #### `GET /api/devices`
 Returns `devices.json` as stored (`{"devices": [...]}`), `404` when it cannot be read. The
 credentials of HTTP devices are hidden and the `inputs` of `HomeAssistant` devices added as in
-`GET /api/inventory`.
+`GET /api/inventory` (planned: also the fields of a plugin's sliders and selects).
 
 ### 3.2 Save Device
 #### `POST /api/device-save` or `POST /ir/device`
@@ -1432,9 +1444,17 @@ and keys), `hideInDevicesTab` (true leaves the device out of the Devices tab of 
 and of the device list on the Remote tab of `app/ui`; the physical remote and the device editor
 still list it), `powerOnSequence`, `powerOffSequence`, and for a Bluetooth device `bdaddr`
 (older name `btHost`), `btAutoReconnect` (default on), `btReconnectDurationSec` (how long the Hub
-tries to connect the host after a command, in seconds; 0 or not set: as long as the activity runs),
-`btReconnectDelaySec`, `btTriggerDeviceId` and `btTriggerCommandName`. The MQTT pulse length is
+tries to connect the host, in seconds; 0 or not set: as long as the activity runs, but at most 120 s
+when the start of the activity or Help (4.11) asks for it, by one of its steps, a Connect step or a key
+included, or at the `Switched` point; a key or command to the device later, Connect included, tries
+again for the time that is set, else without a limit), `btReconnectDelaySec`, `btTriggerDeviceId` and `btTriggerCommandName`. The MQTT pulse length is
 `mqttPulseMs` (milliseconds, default 1000); only `POST /api/device-mqtt-test` also takes `mqttPulse`.
+With `btAutoReconnect` on, the Hub connects the host when an activity that uses the device becomes
+the current one, and after a command to the device. Help, a restart of the activity and asking for
+the running activity again connect a host that is not connected as well. A device with a
+`btTriggerCommandName` waits for that command instead, which may be a step of the start itself; a
+step counts only in an activity that uses the device. A power off during `btReconnectDelaySec` ends the
+wait, and the host is not connected. A command to the device itself connects its host too.
 A Bluetooth host can also carry its own advertised identity (6.2, `hub_btstack` reads it by
 `bdaddr` from `devices.json` before it connects to the host):
 
@@ -2386,9 +2406,10 @@ Switches to or starts the target activity sequence.
   `switchedDurationMs` and `trueEndMs` count them; after the `Switched` step each of them is a
   background step with its own `relativeOffsetMs`, and the steps after the macro move by its
   length. A cancel (4.5) stops them as any other step. A command step of the macro with
-  `stopOnError` that cannot be sent counts in `failedSteps` and the rest of that macro is not sent
-  (logged); the sequence goes on with its next step. A plugin's `"ok": false` reply is not waited
-  for here. The rules that look at a step's name (devices both activities use, the power steps a
+  `stopOnError` that cannot be sent, or that its plugin answers with `"ok": false`, counts in
+  `failedSteps` and the rest of that macro is not sent (logged); the sequence goes on with its next
+  step. The macro's next step waits for the plugin's reply, here up to 5 s (as an `"acked"` step, 4.6);
+  no reply in that time does not end the macro. The rules that look at a step's name (devices both activities use, the power steps a
   device-power job took over) look at the macro's own name; Help (4.11) leaves out a power toggle
   inside a macro, as any other, and asks about it.
   A step that the device state would leave out now (4.6b) is listed with `"notSent"` and the reason
@@ -2632,7 +2653,19 @@ Not to be confused with `POST /ir/device-power`: that older name is an alias of
     activity waits for it before its own steps; only when a command goes out and the device
     state does not show the device on already (below);
   - off: the close of the device's Bluetooth link (`disconnect_host`, 6.4) when it has a
-    Bluetooth host, as an activity's power off closes it. It goes out also for a device without
+    Bluetooth host, as an activity's power off closes it. It comes last when a power command goes
+    over Bluetooth (a macro with such a command or a Bluetooth script too). Else it comes first, and
+    when the link is open the power commands wait 5 s after it: the device ends the connection
+    itself, and one that goes to sleep before that may not connect again. When the Hub closed the link
+    less than 5 s ago, they wait for the rest of the 5 s. In an activity the power
+    commands of the other devices go out meanwhile, and these follow after the switch (`sending`).
+    Exception: power commands that something confirms (over HTTP, Home Assistant or a plugin) or that
+    are a macro. They go out before the switch, after those of the other devices, and hold up the
+    steps of the next activity: all their links are closed first, then there is one wait of 5 s.
+    A power command in an activity's own stop sequence, or for a device that the next start sequence
+    uses, keeps its place, and the link is closed after it: there, put a `Disconnect` step with a
+    delay of 5 s before the command.
+    The close goes out also for a device without
     power commands, with `isPowerAlwaysOn`, or whose power toggle was left out as
     `already_off`: such a power off can have that one step, and then answers `started`.
   The activity rules that only make sense between two activities (devices both use, power steps
@@ -2876,6 +2909,10 @@ Saves activity configuration with start and stop sequence steps.
     `type`, `icon` or `order`: `{"id": "123456", "name": "Films"}` only renames it. An empty list
     clears a sequence. A Hub up to 4.1.0 clears a sequence and the `deviceIds` left out, and sets a
     `type` left out to `"Custom"`.
+  - `page` (capability `activity_pages`): the page of the activity list it is on, a name of at most 19
+    bytes, on touchscreen remotes with **Activity Pages** on (docs/REMOTE.md). `""` takes it off its page; another value is refused
+    with `400`. `<`, `>`, control characters and the spaces around it are dropped. The pages are in the order of the activities that name them, at most four; an activity
+    without one, or with a fifth, is on the first page. While no activity has one, the pages are Watch and Music.
   - `deviceIds` (also `devices`): the devices of the activity, as a list or as text separated by
     commas. When left out, the list is built from the devices the steps of the two sequences send
     commands to, those in a branch of an `If` step included (4.6c); it stays as stored when the
@@ -2961,7 +2998,9 @@ Saves activity configuration with start and stop sequence steps.
         open that long;
       - the source gives no value, cannot see the device, or its value is from before the command or can
         be: nobody knows, so nothing is made up: the result is the transport's (`sent`
-        or `acked`) with the reason "device state unknown", and the sequence goes on. The same at once,
+        or `acked`) with the reason "device state unknown", and the sequence goes on. So it is for `off`
+        on a `bt_link` device whose link was closed before the command, as the Hub does for a power off
+        that does not go over Bluetooth (4.4b). The same at once,
         "no state source", for a device that has lost its state source since the step was saved.
 
       A command that fails or is `skipped` (a Bluetooth host that is not connected) has failed as for an
@@ -3615,6 +3654,14 @@ line that is no TEXT, KEY or WAIT step"`; WebSocket `send_command` answers the s
   the range the device's command of that name had, `null` or `[]` removes it (a removed range
   stays removed), and a command the device did not have gets the one of the plugin manifest's
   `default_commands` or `optional_commands` entry of the same name.
+  *Planned, capability `plugin_controls`* (docs/PLUGINS.md, "Sliders and selects"; #1246): a plugin
+  command whose manifest entry has a `kind` takes `"value"` as a Home Assistant one does (12.4), a
+  number for a `slider` and one of the `options` as text for a `select`. Two things differ: the number
+  is in the slider's own unit (`21.5`, not 0 to 1), and the plugin gets the text of a select as the
+  datagram's `option`. The Hub moves the number to the nearest step, for a percentage to a whole number.
+  Outside the `range`, or not one of the `options`: `400` "value out of range"; without `value`: `400`
+  "value required". Such a command can be used by keys, screen buttons and activity steps. Its `range`
+  comes from the manifest alone: it is not copied to the device, and one stored there is ignored.
   *Note on `wait` (plugin commands, capability `plugin_reply` 1.2):* `"wait": true` (or a positive
   millisecond count, capped at `2000`) makes `POST /api/ir-send` wait up to 2 s for the plugin's
   reply datagram on `HARMONY_HUB_SOCKET`, returning a `"reply"` object:
@@ -3674,6 +3721,11 @@ line that is no TEXT, KEY or WAIT step"`; WebSocket `send_command` answers the s
   | finish group, `G:Microsoft 36 Bit:()(code)(finish):3` (a code with a third, finish group) | as the rows above, then the finish frame once. With no start group the press is the repeat frame max(N, 1) times, then the finish: at N = 0 a stock Hub sends the finish alone | frame + finish | frame + finish | 3 frames + finish |
   | learned code (`F<carrier>P...S...`) | once, whatever N (it holds every frame of the learned press, 5.2a) | 1 | 1 | 1 |
 
+  The same key pressed again quickly starts at least two fifths of a frame's length after the last
+  frame before it (at most 60 ms; 43 ms for a frame of 108 ms), so a receiver counts it as a new
+  press and not as the key kept down. The time since that frame counts: a press at a normal pace,
+  another key and a code's other toggle bit start at once.
+
   A held key sends at least these frames and then repeats until the release. At N = 0, for a
   learned code and for a code without a repeat sequence, it repeats only once the remote's first
   `hold` arrives, as a stock Hub does at `min_repeat` 0: a release, or no `hold` within 600 ms
@@ -3705,7 +3757,8 @@ line that is no TEXT, KEY or WAIT step"`; WebSocket `send_command` answers the s
     form `F<carrier>P...S...` of 5.2a) given here is sent as that keycode.
 - **`live`** (optional, default `false`): `true` marks a person's press (a remote view, a
   Bluetooth remote). It is sent like a key from a remote: without the gaps between commands
-  (`interKeyDelay`, `interDeviceDelay`), and for an HTTP or TCP device it is dropped when it
+  (`interKeyDelay`, `interDeviceDelay`). It does not wait for an infrared code on air, unless it
+  is an infrared command itself. For an HTTP or TCP device it is dropped when it
   waited too long in the send queue, and may take the place of a live key over 1 s old when the
   queue is full (3.9). Leave it out for automations: their commands wait their turn and go out.
 - **`origin`**, **`slot`**, **`button`** (optional): who sent the command, for the `device_command`
@@ -4096,7 +4149,10 @@ the active plugin's `remote_definition.pairing`.
 
 Keys go through the Bluetooth remote map (`POST /api/remote-mapping-save`). A `classic:<button>`
 entry takes priority over the shared `<button>` entry (matching `classic_input.scoped_mapping` in
-`GET /api/bt-status`). Button names come from the active plugin's manifest, not the Hub (for
+`GET /api/bt-status`). A `classic:<button>` binding and the `classic:*` passthrough send what a
+shared entry sends (`origin`, `button`, the binding's `value`) and give the same button events
+(10.13). The remote is an input of its own: its keys do not end a key held on the BLE remote. With
+more than one Bluetooth adapter (6.10) the `default` one takes this remote. Button names come from the active plugin's manifest, not the Hub (for
 example, the `ps3-bd-remote` manifest maps `0x5d` to `back` and `0x0e` to `return`). Admin only,
 like `/api/bt-pairing`.
 
@@ -4512,7 +4568,7 @@ one `hub_btstack`, on `hci0`, exactly as before.
 (`/tmp/hub_btstack-usb1.sock`, `/tmp/hub_btstack_status-usb1.json`, `/tmp/bthid_input-usb1`,
 `/tmp/hub-btstack-usb1.log`) and `/data/harmony/bt/<id>/` for the files of `/data/harmony`
 (`btstack_keys.tlv`, `bthid_host_target`, `bt_host_profiles`, `bt_remote_target`,
-`bt_bd_addr.conf`). An instance only reconnects the hosts routed to it, and only the instance
+`bt_bd_addr.conf`, `bt_classic_input`). An instance only reconnects the hosts routed to it, and only the instance
 with the BLE remote looks for it. With more than one adapter the status file (6.1) also has
 `instance`, `hci`, `addr` (the controller's address), `manufacturer` (its company id, `-1` before
 the controller is up) and `roles` (a list), and the replies say whose they are (6.9).
@@ -4533,7 +4589,7 @@ With more:
 
 Plugins keep sending `adv`, `adv_listen` and `bt_page` to `/tmp/hub_btstack.sock` (PLUGINS.md):
 the `default` instance hands each one it does not have the role for to the instance that has it
-(its log says so). `bt_reconnect.sh <target> [duration] [delay] [instance]` takes the instance as
+(its log says so). `bt_reconnect.sh <target> [duration] [delay] [instance] [once]` takes the instance as
 its fourth argument.
 
 `GET /api/bt-status` (6.1) and the `bt_status` event are every instance's status in one object:
@@ -5033,7 +5089,11 @@ Returns physical button and screen mappings for the remote in the slot (1 to 6).
   open the commands, as does a remote whose software predates it. A map saved before `startPage`
   may have `"numpadFirst": true`, read as `"startPage": "numpad"` when there is no `startPage`;
   the web UI replaces it with `startPage` at its next save. The copy to a remote without a screen
-  drops both),
+  drops them and `startApp`), `startApp` (the id of an app on the remote, `"roon"`: it opens over the activity's page when
+  the activity was started on that remote and runs, and on a tap on it in the activity list; it is closed
+  when another activity starts or Off. Not for `"-1"`. An app that is not there leaves the page, as does a
+  remote whose software predates it. The web app sets it (**App** under the number pad); the legacy web UI
+  has no field for it and keeps it),
   `favoritesEnabled`, `favorites` (an
   array of up to 48 `{label, deviceId, command, icon}` objects, the activity's favourites grid),
   `favoritesIconOnly` (the grid without labels), `numpadDevice` (a device id: the device the
@@ -5322,7 +5382,8 @@ library against the remote's), stages it in `/tmp`, and hub_rf sends it over the
 - `202` `{"ok": true, "status": "started", "id", "name", "type", "version", "size", "unpacked",
   "expected_seconds"}`: follow it with `GET /api/remote-plugins/progress`.
 - `409` `{"status": "needs_acceptance", "permissions": [...], "sensitive": [...]}`: an app asks for
-  permissions; show them and send again with `accept_permissions`.
+  permissions; show them and send again with `accept_permissions`. With `plugin.call` among them,
+  `plugins` lists the Hub plugins the app asks.
 - `400` a package the checks refuse (`error` says which; an archive with a link, a `../` or an
   absolute name is refused before the Hub unpacks it), `403` an app with authentication off,
   `409` the remote cannot take it (stock kernel, older firmware, another transfer), or a catalog
@@ -5488,7 +5549,7 @@ These are aliases of the command channel for existing automations and for the di
 | --- | --- | --- |
 | `<base>/activity/set` | an activity name, an activity id, `PowerOff` or `-1` | `start_activity` / `stop_activity` |
 | `<base>/send_command` | `{"device": "<name>"` or `"deviceId": "<id>", "command": "<cmd>"` or `"commands": [...]`, optional `repeats`, `delay` (s) or `delay_ms`, `hold` (s) or `hold_ms`, `action`}` (no `value`: use `<base>/cmd` with the `send_command` action, 10.3, for a plugin command that takes one) | the commands in order, `repeats` times, `delay` apart (0.25 s default for more than one) |
-| `<base>/command/<device>/<command>` | any | one command to the device (id or name); a payload that is a plain integer is the command's `value` (plugin commands); for a Home Assistant `slider` the payload is its number and for a `select` the option's text (quoted or not, a number-looking option such as `1080` too), checked as in 12.4; any other command takes no value from the payload |
+| `<base>/command/<device>/<command>` | any | one command to the device (id or name); a payload that is a plain integer is the command's `value` (plugin commands); for a Home Assistant `slider` the payload is its number and for a `select` the option's text (quoted or not, a number-looking option such as `1080` too), checked as in 12.4; any other command takes no value from the payload. Planned (capability `plugin_controls`, #1246): for a `slider` or `select` of a plugin device the payload is the number in the slider's own unit (`21.5`) or the option's text (`Cool`), checked as in 5.1 |
 | `<base>/sync` | any | republishes every retained topic and the discovery entities |
 | `<base>/remote/<n>/sleep`, `<base>/remote/sleep` (slot 1) | any | `rf_sleep` |
 | `<base>/sleep_timer/set` | minutes, `1`..`240`, or `0` | starts the sleep timer for the running activity (4.4a), `0` cancels it |
@@ -5525,7 +5586,8 @@ no name), and `{command}` or `{button}`;
 a template starting with `/` is appended to the base topic). `POST /api/device-save` stores `mqttTopic` and `mqttPulseMs`;
 `POST /api/device-mqtt-test` (3.8) publishes one pulse. While the broker is down nothing is
 published and the command's `device_command` event says `failed` (14.3); the sender is still answered
-`ok`, as before.
+`ok`, as before. A step of an activity on a Hub with no broker set up does not fail: its event says
+`sent`, because the `button` event carries the command.
 
 #### Home Assistant discovery
 With `haDiscovery` on, the Hub publishes retained discovery configs under
@@ -6124,6 +6186,20 @@ names a `slider` or `select` command is refused (`400` "value required"), and so
 repeats or a hold with a `by` (`400` "by takes a single command"). A single tap without
 a `value` or a `by` while a job runs is queued behind it and acked at once (`"state": "queued"`).
 
+**Order.** The Hub sends the commands of its WebSocket, MQTT and Logitech clients one after the
+other, in the order they came: `send_command`, `ir_send`, `ir_raw`, `activity_key` and `favorite`. A
+command waits for its device's gap (`interDeviceDelay`, `interKeyDelay`) and is acked when it is
+out, so the acks of one client come in the order of its commands (that of a single tap to a
+`HomeAssistant` device comes with its result, which can be after later ones). While commands of a
+client wait, these actions of the same client wait behind them: `start_activity`,
+`restart_activity`, `stop_activity`, `power_off`, `device_power`, `device_state`, `sleep_timer`,
+the activity help actions, `activity_step_answer`, `bt_key`, `bt_text`, `bt_mouse`, `rf_wake`,
+`rf_sleep` and `sync`. Every other action is answered at once, so the answer to a `ping` or a
+`get_state` can come before the ack of a command sent earlier: match replies by `msgId`. Nobody
+else waits: events and the requests of other clients are not held up. The Hub reads up to 16
+commands of a WebSocket client ahead, or of the broker's clients together, and reads on when one is
+done. The commands of a client that disconnects still go out.
+
 #### 10.4 Start Activity
 ```json
 {
@@ -6203,9 +6279,12 @@ while off does nothing.
   "msgId": 6
 }
 ```
-`cancel_activity` also drops the command jobs of 10.3 (`commandsCancelled` = how many; a held
-command is released first). `cancel_commands` drops the jobs only, with the same reply; it needs
-the rights of `send_command`.
+`cancel_activity` also drops the command jobs of 10.3 and the commands that still wait for their
+turn (`commandsCancelled` = how many; a held command is released). A waiting command that is dropped
+gets the ack `409` "cancelled"; a waiting release still goes out, and so does the one command
+whose turn it already is (a macro it starts does not run). A waiting activity start, stop or
+restart, `device_power` and help request are dropped too. `cancel_commands` drops the jobs and the
+waiting commands only, with the same reply; it needs the rights of `send_command`.
 
 #### 10.6a Firmware Update Check, Status and Install
 `update_check` runs the check of `POST /api/update-check` (optional `repo`, `token`,
@@ -6763,7 +6842,7 @@ above 65535 bytes uses the 64-bit length form of RFC 6455).
   "type": "snapshot",
   "msgId": 8,
   "hub": {"hub_name": "Living Room Hub", "hub_id": "20140101120000-000001", "version": "2.2.0",
-          "api_version": 2, "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state", "sleep_timer", "device_state", "device_state_reports", "device_state_commands", "input_switching", "plugin_reply", "plugin_state", "bt_ack", "device_inputs", "device_power", "activity_keys", "favorites", "ha_bridge", "sleep_timer_actions", "device_command", "device_state_media", "fsm", "step_conditions", "ha_light_color", "ha_climate", "plugin_events", "linked_devices", "activity_target", "ha_value_by"],
+          "api_version": 2, "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state", "sleep_timer", "device_state", "device_state_reports", "device_state_commands", "input_switching", "plugin_reply", "plugin_state", "bt_ack", "device_inputs", "device_power", "activity_keys", "favorites", "ha_bridge", "sleep_timer_actions", "device_command", "device_state_audio", "device_state_media", "fsm", "step_conditions", "ha_light_color", "ha_climate", "plugin_events", "linked_devices", "activity_target", "ha_value_by", "activity_pages"],
           "legacy_enabled": false, "mdns_enabled": true, "boot_time": 1762352379, "ir_capture": false,
           "updating": false, "update_state": "idle", "update_available": false, "remote_version": "v2.2.0",
           "last_check": 1762380000, "auth_enabled": false, "uptime_sec": 34821},
@@ -7777,6 +7856,18 @@ on the main loop blocks at all:
   input step: the activity engine sends the input command with the activity's chosen option as the
   value. The integration may still export each input as its own `button` with class `input`
   instead.
+  Planned (capability `plugin_controls`, #1246): a `slider` or `select` of a plugin device (5.1) takes a
+  fixed `value` in all these places too: for a `slider` the number in its own unit, `{"action":
+  "device_cmd", "deviceId": "4", "command": "Temperature", "value": 21.5}`, for a `select` one of its
+  `options` as text, `{"action": "device_cmd", "deviceId": "4", "command": "Mode", "value": "Cool"}`.
+  An update of the plugin can drop an option or narrow a range, so a save does not check the value
+  against the manifest, as with "Select options a later catalog drops" below. It refuses only a value of
+  the wrong kind ("value out of range"): no number for a `slider`, or for a `select` no text of 1 to
+  31 bytes without `<`, `>` or control characters. While the plugin is not installed, the Hub does not
+  know the kind: it takes either and keeps the value. At a press the value is checked against the manifest;
+  one it does not allow sends nothing and is logged "value out of range". Test Live (4.8) checks against
+  the manifest too and answers `400`. The editors offer only what the manifest allows.
+  `by` ("Steps", next point) is not offered for these commands yet.
 - **Steps** (capability `ha_value_by`). A binding of a `slider` may carry `by` instead of `value`:
   how much each press changes it, `{"action": "device_cmd", "deviceId": "23", "command":
   "Brightness", "by": -5}`. It is in the slider's own unit: percent, or, for a slider with a `range`,
@@ -7852,7 +7943,7 @@ on the main loop blocks at all:
   command from there could not send (authentication off, MQTT without a broker login) is
   refused with `403` before anything is sent.
 - A macro (3.10) sent by itself (not as a step of a sequence, whose steps are the sequence's,
-  4.3) sends its steps later, from the main loop, with the way it was started: its
+  4.3) sends its steps later, with the way it was started: its
   route, broker login (read again at each step), `origin` and `slot`. So an `ha` step of a macro
   started from port 8088, or over MQTT without a broker login, is refused as the command itself
   would be (logged, nothing sent), and one started by a remote key goes out with origin `remote`
@@ -7861,7 +7952,8 @@ on the main loop blocks at all:
 - The same order and gaps as any other command: the 90 ms duplicate filter (a tap or press
   refused with `503` before it went out does not count as the first), `interKeyDelay` and
   `interDeviceDelay` for senders that are not live, and one send at a time, so the commands of a
-  device reach the bridge in the order they were sent.
+  device reach the bridge in the order they were sent. Only a live one does not wait for an
+  infrared code on air.
 - `hold` of a command that neither has the class `step` nor was pressed with a `by` that repeats
   ("Steps", above) sends nothing, and so does a `hold` with no held
   key (no `press` before it, or after the `release`). A held key the bridge never answers sends
@@ -7879,8 +7971,7 @@ on the main loop blocks at all:
   reference) fires on that device's commands, once their checks passed, as for any device.
 - Powering a `HomeAssistant` device by class, the engine takes a command Home Assistant still
   exports: a `power_on` with `exported: false` is passed over for an exported `power_toggle`.
-- Results are read by the main loop, which can be busy for seconds (a command list's gaps, a
-  test sequence, an MQTT job). A command's 2 s end only once the main loop has read the
+- Results are read by the main loop, which can be busy for a moment. A command's 2 s end only once the main loop has read the
   bridge's socket empty after them, and at the latest 2 s later: an answer that came in time and
   waited unread counts. So a sender can wait up to 4 s when the main loop was busy.
 - The table of 32 entries holds every sent command, waited for or not; a full table drops the
@@ -8184,10 +8275,12 @@ A reporter sends the state of every device it reports in one object:
 | `volume`, `muted`, `playing`, `app` | 0 to 1, bool, `playing` / `paused` / `idle`, string up to 32 bytes; each may be null or left out |
 | `title`, `artist`, `album` | string up to 127 bytes each (capability `device_state_media`), UTF-8 text without control characters; each may be null or left out |
 | `elapsed`, `duration` | integer seconds from 0 to 2147483647 (capability `device_state_media`); each may be null or left out. `elapsed` is stored with the Hub's wall-clock timestamp `elapsedAt` (ms, output only, null when `elapsed` is null or the Hub clock is unset) so clients extrapolate `elapsed + (now - elapsedAt) / 1000` while `playing` is `playing`. A report whose only change is smooth `elapsed` progression updates the stored value without sending a `device_state` event or republishing retained MQTT; a jump of more than 2 s from the extrapolated position (or a `playing` / track / presence change) sends an event. `duration` may be null for live streams or radio, and `elapsed` is not restricted against `duration` |
+| `volumeText`, `soundMode`, `signal` | the device's own words for its volume, up to 11 bytes (`"45.5"`, `"-34 dB"`), its sound mode, up to 23 bytes (`"A.F.D. Multi"`, `"Stereo"`), and the signal it receives, up to 23 bytes (`"Dolby D+ 5.1"`) (capability `device_state_audio`); each may be null or left out. A value that is not a string, too long or not UTF-8 text without control characters is stored as null; the rest of the entry is applied. A remote with a screen shows them, with `volume`, `muted` and `input`, for the device its volume keys reach in the running activity |
 | `level` | 0 to 1 (brightness, position or speed; a cover's position: 0 closed, 1 fully open; a thermostat's target within the `range` of its `slider`, 12.2, also while it is off); may be null or left out |
 | `color_temp`, `hue` | 0 to 1 each (capability `ha_light_color`), a light's white (0 the warmest, 1 the coldest) and colour (0 to 1 for 0 to 360 degrees); each may be null or left out. A light shows one of them: the reporter fills in the one its `color_mode` names and sends null for the other, since Home Assistant can give an `hs_color` for a light in white too. A light with only colours names no white: there a colour close to a white Home Assistant mixes is sent as that `color_temp`. A colour without saturation has no `hue`: null |
 | `mode`, `fan_mode` | string of 1 to 31 bytes each (capability `ha_climate`), a thermostat's mode and fan speed: one of the `options` of its `select` with that `stateField` (12.2); each may be null or left out. A thermostat whose mode is off reports `power` `off`; one with any other mode reports `on` |
 | `temperature` | a number from -999 to 9999 (capability `ha_climate`), the temperature a thermostat measures, in the `unit` of its target; may be null or left out |
+| `assumed` | bool, optional, `false` when left out. **Planned** (capability `plugin_controls`, #1246), for a plugin reporter only: `true` says that the values of this entry are what the reporter last sent and that the device never confirmed them (rule 2) |
 | `commands` | object or null, optional: the state of single commands of the device, by command name, for a device that is a group of things switched one command each (the lights of a room behind one MQTT device, for example). Each value is `"on"`, `"off"`, `"unknown"`, or `{"power": ..., "level": 0 to 1 or null}`. A level is kept in whole percent (0.455 is given out as 0.46). Names are 1 to 63 bytes of UTF-8 text without control characters, each once per device (without case for ASCII letters), at most 24 per device; a name the device does not have is kept and shown nowhere. `commands` never rejects the entry: what cannot be kept is left out and listed in `commands_dropped` (below). The name is that of the command on the Hub: after a command is renamed there, the reporter must send the new name. A device whose `available` is false has every command `unknown`; a device left out of a report, or whose reporter went silent for 90 s, loses its command states. A plugin reporter may send them too. `GET /api/device-state` and the `device_state` event list them under `commands` (power and level), only for a device that has some. The remotes that report `RF_CAP_UI_STATE` draw them on the on-screen buttons, favourites and device page rows that send that command, compared without case for ASCII letters, at most 256 per remote, the buttons first (`docs/HARMONY_RF_PROTOCOL.md`, `RF_MSG_UI_STATE`) |
 
 `input`, `app`, `title`, `artist`, `album`, `mode` and `fan_mode` are UTF-8 text without control characters (U+0000 to U+001F, U+007F to
@@ -8294,6 +8387,12 @@ Rules (design section 5.2):
 2. **Never invent state.** A field the reporter cannot read is `unknown` or null, never `off`. An
    entry with `available` false has `power` `unknown`; the Hub stores it that way whatever the
    entry says.
+   Planned (capability `plugin_controls`, #1246): a plugin whose device cannot confirm anything, such as an
+   infrared one, may report the values it last sent in an entry with `"assumed": true`. The Hub stores such
+   an entry with `power` `unknown` and `input` null whatever the entry says, since the activity engine uses
+   them (rule 8). `available` then means that the plugin can send. `GET /api/device-state`, the
+   `device_state` event and the MQTT list (13.5) give `"assumed": true` for it and leave the field out
+   otherwise, and the interfaces mark the values as assumed. Rule 3 holds for it like for any other entry.
 3. **Freshness on the Hub's clock.** A reporter sends a report at least every 30 s even when
    nothing changed. When the Hub has accepted nothing from a reporter for 90 s (measured on its
    own monotonic clock), every device of that reporter goes to `unknown`. The reporter's own
@@ -8309,7 +8408,7 @@ Rules (design section 5.2):
    (13.1). Two Home Assistant instances reporting the same device are not supported; the bridge
    already takes one instance (12.1).
 8. **Display fields do not drive anything.** `volume`, `muted`, `playing`, `app`, `level`,
-   `color_temp`, `hue`, `mode`, `fan_mode`, `temperature`, `title`, `artist`, `album`, `elapsed`, `elapsedAt`, `duration` and `commands` are for the interfaces; only `available`, `power`
+   `color_temp`, `hue`, `mode`, `fan_mode`, `temperature`, `title`, `artist`, `album`, `elapsed`, `elapsedAt`, `duration`, `volumeText`, `soundMode`, `signal` and `commands` are for the interfaces; only `available`, `power`
    and `input` will be used by the activity engine.
 
 The reporter maps its own vocabulary to these fields (for a Home Assistant media player,
@@ -8326,6 +8425,7 @@ platforms or service names.
   {"device": "3", "source": "ha", "available": true, "power": "on", "input": "HDMI 2",
    "volume": 0.35, "muted": false, "playing": "playing", "app": "Netflix", "level": null,
    "color_temp": null, "hue": null, "mode": null, "fan_mode": null, "temperature": null, "title": "Pilot", "artist": null, "album": null, "elapsed": 42, "elapsedAt": 1764770004000, "duration": 2700,
+   "volumeText": null, "soundMode": null, "signal": null,
    "since": 1764770000, "age": 4},
   {"device": "5", "source": "bt_link", "available": true, "power": "off", "input": null,
    "since": 1764768800, "age": 1210}
@@ -8341,7 +8441,7 @@ platforms or service names.
   on its monotonic clock: `since` is the same at every read until the entry changes, and moves
   only when the Hub clock steps by more than a second. It goes from null to a number when the
   clock is set; that alone sends no event.
-- Display fields are present for `ha` and `plugin` sources only, always all sixteen (null when the
+- Display fields are present for `ha` and `plugin` sources only, always all nineteen (null when the
   reporter did not send them).
 - `commands` (13.4, capability `device_state_commands`) is present only when the reporter gave
   command states: an object by command name, each `{"power": "on", "level": 0.45}` (`level` null
@@ -8356,6 +8456,7 @@ because it did not change, and null means not known.
  "devices": [{"device": "3", "source": "ha", "available": true, "power": "off", "input": null,
               "volume": null, "muted": null, "playing": null, "app": null, "level": null,
               "color_temp": null, "hue": null, "mode": null, "fan_mode": null, "temperature": null, "title": null, "artist": null, "album": null, "elapsed": null, "elapsedAt": null, "duration": null,
+              "volumeText": null, "soundMode": null, "signal": null,
               "since": 1764770004, "age": 0}]}
 ```
 
@@ -8392,7 +8493,9 @@ Optional media metadata fields (capability `device_state_media`) extended 1.2, 1
 `docs/PLUGINS.md` and `docs/openapi.yaml` with `title`, `artist`, `album`, `elapsed`, `elapsedAt` (output only)
 and `duration` on `device_state` entries. A light's white and colour (capability `ha_light_color`)
 extended 1.2, 10.14, 12.2, 12.3, 13.4, 13.5 and `docs/openapi.yaml`; thermostats (capability `ha_climate`)
-extended the same and 12.6. The command states (capability
+extended the same and 12.6.
+The sound fields (capability `device_state_audio`) extended 1.2, 10.14, 13.4, 13.5, `docs/PLUGINS.md` and
+`docs/openapi.yaml` with `volumeText`, `soundMode` and `signal`. The command states (capability
 `device_state_commands`) extended 1.2, 10.14, 13.4, 13.5, `docs/PLUGINS.md` and `docs/openapi.yaml` with `commands`.
 
 ## 14. Device commands (roadmap 3.7)
@@ -8533,7 +8636,7 @@ What `sent` and `acked` mean per transport, and when the event comes:
 | `bt` | `hub_btstack`'s reply (6.9): `ACK` gives `acked` (the key's reports went to the controller on the host's open link; for a tap, its press). `NACK` `no_link` (the link is down and the key was not kept, or a kept key was dropped) gives `skipped` "host not connected", as for a key of the Bluetooth remote. `NACK` `no_host`, `link_closed`, `queue_full`, `refused` and `not_sent` give `failed`, with the text and reason word of 6.9's log line, for example "the host's link closed before it went out (link_closed)". `NACK` `timeout` and `too_many` give `sent`, with the text and reason word of 6.9's log line as `reason`: 6.9 says the key may still go out. A `release` answered `no_link` or `link_closed` gives `sent` with the text and reason word as `reason`: the host released the key itself when its link closed (6.9). No reply gives `sent` "no reply from hub_btstack". The keys the Bluetooth remote sends to a host inside `hub_btstack` (14.2) follow the same rules: `acked` when their reports went to the controller on the host's open link, `skipped` "host not connected" when the link is down. `sent` without waiting: a command that gets no request id (before `hub_btstack`'s first `HELLO`, or an older `hub_btstack`), and `Connect` and `Disconnect`, which go to its command socket | when the reply comes: at once on an open link, up to 5 s for reports that wait in a full queue (`timeout`), up to 12.5 s for a key kept for a sleeping host (it goes out 1.5 s after the link opens, else `no_link` 12.5 s after the command, 6.9). With no reply 13 s after the send (the 12.5 s plus a margin), or at once when `hub_btstack` stopped or restarted (a `HELLO` with another process id, or its process gone, 6.9): `sent` with "no reply from hub_btstack". Without a request id: when the send returns |
 | `ble` | `sent`: `hub_btstack` took the broadcast | when the send returns |
 | `plugin` | `sent`: the plugin's socket took the datagram; for an on-demand plugin (`docs/PLUGINS.md`), that the command is queued for it: a later drop (the plugin busy, it did not start) does not change the event or the request's `200`, it ends a waited reply with `"ok": false` and takes back the assumed state. A plugin may answer with a reply datagram (capability `plugin_reply`, 5.1, `docs/PLUGINS.md`), but it need not, and the Hub cannot tell which plugins do, so the event does not wait for one. Except for a step with `"complete": "acked"` (4.6): its plugin's reply gives `acked`, or `failed` with the reply's reason; none within 5 s gives `sent` "no reply from the plugin". Any other step of an activity keeps its `sent`, and a refusal counts in `failedSteps` (4.6) | when the send returns; for such a step when the reply comes, at most 5 s later |
-| `mqtt` | `sent`: the pulse went to the broker; `failed` "MQTT broker not connected" while it is down (the sender is still answered `ok`) | when the send returns |
+| `mqtt` | `sent`: the pulse went to the broker; `failed` "MQTT broker not connected" while it is down or none is set up (the sender is still answered `ok`). A step of an activity gives `sent` "no MQTT broker set: button event only" when none is set up | when the send returns |
 | `tcp` | `sent`: the payload was written | when the send worker is done: at most 2 s in the queue plus `netTimeoutMs` (3.9, at most 15 s) |
 | `http` | `acked` for a status from 200 to 299; `failed` "HTTP <status>" for any other, or the error (timed out, refused) | as `tcp` |
 | `ha` | as 12.4: `acked`, `failed` with the integration's error or "Home Assistant not connected", `sent` when no answer came in 2 s | when the result comes, at most 2 s after the send |

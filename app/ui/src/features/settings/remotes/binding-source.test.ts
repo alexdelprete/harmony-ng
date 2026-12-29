@@ -9,6 +9,7 @@ import {
   noneAction,
   resolveBinding,
   sameNameCommand,
+  startAppOf,
   startPageOf,
   withActivityKey,
   withBinding,
@@ -358,8 +359,17 @@ describe('binding-source', () => {
     });
   });
 
-  it('keeps the page an activity opens on out of the fallback made explicit', () => {
-    const only = map({ '10': { Back: tv, startPage: 'numpad', numpadFirst: true } });
+  it('reads the app that opens with an activity, and none for anything else', () => {
+    expect(startAppOf(map({ '10': { startApp: 'roon' } }), '10')).toBe('roon');
+    expect(startAppOf(map({ '10': { startApp: 5 } }), '10')).toBe('');
+    expect(startAppOf(map({ '-1': { startApp: 'roon' }, '10': {} }), '10')).toBe('');
+    expect(startAppOf(map({}), '10')).toBe('');
+  });
+
+  it('keeps the page and the app an activity opens on out of the fallback made explicit', () => {
+    const only = map({
+      '10': { Back: tv, startPage: 'numpad', startApp: 'roon', numpadFirst: true },
+    });
     expect(withActivityKey(only, '-1', 'Menu', amp).activities['-1']).toEqual({
       Back: tv,
       Menu: amp,

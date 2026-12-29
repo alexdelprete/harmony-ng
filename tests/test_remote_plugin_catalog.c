@@ -148,7 +148,7 @@ int main(void) {
         "{\"id\":\"neon\",\"type\":\"theme\",\"version\":\"1.0.0\",\"name\":\"Neon\",\"url\":\"https://x.invalid/neon.tar.gz\","
         "\"sha256\":\"" SHA_A "\",\"size\":1234,\"theme_api\":1,\"target\":\"remote\"},"
         "{\"id\":\"doom\",\"type\":\"app\",\"version\":\"1.0.0\",\"url\":\"https://x.invalid/doom.tar.gz\","
-        "\"sha256\":\"" SHA_B "\",\"api\":1,\"permissions\":[\"bt.pair\",\"devices.read\"]},"
+        "\"sha256\":\"" SHA_B "\",\"api\":1,\"permissions\":[\"bt.pair\",\"devices.read\"],\"plugins\":[\"roon\",5]},"
         "{\"id\":\"Bad_Id\",\"type\":\"theme\",\"version\":\"1.0.0\",\"url\":\"https://x.invalid/a\",\"sha256\":\"" SHA_A "\"},"
         "{\"id\":\"plain\",\"type\":\"theme\",\"version\":\"1.0.0\",\"url\":\"http://x.invalid/a\",\"sha256\":\"" SHA_A "\"},"
         "{\"id\":\"short\",\"type\":\"theme\",\"version\":\"1.0.0\",\"url\":\"https://x.invalid/a\",\"sha256\":\"abc\"},"
@@ -168,6 +168,9 @@ int main(void) {
               !cJSON_GetObjectItemCaseSensitive(neon, "target"), "an entry keeps the fields the UIs read, no others");
     const cJSON *doom = find(cat, "doom");
     CHECK(doom && cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(doom, "permissions")) == 2, "an app's permissions");
+    const cJSON *asks = cJSON_GetObjectItemCaseSensitive(doom, "plugins");
+    CHECK(cJSON_GetArraySize(asks) == 1 && strcmp(cJSON_GetArrayItem(asks, 0)->valuestring, "roon") == 0 &&
+              !cJSON_GetObjectItemCaseSensitive(neon, "plugins"), "and the Hub plugins it asks");
     cJSON_Delete(cat);
 
     /* the cache: no download within its age */

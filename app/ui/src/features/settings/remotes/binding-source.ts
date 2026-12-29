@@ -26,13 +26,14 @@ export type StartPage = 'commands' | 'numpad' | 'favorites';
 
 /**
  * An activity's own fields, which the Hub sends for each entry: its lists, the grid's switches, the
- * page it opens on, its navigation keys and the order of its devices.
+ * page and the app it opens on, its navigation keys and the order of its devices.
  */
 const OWN_FIELDS = [
   'screen_buttons',
   'favorites',
   ...Object.values(FAVORITES_OPTIONS).flat(),
   'startPage',
+  'startApp',
   'numpadFirst',
   'navKeys',
   'deviceOrder',
@@ -152,6 +153,13 @@ export function startPageOf(map: RemoteSlotMap, activityId: string): StartPage {
   if (typeof page === 'string')
     return page === 'numpad' || page === 'favorites' ? page : 'commands';
   return entry['numpadFirst'] === true ? 'numpad' : 'commands';
+}
+
+/** The id of the app that opens with an activity (`startApp`, docs/API.md), '' for none. */
+export function startAppOf(map: RemoteSlotMap, activityId: string): string {
+  const entry = map.activities[activityId];
+  const app = isEntry(entry) ? entry['startApp'] : undefined;
+  return typeof app === 'string' ? app : '';
 }
 
 /**

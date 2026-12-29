@@ -6,6 +6,7 @@
 <script lang="ts">
   import SegmentedTabs from '../../../lib/components/SegmentedTabs.svelte';
   import { t } from '../../../lib/i18n/index.svelte';
+  import { remoteIcon } from '../../../lib/icons/remote';
   import { getRouter } from '../../../lib/router/router.svelte';
   import type { HubStore } from '../../../lib/services/hub.svelte';
   import { isRemote, rfSlots, slotKind } from '../../../lib/services/rf-status';
@@ -47,9 +48,9 @@
     return alone ? name : `${name} · ${place}`;
   }
   const tabs = $derived([
-    ...slots.map((slot) => ({ id: String(slot.slot), label: label(slot) })),
+    ...slots.map((slot) => ({ id: String(slot.slot), label: label(slot), icon: remoteIcon })),
     ...(selected === BT_TAB || hasAddress(btStatus?.remote?.addr)
-      ? [{ id: BT_TAB, label: t('screen.bt_remote') }]
+      ? [{ id: BT_TAB, label: t('screen.bt_remote'), icon: remoteIcon }]
       : []),
   ]);
 

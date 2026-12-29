@@ -247,6 +247,12 @@ void host_try_limit(const bd_addr_t addr, unsigned long secs) {
     h->try_until_ms = secs ? link_now_ms() + (uint64_t)secs * 1000u : 0;
 }
 
+void host_try_limit_once(const bd_addr_t addr, unsigned long secs) {
+    host_try_limit(addr, secs);
+    host_conn_t *h = host_by_addr(addr);
+    if (h) h->try_secs = 0;
+}
+
 /* Whether the time to connect this host is over */
 static bool host_try_over(const bd_addr_t addr) {
     const host_conn_t *h = host_by_addr(addr);
@@ -1170,6 +1176,19 @@ static bool activity_reconnects_host(const char *act_id, const bd_addr_t host) {
 #ifndef ACTIVITIES_FILE
 #define ACTIVITIES_FILE "/data/harmony/config/activities.json"
 #endif
+
+void host_choose_for_activity(const bd_addr_t addr) {
+    char cur_act[64] = "-1";
+    bd_addr_t found;
+    int i = g_active_host_idx;
+    if (i >= 0 && i < MAX_HOST_CONNS && memcmp(g_hosts[i].addr, addr, 6) == 0) return; /* chosen already */
+    read_current_activity(cur_act, sizeof(cur_act));
+    if (!activity_find_host(cur_act, NULL, addr, false, found)) return;
+    if (i >= 0 && i < MAX_HOST_CONNS && !is_null_bd_addr(g_hosts[i].addr) &&
+        activity_find_host(cur_act, NULL, g_hosts[i].addr, false, found)) return;
+    host_conn_t *h = register_host_target(addr, NULL);
+    if (h) g_active_host_idx = (int)(h - g_hosts);
+}
 
 /* "Reconnect by itself" (btAutoReconnect, on when not set), as hw_action.c reads it */
 static bool device_auto_reconnect(const cJSON *dev) {

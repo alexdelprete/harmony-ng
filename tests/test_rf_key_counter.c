@@ -10,6 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include "rf_state.h"
 #include "rf_spi.h"
 #include "rf_api.h"
@@ -350,6 +351,55 @@ int main(void) {
         CHECK(cJSON_IsFalse(cJSON_GetObjectItem(cJSON_GetArrayItem(cJSON_GetObjectItem(js, "slots"), 2), "gestures")),
               "a later report without the byte: gestures false again");
         cJSON_Delete(js);
+    }
+
+    /* the keys a picture's source takes */
+    {
+        extern const char *g_rf_picture_keys_sock;
+        char sock[64], got[64] = "";
+        snprintf(sock, sizeof(sock), "/tmp/pic_keys_%d.sock", (int)getpid());
+        g_rf_picture_keys_sock = sock;
+        rf_picture_keys_set(2, "Select,DirectionUp");
+        CHECK(rf_picture_key(2, "Select", "press") == 0, "nobody reads the socket: the key acts as always");
+        struct sockaddr_un sun = { .sun_family = AF_UNIX };
+        snprintf(sun.sun_path, sizeof(sun.sun_path), "%s", sock);
+        int s = socket(AF_UNIX, SOCK_DGRAM, 0);
+        CHECK(bind(s, (struct sockaddr *)&sun, sizeof(sun)) == 0, "bind");
+#define GOT() (memset(got, 0, sizeof(got)), recv(s, got, sizeof(got) - 1, MSG_DONTWAIT) > 0 ? got : "")
+        CHECK(rf_picture_key(2, "VolumeUp", "press") == 0 && rf_picture_key(2, "Direction", "press") == 0 &&
+              rf_picture_key(1, "Select", "press") == 0, "another key, a part of a name, another remote: not taken");
+        CHECK(rf_picture_key(2, "Select", "release") == 0, "a release whose press went elsewhere goes there too");
+        CHECK(!strcmp(GOT(), ""), "nothing sent so far: %s", got);
+        CHECK(rf_picture_key(2, "Select", "press") == 1 && !strcmp(GOT(), "2 Select press"), "press: %s", got);
+        CHECK(rf_picture_key(2, "Select", "hold") == 1 && !strcmp(GOT(), ""), "hold is taken, not sent: %s", got);
+        /* the source's socket is full at the release: it comes with the next picture */
+        for (int sent = 1; sent;) { /* a sender reaches its own limit first where the queue is long: until a new one cannot send */
+            int fill = socket(AF_UNIX, SOCK_DGRAM, 0);
+            for (sent = 0; sendto(fill, "x", 1, MSG_DONTWAIT, (struct sockaddr *)&sun, sizeof(sun)) == 1; sent++) {}
+            close(fill);
+        }
+        CHECK(rf_picture_key(2, "Select", "release") == 1, "the release with a full socket: taken");
+        while (*GOT()) CHECK(!strcmp(got, "x"), "a full socket got %s", got);
+        rf_picture_keys_set(2, "Select,DirectionUp");
+        CHECK(!strcmp(GOT(), "2 Select release") && !strcmp(GOT(), ""), "the release later, once: %s", got);
+        CHECK(rf_picture_key(2, "Select", "press") == 1 && !strcmp(GOT(), "2 Select press"), "and the next press: %s", got);
+        rf_picture_keys_set(2, NULL);
+        CHECK(rf_picture_key(2, "Select", "release") == 1 && !strcmp(GOT(), "2 Select release"), "its release, after the end: %s", got);
+        CHECK(rf_picture_key(2, "Select", "press") == 0, "no keys: as always");
+        /* two keys held: the source gets both releases */
+        rf_picture_keys_set(2, "Select,DirectionUp");
+        CHECK(rf_picture_key(2, "DirectionUp", "press") == 1 && !strcmp(GOT(), "2 DirectionUp press"), "the first: %s", got);
+        CHECK(rf_picture_key(2, "Select", "press") == 1 && !strcmp(GOT(), "2 Select press"), "the second: %s", got);
+        CHECK(rf_picture_key(2, "DirectionUp", "release") == 1 && !strcmp(GOT(), "2 DirectionUp release"), "the first's release: %s", got);
+        CHECK(rf_picture_key(2, "Select", "hold") == 1 && rf_picture_key(2, "Select", "release") == 1 &&
+              !strcmp(GOT(), "2 Select release"), "the second's release: %s", got);
+        /* the release got lost on the radio, and the next press goes to the activity */
+        CHECK(rf_picture_key(2, "Select", "press") == 1 && !strcmp(GOT(), "2 Select press"), "held at the end: %s", got);
+        rf_picture_keys_set(2, NULL);
+        CHECK(rf_picture_key(2, "Select", "press") == 0 && !strcmp(GOT(), "2 Select release"), "the source gets the release: %s", got);
+        CHECK(rf_picture_key(2, "Select", "release") == 0 && !strcmp(GOT(), ""), "the activity has press and release: %s", got);
+        close(s);
+        unlink(sock);
     }
 
     unlink(log_path);

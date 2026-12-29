@@ -9,6 +9,7 @@
   import { t } from '../../../lib/i18n/index.svelte';
   import { phosphorPaths } from '../../../lib/icons/phosphor';
   import type { ActivityStep, Device, StepCondition } from '../../../lib/services/types';
+  import type { DeviceStates } from '../../../lib/services/wsProtocol';
   import { stateSource } from '../../devices/devices';
   import {
     branchesEmpty,
@@ -49,10 +50,12 @@
     background: boolean;
     turnsOff: boolean;
     rules: boolean;
+    states?: DeviceStates;
     onchange: (step: ActivityStep) => void;
   }
 
-  let { step, name, devices, inventory, background, turnsOff, rules, onchange }: Props = $props();
+  let { step, name, devices, inventory, background, turnsOff, rules, states, onchange }: Props =
+    $props();
 
   const trash = phosphorPaths(trashIcon);
   const form = $derived(readCondition(step.when));
@@ -277,6 +280,7 @@
       {background}
       {turnsOff}
       {rules}
+      {states}
       branchOf={name}
     />
   </section>

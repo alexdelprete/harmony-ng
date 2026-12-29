@@ -2,14 +2,15 @@
 #define HARMONY_REMOTE_RF_OTA_H
 
 #include "remote_state.h"
+#include "remote_blob.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 bool handle_ota_frame(const rf_frame_t *f);
-/* A raw 32-byte RF_OTA_DATA frame (header 0x60) from the Hub, windowed transfer; OTA mode only */
-void handle_ota_data_frame(const uint8_t *pkt);
+/* An RF_OTA_DATA frame from its header 0x60 on, with <bytes> data bytes; windowed transfer, OTA mode only */
+void handle_ota_data_frame(const uint8_t *d, uint16_t bytes);
 /* Enter or leave OTA mode: sets g_is_ota_updating and the CC2544 power mode */
 void ota_set_updating(bool on);
 /* CC2544 power mode (RF_PM_ACTIVE / RF_PM_TRANSFER), also used by the streamed config push */
@@ -18,6 +19,7 @@ void remote_rf_set_power_mode(uint8_t mode);
  * saved for a resume). Tested again under g_ota_lock, and skipped while the RF thread holds it. */
 void ota_check_timeout(void);
 bool handle_icon_frame(const rf_frame_t *f);
+extern const remote_blob_kind_t g_icon_blob_kind; /* an icon as a blob, after its ICON_START */
 /* Display data is copied separately from the receive lock. An install can
  * hold that lock through hashing, file replacement and the final frame. */
 typedef enum { OTA_RECEIVING, OTA_CHECKING, OTA_INSTALLING, OTA_RESTARTING } ota_stage_t;

@@ -37,6 +37,7 @@ export const overlays: { screen: string; button: string; name: string; role?: 'a
   { screen: '/remote', button: 'Fix it', name: 'Something not right?' },
   { screen: '/devices/2001/commands', button: 'Send all', name: 'Send all: TV' },
   { screen: '/devices/2001/commands', button: 'Edit PowerOn', name: 'Edit PowerOn' },
+  { screen: '/devices/2001/settings', button: 'Link a device', name: 'Link to TV' },
   { screen: '/activities/1001/edit', button: 'More icons', name: 'Icon' },
   { screen: '/settings/remotes/1', button: 'Lights Kodi', name: 'Lights' },
   { screen: '/settings/users', button: 'Add an account', name: 'Add an account' },

@@ -254,9 +254,9 @@ static void browser_geometry(list_geom_t *g, int key, int y, int cnt, int select
 }
 
 /* Keys of the continuous home's lists: the rows and the grid of each page */
-enum { KEY_HOME_ROWS = 201, KEY_HOME_GRID, KEY_MUSIC_ROWS, KEY_MUSIC_GRID };
+enum { KEY_HOME_PAGES = 201 };
 
-static bool is_home_grid(int key) { return key == KEY_HOME_GRID || key == KEY_MUSIC_GRID; }
+static bool is_home_grid(int key) { return key >= KEY_HOME_PAGES && key < KEY_HOME_PAGES + 2 * RF_ACT_PAGES_MAX && (key - KEY_HOME_PAGES) % 2; }
 
 static bool page_geometry(ui_view_t page, list_geom_t *g) {
     if (g_theme.footer_navigation && g_menu_open && page == ui_current_page()) {
@@ -264,7 +264,7 @@ static bool page_geometry(ui_view_t page, list_geom_t *g) {
         *g = (list_geom_t){200, 38, count, count, g_menu_sel, 282, 54, count * 54};
         return true;
     }
-    if (home_scrolls_continuously() && (page == VIEW_ACTIVITIES || page == VIEW_MUSIC)) {
+    if (home_scrolls_continuously() && home_page_index(page) >= 0) {
         /* Rows of the home layout: one activity per list row, a pair of tiles per grid row.
            Grid rows sit flush with the header and the footer, three whole rows to a screen. */
         bool grid = home_layout_is_grid();
@@ -272,7 +272,7 @@ static bool page_geometry(ui_view_t page, list_geom_t *g) {
         home_page_range(page, &first, &count);
         int per = home_row_items(), rows = (count + per - 1) / per;
         int selected = page == ui_current_page() ? g_selected_activity : home_page_selection(page);
-        int key = page == VIEW_MUSIC ? (grid ? KEY_MUSIC_GRID : KEY_MUSIC_ROWS) : (grid ? KEY_HOME_GRID : KEY_HOME_ROWS);
+        int key = KEY_HOME_PAGES + 2 * home_page_index(page) + grid;
         int pitch = grid ? ACT_FOOTER_GRID_PITCH : STOCK_ROW_PITCH;
         *g = (list_geom_t){ key, UI_CONTENT_Y, 4, rows, (selected - first) / per,
                             ui_content_bottom() - UI_CONTENT_Y, pitch,

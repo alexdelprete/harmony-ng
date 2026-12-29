@@ -30,7 +30,8 @@
 
 static int s_rx_fd = -1;
 static int s_failures = 0;
-static int s_icon_w = 0, s_icon_y = 0, s_icon_h = 0;
+static int s_icon_x = 0, s_icon_w = 0, s_icon_y = 0, s_icon_h = 0;
+static int s_drawn_icon_x[16], s_drawn_icons = 0;
 static char s_icon_by = 0; /* what drew the last icon: 'p' plain, 'f' faded, 'l' logo */
 static void icon_drawn(char by, int y, int w, int h) {
     s_icon_by = by;
@@ -42,6 +43,8 @@ static void icon_drawn(char by, int y, int w, int h) {
 bool __real_blit_png_file(int x, int y, int w, int h, const char *path);
 bool __wrap_blit_png_file(int x, int y, int w, int h, const char *path) {
     icon_drawn('p', y, w, h);
+    s_icon_x = x;
+    if (s_drawn_icons < 16) s_drawn_icon_x[s_drawn_icons++] = x;
     return __real_blit_png_file(x, y, w, h, path);
 }
 
@@ -65,6 +68,20 @@ void __wrap_ui_label(int x, int y, int w, int h, const char *text, const font_aa
         s_name_w = w;
     }
     __real_ui_label(x, y, w, h, text, font, color, center);
+}
+
+/* The labels in a column of their own, as they were written */
+static struct { char text[32]; int x, w; bool right; } s_side[16];
+static int s_sides = 0;
+void __real_ui_label_side(int x, int y, int w, int h, const char *text, const font_aa_t *font, uint16_t color, bool right);
+void __wrap_ui_label_side(int x, int y, int w, int h, const char *text, const font_aa_t *font, uint16_t color, bool right) {
+    if (s_sides < 16) {
+        snprintf(s_side[s_sides].text, sizeof(s_side[0].text), "%s", text);
+        s_side[s_sides].x = x;
+        s_side[s_sides].w = w;
+        s_side[s_sides++].right = right;
+    }
+    __real_ui_label_side(x, y, w, h, text, font, color, right);
 }
 
 #define CHECK(cond, msg) do { \
@@ -118,6 +135,42 @@ static void add_sbtn(const char *ctx, const char *label, uint8_t idx, uint8_t wi
     b->icon_only = icon_only;
     b->confirm = confirm;
     b->icon_id = icon_id;
+}
+
+/* Half-width buttons: icons in one column and labels in the next, as soon as one has an icon */
+static void check_half_columns(void) {
+    static rf_button_t saved[MAX_RF_BUTTONS];
+    int saved_count = g_rf_button_count;
+    memcpy(saved, g_rf_buttons, sizeof(saved));
+
+    g_rf_button_count = 0;
+    add_sbtn("1001", "Kodi", 0, RF_BTN_WIDTH_HALF, 0, 0, 0);
+    add_sbtn("1001", "Dimmer", 1, RF_BTN_WIDTH_HALF, 0, 0, 0);
+    s_sides = s_drawn_icons = 0;
+    render_devices_screen();
+    CHECK(s_sides == 0 && s_drawn_icons == 0, "50% buttons without any icon keep their centred labels");
+
+    g_rf_buttons[0].icon_id = 0x8001;
+    add_sbtn("1001", "Aura", 2, RF_BTN_WIDTH_HALF, 0, 0, 0x8001);
+    add_sbtn("1001", "A longer name", 3, RF_BTN_WIDTH_HALF, 0, 0, 0x8001);
+    s_sides = s_drawn_icons = 0;
+    render_devices_screen();
+    int right = 8 + (FB_WIDTH - 20 - 6) / 2 + 6; /* the second column of buttons */
+    CHECK(s_drawn_icons == 3 && s_drawn_icon_x[0] == 8 + 6 && s_drawn_icon_x[1] == 8 + 6 && s_drawn_icon_x[2] == right + 6,
+          "with an icon in one of them the icons are in one column");
+    CHECK(s_sides == 4 && s_side[0].x == 8 + 32 && s_side[2].x == 8 + 32 && s_side[1].x == right + 32 && s_side[3].x == right + 32,
+          "and the labels in the next, also of the button without an icon");
+    CHECK(!s_side[0].right && s_side[1].x + s_side[1].w <= right + (FB_WIDTH - 20 - 6) / 2, "inside the button");
+
+    memset(g_rf_buttons[0].label, 0, sizeof(g_rf_buttons[0].label));
+    strcpy(g_rf_buttons[0].label, "\xd7\x9e\xd7\xa6\xd7\x91");
+    s_sides = s_drawn_icons = 0;
+    render_devices_screen();
+    CHECK(s_side[0].right && s_drawn_icon_x[0] == right - 6 - 6 - 20 && s_side[0].x + s_side[0].w == s_drawn_icon_x[0] - 6,
+          "a right-to-left label is mirrored: its icon at the right edge");
+
+    memcpy(g_rf_buttons, saved, sizeof(saved));
+    g_rf_button_count = saved_count;
 }
 
 static void add_fav(const char *ctx, const char *label, uint8_t idx, uint8_t icon_only, uint8_t confirm, uint16_t icon_id) {
@@ -181,6 +234,36 @@ static void ha_light_off(void) {
     remote_ha_text_frame(group);
     remote_ha_state_frame(state);
     remote_ha_bridge_frame(bridge);
+}
+
+/* A device's commands: names from the left edge, an icon at the right one */
+static void check_command_rows(void) {
+    static rf_dev_cmd_t saved[4];
+    int saved_count = g_rf_dev_cmd_count, saved_devs = g_rf_device_count;
+    rf_device_t saved_device = g_rf_devices[0];
+    ui_view_t saved_view = g_current_view;
+    memcpy(saved, g_rf_dev_cmds, sizeof(saved));
+    memset(g_rf_dev_cmds, 0, sizeof(saved));
+    strcpy(g_rf_dev_cmds[0].name, "Zoom");
+    strcpy(g_rf_dev_cmds[1].name, "Aspect");
+    g_rf_dev_cmds[1].cmd_idx = 1;
+    g_rf_dev_cmds[1].icon_id = 0x8001;
+    g_rf_dev_cmd_count = 2;
+    g_rf_device_count = 1;
+    snprintf(g_rf_devices[0].id, sizeof(g_rf_devices[0].id), "7");
+    snprintf(g_rf_devices[0].name, sizeof(g_rf_devices[0].name), "TV");
+    g_current_view = VIEW_DEVICE_BROWSER;
+    s_sides = s_drawn_icons = 0;
+    device_icon_drawn(true);
+    CHECK(s_sides == 2 && s_side[0].x == s_side[1].x && !s_side[0].right && s_side[0].w > s_side[1].w,
+          "the commands of a device start at the same place, with and without an icon");
+    CHECK(s_drawn_icons >= 1 && s_icon_x >= s_side[1].x + s_side[1].w, "the icon is after the name's room");
+    memcpy(g_rf_dev_cmds, saved, sizeof(saved));
+    g_rf_dev_cmd_count = saved_count;
+    g_rf_devices[0] = saved_device;
+    g_rf_device_count = saved_devs;
+    g_browse_dev = -1;
+    g_current_view = saved_view;
 }
 
 /* Row Height grows the icons of the device list and of a device's page */
@@ -435,6 +518,9 @@ int main(void) {
     g_row_size = ROW_SIZE_NORMAL;
     g_rf_button_count = saved_buttons;
     list_scroll_to(0);
+
+    check_half_columns();
+    check_command_rows();
 
     /* Confirmable screen button requires second tap within 4s */
     btn_press_t bp[8];

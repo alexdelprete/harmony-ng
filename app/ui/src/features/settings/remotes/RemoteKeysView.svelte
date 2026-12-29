@@ -18,6 +18,7 @@
   import { DRAWINGS, GESTURE_PAD, NUMBER_PAD, type RemoteModel } from './remote-drawings';
   import ScreenPreview from './ScreenPreview.svelte';
   import { shownPictures } from './shown-pictures';
+  import type { RemoteApp } from './remote-apps';
 
   /**
    * The remote's keys as pictures (docs/UI_INVENTORY.md 11.3.06 to 11.3.10 and the slot view of
@@ -45,6 +46,11 @@
     /** The page the activity opens on (startPage): its commands, number pad or favourites. */
     startPage: StartPage;
     onstartpage: (page: StartPage) => void;
+    /** The app that opens with the activity (startApp), '' for none. */
+    startApp: string;
+    onstartapp: (id: string) => void;
+    /** The apps on the slot's remote, null while the Hub has not said. */
+    apps: readonly RemoteApp[] | null;
     http: Pick<HubHttpClient, 'get' | 'baseUrl'>;
     activities: readonly Activity[];
     devices: readonly Device[];
@@ -68,6 +74,9 @@
     onnumpad,
     startPage,
     onstartpage,
+    startApp,
+    onstartapp,
+    apps,
     http,
     activities,
     devices,
@@ -78,6 +87,19 @@
 
   const touch = $derived(model === 'touch' && !headless);
   const shown = $derived(shownPictures(model, headless, at, gesturesMissing));
+
+  const appOptions = $derived([
+    { value: '', label: t('remote_map.start_app_none') },
+    ...(apps ?? []).map(({ id, name }) => ({ value: id, label: name })),
+    ...(startApp && !apps?.some(({ id }) => id === startApp)
+      ? [
+          {
+            value: startApp,
+            label: apps ? t('remote_map.start_app_missing', { app: startApp }) : startApp,
+          },
+        ]
+      : []),
+  ]);
 
   type BarView = Exclude<RemoteScreenView, 'device'>;
   let ready = $state(false);
@@ -162,6 +184,15 @@
           ]}
           onchange={(value) => onstartpage(value as StartPage)}
         />
+        {#if appOptions.length > 1}
+          <SelectField
+            label={t('remote_map.start_app')}
+            hint={t('remote_map.start_app_hint')}
+            value={startApp}
+            options={appOptions}
+            onchange={onstartapp}
+          />
+        {/if}
         <SelectField
           label={t('remote_map.numpad_device')}
           hint={t('remote_map.numpad_device_hint')}

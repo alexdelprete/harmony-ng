@@ -145,7 +145,7 @@ static int tell_overdue(long long max_ms) {
         r->used = 0;
     }
     pthread_mutex_unlock(&s_lock);
-    if (fn) fn(arg, -1, "");
+    if (fn) fn(arg, -1, "", NULL);
     return fn != NULL;
 }
 
@@ -232,7 +232,7 @@ int plugin_ipc_alloc_req(const char *plugin_id, const char *device_id, const cha
     snprintf(r->command, sizeof(r->command), "%s", command ? command : "");
 
     pthread_mutex_unlock(&s_lock);
-    if (old_fn) old_fn(old_arg, -1, "");
+    if (old_fn) old_fn(old_arg, -1, "", NULL);
     return 0;
 }
 
@@ -344,7 +344,7 @@ void plugin_ipc_forget(const char *req_id) {
 }
 
 /* Ends a tracked request with its result; one that is not known (any more) does nothing */
-static void request_end(const char *req_id, int ok, const char *reason) {
+static void request_end(const char *req_id, int ok, const char *reason, const cJSON *data) {
     plugin_ipc_reply_fn fn = NULL;
     void *arg = NULL;
     pthread_mutex_lock(&s_lock);
@@ -361,11 +361,11 @@ static void request_end(const char *req_id, int ok, const char *reason) {
         }
     }
     pthread_mutex_unlock(&s_lock);
-    if (fn) fn(arg, ok, reason);
+    if (fn) fn(arg, ok, reason, data);
 }
 
 void plugin_ipc_fail(const char *req_id, const char *reason) {
-    if (req_id && req_id[0]) request_end(req_id, 0, reason ? reason : "");
+    if (req_id && req_id[0]) request_end(req_id, 0, reason ? reason : "", NULL);
 }
 
 static void handle_reply_datagram(const cJSON *obj) {
@@ -377,7 +377,7 @@ static void handle_reply_datagram(const cJSON *obj) {
     const cJSON *jreason = cJSON_GetObjectItemCaseSensitive(obj, "reason");
     char reason[PLUGIN_IPC_REASON_MAX];
     sanitize_reason(cJSON_IsString(jreason) ? jreason->valuestring : NULL, reason, sizeof(reason));
-    request_end(jid->valuestring, cJSON_IsTrue(jok) ? 1 : 0, reason);
+    request_end(jid->valuestring, cJSON_IsTrue(jok) ? 1 : 0, reason, cJSON_GetObjectItemCaseSensitive(obj, "data"));
 }
 
 static void handle_state_datagram(const cJSON *obj) {

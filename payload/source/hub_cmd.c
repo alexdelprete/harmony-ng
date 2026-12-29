@@ -1,7 +1,9 @@
-/* Shared command executor, see hub_cmd.h. Runs on the main loop (WebSocket) or on the MQTT
- * tick (also the main loop); the hub_rf calls go over its loopback HTTP API. */
+/* Shared command executor, see hub_cmd.h. What sends runs on the clients' thread (cmd_worker.h),
+ * the rest on the main loop (WebSocket, and MQTT on its tick) or on an HTTP worker; the hub_rf
+ * calls go over its loopback HTTP API. */
 #define _GNU_SOURCE
 #include "hub_cmd.h"
+#include "cmd_worker.h"
 #include "utf8_cut.h"
 #include "ir_i2s.h"
 #include "ir_encoder.h"
@@ -444,24 +446,40 @@ typedef struct deferred {
     struct deferred *next;
 } deferred_t;
 static pthread_mutex_t g_deferred_lock = PTHREAD_MUTEX_INITIALIZER;
-static deferred_t *g_deferred_head;
+static deferred_t *g_deferred_head, *g_deferred_tail;
 static int g_update_check_running;
+
+/* The generation of the WebSocket client a request came from: the one that sent it, when it waited
+ * for its turn (its socket number can belong to another client by now) */
+static __thread unsigned int t_origin_gen;
+static unsigned int origin_gen_of(int origin) {
+    return origin < 0 ? 0 : t_origin_gen ? t_origin_gen : ws_client_gen(origin);
+}
+
+/* In the order they come: a client's answers keep the order of its commands */
+static void deferred_push(deferred_t *d) {
+    d->next = NULL;
+    pthread_mutex_lock(&g_deferred_lock);
+    if (g_deferred_tail) g_deferred_tail->next = d;
+    else g_deferred_head = d;
+    g_deferred_tail = d;
+    pthread_mutex_unlock(&g_deferred_lock);
+}
 
 static void *update_check_thread(void *arg) {
     deferred_t *d = (deferred_t *)arg;
     d->reply = update_check_reply(d->req);
     pthread_mutex_lock(&g_deferred_lock);
-    d->next = g_deferred_head;
-    g_deferred_head = d;
     g_update_check_running = 0;
     pthread_mutex_unlock(&g_deferred_lock);
+    deferred_push(d);
     return NULL;
 }
 
 void hub_cmd_poll(void) {
     pthread_mutex_lock(&g_deferred_lock);
     deferred_t *list = g_deferred_head;
-    g_deferred_head = NULL;
+    g_deferred_head = g_deferred_tail = NULL;
     pthread_mutex_unlock(&g_deferred_lock);
     while (list) {
         deferred_t *d = list;
@@ -484,17 +502,14 @@ void hub_cmd_poll(void) {
 }
 
 /* The result of a single Home Assistant command sent by send_command (12.4): its ack is a reply
- * that comes later, delivered by hub_cmd_poll as update_check's is. Called on the main loop. */
+ * that comes later, delivered by hub_cmd_poll as update_check's is. */
 static void ha_send_done(void *arg, int code, const char *error) {
     deferred_t *d = (deferred_t *)arg;
     const char *action = json_str(d->req, "action", NULL, NULL);
     d->reply = code == 200 ? ack(d->req, action, 1, 200, NULL)
                            : ack(d->req, action, 0, code, code == 503 ? HW_ERR_HA_NO_BRIDGE_TEXT :
                                                           code == 504 ? "Home Assistant did not answer" : error);
-    pthread_mutex_lock(&g_deferred_lock);
-    d->next = g_deferred_head;
-    g_deferred_head = d;
-    pthread_mutex_unlock(&g_deferred_lock);
+    deferred_push(d);
 }
 
 /* ------------------------------------------------------------------------------------------ */
@@ -843,6 +858,103 @@ cJSON *hub_cmd_execute_from(const cJSON *req, int role, int origin) {
     return execute(req, role, origin);
 }
 
+/* ------------------------------------------------------------------------------------------ */
+/* The clients' thread (cmd_worker.h)                                                          */
+
+typedef struct {
+    cJSON *req;
+    int role;
+    int origin;
+    unsigned int gen;
+} client_work_t;
+
+/* Actions that send: always on the thread */
+static int action_sends(const char *a) {
+    static const char *const sends[] = { "send_command", "ir_send", "ir_raw", "activity_key", "favorite" };
+    for (size_t i = 0; i < sizeof(sends) / sizeof(sends[0]); i++) if (strcmp(a, sends[i]) == 0) return 1;
+    return 0;
+}
+
+/* Actions whose place among the client's own commands counts (a command, then the power off): they
+ * wait behind those that are not done. Everything else is answered at once, a cancel above all. */
+static int action_in_order(const char *a) {
+    static const char *const order[] = {
+        "start_activity", "restart_activity", "stop_activity", "power_off", "device_power", "sleep_timer",
+        "activity_help", "activity_help_answer", "activity_help_fix", "activity_step_answer",
+        "device_state", "bt_key", "bt_text", "bt_mouse", "rf_wake", "rf_sleep", "sync",
+    };
+    for (size_t i = 0; i < sizeof(order) / sizeof(order[0]); i++) if (strcmp(a, order[i]) == 0) return 1;
+    return 0;
+}
+
+/* What a cancel may take out of the queue */
+static int action_kind(const char *a, const cJSON *req) {
+    static const char *const switches[] = { "start_activity", "restart_activity", "stop_activity", "power_off",
+                                            "device_power", "activity_help", "activity_help_fix" };
+    for (size_t i = 0; i < sizeof(switches) / sizeof(switches[0]); i++)
+        if (strcmp(a, switches[i]) == 0) return CMD_WORK_SWITCH;
+    if (!action_sends(a)) return CMD_WORK_KEEP;
+    int act = btn_action_from(json_str(req, "cmdAction", "status", "action_type"));
+    if (act == HW_BTN_ACTION_TAP) act = btn_action_from(json_str(req, "btnAction", NULL, NULL));
+    return act == HW_BTN_ACTION_RELEASE ? CMD_WORK_KEEP : CMD_WORK_SEND;
+}
+
+/* The answer to the client that asked, from any thread. Takes req and reply. */
+static void client_answer(cJSON *req, cJSON *reply, int origin, unsigned int gen) {
+    if (reply && origin >= 0) {
+        char *txt = cJSON_PrintUnformatted(reply);
+        /* a client that does not take it is dropped by the main loop (ws_server_tick) */
+        if (txt) ws_send_text_gen(origin, gen, txt);
+        free(txt);
+    } else if (reply && origin == HUB_CMD_ORIGIN_MQTT) {
+        /* the broker's connection is the main loop's */
+        deferred_t *d = (deferred_t *)calloc(1, sizeof(*d));
+        if (d) {
+            d->origin = origin;
+            d->req = req;
+            d->reply = reply;
+            deferred_push(d);
+            return;
+        }
+    }
+    cJSON_Delete(req);
+    cJSON_Delete(reply);
+}
+
+static void client_work_run(void *arg, int cancelled) {
+    client_work_t *w = (client_work_t *)arg;
+    const char *action = json_str(w->req, "action", NULL, NULL);
+    cJSON *r;
+    if (cancelled) {
+        r = ack(w->req, action, 0, 409, "cancelled");
+    } else {
+        t_origin_gen = w->gen;
+        r = hub_cmd_execute_from(w->req, w->role, w->origin);
+        t_origin_gen = 0;
+    }
+    client_answer(w->req, r, w->origin, w->gen);
+    free(w);
+}
+
+int hub_cmd_submit(cJSON *req, int role, int origin) {
+    const char *action = json_str(req, "action", NULL, NULL);
+    if (!action || origin == HUB_CMD_ORIGIN_NONE) return 0;
+    /* internal fields: refused at once (hub_cmd_execute_from) */
+    if (cJSON_GetObjectItemCaseSensitive(req, "_ackAction") || cJSON_GetObjectItemCaseSensitive(req, "_keyReply")) return 0;
+    int fd = origin >= 0 ? origin : CMD_LANE_MQTT;
+    unsigned int gen = origin >= 0 ? ws_client_gen(origin) : 0;
+    if (!action_sends(action) && !(action_in_order(action) && cmd_worker_waiting(fd, gen) > 0)) return 0;
+    client_work_t *w = (client_work_t *)calloc(1, sizeof(*w));
+    if (!w) return 0;
+    w->req = req;
+    w->role = role;
+    w->origin = origin;
+    w->gen = gen;
+    if (cmd_worker_submit(fd, gen, action_kind(action, req), client_work_run, w) == 0) return 1;
+    free(w);
+    return 0;
+}
+
 static cJSON *execute(const cJSON *req, int role, int origin) {
     const char *action = json_str(req, "action", NULL, NULL);
     if (!action) action = "";
@@ -1028,7 +1140,7 @@ static cJSON *execute(const cJSON *req, int role, int origin) {
                 d = (deferred_t *)calloc(1, sizeof(*d));
                 if (d) {
                     d->origin = origin;
-                    d->origin_gen = origin >= 0 ? ws_client_gen(origin) : 0;
+                    d->origin_gen = origin_gen_of(origin);
                     d->req = cJSON_Duplicate(req, 1);
                     if (!d->req) {
                         free(d);
@@ -1159,7 +1271,10 @@ static cJSON *execute(const cJSON *req, int role, int origin) {
         if (strcmp(action, "cancel_commands") != 0) orch_cancel();
         hw_macro_cancel_all();
         bt_script_cancel(NULL);
-        int dropped = hub_mqtt_queue_clear();
+        /* and what waits for its turn: a cancelled command is answered 409, a release still runs */
+        int dropped = cmd_worker_cancel(strcmp(action, "cancel_commands") == 0 ? CMD_WORK_SEND
+                                                                               : CMD_WORK_SEND | CMD_WORK_SWITCH);
+        dropped += hub_mqtt_queue_clear();
         cJSON *r = ack(req, action, 1, 200, NULL);
         if (r) cJSON_AddNumberToObject(r, "commandsCancelled", dropped);
         return r;

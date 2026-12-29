@@ -280,8 +280,8 @@ static void blob_tick(void) { remote_blob_tick(s_clock); }
 /* A kind that takes a blob only on external power, as the system update */
 static bool s_on_power = true, s_pw_no_room;
 static uint8_t pw_accept(uint8_t fmt, uint32_t size, uint32_t crc) {
-    (void)fmt; (void)size; (void)crc;
-    return !s_on_power ? RF_BLOB_NO_POWER : s_pw_no_room ? RF_BLOB_NO_SPACE : RF_BLOB_OK;
+    (void)fmt; (void)crc;
+    return !s_on_power ? RF_BLOB_NO_POWER : s_pw_no_room && remote_blob_held() < size ? RF_BLOB_NO_SPACE : RF_BLOB_OK;
 }
 static int s_pw_installed;
 static uint8_t pw_install(const char *path, uint8_t *detail) {
@@ -322,7 +322,7 @@ static void pw_chunks(const uint8_t *d, uint32_t from, uint32_t to) {
         pkt[4] = (uint8_t)(0x60 | (i & 0x0F));
         pkt[5] = (uint8_t)((i >> 4) & 0xFF);
         memcpy(&pkt[6], &d[(size_t)i * RF_OTA_DATA_BYTES], RF_OTA_DATA_BYTES);
-        remote_blob_data(pkt);
+        remote_blob_data(pkt + 4, RF_OTA_DATA_BYTES);
     }
 }
 static uint8_t pw_end(const uint8_t *d, size_t n) {

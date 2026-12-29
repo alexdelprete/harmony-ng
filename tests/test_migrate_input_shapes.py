@@ -110,10 +110,63 @@ class MigrateInputShapes(unittest.TestCase):
                       "(Source, InputAv)", warnings)
         self.assertEqual(len(warnings), 6, warnings)
 
+    def test_stock_input_delay_actions(self):
+        actions = [{"IRCommandName": "InputHdmi3", "Order": 0},
+                   {"__type": "IRDelayAction", "Order": 2, "Delay": 500},
+                   {"IRCommandName": "Select", "Order": 1},
+                   {"IRCommandName": "Exit", "Order": 3},
+                   {"__type": "IRDelayAction", "Order": 4, "Delay": 500},
+                   {"IRCommandName": "InputHdmi3", "Order": 5}]
+        item = {"Device": {"Id-": 123}, "DeviceFeatures": [
+            {"__type": "InputFeature", "InputType": 1, "InputDelay": 300,
+             "Inputs": [{"InputName": "HDMI 3", "Actions": actions}]}]}
+        cmds = [{"name": n} for n in ("InputHdmi3", "Select", "Exit")]
+        mig.stock_device_inputs(item, cmds, "TV", [])
+        steps = cmds[-1]["macroSteps"]
+        self.assertEqual([s["delay"] for s in steps if s["type"] == "delay"], [300, 500, 500])
+
+        path = self.base / "DeviceList.json"
+        write_json(path, {"DevicesWithFeatures": [item]})
+        inputs = mig.load_stock_device_inputs(str(path))
+        activity = {"Roles": [{"DeviceId-": 123, "SelectedInput": {"Name": "HDMI 3"}}]}
+        direct = mig.stock_input_steps(activity, inputs, [])
+        self.assertEqual([s["delay"] for s in direct], [300, 500, 500, 300])
+
+    def test_stock_input_minimum_delay(self):
+        actions = [{"IRCommandName": "Source"}, {"__type": "IRDelayAction", "Delay": 500},
+                   {"IRCommandName": "InputAv"}, {"__type": "IRDelayAction", "Delay": 100}]
+        activity = {"Roles": [{"DeviceId-": 123, "SelectedInput": {"Name": "AV"}}]}
+        for delay, gap, final in ((2000, 2000, 2000), (0, 500, 300)):
+            with self.subTest(delay=delay):
+                item = {"Device": {"Id-": 123}, "DeviceFeatures": [
+                    {"__type": "InputFeature", "InputType": 1, "InputDelay": delay,
+                     "Inputs": [{"InputName": "AV", "Actions": actions}]}]}
+                cmds = [{"name": "Source"}, {"name": "InputAv"}]
+                inputs = mig.stock_device_inputs(item, cmds, "TV", [])
+                self.assertEqual(cmds[-1]["macroSteps"][1]["delay"], gap)
+                path = self.base / "DeviceList.json"
+                write_json(path, {"DevicesWithFeatures": [item]})
+                loaded = mig.load_stock_device_inputs(str(path))
+                direct = mig.stock_input_steps(activity, loaded, [])
+                self.assertEqual([s["delay"] for s in direct], [gap, final])
+                devices = {"123": {"inputs": inputs, "commands": cmds}}
+                macro = mig.stock_input_steps(activity, loaded, [], devices)
+                self.assertEqual([s["delay"] for s in macro], [final])
+
+    def test_stock_input_waits_accumulate_on_preceding_command(self):
+        def wait(ms):
+            return {"__type": "IRDelayAction", "Delay": ms}
+
+        actions = [wait(100), {"IRCommandName": "Source"}, wait(300), wait(400),
+                   {"IRCommandName": "Select", "Duration": 800}, wait(500),
+                   {"IRCommandName": "Exit"}, wait(-100)]
+        steps = mig._stock_action_steps(actions, input_delays=True)
+        self.assertEqual([s["delay"] for s in steps], [700, 1300, 0])
+
     def test_stock_inputs_of_several_commands_become_macros(self):
         """A fixed stock sequence becomes a device macro the input names (docs/API.md 3.2): an
         Onkyo's FM and AM (InputTuner, then the band), with the stock waits between the commands
-        (an action's Duration, else the device's InputDelay); a TV input reached from a direct
+        (at least the device's InputDelay); a TV input reached from a direct
         input command then the menu (fixed: it starts from the same place every time). The macro's
         name is free on the device ("Input FM" taken: "Input FM 2"); a sequence longer than a
         macro, a command not migrated and two inputs with the same sequence are left out"""

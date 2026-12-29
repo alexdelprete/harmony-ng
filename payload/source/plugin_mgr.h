@@ -85,6 +85,10 @@ cJSON *plugin_mgr_app_themes_json(void);
 /* Check if a plugin is currently running */
 int plugin_mgr_is_running(const char *plugin_id);
 
+/* 1 when the plugin runs and its manifest said "apps": true at its start: it takes the questions of
+   the remotes' apps (plugin.call, docs/PLUGINS.md) */
+int plugin_mgr_takes_apps(const char *plugin_id);
+
 /* 1 when the installed plugin declares "on_demand": true (in-memory cache, zero flash I/O) */
 int plugin_mgr_is_on_demand(const char *plugin_id);
 

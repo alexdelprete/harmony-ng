@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { THEME_PLUGIN_STORAGE_KEY } from './app-theme';
+import { THEME_IMPORTED_STORAGE_KEY, THEME_PLUGIN_STORAGE_KEY } from './app-theme';
 import {
   THEME_STORAGE_KEY,
   createThemeStore,
@@ -322,5 +322,77 @@ describe('app theme plugins', () => {
     createThemeStore({ root, storage, matchMedia: null });
     expect(root.style.getPropertyValue('--canvas')).toBe('');
     expect(root.dataset.theme).toBe('dark');
+  });
+});
+
+describe('imported theme', () => {
+  const lagoon = {
+    id: 'imported',
+    name: 'Lagoon',
+    base: 'light' as const,
+    tokens: { '--canvas': '#e0f4f4' },
+  };
+
+  it('is chosen, kept beside the built-in themes, and replaced by the next one', () => {
+    const root = document.createElement('div');
+    const storage = createStorage();
+    const store = createThemeStore({ root, storage, matchMedia: null });
+
+    store.setPreference('imported');
+    expect(store.preference).toBe('system'); // nothing imported yet
+
+    store.importTheme(lagoon);
+    expect(store.preference).toBe('imported');
+    expect(root.dataset.theme).toBe('light');
+    expect(root.style.getPropertyValue('--canvas')).toBe('#e0f4f4');
+    store.setAppThemes([]); // the Hub's list does not concern it
+    expect(store.preference).toBe('imported');
+
+    store.setPreference('dark');
+    expect(root.style.getPropertyValue('--canvas')).toBe('');
+    const next = createThemeStore({ root: null, storage, matchMedia: null });
+    expect(next.imported).toEqual(lagoon);
+
+    store.importTheme({ ...lagoon, name: 'Dusk', base: 'dark', tokens: { '--card': '#222233' } });
+    expect(store.imported?.name).toBe('Dusk');
+    expect(root.dataset.theme).toBe('dark');
+    expect(root.style.getPropertyValue('--canvas')).toBe('');
+    expect(root.style.getPropertyValue('--card')).toBe('#222233');
+  });
+
+  it('starts as it was left, and gives way to System when removed', () => {
+    const root = document.createElement('div');
+    const storage = createStorage({
+      [THEME_STORAGE_KEY]: 'imported',
+      [THEME_IMPORTED_STORAGE_KEY]: JSON.stringify(lagoon),
+    });
+    const store = createThemeStore({ root, storage, matchMedia: null });
+    expect(root.style.getPropertyValue('--canvas')).toBe('#e0f4f4');
+
+    store.removeImported();
+    expect(store.preference).toBe('system');
+    expect(store.imported).toBeNull();
+    expect(root.style.getPropertyValue('--canvas')).toBe('');
+    expect(storage.value(THEME_STORAGE_KEY)).toBe('system');
+    expect(storage.value(THEME_IMPORTED_STORAGE_KEY)).toBe('');
+  });
+
+  it('checks the saved copy again, and starts as System without a usable one', () => {
+    const root = document.createElement('div');
+    root.style.setProperty('--canvas', '#123456'); // as public/theme-boot.js may have set it
+    const store = createThemeStore({
+      root,
+      storage: createStorage({
+        [THEME_STORAGE_KEY]: 'imported',
+        [THEME_IMPORTED_STORAGE_KEY]: JSON.stringify({
+          ...lagoon,
+          base: 'sepia',
+          tokens: { '--canvas': '#123456' },
+        }),
+      }),
+      matchMedia: null,
+    });
+    expect(store.preference).toBe('system');
+    expect(root.style.getPropertyValue('--canvas')).toBe('');
   });
 });

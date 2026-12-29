@@ -2507,6 +2507,22 @@ static int number_unordered_activities(cJSON *acts) {
     return missing;
 }
 
+/* The page of an activity, cleaned as its name is and without the spaces around it: " TV " and "TV"
+ * are one page. Nothing left of it is no page. Returns 1 when it changed. */
+static int clean_activity_page(cJSON *activity) {
+    const cJSON *page = cJSON_GetObjectItemCaseSensitive(activity, "page");
+    if (!cJSON_IsString(page)) return 0;
+    char buf[256], *name = buf;
+    clean_display_name(page->valuestring, buf, sizeof(buf));
+    while (*name == ' ') name++;
+    size_t len = strlen(name);
+    while (len && name[len - 1] == ' ') name[--len] = '\0';
+    if (!len) cJSON_DeleteItemFromObjectCaseSensitive(activity, "page");
+    else if (strcmp(name, page->valuestring) == 0) return 0;
+    else cJSON_ReplaceItemInObjectCaseSensitive(activity, "page", cJSON_CreateString(name));
+    return 1;
+}
+
 void sanitize_activities_json(cJSON *root) {
     (void)sanitize_activities_json_changed(root);
 }
@@ -2554,6 +2570,8 @@ int sanitize_activities_json_changed(cJSON *root) {
                 cJSON_ReplaceItemInObjectCaseSensitive(a, "name", cJSON_CreateString(clean[0] ? clean : "Activity"));
             }
         }
+
+        changed |= clean_activity_page(a);
 
         cJSON *start_seq = cJSON_GetObjectItemCaseSensitive(a, "startSequence");
         if (start_seq) sanitize_activity_steps(start_seq);

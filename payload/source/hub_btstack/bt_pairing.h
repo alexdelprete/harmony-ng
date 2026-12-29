@@ -93,6 +93,12 @@ void try_connect_host(void);
 /* The attempts to connect this host, which gets an entry in the host table, end after secs seconds
  * (0: no limit) */
 void host_try_limit(const bd_addr_t addr, unsigned long secs);
+/* The same for this time only: a key after the seconds tries without a limit */
+void host_try_limit_once(const bd_addr_t addr, unsigned long secs);
+/* A host is asked for by its address: when the running activity uses it, and does not use the host
+ * that keys go to until the next TARGET, they go to this one, and so does a reconnect after the host
+ * closed its link (host_closed_reconnect) */
+void host_choose_for_activity(const bd_addr_t addr);
 /* A new request for this host: a limit that has passed no longer counts */
 void host_try_renew(const bd_addr_t addr);
 void start_host_reconnect(const bd_addr_t target, int max_attempts);

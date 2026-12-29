@@ -543,13 +543,14 @@ static bool blob_chunk_size(uint16_t bytes) {
     return s_blob.chunks <= BLOB_MAX_CHUNKS;
 }
 
-static void send_ack(uint8_t seq, uint8_t status, uint8_t detail, bool with_contig) {
+static void send_ack(uint8_t seq, uint8_t status, uint8_t detail, bool with_contig, bool windowed) {
     rf_frame_t ack;
     rf_build_ack(&ack, g_remote_slot, seq, status);
     if (with_contig) {
         uint32_t c = blob_contig();
         rf_put_contig(ack.payload, c);
         ack.payload[4] = RF_OTA_WINDOWED;
+        if (windowed) rf_mark_data_ack(ack.payload, s_blob.chunk_bytes);
     } else {
         ack.payload[2] = detail;
     }
@@ -576,17 +577,17 @@ static bool blob_write(uint32_t idx, const uint8_t *data, uint32_t len) {
     return true;
 }
 
-bool remote_plugin_blob_data(const uint8_t *pkt) {
+bool remote_plugin_blob_data(const uint8_t *d, uint16_t bytes) {
     if (!s_blob.open) return false;
-    if (!blob_chunk_size(RF_OTA_DATA_BYTES)) return true;
+    if (!blob_chunk_size(bytes)) return true;
     /* 12-bit index completed from the chunk expected next, as handle_ota_data_frame() */
-    uint32_t idx12 = (uint32_t)(pkt[4] & 0x0F) | ((uint32_t)pkt[5] << 4);
+    uint32_t idx12 = (uint32_t)(d[0] & 0x0F) | ((uint32_t)d[1] << 4);
     uint32_t expect = blob_contig();
     uint32_t idx = (expect & ~0xFFFu) | idx12;
     if (idx + 2048 < expect) idx += 0x1000;
     else if (idx > expect + 2048 && idx >= 0x1000) idx -= 0x1000;
-    if (idx < s_blob.chunks) blob_write(idx, &pkt[6], RF_OTA_DATA_BYTES);
-    if (pkt[4] & RF_OTA_HDR_ACK) send_ack(pkt[4] & 0x0F, 0x00, 0, true);
+    if (idx < s_blob.chunks) blob_write(idx, &d[2], bytes);
+    if (d[0] & RF_OTA_HDR_ACK) send_ack(d[0] & 0x0F, 0x00, 0, true, true);
     return true;
 }
 
@@ -831,7 +832,7 @@ static void handle_ctrl(const rf_frame_t *f) {
     bool acked = false;
     switch (f->payload[0]) {
         case RF_PLUGIN_OP_LIST:
-            if (f->flags & RF_FLAG_ACK_REQ) send_ack(f->seq, 0x00, 0, false);
+            if (f->flags & RF_FLAG_ACK_REQ) send_ack(f->seq, 0x00, 0, false, false);
             acked = true;
             send_list();
             break;
@@ -874,6 +875,7 @@ bool remote_plugin_handle_frame(const rf_frame_t *f) {
                 ack.payload[4] = RF_OTA_WINDOWED;
                 uint32_t resume = s_blob.chunk_bytes == RF_OTA_DATA_BYTES ? blob_contig() : 0;
                 rf_put_resume(ack.payload, resume);
+                rf_put_large_resume(ack.payload, s_blob.chunk_bytes == RF_LARGE_DATA_BYTES ? blob_contig() : 0);
                 /* stop-and-wait senders read the 22-byte chunk to resume from in [2..3] */
                 uint32_t resume22 = s_blob.chunk_bytes == RF_BLOB_CHUNK_BYTES ? blob_contig() : 0;
                 ack.payload[2] = (uint8_t)(resume22 & 0xFF);
@@ -884,20 +886,20 @@ bool remote_plugin_handle_frame(const rf_frame_t *f) {
         }
         case RF_MSG_BLOB_CHUNK: {
             if (!s_blob.open) {
-                if (f->flags & RF_FLAG_ACK_REQ) send_ack(f->seq, RF_BLOB_BUSY, 0, false);
+                if (f->flags & RF_FLAG_ACK_REQ) send_ack(f->seq, RF_BLOB_BUSY, 0, false, false);
                 return true;
             }
             uint32_t idx = (uint32_t)f->payload[0] | (uint32_t)f->payload[1] << 8;
             uint8_t len = f->payload[2];
             bool ok = blob_chunk_size(RF_BLOB_CHUNK_BYTES) && len <= RF_BLOB_CHUNK_BYTES && idx < s_blob.chunks &&
                       blob_write(idx, &f->payload[3], len);
-            if (f->flags & RF_FLAG_ACK_REQ) send_ack(f->seq, ok ? 0x00 : RF_BLOB_INSTALL_FAILED, 0, ok);
+            if (f->flags & RF_FLAG_ACK_REQ) send_ack(f->seq, ok ? 0x00 : RF_BLOB_INSTALL_FAILED, 0, ok, false);
             return true;
         }
         case RF_MSG_BLOB_END: {
             /* A repeated END after the install (its ACK was lost): the blob is closed and gone */
             if (!s_blob.open) {
-                if (f->flags & RF_FLAG_ACK_REQ) send_ack(f->seq, s_end_status, s_end_detail, false);
+                if (f->flags & RF_FLAG_ACK_REQ) send_ack(f->seq, s_end_status, s_end_detail, false, false);
                 return true;
             }
             uint8_t status = RF_BLOB_OK, detail = 0;
@@ -920,7 +922,7 @@ bool remote_plugin_handle_frame(const rf_frame_t *f) {
             }
             s_end_status = status;
             s_end_detail = detail;
-            if (f->flags & RF_FLAG_ACK_REQ) send_ack(f->seq, status, detail, false);
+            if (f->flags & RF_FLAG_ACK_REQ) send_ack(f->seq, status, detail, false, false);
             return true;
         }
         case RF_MSG_PLUGIN_CTRL:
@@ -928,7 +930,7 @@ bool remote_plugin_handle_frame(const rf_frame_t *f) {
             return true;
         case RF_MSG_PLUGIN_DATA:
             remote_plugin_app_rf_data(f);
-            if (f->flags & RF_FLAG_ACK_REQ) send_ack(f->seq, 0x00, 0, false);
+            if (f->flags & RF_FLAG_ACK_REQ) send_ack(f->seq, 0x00, 0, false, false);
             return true;
         default:
             return false;

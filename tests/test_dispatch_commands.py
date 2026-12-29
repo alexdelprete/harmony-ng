@@ -158,7 +158,7 @@ def main():
             st, r = hub.http_post("/api/ir-send", {"deviceId": "1", "command": "InputHdmi1"})
             time.sleep(0.2)
             log = log_since(log_path, mark)
-            check(st == 200 and ("[DRY-RUN] BT reconnect simulated: %s in 2s" % STREAMER) in log,
+            check(st == 200 and ("[DRY-RUN] BT reconnect simulated: %s 0 2 default\n" % STREAMER) in log,
                   "the trigger command prints the reconnect instead of starting the script", log[-300:])
 
             print("[-] long codes are sent whole or refused")

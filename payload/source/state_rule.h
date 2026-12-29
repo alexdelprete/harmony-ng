@@ -14,7 +14,9 @@
  * nothing has not agreed, and a device without a source has no state here at all.
  * A toggle leads to the opposite of the state, or of what the last power command leads to while the
  * state does not count; the activity machine says itself which way its own go.
- * A Bluetooth link is live: never older than a command.
+ * A Bluetooth link is live: never older than a command. One that is down after a power off means off, also
+ * when the Hub closed it, but not once it was up again since (sr_cmd_t.up): somebody else switched the
+ * device on, and the Hub closes the link before a power off that does not go over Bluetooth (#1268).
  * A command that leads where a state that counts already is (a power on to a device that is on) changes
  * nothing: the state still counts (sr_cmd_t.kept). When the source then says the opposite, it was late:
  * the device was not there, and the command did switch it (sr_cmd_t.late). After a power on an "off"
@@ -48,6 +50,7 @@ typedef struct {
     uint8_t done;  /* the state has agreed (or changed) since */
     uint8_t kept;  /* the state said so already: it still counts */
     uint8_t late;  /* it did not: a value read after the command said the opposite */
+    uint8_t up;    /* a power off: the link was up again after it had gone down */
     long long kept_on_ms; /* kept: sr_on_ms() before it */
 } sr_cmd_t;
 enum { SR_OFF = 1, SR_ON = 2 };
@@ -94,6 +97,7 @@ static inline void sr_seen(state_rule_t *r, const sr_state_t *s) {
         if (r->power.want == SR_OFF) r->power.done = 1;
         return;
     }
+    if (s->link && s->power == 1 && r->power.want == SR_OFF && r->power.done) r->power.up = 1;
     if (!s->link && s->power == 0 && r->power.want == SR_ON && r->power.kept && s->read_ms - r->power.ms < STATE_RULE_ASIDE_MS) {
         /* the old "on" can come once more before the "off", and the "off" be dated before the command */
         r->power.kept = r->power.done = 0;
@@ -111,7 +115,7 @@ static inline int sr_usable(const state_rule_t *r, const sr_state_t *s, long lon
     *input = 0;
     *until = 0;
     if (s->link) {
-        if (power < 0 && r->power.ms && r->power.want == SR_OFF && r->power.done) return 0;
+        if (power < 0 && r->power.ms && r->power.want == SR_OFF && r->power.done && !r->power.up) return 0;
     } else if (s->read_ms <= r->power.ms) {
         if (!r->power.kept) return -1;
         power_ok = 1;

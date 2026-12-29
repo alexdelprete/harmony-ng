@@ -576,7 +576,7 @@ void remote_ir_tick(uint64_t now_ms) {
         remote_rf_set_power_mode(RF_PM_TRANSFER);
     } else if (!want && s_switch_pm) {
         s_switch_pm = 0;
-        if (!remote_blob_active() && !g_is_ota_updating) remote_rf_set_power_mode(RF_PM_ACTIVE);
+        if (!remote_blob_streaming() && !g_is_ota_updating) remote_rf_set_power_mode(RF_PM_ACTIVE);
     }
     if (g_is_ota_updating && remote_ir_busy()) remote_ir_stop();
 }

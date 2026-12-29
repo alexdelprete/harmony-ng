@@ -176,6 +176,8 @@ int main(void) {
     play("up after Sleep: set aside for 45 s", "^=on@0 off@1 ?-@2 ?-@45.9 ?on@46 ~46@2");
     play("down after Sleep, also when the Hub closed it: off", "^=on@0 off@1 ^=-@3 ?off@3 ?off@900");
     play("and up again: on", "^=on@0 off@1 ^=-@3 ^=on@5 ?on@5");
+    play("up again, then closed by the Hub before the next power off: unknown", "off@1 ^=-@2 ^=on@50 ^=-@60 ?-@60 ?-@900");
+    play("that power off, sent while the link is down: off", "off@1 ^=-@2 ^=on@50 ^=-@60 off@65 ?off@65");
     play("live: a link up since before the wake key is on", "^=on@0 on@1 ?on@1");
     play("down, no power off of the Hub: unknown", "^=on@0 ^=-@3 ?-@3");
     play("off since before the wake key: set aside", "^=off@0 on@1 ?-@2 ?off@46");

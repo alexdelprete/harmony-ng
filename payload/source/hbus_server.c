@@ -11,6 +11,7 @@
 #include "orchestrator.h"
 #include "hw_action.h"
 #include "ha_command.h"
+#include "cmd_worker.h"
 #include "sha256.h"
 #include "harmony_version.h"
 #include "cJSON.h"
@@ -405,7 +406,70 @@ static cJSON *parse_action(const char *action) {
     return obj;
 }
 
-static cJSON *cmd_holdaction(const char *cmd, const cJSON *id, const cJSON *params) {
+/* A holdAction or a digit of changeChannel, sent on the clients' thread (cmd_worker.h) */
+typedef struct {
+    int fd; /* -1: a digit, no answer */
+    unsigned int gen;
+    cJSON *id;
+    char dev[32];
+    char command[128];
+    int btn;
+} hbus_send_t;
+
+static int g_chan_sending; /* the digit before is not out yet */
+
+static cJSON *hbus_send(const hbus_send_t *w) {
+    /* port 8088 is never authenticated: a Home Assistant device (or a Combined device's "ha"
+     * command) is refused with code 403 (12.1) */
+    ha_send_ctx_t hctx;
+    ha_ctx_init(&hctx, HA_ORIGIN_LEGACY);
+    ha_send_ctx_t *hprev = ha_ctx_push(&hctx);
+    int rc = hw_device_command_send_action(w->dev, 0, w->command, w->btn);
+    ha_ctx_pop(hprev);
+    if (rc == HW_ERR_HA_LEGACY) return reply(CMD_HOLD, w->id, 403, "Forbidden", NULL);
+    if (rc != 0) return reply(CMD_HOLD, w->id, 500, "Command failed", NULL);
+    return NULL; /* no reply on success */
+}
+
+static void hbus_send_run(void *arg, int cancelled) {
+    hbus_send_t *w = (hbus_send_t *)arg;
+    cJSON *r = cancelled ? NULL : hbus_send(w);
+    if (w->fd < 0) {
+        __atomic_store_n(&g_chan_sending, 0, __ATOMIC_RELEASE);
+    } else if (r) {
+        char *txt = cJSON_PrintUnformatted(r);
+        if (txt) ws_send_text_gen(w->fd, w->gen, txt);
+        free(txt);
+    }
+    cJSON_Delete(r);
+    cJSON_Delete(w->id);
+    free(w);
+}
+
+/* Hands it to the thread; without one it is sent here. Returns the answer, NULL for none (yet). */
+static cJSON *hbus_send_submit(int fd, const cJSON *id, const char *dev, const char *command, int btn) {
+    hbus_send_t w = { .fd = fd, .gen = fd >= 0 ? ws_client_gen(fd) : 0, .btn = btn };
+    snprintf(w.dev, sizeof(w.dev), "%s", dev);
+    snprintf(w.command, sizeof(w.command), "%s", command);
+    hbus_send_t *q = (hbus_send_t *)malloc(sizeof(*q));
+    if (q) {
+        *q = w;
+        q->id = id ? cJSON_Duplicate(id, 1) : NULL;
+        if (fd < 0) __atomic_store_n(&g_chan_sending, 1, __ATOMIC_RELEASE);
+        /* a digit has a lane of its own, so no client waits for a channel */
+        if (cmd_worker_submit(fd >= 0 ? fd : CMD_LANE_CHANNEL, w.gen,
+                              fd < 0 || btn == HW_BTN_ACTION_RELEASE ? CMD_WORK_KEEP : CMD_WORK_SEND,
+                              hbus_send_run, q) == 0)
+            return NULL;
+        if (fd < 0) __atomic_store_n(&g_chan_sending, 0, __ATOMIC_RELEASE);
+        cJSON_Delete(q->id);
+        free(q);
+    }
+    w.id = (cJSON *)id;
+    return hbus_send(&w);
+}
+
+static cJSON *cmd_holdaction(int cfd, const char *cmd, const cJSON *id, const cJSON *params) {
     char sbuf[16], abuf[16];
     const char *status = param_str(params, "status", sbuf, sizeof(sbuf));
     const char *action = param_str(params, "action", abuf, sizeof(abuf));
@@ -427,17 +491,9 @@ static cJSON *cmd_holdaction(const char *cmd, const cJSON *id, const cJSON *para
     int btn = HW_BTN_ACTION_PRESS;
     if (status && strcasecmp(status, "release") == 0) btn = HW_BTN_ACTION_RELEASE;
     else if (status && strcasecmp(status, "hold") == 0) btn = HW_BTN_ACTION_REPEAT;
-    /* port 8088 is never authenticated: a Home Assistant device (or a Combined device's "ha"
-     * command) is refused with code 403 (12.1) */
-    ha_send_ctx_t hctx;
-    ha_ctx_init(&hctx, HA_ORIGIN_LEGACY);
-    ha_send_ctx_t *hprev = ha_ctx_push(&hctx);
-    int rc = hw_device_command_send_action(dev, 0, command, btn);
-    ha_ctx_pop(hprev);
+    cJSON *r = hbus_send_submit(cfd, id, dev, command, btn);
     cJSON_Delete(a);
-    if (rc == HW_ERR_HA_LEGACY) return reply(cmd, id, 403, "Forbidden", NULL);
-    if (rc != 0) return reply(cmd, id, 500, "Command failed", NULL);
-    return NULL; /* no reply on success */
+    return r;
 }
 
 
@@ -542,7 +598,7 @@ void hbus_handle_ws_message(int cfd) {
     } else if (strcmp(cmd, CMD_RUN) == 0) {
         resp = cmd_runactivity(cfd, cmd, id, params);
     } else if (strcmp(cmd, CMD_HOLD) == 0) {
-        resp = cmd_holdaction(cmd, id, params);
+        resp = cmd_holdaction(cfd, cmd, id, params);
     } else if (strcmp(cmd, CMD_CHANNEL) == 0) {
         resp = cmd_changechannel(cmd, id, params);
     } else if (strcmp(cmd, CMD_SYNC) == 0) {
@@ -660,13 +716,17 @@ void hbus_tick(void) {
         current_numeric(cur, sizeof(cur));
         send_json(fds[i], notify(NOTIFY_DIGEST, hbus_digest(cur, current_status())));
     }
-    if (g_chan_digits[g_chan_idx] && now_ms() >= g_chan_next_ms) {
+    static int sending; /* the gap after a digit starts when it is out */
+    if (__atomic_load_n(&g_chan_sending, __ATOMIC_ACQUIRE)) {
+        sending = 1;
+    } else if (sending) {
+        sending = 0;
+        g_chan_next_ms = now_ms() + HBUS_CHANNEL_GAP_MS;
+    }
+    if (!sending && g_chan_digits[g_chan_idx] && now_ms() >= g_chan_next_ms) {
         char digit[2] = { g_chan_digits[g_chan_idx], '\0' };
-        ha_send_ctx_t hctx;
-        ha_ctx_init(&hctx, HA_ORIGIN_LEGACY);
-        ha_send_ctx_t *hprev = ha_ctx_push(&hctx);
-        hw_device_command_send_action(g_chan_device, 0, digit, HW_BTN_ACTION_TAP);
-        ha_ctx_pop(hprev);
+        cJSON_Delete(hbus_send_submit(-1, NULL, g_chan_device, digit, HW_BTN_ACTION_TAP));
+        sending = __atomic_load_n(&g_chan_sending, __ATOMIC_ACQUIRE);
         g_chan_idx++;
         g_chan_next_ms = now_ms() + HBUS_CHANNEL_GAP_MS;
         if (!g_chan_digits[g_chan_idx]) {

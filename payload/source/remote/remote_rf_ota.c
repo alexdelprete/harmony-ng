@@ -33,7 +33,7 @@ typedef struct {
     uint16_t total_chunks;
     uint32_t file_crc;
     uint16_t highest_contiguous_chunk;
-    uint16_t chunk_bytes; /* RF_OTA_DATA_BYTES (windowed) or RF_OTA_CHUNK_BYTES (stop-and-wait) */
+    uint16_t chunk_bytes; /* RF_OTA_DATA_BYTES or RF_LARGE_DATA_BYTES (windowed) or RF_OTA_CHUNK_BYTES (stop-and-wait) */
 } ota_meta_t;
 
 /* Chunk size of the transfer in progress (0 until the first data frame tells which kind) */
@@ -88,7 +88,7 @@ static bool ota_load_meta(uint32_t tot_b, uint32_t crc, uint16_t *out_contig) {
         fclose(fm);
         return false;
     }
-    if (m.chunk_bytes != RF_OTA_DATA_BYTES && m.chunk_bytes != RF_OTA_CHUNK_BYTES) {
+    if (m.chunk_bytes != RF_LARGE_DATA_BYTES && m.chunk_bytes != RF_OTA_DATA_BYTES && m.chunk_bytes != RF_OTA_CHUNK_BYTES) {
         fclose(fm);
         return false;
     }
@@ -180,7 +180,7 @@ static bool ota_begin_chunks(uint16_t chunk_bytes) {
     return true;
 }
 
-static void ota_send_chunk_ack(uint8_t seq) {
+static void ota_send_chunk_ack(uint8_t seq, bool windowed) {
     /* The contiguous count lets a windowed Hub resend from the first missing chunk */
     uint16_t contig = ota_get_highest_contiguous_chunk(g_ota_total_chunks);
     rf_frame_t ack;
@@ -188,6 +188,7 @@ static void ota_send_chunk_ack(uint8_t seq) {
     ack.payload[2] = (uint8_t)(contig & 0xFF);
     ack.payload[3] = (uint8_t)((contig >> 8) & 0xFF);
     ack.payload[4] = RF_OTA_WINDOWED;
+    if (windowed) rf_mark_data_ack(ack.payload, s_chunk_bytes);
     rf_send_frame(&ack);
 
     /* Resume checkpoint, at most twice a second (a windowed Hub asks for an ACK about 15 times
@@ -221,25 +222,25 @@ static void ota_note_write_error(void) {
     }
 }
 
-/* RF_OTA_DATA frame as read from /dev/rfspi: 20 <pipe> 12 <slot> <0x60|idx[3:0]|ack> <idx[11:4]> <data[26]> */
-void handle_ota_data_frame(const uint8_t *pkt) {
+/* RF_OTA_DATA frame: <0x60|idx[3:0]|ack> <idx[11:4]> <data[bytes]> */
+void handle_ota_data_frame(const uint8_t *d, uint16_t bytes) {
     if (!g_is_ota_updating || !g_ota_file) return;
-    if (!ota_begin_chunks(RF_OTA_DATA_BYTES)) return;
+    if (!ota_begin_chunks(bytes)) return;
     g_ota_last_packet_ms = get_monotonic_ms();
     g_last_activity_time = time(NULL);
 
-    /* 12-bit index, completed from the chunk expected next (at most 64 in flight either way) */
-    uint32_t idx12 = (uint32_t)(pkt[4] & 0x0F) | ((uint32_t)pkt[5] << 4);
+    /* 12-bit index, completed from the chunk expected next (at most 640 in flight either way) */
+    uint32_t idx12 = (uint32_t)(d[0] & 0x0F) | ((uint32_t)d[1] << 4);
     uint32_t expect = s_contig_hint;
     uint32_t idx = (expect & ~0xFFFu) | idx12;
     if (idx + 2048 < expect) idx += 0x1000;
     else if (idx > expect + 2048 && idx >= 0x1000) idx -= 0x1000;
     if (idx >= g_ota_total_chunks) return;
 
-    uint32_t off = idx * RF_OTA_DATA_BYTES;
+    uint32_t off = idx * bytes;
     uint32_t d_len = g_ota_total_bytes - off;
-    if (d_len > RF_OTA_DATA_BYTES) d_len = RF_OTA_DATA_BYTES;
-    if (fseek(g_ota_file, (long)off, SEEK_SET) != 0 || fwrite(&pkt[6], 1, d_len, g_ota_file) != d_len) {
+    if (d_len > bytes) d_len = bytes;
+    if (fseek(g_ota_file, (long)off, SEEK_SET) != 0 || fwrite(&d[2], 1, d_len, g_ota_file) != d_len) {
         ota_note_write_error();
         return; /* not received: the contiguous count stops here and the Hub sends it again */
     }
@@ -248,7 +249,7 @@ void handle_ota_data_frame(const uint8_t *pkt) {
         g_ota_received_bytes += d_len;
         g_ota_received_chunks++;
     }
-    if (pkt[4] & RF_OTA_HDR_ACK) ota_send_chunk_ack(pkt[4] & 0x0F);
+    if (d[0] & RF_OTA_HDR_ACK) ota_send_chunk_ack(d[0] & 0x0F, true);
     ota_sample_progress();
 }
 
@@ -753,6 +754,7 @@ bool handle_ota_frame(const rf_frame_t *f) {
                 ack.payload[7] = (uint8_t)((resume_chunk >> 8) & 0xFF);
             }
             ack.payload[4] = RF_OTA_WINDOWED;
+            rf_put_large_resume(ack.payload, can_resume && s_chunk_bytes == RF_LARGE_DATA_BYTES ? resume_chunk : 0);
             rf_send_frame(&ack);
             return true;
         }
@@ -795,7 +797,7 @@ bool handle_ota_frame(const rf_frame_t *f) {
                 rf_build_ack(&ack, g_remote_slot, f->seq, 0x03); /* cannot write: the Hub sends it again */
                 rf_send_frame(&ack);
             } else if (f->flags & RF_FLAG_ACK_REQ) {
-                ota_send_chunk_ack(f->seq);
+                ota_send_chunk_ack(f->seq, false);
             }
             ota_sample_progress();
             return true;
@@ -1034,6 +1036,46 @@ static int icon_install(const char *src, const char *dst) {
     return rc;
 }
 
+/* The checked file at path becomes the icon of the last ICON_START */
+static bool icon_store(const char *path) {
+    const char *t_prefix = (g_icon_rx_type == 1) ? "device" : (g_icon_rx_type == 2 ? "button" : "activity");
+    char dst_path[128], plain_path[128];
+    snprintf(dst_path, sizeof(dst_path), "/data/assets/custom/%s_%s.png", t_prefix, g_icon_rx_id);
+    snprintf(plain_path, sizeof(plain_path), "/data/assets/custom/%s.png", g_icon_rx_id);
+    mkdir("/data/assets", 0755);
+    mkdir("/data/assets/custom", 0755);
+    if (icon_install(path, dst_path) != 0 || icon_install(path, plain_path) != 0) {
+        printf("[-] Custom icon %s could not be saved: %s\n", g_icon_rx_id, strerror(errno));
+        return false;
+    }
+    fb_invalidate_png_cache(g_icon_rx_id);
+
+    /* Re-resolve the sorted list using the same priority as a config or theme change. */
+    pthread_mutex_lock(&g_render_mutex);
+    if (g_has_hub_config) build_activity_list();
+    else load_activities();
+    pthread_mutex_unlock(&g_render_mutex);
+    g_screen_dirty = true;
+    printf("[+] Custom Icon saved to %s and active screen dirtied!\n", dst_path);
+    return true;
+}
+
+static uint8_t icon_blob_accept(uint8_t fmt, uint32_t size, uint32_t crc) {
+    (void)crc;
+    /* only the icon that the last ICON_START named */
+    if (fmt != RF_BLOB_FMT_RAW || !g_icon_rx_file || !g_icon_rx_id[0] || size != g_icon_rx_tot_bytes) return RF_BLOB_BAD_KIND;
+    return size <= RF_ICON_MAX_BYTES ? RF_BLOB_OK : RF_BLOB_TOO_LARGE;
+}
+
+static uint8_t icon_blob_install(const char *path, uint8_t *detail) {
+    (void)detail;
+    bool ok = g_icon_rx_id[0] && icon_store(path);
+    icon_rx_drop();
+    return ok ? RF_BLOB_OK : RF_BLOB_INSTALL_FAILED;
+}
+
+const remote_blob_kind_t g_icon_blob_kind = { RF_BLOB_KIND_ICON, "/tmp/custom_icon_blob.tmp", icon_blob_accept, icon_blob_install, true };
+
 bool handle_icon_frame(const rf_frame_t *f) {
     switch (f->msg_type) {
         case RF_MSG_ICON_START: {
@@ -1082,6 +1124,7 @@ bool handle_icon_frame(const rf_frame_t *f) {
             g_icon_rx_file = fopen(ICON_RX_TMP, "wb");
             rf_frame_t ack;
             rf_build_ack(&ack, g_remote_slot, f->seq, g_icon_rx_file ? RF_ICON_STATUS_OK : 0x03);
+            if (g_icon_rx_file) ack.payload[2] = RF_ICON_BY_BLOB;
             rf_send_frame(&ack);
             return true;
         }
@@ -1152,31 +1195,8 @@ bool handle_icon_frame(const rf_frame_t *f) {
                 fclose(v);
             }
 
-            const char *t_prefix = (g_icon_rx_type == 1) ? "device" : (g_icon_rx_type == 2 ? "button" : "activity");
-            char dst_path[128], plain_path[128];
-            snprintf(dst_path, sizeof(dst_path), "/data/assets/custom/%s_%s.png", t_prefix, g_icon_rx_id);
-            snprintf(plain_path, sizeof(plain_path), "/data/assets/custom/%s.png", g_icon_rx_id);
-            if (ack_status == 0x00) {
-                mkdir("/data/assets", 0755);
-                mkdir("/data/assets/custom", 0755);
-                if (icon_install(ICON_RX_TMP, dst_path) != 0 || icon_install(ICON_RX_TMP, plain_path) != 0) {
-                    printf("[-] Custom icon %s could not be saved: %s\n", g_icon_rx_id, strerror(errno));
-                    ack_status = 0x03;
-                }
-            }
+            if (ack_status == 0x00 && !icon_store(ICON_RX_TMP)) ack_status = 0x03;
             unlink(ICON_RX_TMP);
-
-            if (ack_status == 0x00) {
-                fb_invalidate_png_cache(g_icon_rx_id);
-
-                /* Re-resolve the sorted list using the same priority as a config or theme change. */
-                pthread_mutex_lock(&g_render_mutex);
-                if (g_has_hub_config) build_activity_list();
-                else load_activities();
-                pthread_mutex_unlock(&g_render_mutex);
-                g_screen_dirty = true;
-                printf("[+] Custom Icon saved to %s and active screen dirtied!\n", dst_path);
-            }
 
             rf_frame_t ack;
             rf_build_ack(&ack, g_remote_slot, f->seq, ack_status);

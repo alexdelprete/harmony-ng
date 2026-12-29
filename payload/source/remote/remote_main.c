@@ -1,5 +1,6 @@
 #include "remote_ir.h"
 #include "remote_system.h"
+#include "remote_picture.h"
 #include "remote_blob.h"
 #include "remote_state.h"
 #include "remote_fb.h"
@@ -28,6 +29,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -271,6 +273,23 @@ static void nav_key_event(int code, int role, int value) {
     handle_navigation_key(step, value);
 }
 
+/* With the touchscreen and the touch keys both off, Linux 6 stops listening to the panel (a damaged one
+ * reports touches all the time). Older kernels have no such file. */
+static void touch_inhibit_sync(void) {
+    static int s_inhibited = -1;
+    int inhibit = !g_touch_enabled && !g_cap_buttons_enabled;
+    if (g_touch_fd < 0 || inhibit == s_inhibited) return;
+    s_inhibited = inhibit;
+    struct stat st;
+    char path[64];
+    if (fstat(g_touch_fd, &st) != 0) return;
+    snprintf(path, sizeof(path), "/sys/dev/char/%u:%u/device/inhibited", major(st.st_rdev), minor(st.st_rdev));
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    if (write(fd, inhibit ? "1" : "0", 1) == 1) printf("[*] Touch panel %s\n", inhibit ? "off" : "on");
+    close(fd);
+}
+
 static void touch_probe_range(int fd) {
     struct input_absinfo ax, ay;
     s_touch_max_x = 0;
@@ -325,7 +344,7 @@ static void touch_released(void) {
         reset_idle_timer();
         return;
     }
-    if (remote_plugin_app_touch_up(g_touch_down_x, g_touch_down_y, g_touch_cur_x, g_touch_cur_y)) {
+    if (remote_picture_close() || remote_plugin_app_touch_up(g_touch_down_x, g_touch_down_y, g_touch_cur_x, g_touch_cur_y)) {
         reset_idle_timer();
         return;
     }
@@ -708,6 +727,9 @@ int main(int argc, char **argv) {
     start_thread(&th_power, power_manager, "power manager"); /* without it: no blank, no suspend */
     start_thread(&th_repeat, key_repeat_thread, "key repeat"); /* without it: held keys do not repeat */
     remote_system_init();
+    remote_picture_init();
+    remote_blob_register(&g_icon_blob_kind);
+    remote_blob_register(&g_config_blob_kind);
     remote_ir_init(); /* the IR config the Hub sent before, and the IR worker */
 
     if (!is_remote_paired() && g_current_view != VIEW_PAIRING) {
@@ -903,7 +925,9 @@ int main(int argc, char **argv) {
         ui_sleep_tick(now_ms);
         remote_stream_tick(now_ms);
         remote_blob_tick(now_ms);
+        touch_inhibit_sync();
         remote_system_tick(now_ms);
+        remote_picture_tick();
         remote_ir_tick(now_ms);
         ui_ir_learn_tick(now_ms);
         if (g_touch_is_down) screen_btn_touch_tick(now_ms);
@@ -1147,38 +1171,45 @@ int main(int argc, char **argv) {
 
                     if (g_is_switching_activity || g_is_syncing_config || g_is_ota_updating) continue;
 
-                    if (ev.value == 1 && (ui_charging_page_dismiss() || ui_key_hint_dismiss())) {
-                        key_set_swallowed(ev.code, true);
-                        continue;
-                    }
-                    if (ev.value == 1) ui_link_panel_dismiss(); /* the key still acts */
-
                     uint16_t rf_code = linux_to_harmony_rf_key(ev.code);
                     /* A key with a navigation role (below) is that role's step for the overlays too:
                      * with Select on Play, Play is OK in the open menu, not a key for the page behind */
                     int nav_role = nav_role_of_key(rf_code);
                     int ov_code = nav_role >= 0 ? nav_role_overlay_code(nav_role) : ev.code;
                     bool ok_key = ov_code == 148 || ov_code == 352 || ov_code == 28;
-                    /* The open menu takes the D-pad, OK and Back; releases pass through. Left and
-                     * Right as navigation keys do nothing there, not a step of the page behind */
-                    if (g_menu_open && ev.value != 0 &&
-                        (ui_menu_handle_key(ov_code) || nav_role == RF_NAV_ROLE_LEFT || nav_role == RF_NAV_ROLE_RIGHT))
+                    /* Back closes a camera picture before any hidden overlay; every other key goes to the Hub */
+                    if (ev.value == 1 && (nav_role == RF_NAV_ROLE_BACK || ov_code == 158 || ov_code == 174 || ov_code == 412) &&
+                        remote_picture_close()) {
+                        key_set_swallowed(ev.code, true);
                         continue;
-                    /* Help takes the D-pad, OK and Back; other keys, such as volume, still act */
-                    if (!g_menu_open && ui_help_active() && ev.value != 0) {
-                        /* held or not, one press of OK sends one fix or answer */
-                        if (ev.value == 2 && ok_key) continue;
-                        if (ui_help_handle_key(ov_code)) continue;
                     }
-                    /* The Sleep Timer screen too */
-                    if (!g_menu_open && ui_sleep_active() && ev.value != 0 && ui_sleep_handle_key(ov_code)) continue;
-                    /* The Apps picker too; an app in front takes the keys its manifest lists (its
-                       own codes, before the navigation roles below), and Back leaves it
-                       (remote_plugin_app.c); the rest goes on as always */
-                    if (!g_menu_open && ui_apps_active() && ev.value != 0 &&
-                        (ui_apps_handle_key(ov_code) || nav_role == RF_NAV_ROLE_LEFT || nav_role == RF_NAV_ROLE_RIGHT))
-                        continue;
-                    if (remote_plugin_app_key(ev.code, ev.value)) continue;
+                    if (!remote_picture_active()) {
+                        if (ev.value == 1 && (ui_charging_page_dismiss() || ui_key_hint_dismiss())) {
+                            key_set_swallowed(ev.code, true);
+                            continue;
+                        }
+                        if (ev.value == 1) ui_link_panel_dismiss(); /* the key still acts */
+                        /* The open menu takes the D-pad, OK and Back; releases pass through. Left and
+                         * Right as navigation keys do nothing there, not a step of the page behind */
+                        if (g_menu_open && ev.value != 0 &&
+                            (ui_menu_handle_key(ov_code) || nav_role == RF_NAV_ROLE_LEFT || nav_role == RF_NAV_ROLE_RIGHT))
+                            continue;
+                        /* Help takes the D-pad, OK and Back; other keys, such as volume, still act */
+                        if (!g_menu_open && ui_help_active() && ev.value != 0) {
+                            /* held or not, one press of OK sends one fix or answer */
+                            if (ev.value == 2 && ok_key) continue;
+                            if (ui_help_handle_key(ov_code)) continue;
+                        }
+                        /* The Sleep Timer screen too */
+                        if (!g_menu_open && ui_sleep_active() && ev.value != 0 && ui_sleep_handle_key(ov_code)) continue;
+                        /* The Apps picker too; an app in front takes the keys its manifest lists (its
+                           own codes, before the navigation roles below), and Back leaves it
+                           (remote_plugin_app.c); the rest goes on as always */
+                        if (!g_menu_open && ui_apps_active() && ev.value != 0 &&
+                            (ui_apps_handle_key(ov_code) || nav_role == RF_NAV_ROLE_LEFT || nav_role == RF_NAV_ROLE_RIGHT))
+                            continue;
+                        if (remote_plugin_app_key(ev.code, ev.value)) continue;
+                    }
 
                     /* OK (KEY_PROG1, the D-pad OK, Enter), or the activity's Select navigation key,
                        sends a device-page entry waiting for its confirm before the key can reach
@@ -1203,8 +1234,9 @@ int main(int argc, char **argv) {
                      * without touch, and in Settings and Pairing, the old keys for the roles left
                      * without one (nav_role_of_key()). With an app in front, a key it does not take
                      * goes to the Hub as always, role or not; only the Back role leaves the app
-                     * (docs/REMOTE_PLUGINS.md, Keys) */
-                    if (nav_role >= 0 && (nav_role == RF_NAV_ROLE_BACK || !remote_plugin_app_foreground())) {
+                     * (docs/REMOTE_PLUGINS.md, Keys). Behind a picture no page moves unseen: the Hub gets
+                     * those keys too, for the activity or the picture's source (PS5 Remote Play) */
+                    if (nav_role >= 0 && !remote_picture_active() && (nav_role == RF_NAV_ROLE_BACK || !remote_plugin_app_foreground())) {
                         nav_key_event(ev.code, nav_role, ev.value);
                         continue;
                     }

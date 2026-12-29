@@ -146,6 +146,10 @@ def main():
     log = os.path.join(os.environ.get("TMPDIR", "/tmp"), "test_plugin_datagrams_%d.log" % os.getpid())
     with HubHarness(port=PORT, log_path=log, dry_run=False) as hub:
         install_plugin(hub)
+        # PluginResponder plays the plugin: stopped, so that the Hub's 10 s watchdog does not try to
+        # start it. Each try removes the plugin's socket, and a command right after it got a 500.
+        st, res = hub.http_post("/api/plugins/action", {"id": PID, "action": "stop"})
+        check(st == 200, "the Hub leaves the plugin stopped", str((st, res)))
         sock = PluginResponder()
         try:
             st, status = hub.http_get("/api/status")

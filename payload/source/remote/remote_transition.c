@@ -136,12 +136,12 @@ screen_place_t screen_place(void) {
     p.overlay = g_is_syncing_config || g_is_ota_updating || ui_help_active() || ui_sleep_active() ||
                 g_key_hint_pending || g_link_panel_open || ui_charging_page_active();
     switch (g_current_view) {
-        case VIEW_ACTIVITIES: p.section = SECTION_HOME; p.depth = p.id == VIEW_MUSIC; break;
-        case VIEW_APP:        p.section = SECTION_HOME; p.depth = 2; break;
-        case VIEW_DEVICES:    p.section = SECTION_HOME; p.depth = 3; break;
-        case VIEW_NUMPAD:     p.section = SECTION_HOME; p.depth = 4; break;
-        case VIEW_GESTURES:   p.section = SECTION_HOME; p.depth = 4; break;
-        case VIEW_FAVORITES:  p.section = SECTION_HOME; p.depth = 5; break; /* after the number pad */
+        case VIEW_ACTIVITIES: p.section = SECTION_HOME; p.depth = home_page_index(p.id); break;
+        case VIEW_APP:        p.section = SECTION_HOME; p.depth = RF_ACT_PAGES_MAX; break;
+        case VIEW_DEVICES:    p.section = SECTION_HOME; p.depth = RF_ACT_PAGES_MAX + 1; break;
+        case VIEW_NUMPAD:     p.section = SECTION_HOME; p.depth = RF_ACT_PAGES_MAX + 2; break;
+        case VIEW_GESTURES:   p.section = SECTION_HOME; p.depth = RF_ACT_PAGES_MAX + 2; break;
+        case VIEW_FAVORITES:  p.section = SECTION_HOME; p.depth = RF_ACT_PAGES_MAX + 3; break; /* after the number pad */
         case VIEW_DEVICE_BROWSER:
             p.section = SECTION_DEVICES;
             /* the device list 0, the Home Assistant groups 1, a group 2; a device one deeper, the
@@ -230,8 +230,8 @@ static bool neighbour(int delta, bool vertical, ui_view_t *target) {
     if (g_current_view == VIEW_GESTURES || g_current_view == VIEW_PAIRING ||
         (g_current_view == VIEW_ACTIVITIES && home_layout_is_carousel()) ||
         g_current_view == VIEW_NOT_PAIRED) return false;
-    ui_view_t pages[8];
-    int cur = 0, n = ui_top_nav_pages(pages, 8, &cur);
+    ui_view_t pages[TOP_NAV_MAX];
+    int cur = 0, n = ui_top_nav_pages(pages, TOP_NAV_MAX, &cur);
     int next = cur + (delta < 0 ? 1 : -1);
     if (next < 0 || next >= n || pages[cur] != ui_current_page() || pages[next] == VIEW_NOT_PAIRED)
         return false;
@@ -458,7 +458,7 @@ transition_t transition_prepare(screen_place_t place) {
         memcpy(s_mark.id, s_shown_target, sizeof(s_mark.id));
     }
     if (!same && t == TRANSITION_REVEAL && s_last.section == SECTION_HOME &&
-        (s_last.id == VIEW_ACTIVITIES || s_last.id == VIEW_MUSIC) && !s_last.menu && !s_motion && !s_drag.direction && !g_has_wallpaper) {
+        home_page_index(s_last.id) >= 0 && !s_last.menu && !s_motion && !s_drag.direction && !g_has_wallpaper) {
         mark_t *m = &s_mark.start;
         if (home_icon_origin(g_switching_target_id, &m->x, &m->y, &m->size))
             memcpy(s_mark.id, g_switching_target_id, sizeof(s_mark.id));

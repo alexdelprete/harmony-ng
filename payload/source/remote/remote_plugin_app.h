@@ -58,6 +58,10 @@ const char *app_page_name(void);  /* its name, or that of the app the setting of
 bool app_page_open(void);         /* goes to the page; false when there is none */
 void app_page_toggle(void);       /* off, then each app that can be a page */
 
+/* This remote started the activity act_id, or the user opened it from the list: once it runs, the app it
+ * names (startApp in the remote map) opens over its first page, one time. That app ends with it. */
+void app_open_with(const char *act_id);
+
 /* Installed apps that show in the Apps picker (0 on the stock kernel) */
 int remote_plugin_app_count(void);
 void ui_apps_open(void);

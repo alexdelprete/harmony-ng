@@ -34,6 +34,7 @@
 #include "cJSON.h"
 #include "tweetnacl.h"
 #include "sha256.h"
+#include "rf_blob.h"
 
 static int g_failures;
 #define CHECK(cond, msg) do { if (!(cond)) { g_failures++; printf("  FAIL %s (line %d)\n", msg, __LINE__); } else { printf("  PASS %s\n", msg); } } while (0)
@@ -48,6 +49,11 @@ static int s_end_status = -1;
 void hub_led_show(int mode) { (void)mode; }
 void hub_led_show_failure(void) {}
 void hub_led_restore(void) {}
+rf_blob_result_t rf_blob_send_buf(const uint8_t *data, size_t len, uint8_t slot, uint8_t kind, uint8_t fmt,
+                                  const char *what, uint8_t *status_out, char *err, size_t err_sz) {
+    (void)data; (void)len; (void)slot; (void)kind; (void)fmt; (void)what; (void)status_out; (void)err; (void)err_sz;
+    return RF_BLOB_LOCAL;
+}
 int rf_set_power_mode(uint8_t mode) { (void)mode; return 0; }
 int rf_send_frame(rf_frame_t *f) { (void)f; return 0; }
 int rf_send_frame_acked(rf_frame_t *f, int timeout_ms) {
@@ -64,6 +70,16 @@ int rf_write_cmd(const uint8_t *cmd, size_t len) { (void)cmd; (void)len; return 
 void rf_pending_settings_sent(uint8_t slot) { (void)slot; }
 unsigned rf_radio_queued(uint8_t slot, uint32_t *reports) { (void)slot; if (reports) *reports = 0; return 0; }
 void rf_radio_queue_reset(uint8_t slot) { (void)slot; }
+bool rf_radio_pairs(void) { return false; }
+bool rf_radio_large(void) { return false; }
+int rf_send_ota_large(uint8_t slot, uint32_t idx, bool ack, const uint8_t *d, size_t sz) {
+    (void)slot; (void)idx; (void)ack; (void)d; (void)sz;
+    return -1;
+}
+int rf_send_ota_data_pair(uint8_t slot, uint32_t idx, bool ack, bool ack2, const uint8_t *d, size_t sz) {
+    (void)slot; (void)idx; (void)ack; (void)ack2; (void)d; (void)sz;
+    return -1;
+}
 int rf_wake_remote(uint8_t slot, int attempts) { (void)slot; (void)attempts; return 0; }
 int rf_send_ota_data(uint8_t slot, uint32_t idx, bool ack, const uint8_t *d, size_t sz) {
     (void)slot; (void)idx; (void)ack; (void)d; (void)sz; return 0;
@@ -81,6 +97,13 @@ void get_current_activity(char *out, size_t outlen) {
 }
 int is_activity_transitioning(void) { return 0; }
 int get_activity_target(char *out, size_t outlen) { if (outlen) out[0] = '\0'; return 0; }
+bool rf_blob_busy(void) { return false; }
+bool rf_config_push_active(void) { return g_config_push_running; }
+bool rf_keymap_volume_device(uint8_t slot, const char *act_id, char *out, size_t out_len) {
+    (void)slot; (void)act_id;
+    if (out_len) out[0] = '\0';
+    return false;
+}
 
 static void write_file(const char *path, const char *content) {
     FILE *f = fopen(path, "w");

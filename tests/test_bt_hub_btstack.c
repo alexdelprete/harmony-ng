@@ -25,6 +25,8 @@
  *     no answer is "timeout", one the Hub cancelled or a link it closed itself (disconnect_host,
  *     pairing mode) is "hub", another failure "failed", each with the time; a connected host
  *     shows none
+ *   - connect_host makes the host the one keys and reconnects go to when the running activity uses it
+ *     and does not use the one chosen before
  *   - a host whose link was lost is connected again when the running activity uses it, also when
  *     keys go to another host; one that closed its link itself, or that the activity does not use,
  *     is left alone */
@@ -762,6 +764,92 @@ static void test_try_limit(void) {
     CHECK(g_host_reconnect_active, "once the host has connected, the limit is gone");
 }
 
+/* "connect_host <addr> <seconds> once", which an activity start sends for a device without its own time */
+static void test_try_limit_once(void) {
+    printf("[-] the seconds of an activity start\n");
+    setup_hosts();
+    execute_btstack_cmd("connect_host 00:11:22:33:44:02 1 once");
+    CHECK(loop_for(ADDR_B) && g_hosts[1].try_until_ms, "the loop runs, with a limit");
+    usleep(1100 * 1000);
+    fire(&g_host_reconnect_timer);
+    host_open_failed(ADDR_B, 0, 0x04);
+    CHECK(!g_host_reconnect_active, "after the time it ends, also when a page fails later");
+    fifo_lines("TARGET 00:11:22:33:44:02\nCONSUMER 0223\n");
+    CHECK(loop_for(ADDR_B) && !g_hosts[1].try_until_ms, "a key after it: without a limit");
+
+    setup_hosts();
+    execute_btstack_cmd("connect_host 00:11:22:33:44:02 1 once");
+    execute_btstack_cmd("connect_host 00:11:22:33:44:02 0");
+    CHECK(loop_for(ADDR_B) && !g_hosts[1].try_until_ms, "a command to the device within the time takes the limit away");
+    execute_btstack_cmd("connect_host 00:11:22:33:44:02 1 once");
+    CHECK(loop_for(ADDR_B) && g_hosts[1].try_until_ms && !g_hosts[1].try_secs,
+          "a try without a limit that runs already gets the limit of the activity start");
+    fifo_lines("TARGET 00:11:22:33:44:02\nCONSUMER 0223\n");
+    CHECK(g_hosts[1].try_until_ms, "the key of a step of the start keeps it");
+    stop_host_reconnect();
+    rq_clear();
+
+    setup_hosts(); /* a device without a bdaddr: the host keys go to */
+    g_active_host_idx = 1;
+    execute_btstack_cmd("connect_host 1 once");
+    CHECK(loop_for(ADDR_B) && g_hosts[1].try_until_ms && !g_hosts[1].try_secs, "the same without an address");
+    stop_host_reconnect();
+    rq_clear();
+}
+
+/* Closes the link of the host at index i, as the host does */
+static void host_closes(int i) {
+    g_hosts[i].connected = false;
+    g_hosts[i].hid_cid = 0;
+    host_closed_reconnect();
+}
+
+static void test_activity_host(void) {
+    printf("[-] the host that keys and reconnects go to after an activity start\n");
+    write_file(DEVICES_FILE, "{\"devices\":[{\"id\":\"1\",\"type\":\"BT\",\"bdaddr\":\"00:11:22:33:44:01\"},"
+                             "{\"id\":\"2\",\"type\":\"BT\",\"bdaddr\":\"00:11:22:33:44:02\"}]}");
+    write_file(ACTIVITIES_FILE, "{\"activities\":[{\"id\":\"1\",\"deviceIds\":[\"2\"]},{\"id\":\"2\",\"deviceIds\":[\"1\",\"2\"]}]}");
+    write_file(HOST_TARGET_FILE, "bdaddr=00:11:22:33:44:03\n"); /* C was paired last */
+
+    setup_hosts();
+    g_active_host_idx = -1;
+    execute_btstack_cmd("connect_host 00:11:22:33:44:02 120 once");
+    stop_host_reconnect();
+    g_hosts[1].connected = true;
+    g_hosts[1].hid_cid = 0x42;
+    host_closes(1);
+    CHECK(loop_for(ADDR_B), "no key yet, B closes its link: B again, not C, the host paired last");
+
+    setup_hosts(); /* the last keys went to A, a host of the activity before */
+    execute_btstack_cmd("connect_host 00:11:22:33:44:02 120 once");
+    stop_host_reconnect();
+    g_hosts[1].connected = true;
+    g_hosts[1].hid_cid = 0x42;
+    host_closes(1);
+    CHECK(loop_for(ADDR_B), "the last keys went to A: B again too");
+
+    setup_hosts();
+    g_hosts[1].connected = true;
+    g_hosts[1].hid_cid = 0x42;
+    execute_btstack_cmd("connect_host 00:11:22:33:44:02 120 once");
+    CHECK(count_calls("hid_device_") == 0 && !g_host_reconnect_active && g_active_host_idx == 1,
+          "B is connected already: its link is left alone, and it is chosen");
+
+    setup_hosts();
+    snprintf(s_activity, sizeof(s_activity), "2");
+    execute_btstack_cmd("connect_host 00:11:22:33:44:02 120 once");
+    CHECK(g_active_host_idx == 0, "the activity uses A as well: the choice stays");
+
+    setup_hosts();
+    execute_btstack_cmd("connect_host 00:11:22:33:44:03 0");
+    CHECK(g_active_host_idx == 0, "a host the activity does not use is connected, not chosen");
+    stop_host_reconnect();
+    rq_clear();
+    unlink(ACTIVITIES_FILE);
+    unlink(DEVICES_FILE);
+    unlink(HOST_TARGET_FILE);
+}
+
 static void test_link_ends(void) {
     printf("[-] link ends for the device state\n");
     char st[4096], hj[512];
@@ -978,6 +1066,8 @@ int main(void) {
     test_files();
     test_hosts();
     test_try_limit();
+    test_try_limit_once();
+    test_activity_host();
     test_link_ends();
     test_link_lost();
     test_live_keyboard();

@@ -212,6 +212,10 @@ static const char * const g_remote_strings[STR_COUNT][REMOTE_LANG_COUNT] = {
     { "Icon", "Symbol", "Icone", "Icoon", "Icono", "Icona", "סמל" },
     /* STR_BATTERY_PERCENT */
     { "Percent", "Prozent", "Pourcent", "Procent", "Porcentaje", "Percentuale", "אחוזים" },
+    /* STR_BATTERY_FILLED */
+    { "Filled + %", "Gefuellt + %", "Remplie + %", "Gevuld + %", "Rellena + %", "Riempita + %", "ממולא + %" },
+    /* STR_BATTERY_LEVEL_NUMBER */
+    { "Icon + %", "Symbol + %", "Icone + %", "Icoon + %", "Icono + %", "Icona + %", "סמל + %" },
     /* STR_BATTERY_VOLTAGE */
     { "Battery Voltage", "Akkuspannung", "Tension batterie", "Batterijspanning", "Voltaje de bateria", "Tensione batteria", "מתח סוללה" },
     /* STR_SUSPEND_RAM */
@@ -697,6 +701,8 @@ static const char * const g_remote_strings[STR_COUNT][REMOTE_LANG_COUNT] = {
     { "Remote RF", "Fernbed. RF", "RF telecom.", "Afstandsb. RF", "RF mando", "RF telecom.", "אלחוט השלט" },
     /* STR_APP_PAGE: the app of that name as a main page; %s its name */
     { "%s page", "%s-Seite", "Page %s", "%s-pagina", "Pagina %s", "Pagina %s", "דף %s" },
+    /* STR_MUTED: in place of the volume, short */
+    { "Muted", "Stumm", "Muet", "Gedempt", "Silencio", "Muto", "מושתק" },
 };
 
 /* Match the effective language: an English fallback must use English geometry too. */

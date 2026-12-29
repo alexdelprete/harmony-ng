@@ -328,6 +328,31 @@ int main(void) {
     write_file(s_act_path, "-1\n");
     refusal("favorite-list with nothing running: no_activity", "/api/rf/favorite-list", "{\"slot\":1}", "no_activity");
 
+    /* An answer for a remote's app is JSON in a JSON string: at the 4 KB an app may get, its quotes make
+     * the request twice as long. It arrives whole; any other route keeps to 4 KB. */
+    static char text[RF_PLUGIN_MSG_MAX + 2], req[3 * RF_PLUGIN_MSG_MAX];
+    for (int len = RF_PLUGIN_MSG_MAX; len <= RF_PLUGIN_MSG_MAX + 1; len++) {
+        memset(text, '"', (size_t)len);
+        text[len] = '\0';
+        cJSON *b = cJSON_CreateObject();
+        cJSON_AddStringToObject(b, "plugin", "music-library-16");
+        cJSON_AddStringToObject(b, "message", text);
+        expect(cJSON_PrintPreallocated(b, req, sizeof(req), 0) && strlen(req) > 2 * RF_PLUGIN_MSG_MAX, "the request is built", "");
+        cJSON_Delete(b);
+        g_stub_sent_len = 0;
+        o = post("/api/rf/plugin-send?slot=1", req, &st, raw, sizeof(raw));
+        if (len == RF_PLUGIN_MSG_MAX)
+            expect(st == 200 && o && is_ok(o) && g_stub_sent_len == 17 + RF_PLUGIN_MSG_MAX &&
+                   memcmp(g_stub_sent + 17, text, RF_PLUGIN_MSG_MAX) == 0,
+                   "plugin-send: a message of 4 KB, all quotes, whole", raw);
+        else
+            expect(st == 400 && g_stub_sent_len == 0, "plugin-send: one byte more is refused", raw);
+        cJSON_Delete(o);
+    }
+    o = post("/api/rf/key-run", req, &st, raw, sizeof(raw));
+    expect(st == 413, "another route keeps to 4 KB", raw);
+    cJSON_Delete(o);
+
     /* hub_rf's own requests to the daemon: an answer larger than its usual buffer comes whole to a
      * caller with room for it (the fixes of Help), and cut to a caller without */
     pthread_t big;

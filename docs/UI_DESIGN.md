@@ -102,6 +102,10 @@ the running card; text on primary, on primary container and on the power contain
 5.8:1; `--live`, `--warning` and `--error` as text on a card are above 5:1. `--outline` on
 canvas is 4.1:1 (dark) and 4.5:1 (light), enough for borders, not used for text.
 
+Targets: at least 4.5:1 for text, 3:1 for borders and marks. A theme imported from a file is checked
+against them before it is applied, on the pairs the app draws (`theme-contrast.ts`, which Dark and
+Light pass). Below a target the app names the parts that are hard to read, and the user decides.
+
 ### 3.2 Rules
 
 - **Primary** is for the one main action of a screen, the selected tab and section labels. It is
@@ -377,7 +381,8 @@ sent with that device's "It's off".
   buttons (the page of the paired remote's keys), Move up and Move down. "Power Off" has the same
   row, whose `>` opens its steps.
 - **Editor** (six steps, section 10.2): Name and icon, Devices and roles, Inputs, Buttons,
-  Steps, Review. Buttons picks the device of each control role (volume, navigation, playback,
+  Steps, Review. Name and icon also has the activity's page on touchscreen remotes, typed or picked
+  from the pages in use (on a Hub with `activity_pages`). Buttons picks the device of each control role (volume, navigation, playback,
   channels, numbers) for the paired Harmony remotes; the web remote's keypad follows the same
   choice, under a key changed in "Edit web remote" (section 7.3). Steps, which can
   be left empty, is the full sequence editor of the turn-on and turn-off steps: steps with
@@ -404,6 +409,19 @@ sent with that device's "It's off".
   that nothing ends, or for a state the device cannot show, shows as an error, in the folded
   line too, and as a warning of the review step. A device's own turn-on and turn-off steps have
   the same line, and the transition preview shows the rules under each step.
+- **Suggested wait** (same Hubs): a command step without a rule of its own, followed by a fixed wait of at
+  least a second (its own and the Delay steps right after it), has a line above its rules when the
+  device's state can show what the command did: how long the Hub only waits now, what it can also wait
+  for, and "Also wait for the state". A click sets that condition, for at most 45 seconds, and unfolds the
+  rules; nothing changes before the click, and nothing is stored before Save. The fixed wait stays: a
+  device can need it after it says that it is on. The step's own runs from the command, beside the wait for
+  the state; a Delay step runs once the state shows, but after the Switched point from the command too.
+  Suggested for a power command and for an input of the device's list, and only while the device's source,
+  as saved, shows its power, or its input; Off only while it shows Off, since a device that leaves the
+  network when it goes off never does. Not suggested: a power command that another one to the same device
+  follows in the list (a projector that goes off at the second press); a power toggle outside the device's
+  own turn-on and turn-off steps, where the way it leads is not sure; the power of a device known by its
+  Bluetooth link, and Off by a network check, which show the change too late.
 - **Condition step** (Hubs with the capability `step_conditions`, activity sequences only): "Add a
   condition" below the list adds one, first with "was this device on when the switch began?" for a
   device whose state the Hub knows. Its card has, from top to bottom: the state (device, "Is" or "Is
@@ -460,7 +478,10 @@ sent with that device's "It's off".
   creators: `learn`, `paste`, `archive`, `community`): it stays open from one command to the next,
   and a "Done" bar at the bottom leaves it.
 - **Device settings:** power (discrete, toggle, none; always on), warm-up times, inputs, state
-  source, key repeat. A list page with a Save bar (section 10.2).
+  source, linked devices, key repeat. A list page with a Save bar (section 10.2). Linked devices
+  (`docs/API.md` 3.12) lists the devices this one works together with, each with Remove; "Link a
+  device" opens a sheet to tick them, which says why one cannot be ticked: it has 16 links, or this
+  device has. A line says that a link only shares the state and never switches anything.
 - **Tools:** IR lab (send and compare codes), Send all (walk a command list with a gap, stop
   any time), capture monitor.
 
@@ -481,12 +502,13 @@ A list of groups; each row has an icon tile, a title, one line of status and a c
 | Backup | "Last backup 3 days ago" | download, restore, rolling backups |
 | System | "Uptime 4 d · 2 MB free" | status, storage, services, logs, reboot |
 | Hubs | "Living room" | known Hubs, discover, switch (wrapped apps and multi-Hub users) |
-| App | theme, language | theme (system, dark, light, Signature, then the Hub's app theme plugins, docs/PLUGINS.md), language, phone home screen, control layout, about (version, licences, support, legacy web UI); haptics once the native shell offers them |
+| App | theme, language | theme (system, dark, light, Signature, then the Hub's app theme plugins and one theme imported from a file, docs/PLUGINS.md), language, phone home screen, control layout, about (version, licences, support, legacy web UI); haptics once the native shell offers them |
 
 **The remotes' page** ("Edit remotes", `#/settings/remotes/<slot>/buttons/<activity>`): one tab per
-paired remote, the Bluetooth remote's included, which keeps the activity. Under it, the drawing of
-the remote with its keys, then its settings (brightness, timeout, night window, theme, language,
-standby), with one Save bar for both. Below 840 px keys and settings are two tabs.
+paired remote, the Bluetooth remote's included, which keeps the activity. Each has a remote icon, so
+that two tabs do not read as a switch. Under them, the drawing of the remote with its keys, then its
+settings (brightness, timeout, night window, theme, language, standby), with one Save bar for both.
+Below 840 px keys and settings are two tabs.
 `#/settings/remotes/<slot>` opens the page on the settings. Another remote or another page asks
 about unsaved changes; Back leaves the remotes, whatever tabs were opened. "Copy from" takes another
 slot's map, settings or both, which the Hub copies at once, or the keys of the activity's web remote,
@@ -513,7 +535,7 @@ which fill the page until Save (`BUTTON_EDITING_DESIGN.md` 4.5).
 | Badge | 12 px label in a small pill: IR, Bluetooth, Network, Plugin, Home Assistant; "Admin" on admin-only rows |
 | Chip | 32 px pill; state chips (read only) and filter chips (pressed state) |
 | Buttons | filled (primary), tonal (primary container), outlined, text, all pills 40 to 52 px high; round icon button 48 px; power button on the power container |
-| Segmented tabs | pill track on `--key`, selected segment on `--primary-container` |
+| Segmented tabs | pill track on `--key` that ends after its last tab (full width when the tabs take more than one row), selected segment on `--primary-container`; a tab may have a 20 px icon before its label, filled when selected |
 | Field | label above, 8 px radius, outline border, hint or error below; password fields have a show toggle |
 | Switch row | a row whose trailing control is a switch; the whole row toggles |
 | Radio rows | one choice among rows in a group |

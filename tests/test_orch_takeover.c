@@ -46,6 +46,9 @@
  *     once and again at the end of the warm-up, any other one only then; a next request plans both anew
  * 24. a discrete power on and an input command are sent whatever the state says, only the warm-up goes; a
  *     state that was late: the input command again. Built with ORCH_SKIP_DISCRETE=1 too, without this one
+ * 25. the Bluetooth hosts of the activity a transition ends in are connected, after its last close; those
+ *     of an activity that was only passed through are not. Also when it is the activity that ran before,
+ *     and when the next transition has begun before the main loop read the event
  */
 #include <time.h>
 #include <pthread.h>
@@ -361,6 +364,9 @@ int hw_device_bt_host_inst(const char *id, char *out, size_t len, char *inst) {
     return hw_device_bt_host(id, out, len);
 }
 int hw_device_bt_disconnect(const char *id) { rec("send %s/close", id); return 0; }
+int hw_device_bt_connect(const char *id) { rec("connect %s", id); return 0; }
+void hw_bt_step_key(const char *device_id, const char *addr, const char *inst) { (void)device_id; (void)addr; (void)inst; }
+int hw_bt_connect_command(const char *id, const char *addr, const char *inst) { (void)addr; (void)inst; rec("connect %s", id ? id : "default"); return 0; }
 
 cJSON *device_state_entries(const char *device) {
     cJSON *arr = cJSON_CreateArray();
@@ -377,17 +383,29 @@ cJSON *device_state_entries(const char *device) {
 /* ---- driving ------------------------------------------------------------------------------------- */
 static int busy_or_sending(void) { return orch_is_busy() || orch_is_sending(); }
 
+/* the event bus calls the orchestrator's own sink, as the main loop does after its pass */
+static void read_events(void) {
+    for (int i = 0; i < s_nevents; i++) {
+        hub_event_t ev = {.type = HUB_EV_ACTIVITY_STATE, .payload = s_events[i]};
+        orch_event_sink(&ev, NULL);
+        cJSON_Delete(s_events[i]);
+    }
+    s_nevents = 0;
+}
+
 /* passes until text was recorded (its command is out), or for ms */
 static void run_to(const char *text) {
     int had = count(text);
     for (int i = 0; i < 60000 && count(text) == had; i++) {
         orch_tick();
+        read_events();
         if (count(text) == had) s_now_ms++;
     }
 }
 static void run_ms(int ms) {
     while (ms-- > 0) {
         orch_tick();
+        read_events();
         s_now_ms++;
     }
 }
@@ -3581,6 +3599,93 @@ static void t_discrete(void) {
 }
 #endif
 
+/* the host's last connect is after its last close */
+static int connected_last(const char *id) {
+    char open_rec[40], close_rec[40];
+    int up = 0;
+    snprintf(open_rec, sizeof(open_rec), "connect %s", id);
+    snprintf(close_rec, sizeof(close_rec), "send %s/close", id);
+    for (int i = 0; i < s_nrec; i++) {
+        if (strcmp(s_rec[i].text, open_rec) == 0) up = 1;
+        else if (strcmp(s_rec[i].text, close_rec) == 0) up = 0;
+    }
+    return up;
+}
+
+/* S from off, up to its Switched marker; the main loop has not read that event yet */
+static void s_just_reached(void) {
+    from("-1");
+    go("S");
+    for (int i = 0; i < 60000 && !in("S"); i++) {
+        orch_tick();
+        s_now_ms++;
+    }
+}
+
+/* until the transition is over and the main loop has read its last event */
+static void run_out_and_read(void) {
+    run_out();
+    run_ms(2);
+}
+
+static void t_bt_hosts(void) {
+    printf("[-] 25. the Bluetooth hosts of the activity the Hub ends up in\n");
+    s_events_kept = 1;
+    from("-1");
+    go("S");
+    run_out_and_read();
+    check(count("connect spk") == 1, "a start from off: its host is connected, once");
+
+    rec_clear();
+    go("-1");
+    run_to("send spk/close");
+    go("S");
+    run_out_and_read();
+    check(in("S") && count("send spk/close") == 1 && connected_last("spk"),
+          "a power off taken back after the link was closed: connected again");
+
+    rec_clear();
+    go("C");
+    run_to("send spk/close");
+    go("S");
+    run_out_and_read();
+    check(in("S") && count("send spk/close") == 1 && connected_last("spk") && count("connect lamp") == 0,
+          "a switch taken back: the same, and nothing of the activity it did not reach");
+
+    rec_clear();
+    go("S");
+    run_out_and_read();
+    check(count("connect spk") == 1, "S again while it runs: its host is asked for again");
+
+    s_just_reached();
+    check(go("C") == 0, "a switch to C right after the Switched marker of S");
+    run_out_and_read();
+    check(in("C") && count("connect spk") == 0 && count("connect lamp") == 1, "the host of S is left alone, those of C are not");
+
+    s_just_reached();
+    check(orch_restart_activity("S", 0, NULL, 0) == 0, "a restart right after the Switched marker");
+    run_out_and_read();
+    check(in("S") && count("connect spk") == 1, "its host is connected at the end of the restart");
+
+    s_just_reached();
+    orch_toggle_t tg[4];
+    size_t n = 0;
+    check(orch_repair_activity("S", 0, tg, 4, &n, NULL, 0, NULL, NULL, 0) == 0, "Help right after the Switched marker");
+    run_out_and_read();
+    check(in("S") && count("connect spk") == 1, "its host is connected at the end of Help");
+
+    from("K");
+    go("C");
+    run_to("send cast/PowerOff");
+    orch_cancel();
+    run_ms(3000);
+    check(in("K") && count("send cast/close") == 0, "a switch cancelled before it closed the link of K's host");
+    go("K");
+    run_out_and_read();
+    check(in("K") && count("send cast/close") == 1 && connected_last("cast"), "K again, which closes that link: connected after it");
+    s_events_kept = 0;
+}
+
 int main(void) {
     sandbox_make();
     s_acts = cJSON_Parse("{\"activities\":[{\"id\":\"A\"},{\"id\":\"B\"},{\"id\":\"C\"},{\"id\":\"S\"},{\"id\":\"M\"},{\"id\":\"H\"},{\"id\":\"T\"},{\"id\":\"D\"},{\"id\":\"R\"},{\"id\":\"X\"},{\"id\":\"Y\"},{\"id\":\"P\"},{\"id\":\"K\"},{\"id\":\"Q\"}]}");
@@ -3615,6 +3720,7 @@ int main(void) {
 #if !ORCH_SKIP_DISCRETE
     t_discrete();
 #endif
+    t_bt_hosts();
     orch_cancel();
     check(sandbox_remove(), "every file the orchestrator wrote was in the test's own folder, under a known name");
     cJSON_Delete(s_acts);

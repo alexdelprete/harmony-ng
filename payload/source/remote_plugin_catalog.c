@@ -181,6 +181,14 @@ static cJSON *clean_entry(const cJSON *p, const char *repo, int verified) {
         if (cJSON_IsString(x) && strlen(x->valuestring) < 32 && cJSON_GetArraySize(pa) < RPKG_PERMISSIONS_MAX)
             cJSON_AddItemToArray(pa, cJSON_CreateString(x->valuestring));
     }
+    const cJSON *hub = cJSON_GetObjectItemCaseSensitive(p, "plugins");
+    if (cJSON_IsArray(hub)) {
+        cJSON *ha = cJSON_AddArrayToObject(e, "plugins");
+        cJSON_ArrayForEach(x, hub) {
+            if (cJSON_IsString(x) && strlen(x->valuestring) < 64 && cJSON_GetArraySize(ha) < RPKG_PLUGINS_MAX)
+                cJSON_AddItemToArray(ha, cJSON_CreateString(x->valuestring));
+        }
+    }
     cJSON_AddStringToObject(e, "repository", repo);
     cJSON_AddBoolToObject(e, "verified", verified);
     return e;

@@ -756,6 +756,10 @@ static void note_client_rx(int client_fd) {
     pthread_mutex_unlock(&g_clients_lock);
 }
 
+void ws_client_not_read(int client_fd) {
+    note_client_rx(client_fd);
+}
+
 /* The frame each client is in the middle of sending. ws_read_frame() runs on the main loop and
  * takes only the bytes that are there: it used to wait in recv() for the rest of a frame, so a
  * client sending one byte every few seconds stopped the Hub (no HTTP accept, no other client,

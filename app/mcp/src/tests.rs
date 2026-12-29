@@ -2038,7 +2038,7 @@ fn a_slot_map_read_and_saved_back_keeps_every_field() {
             "12": {
                 "navKeys": {"up":"RockerUp","down":"RockerDown","select":"Ha1"},
                 "deviceOrder": ["8"],
-                "startPage": "numpad", "numpadDevice": "8", "favoritesEnabled": true,
+                "startPage": "numpad", "startApp": "roon", "numpadDevice": "8", "favoritesEnabled": true,
                 "VolumeUp": {"action":"device_cmd","deviceId":"8","command":"VolumeUp","longPressMs":700,"doublePressMs":300,
                     "longPress": {"action":"start_activity","targetActivity":"13"},
                     "doublePress": {"action":"sleep_timer","minutes":30}},

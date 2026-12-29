@@ -86,6 +86,10 @@ void device_state_view(const char *device, device_view_t *v);
 /* The Bluetooth link to a host, whatever the state source of its device is: 1 up, 0 down, -1 unknown
  * (hub_btstack is not running, or has not said yet) */
 int device_state_link(const char *bdaddr);
+/* A device needs close_ms to end its connection after the Hub closed the link: how much of that is to come
+ * when the Hub closes it now. close_ms for a link that is up, the rest for one the Hub closed just now,
+ * 0 for any other. */
+uint32_t device_state_link_close_rest(const char *bdaddr, uint32_t close_ms);
 
 /* A command that switches the device's power or its input goes out now (hw_action.c, every origin).
  * ha_device: the HomeAssistant device a Combined device's "ha" command goes to, NULL none: it counts

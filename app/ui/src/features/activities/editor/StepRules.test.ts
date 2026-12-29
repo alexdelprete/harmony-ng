@@ -2,7 +2,9 @@ import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ActivityStep, Device } from '../../../lib/services/types';
-import { commandStep, switchedStep } from '../sequence';
+import { deviceStateOnFixture } from '../../../test/fixtures/deviceState';
+import SequenceListHost from '../../../test/harness/SequenceListHost.svelte';
+import { commandStep, delayStep, switchedStep } from '../sequence';
 import SequenceList from './SequenceList.svelte';
 import StepRow from './StepRow.svelte';
 
@@ -319,5 +321,59 @@ describe('StepRules', () => {
     const [before, after] = screen.getAllByRole('combobox', { name: 'If it fails', hidden: true });
     expect(before).toHaveAccessibleDescription(/^The steps left are not sent/);
     expect(after).toHaveAccessibleDescription(/^The background steps left are not sent/);
+  });
+});
+
+describe('the suggested wait', () => {
+  const on = { ...commandStep('3', 'PowerOn'), delay: 500 };
+  const seen: Device = { ...tv, commands: ['PowerOn'], stateSource: 'ha' };
+  const states = { 3: { ...deviceStateOnFixture, device: '3' } };
+  const list = (props: { rules?: boolean; steps?: ActivityStep[] } = {}) => {
+    const onsteps = vi.fn<(steps: ActivityStep[]) => void>();
+    const steps = [on, delayStep(3000)];
+    render(SequenceListHost, { steps, devices: [seen], states, rules: true, onsteps, ...props });
+    return onsteps;
+  };
+  const take = () => screen.queryByRole('button', { name: 'Also wait for the state' });
+
+  it('says what changes, and is taken with a click that keeps the delays', async () => {
+    const onsteps = list();
+    expect(take()).toHaveAccessibleDescription(
+      'After this command the Hub only waits 3.5 s. It can also wait until the device’s state shows “On”, for 45 s at most. The fixed wait stays.',
+    );
+    expect(onsteps).not.toHaveBeenCalled();
+
+    await userEvent.click(take()!);
+    expect(onsteps).toHaveBeenCalledExactlyOnceWith([
+      { ...on, complete: 'verified', verify: { condition: 'on', timeout_ms: 45000 } },
+      delayStep(3000),
+    ]);
+    expect(take()).toBeNull();
+    // What it set shows at once, and the keyboard goes on from there.
+    expect(document.querySelector('details')).toHaveAttribute('open');
+    expect(document.querySelector('summary')).toHaveFocus();
+
+    await userEvent.selectOptions(done(), 'Once the command is sent');
+    expect(onsteps).toHaveBeenLastCalledWith([on, delayStep(3000)]);
+    expect(take()).not.toBeNull();
+  });
+
+  it('is offered in a branch of a condition too', () => {
+    const input = { ...commandStep('3', 'InputHdmi1'), delay: 2000 };
+    const inputs = [{ name: 'HDMI 1', command: 'InputHdmi1' }];
+    render(SequenceListHost, {
+      steps: [{ type: 'If', then: [input], else: [] }],
+      devices: [{ ...seen, commands: ['InputHdmi1'], inputs }],
+      states: { 3: { ...states[3], input: 'TV' } },
+      rules: true,
+      conditions: true,
+      onsteps: vi.fn(),
+    });
+    expect(take()).toHaveAccessibleDescription(/shows “Input HDMI 1”/);
+  });
+
+  it('is absent on a Hub without the rules', () => {
+    list({ rules: false });
+    expect(take()).toBeNull();
   });
 });

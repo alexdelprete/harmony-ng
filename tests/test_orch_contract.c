@@ -211,6 +211,7 @@ static void begin(const char *title, const char *act) {
     pthread_mutex_unlock(&g_act_lock);
     queue_unlock();
     s_still_ms = 0;
+    s_plugin_req = "";
     rec_clear();
 }
 static orch_step_t *cmd(plan_t *p, const char *dev, const char *name, int complete, int on_fail, int retry) {
@@ -704,6 +705,68 @@ static void test_tail(void) {
     check_sends("send amp/Slow | send tv/PowerOff", "the tail is dropped");
 }
 
+/* A macro of Check (stopOnError), a wait and Key, then tv/Next: on the main track, or on the start's tail */
+static void macro_plan(int tail) {
+    plan_t *p = plan("-1", "A");
+    if (tail) main_step(p, STEP_ACT_SWITCHED, NULL, NULL, 0);
+    orch_step_t *s[3];
+    static const char *const names[] = {"Check", "Key", "Next"};
+    for (int i = 0; i < 3; i++) {
+        s[i] = tail ? tail_step(p, 4, 100 * (uint32_t)i, "tv", names[i], 20) : cmd(p, "tv", names[i], NONE, NONE, 0);
+        if (i < 2) s[i]->macro_group = 7;
+    }
+    s[0]->macro_stop = 1;
+    if (!tail) main_step(p, STEP_ACT_SWITCHED, NULL, NULL, 0);
+}
+
+static void test_macro_stop(void) {
+    for (int tail = 0; tail < 2; tail++) {
+        begin(tail ? "a stopOnError step on a tail: refused" : "a stopOnError step: refused by its plugin", "-1");
+        macro_plan(tail);
+        s_plugin_req = "1";
+        on("Check", 0, 0, 250, "failed", "not needed");
+        go("A");
+        wait_for(NULL, 5000);
+        check_sends("send tv/Check | send tv/Next", "the rest of its macro is not sent, the sequence goes on");
+
+        begin("taken late", "-1");
+        macro_plan(tail);
+        s_plugin_req = "1";
+        on("Check", 0, 0, 400, "acked", NULL);
+        go("A");
+        wait_for(NULL, 5000);
+        check_sends("send tv/Check | send tv/Key | send tv/Next", "the macro goes on");
+        check(at("send tv/Key") >= 400, "after the reply");
+        check(!tail || at("send tv/Next") - at("send tv/Key") >= 95, "with its gaps");
+
+        begin("the plugin never answers", "-1");
+        macro_plan(tail);
+        s_plugin_req = "1";
+        on("Check", 0, 0, 400, "sent", "no reply from the plugin"); /* plugin_ipc.c's limit for a reply */
+        go("A");
+        wait_for(NULL, 5000);
+        check_sends("send tv/Check | send tv/Key | send tv/Next", "not failed: the macro goes on");
+        check(at("send tv/Key") >= 400 && at("send tv/Key") < ORCH_ACK_MAX_MS, "when the wait for the reply ends");
+
+        begin("no result at all", "-1");
+        macro_plan(tail);
+        s_plugin_req = "1";
+        on("Check", 0, 0, 0, NULL, NULL);
+        go("A");
+        wait_for(NULL, 5000);
+        check_sends("send tv/Check | send tv/Key | send tv/Next", "not failed either");
+        check(at("send tv/Key") >= ORCH_ACK_MAX_MS, "after the longest wait for an acknowledgement");
+
+        begin("another transport", "-1");
+        macro_plan(tail);
+        on("Check", 0, 0, 400, "failed", "HTTP 500");
+        go("A");
+        wait_for(NULL, 5000);
+        check_sends("send tv/Check | send tv/Key | send tv/Next", "its answer is not looked at");
+        check(soon("send tv/Key", 400), "nor waited for");
+    }
+}
+
 static void test_job(void) {
     orch_device_power_info_t info;
     begin("a device-power job whose command is refused", "-1");
@@ -946,6 +1009,19 @@ static void test_verified(void) {
         wait_for(NULL, 5000);
         check(count(up ? "frame 1 verified" : "frame 1 failed (no Bluetooth link) error=-1") == 1,
               up ? "up: verified" : "down: failed");
+    }
+    for (int late = 0; late < 2; late++) {
+        begin(late ? "a power off, then the link goes down" : "a power off after the Hub closed the link (#1268)", "-1");
+        s = verified(STEP_VERIFY_OFF, late ? 4000 : 200, STEP_ON_FAIL_RETRY, ORCH_RETRY_YES);
+        snprintf(s->command_name, sizeof(s->command_name), "PowerOff");
+        s->power_dir = ORCH_DIR_OFF;
+        dev_says_at("tv", late ? 1 : -1, "", stub_now_ms() - 5000, 1);
+        go("A");
+        wait_for("frame 1 waiting", 1000);
+        if (late) dev_says_at("tv", -1, "", stub_now_ms() + 1, 1);
+        wait_for(NULL, 5000);
+        check(count(late ? "frame 1 verified" : "frame 1 sent (device state unknown)") == 1,
+              late ? "verified" : "nobody knows, and it is not sent again");
     }
     begin("a link that was up before the wake key", "-1");
     verified(STEP_VERIFY_LINK, 4000, NONE, 0);
@@ -1250,6 +1326,7 @@ int main(void) {
     test_replaced();
     test_requests();
     test_tail();
+    test_macro_stop();
     test_job();
     test_loaded();
     test_verified();

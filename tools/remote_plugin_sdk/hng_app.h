@@ -63,7 +63,7 @@ typedef struct {
     int fd;
     uint16_t *canvas;       /* HNG_CANVAS_BUFFERS images */
     int back;               /* the buffer to draw next */
-    bool busy[HNG_CANVAS_BUFFERS]; /* sent, not yet copied by remote_ui */
+    bool busy[HNG_CANVAS_BUFFERS]; /* sent, not yet given back by remote_ui */
     int width, height;
     bool rtl;
     const char *id, *lang, *data_dir, *entry, *args;
@@ -125,7 +125,7 @@ static inline void hng_close_to(hng_app_t *a, int where) {
 
 static inline void hng_close(hng_app_t *a) { hng_close_to(a, HNG_EXIT_BACK); }
 
-/* The buffer to draw the next frame in, NULL while remote_ui still copies both */
+/* The buffer to draw the next frame in, NULL while remote_ui still has both */
 static inline uint16_t *hng_canvas(hng_app_t *a) {
     if (!a->canvas || a->busy[a->back]) return NULL;
     return a->canvas + (size_t)a->back * HNG_SCREEN_W * HNG_SCREEN_H;

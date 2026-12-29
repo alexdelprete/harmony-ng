@@ -121,6 +121,9 @@ int device_state_link(const char *bdaddr) {
     pthread_mutex_unlock(&s_dev_lock);
     return up;
 }
+uint32_t device_state_link_close_rest(const char *bdaddr, uint32_t close_ms) {
+    return device_state_link(bdaddr) == 1 ? close_ms : 0;
+}
 
 #if ORCH_STUB_IFS
 int config_activity_problem(const cJSON *activity, char *why, size_t why_len) { (void)activity; (void)why; (void)why_len; return 0; }

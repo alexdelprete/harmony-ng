@@ -39,7 +39,7 @@ int hw_macro_start(const char *device_id, const cJSON *macro_cmd);
  * macro started over MQTT. NULL (the unit tests): the login of the context that started it. */
 void hw_macro_set_mqtt_login(int (*fn)(void));
 
-/* Advance all active device macros (called from hub_daemon main loop). */
+/* Advance all active device macros (called on hub_daemon's clients' thread, cmd_worker.h). */
 void hw_macro_tick(void);
 
 /* Cancel all running device macros and release any active step hold. */

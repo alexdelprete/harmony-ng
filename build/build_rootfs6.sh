@@ -48,9 +48,9 @@ STAGE="${STAGE:-$HOME/kbuild6/rootfs}"
 # sources in the same build folder (WORK, STAGE) are then the same bytes, and install_kernel6.py /
 # deploy_hub.py (which compare the Hub's partitions with these images) write nothing when only the
 # build time would differ. Not reached: the same bytes from another folder or compiler (the vDSO's
-# debug information and the modules hold the folder; the kernel banner the compiler version), and
-# for the root image another build day (payload/bin/hub_util holds its build day,
-# build/compile_all.sh HUB_BUILD_DATE_UTC).
+# debug information and the modules hold the folder; the kernel banner the compiler version). The
+# root image also holds hub_util, whose build day comes from the same commits (build/compile_all.sh
+# UTIL_DATE).
 if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
     SOURCE_DATE_EPOCH="$(git -C "$REPO_ROOT" log -1 --format=%ct -- build/kernel6 build/build_kernel6.sh \
         build/build_rootfs6.sh payload/scripts/update.sh 2>/dev/null || true)"
@@ -186,7 +186,8 @@ tar -xJf "$REGDB_TAR" -O "$REGDB/regulatory.db.p7s" > usr/lib/kernel6/firmware/r
 # MT7610U (mt76x0u) mediatek/mt7610u.bin, MT7612U (mt76x2u) mt7662.bin and mt7662_rom_patch.bin,
 # the Realtek ones (rtw88) rtw88/rtw8821c_fw.bin, rtw8821a_fw.bin, rtw8812a_fw.bin,
 # rtw8822b_fw.bin, rtw8822c_fw.bin. usb-wifi6 (Wi-Fi 6 and 7): MT7921AU (mt7921u), MT7925
-# (mt7925u), RTL8851BU and RTL8852BU (rtw89). From a linux-firmware release tag, each file
+# (mt7925u), RTL8851BU and RTL8852BU (rtw89). usb-bluetooth: btrtl and btmtk; the config files of
+# RTL8851BU and RTL8852BU are links to the RTL8761BU one. From a linux-firmware release tag, each file
 # checked. In its package (firmware/; rc.sh links them into the firmware path), else in the image.
 LINUX_FW_TAG=20250311
 FW_DIR="$HOME/kbuild6/linux-firmware-$LINUX_FW_TAG"
@@ -220,6 +221,16 @@ usb-wifi6 df9b9e5d16ee5ddd8eae28f3773be35732cdf0f42103f6a0b162ea35f20fa567 media
 usb-wifi6 fbe27d2fe3081f003c5ae14dfe7ea491fab0348d31770478a326c73f5c96a66b mediatek/mt7925/WIFI_MT7925_PATCH_MCU_1_1_hdr.bin mediatek/mt7925/WIFI_MT7925_PATCH_MCU_1_1_hdr.bin
 usb-wifi6 f0980b436211f08682666777161db844f020c7c01f4d5864792f9ad8ee2ffd0a rtw89/rtw8851b_fw.bin rtw89/rtw8851b_fw.bin
 usb-wifi6 81c146406dce47cfdf719f88d0fdb13b75cfb651226650722280ab81f7e331f2 rtw89/rtw8852b_fw-1.bin rtw89/rtw8852b_fw-1.bin
+usb-bluetooth 1d7a9597349ad89344fa16c1913d3e39e9a12e966e417ca16871bc79bbe59edb rtl_bt/rtl8761bu_fw.bin rtl_bt/rtl8761bu_fw.bin
+usb-bluetooth 6c28a3f07c6a30ed208c4b64862a23f02b7d93543ea980edd24df16bab45095f rtl_bt/rtl8761bu_config.bin rtl_bt/rtl8761bu_config.bin
+usb-bluetooth dfe7ef772d078ec09490c02190a32fcd40b3eaf3b040049d8930eb80e6d5743c rtl_bt/rtl8821c_fw.bin rtl_bt/rtl8821c_fw.bin
+usb-bluetooth 292717b0610ce920f66b734c299d349ea59a4c4400044078d8fc65625f17e382 rtl_bt/rtl8821c_config.bin rtl_bt/rtl8821c_config.bin
+usb-bluetooth 7fcf88c00b2548a5ff157102a35722db5e4be655dab1ce8d9bddb6df85f88f24 rtl_bt/rtl8851bu_fw.bin rtl_bt/rtl8851bu_fw.bin
+usb-bluetooth 6c28a3f07c6a30ed208c4b64862a23f02b7d93543ea980edd24df16bab45095f rtl_bt/rtl8761bu_config.bin rtl_bt/rtl8851bu_config.bin
+usb-bluetooth 3534fad64835731379bed045698f810eef648d59a0d60294de23cdc0cc6a82dd rtl_bt/rtl8852bu_fw.bin rtl_bt/rtl8852bu_fw.bin
+usb-bluetooth 6c28a3f07c6a30ed208c4b64862a23f02b7d93543ea980edd24df16bab45095f rtl_bt/rtl8761bu_config.bin rtl_bt/rtl8852bu_config.bin
+usb-bluetooth 47d0deb3f5fc8d5cebb29872bc9f150dccb97e8e56b44952416343080758f6e5 mediatek/BT_RAM_CODE_MT7961_1_2_hdr.bin mediatek/BT_RAM_CODE_MT7961_1_2_hdr.bin
+usb-bluetooth 255473f7dc97ca135bfa30efd0245023b414c8adc3cdbf190720798b147abed6 mediatek/mt7925/BT_RAM_CODE_MT7925_1_1_hdr.bin mediatek/mt7925/BT_RAM_CODE_MT7925_1_1_hdr.bin
 EOF
 
 # base /etc (the data partition's /etc, the stock one, has the Hub's own files on top)

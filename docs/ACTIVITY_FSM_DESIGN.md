@@ -4,15 +4,16 @@ Design document, version 0.18 (2026-12-25). Status: agreed (roadmap task 3.1, di
 partly implemented (status below). Device names used as examples (a TV, a streamer, a soundbar)
 stand for any device of that transport.
 
-Status on main (2026-12-24): Bluetooth acknowledgements (8, roadmap 3.3, #466), plugin replies
+Status on main (2026-12-28): Bluetooth acknowledgements (8, roadmap 3.3, #466), plugin replies
 and state (5.4, 1.4 and 1.5, #489), the device state module and reported state (5 to 5.2, 3.4
 and 3.5, #420, #424, #436), Help that follows the device state and single fixes (10, 3.8,
 #901, #902), the power of one device (3.13, #556), device inputs (5, 3.14, #735) and the
 command event for every command the Hub sends, with its source (9, `docs/API.md` 14, 3.7,
 #996), the machine with its step contract (3, 4, 3.2, below), the skip table in activity
 sequences and verified steps (5.3, 3.6, below), step state and single fixes on the remote (9, 10,
-3.9, #993), and conditions and branches (4.1, 3.15, below) with their editor in the app (3.10). Open: the rest
-of the editors (3.10, 3.11) and the co-simulation (3.12).
+3.9, #993), conditions and branches (4.1, 3.15, below), the co-simulation (3.12, #1251), and in the app the
+editors of the step rules, the conditions and the state source of a device (3.10), and the waits it
+suggests where a device has a state source (13, 3.11).
 
 Implemented in 3.2 part 1, with no change in behaviour: the states of section 3 in today's
 orchestrator (`orchestrator.c`), still driven by the main loop: the activity's state (Idle,
@@ -841,7 +842,8 @@ edited by hand) is caught when the next catalog is applied.
 ## 8. Bluetooth acknowledgements
 
 Both rules below are in main since #104: the orchestrator adds a "close the Bluetooth link" step
-after a departing device's power-off commands, and `hub_btstack` sends a buffered wake key 1.5 s
+to a departing device's power-off commands (after them, or before them when they do not go over
+Bluetooth, #1268), and `hub_btstack` sends a buffered wake key 1.5 s
 after the host's channel opens.
 
 The reply protocol is `docs/API.md` 6.9 (roadmap 3.3, #466): `hub_daemon` adds a request id to
@@ -853,7 +855,7 @@ of #466:
 
 - the reply socket belongs to `hub_daemon` (`/tmp/hub_daemon_bt.sock`), and `hub_btstack`
   answers there, not on the command's own channel;
-- the step that closes a host's link after its device's power off stays in the orchestrator;
+- the step that closes a host's link at its device's power off stays in the orchestrator;
   it does not move into `hub_btstack`;
 - the `NACK` reasons are those of 6.9 (`no_host`, `no_link`, `link_closed`, `queue_full`,
   `refused`, `not_sent`, `timeout`, `too_many`), not "no link, host busy, timeout".
@@ -865,8 +867,10 @@ The two rules, as the machine keeps them:
 
 - a wake key for a host whose link just opened is sent after the host has settled (about
   1.5 s), once; a key sent in the same instant as the link opens is lost by Android TV hosts;
-- after a device's power-off command its host link is closed (what the stock firmware did per
-  device), so the next start wakes the host with a fresh connection.
+- at a device's power off its host link is closed, so the next start wakes the host with a fresh
+  connection: after a power-off command that goes over Bluetooth (what the stock firmware did per
+  device), else 5 s before it, so that the host has ended the connection before it goes to sleep
+  (`docs/API.md` 4.4b).
 
 ## 9. Events: commands, progress, failures
 
@@ -996,8 +1000,8 @@ that the state says are done. With the step contract the repairs become:
 3. Repair list and single repairs (on main, #901, #902); state strip and repair sheet in the
    UIs; step state on the remote (3.9, #993). Conditions and branches (4.1, roadmap 3.15), after
    3.6, whose rules of 5.3 they use.
-4. Editors, documentation, and a migration that turns delays into verified waits where a
-   source exists. Grow-only command sets when the first source that creates devices exists.
+4. Editors, documentation, and a migration that suggests verified waits beside the delays,
+   which stay, where a source exists. Grow-only command sets when the first source that creates devices exists.
 
 ## 14. Open questions
 

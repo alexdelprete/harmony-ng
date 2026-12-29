@@ -1,6 +1,7 @@
 /*
  * test_remote_activity_pages.c - Settings > Preferences > Activity Pages: the activity list as a
- * Watch and a Music page. Which activities are music comes from the Hub (RF_ACT_FLAG_MUSIC), sent
+ * Watch and a Music page, or as the pages the user named (RF_MSG_ACT_PAGE). Which activities are music
+ * comes from the Hub (RF_ACT_FLAG_MUSIC), sent
  * here as the frames of a config push; the pages are driven with touches and navigation keys.
  */
 #include <fcntl.h>
@@ -45,6 +46,10 @@ static void hub(uint8_t type, const uint8_t *p, size_t len) {
 
 typedef struct { const char *id, *name; uint8_t flags; } act_t;
 
+typedef struct { const char *name; uint32_t activities; } page_t;
+static const page_t *s_pages; /* the pages of the next push */
+static int s_page_count;
+
 /* A config push with these activities */
 static void push(const act_t *a, int n) {
     uint8_t p[25] = {0};
@@ -58,6 +63,12 @@ static void push(const act_t *a, int n) {
         strncpy((char *)&c[3], a[i].id, 3);
         strncpy((char *)&c[6], a[i].name, 17);
         hub(RF_MSG_ACTIVITY_LIST_CHUNK, c, 25);
+    }
+    for (int i = 0; i < s_page_count; i++) {
+        uint8_t c[25] = { (uint8_t)i, (uint8_t)s_page_count };
+        for (int b = 0; b < 4; b++) c[2 + b] = (uint8_t)(s_pages[i].activities >> (8 * b));
+        strncpy((char *)&c[6], s_pages[i].name, 19);
+        hub(RF_MSG_ACT_PAGE, c, 25);
     }
     for (int i = 0; i < n; i++) {
         uint8_t c[25] = {0};
@@ -170,6 +181,221 @@ static void looks_alone(const act_t *all, int n, bool music, int at, const char 
     push(all, n);
 }
 
+#define BIT(id) (1u << ((id) - 1)) /* the place of an activity in the pushes below: its id, from 1 */
+
+/* Four pages, and an activity that runs with a number pad and favorites: nine pages, which a finger
+ * drags as it does fewer */
+static void nine_pages(const act_t *all, int n, const page_t *four) {
+    ui_view_t pages[TOP_NAV_MAX];
+    header_layout_t hl;
+    act_t with[MAX_ACTIVITIES];
+    memcpy(with, all, (size_t)n * sizeof(*all));
+    with[3].flags |= RF_ACT_FLAG_FAVORITES_ENABLED;
+    s_pages = four;
+    s_page_count = 4;
+    push(with, n);
+    bool numpad = g_numpad_enabled;
+    g_numpad_enabled = true;
+    running("4");
+    memset(&g_rf_buttons[0], 0, sizeof(g_rf_buttons[0]));
+    g_rf_buttons[0].context_type = RF_CTYPE_FAVORITE;
+    snprintf(g_rf_buttons[0].context_id, sizeof(g_rf_buttons[0].context_id), "4");
+    g_rf_button_count = 1;
+    home(0);
+    int count = ui_top_nav_pages(pages, TOP_NAV_MAX, NULL);
+    CHECK(count == 9 && pages[7] == VIEW_DEVICE_BROWSER && pages[8] == VIEW_SETTINGS, "nine pages (%d)", count);
+    header_layout(&hl);
+    CHECK(page_dots_x(&hl, count) > 0, "which all have their dot");
+    g_touch_is_down = true;
+    g_settings_subview = SETTINGS_VIEW_CATEGORIES;
+    for (int i = 0; i < count; i++) {
+        if (home_page_index(pages[i]) >= 0) home(home_page_index(pages[i]));
+        else g_current_view = pages[i];
+        transition_reset();
+        transition_prepare(screen_place());
+        CHECK(transition_drag(-20) == (i < count - 1), "page %d dragged to the next one", i);
+        CHECK(transition_drag(20) == (i > 0), "page %d dragged to the one before", i);
+        transition_drag(0);
+    }
+    g_touch_is_down = false;
+    transition_reset();
+
+    home(3);
+    screen_place_t last = screen_place();
+    g_current_view = VIEW_APP;
+    screen_place_t app = screen_place();
+    g_current_view = VIEW_DEVICES;
+    screen_place_t commands = screen_place();
+    CHECK(transition_between(last, app) == TRANSITION_PUSH && transition_between(app, last) == TRANSITION_POP &&
+          transition_between(app, commands) == TRANSITION_PUSH, "an app's page slides in between the fourth page and the commands");
+    g_numpad_enabled = numpad;
+    g_rf_button_count = 0;
+    running("-1");
+}
+
+/* As many activities as a push can have, six on each of four pages */
+static void many_activities(void) {
+    static char ids[24][4], names[24][8];
+    act_t all[24];
+    page_t pages[4] = { { "A", 0 }, { "B", 0 }, { "C", 0 }, { "D", 0 } };
+    for (int i = 0; i < 24; i++) {
+        snprintf(ids[i], sizeof(ids[i]), "%d", i + 1);
+        snprintf(names[i], sizeof(names[i]), "Act %d", i + 1);
+        all[i] = (act_t){ ids[i], names[i], 0 };
+        pages[i % 4].activities |= 1u << i;
+    }
+    s_pages = pages;
+    s_page_count = 4;
+    push(all, 24);
+    CHECK(strcmp(order(), "1 5 9 13 17 21 2 6 10 14 18 22 3 7 11 15 19 23 4 8 12 16 20 24") == 0, "each of 24 activities is on its page (%s)", order());
+    g_theme.footer_navigation = true;
+    home(0);
+    for (int p = 1; p < 4; p++) {
+        list_scroll_to(1000);
+        swipe_left();
+        CHECK(home_page_index(ui_current_page()) == p && list_scroll_offset() == 0 && atoi(tapped()) == p + 1,
+              "a scrolled page %d leaves page %d at its top (%s)", p, p + 1, tapped());
+    }
+    g_theme.footer_navigation = false;
+    list_scroll_cancel();
+}
+
+/* The pages the user named, in place of Watch and Music */
+static void named_pages(const act_t *all, int n) {
+    static const page_t three[] = {
+        { "TV", BIT(4) | BIT(6) | BIT(7) }, { "Theater", BIT(1) | BIT(3) | BIT(8) }, { "Music", BIT(2) | BIT(5) | BIT(9) },
+    };
+    s_pages = three;
+    s_page_count = 3;
+    running("-1");
+    push(all, n);
+    CHECK(strcmp(order(), "4 6 7 1 3 8 2 5 9") == 0, "the activities follow the pages, in the Hub's order on each (%s)", order());
+
+    ui_view_t pages[TOP_NAV_MAX];
+    int cur = -1;
+    home(0);
+    int count = ui_top_nav_pages(pages, TOP_NAV_MAX, &cur);
+    CHECK(count == 5 && cur == 0 && pages[0] == VIEW_ACTIVITIES && pages[1] == VIEW_PAGE_2 && pages[2] == VIEW_PAGE_3 &&
+          pages[3] == VIEW_DEVICE_BROWSER, "five dots (%d, %d)", count, cur);
+    static const char *const want[][2] = { { "TV", "4 6 7" }, { "Theater", "1 3 8" }, { "Music", "2 5 9" } };
+    for (int i = 0; i < 3; i++) {
+        ui_top_nav_pages(NULL, 0, &cur);
+        CHECK(cur == i && strcmp(title(), want[i][0]) == 0 && strcmp(tapped(), want[i][1]) == 0 && activity_list_count() == 3,
+              "page %d is %s with %s (%s with %s, dot %d)", i, want[i][0], want[i][1], title(), tapped(), cur);
+        swipe_left();
+    }
+    CHECK(g_current_view == VIEW_DEVICE_BROWSER, "after the last page the devices");
+    for (int i = 2; i >= 0; i--) {
+        swipe_right();
+        CHECK(strcmp(title(), want[i][0]) == 0, "and back through %s (%s)", want[i][0], title());
+    }
+    swipe_right();
+    CHECK(ui_current_page() == VIEW_ACTIVITIES, "the first page is the first");
+    home(6);
+    CHECK(ui_go_back() && ui_current_page() == VIEW_PAGE_2 && ui_go_back() && ui_current_page() == VIEW_ACTIVITIES && !ui_go_back(),
+          "Back goes one page at a time and stops on the first");
+
+    home(0); preview_matches(VIEW_PAGE_2, "TV to Theater");
+    preview_matches(VIEW_PAGE_3, "Theater to Music");
+    home(0);
+    screen_place_t tv = screen_place();
+    home(3);
+    screen_place_t theater = screen_place();
+    home(6);
+    screen_place_t music = screen_place();
+    CHECK(transition_between(tv, theater) == TRANSITION_PUSH && transition_between(theater, music) == TRANSITION_PUSH &&
+          transition_between(music, theater) == TRANSITION_POP, "the pages slide in the order of the dots");
+
+    running("3");
+    g_current_view = VIEW_SETTINGS;
+    activities_key();
+    CHECK(strcmp(title(), "Theater") == 0 && strcmp(selected(), "3") == 0, "the Activities key opens the page of what runs (%s, %s)", title(), selected());
+    running("-1");
+
+    g_physical_nav_enabled = true;
+    g_touch_enabled = false;
+    home(6);
+    key(TAB_PREV);
+    CHECK(strcmp(title(), "Theater") == 0, "Prev Tab from the third page is the second (%s)", title());
+    key(TAB_NEXT);
+    CHECK(strcmp(title(), "Music") == 0, "and Next Tab the third again (%s)", title());
+    key(TAB_NEXT);
+    key(TAB_PREV);
+    CHECK(strcmp(title(), "Music") == 0, "Prev Tab from the devices is the last page (%s)", title());
+    g_physical_nav_enabled = false;
+    g_touch_enabled = true;
+
+    /* each page scrolls on its own in the continuous home */
+    g_theme.footer_navigation = true;
+    for (int i = 0; i < 2; i++) {
+        g_home_layout = i ? HOME_LAYOUT_GRID : HOME_LAYOUT_LIST;
+        home(3);
+        list_scroll_to(0);
+        CHECK(strcmp(tapped(), "1 3 8") == 0, "continuous, the second page (%s)", tapped());
+        home(6);
+        CHECK(strcmp(tapped(), "2 5 9") == 0, "continuous, the third page (%s)", tapped());
+    }
+    g_home_layout = HOME_LAYOUT_LIST;
+    g_theme.footer_navigation = false;
+
+    g_rf_activity_count = g_activity_count = g_rf_act_page_count = 0;
+    load_rf_config();
+    home(3);
+    CHECK(strcmp(order(), "4 6 7 1 3 8 2 5 9") == 0 && strcmp(title(), "Theater") == 0, "the pages come back after a restart (%s, %s)", order(), title());
+
+    /* a page whose activities did not arrive is left out, with its dot */
+    static const page_t gap[] = { { "TV", BIT(1) | BIT(2) | BIT(3) | BIT(4) }, { "Gone", 1u << 23 }, { "Rest", 0x1F0 } };
+    s_pages = gap;
+    push(all, n);
+    home(4);
+    CHECK(home_page_count() == 2 && strcmp(title(), "Rest") == 0 && ui_top_nav_pages(NULL, 0, NULL) == 4, "a page without an activity is left out (%d, %s)", home_page_count(), title());
+
+    /* the most pages the bar can have still has its dots */
+    static const page_t four[] = { { "A", BIT(1) }, { "B", BIT(2) }, { "C", BIT(3) }, { "D", 0x1F8 } };
+    s_pages = four;
+    s_page_count = 4;
+    push(all, n);
+    home(3);
+    CHECK(ui_current_page() == VIEW_PAGE_4 && activity_list_count() == 6 && strcmp(title(), "D") == 0, "four pages (%s)", title());
+
+    nine_pages(all, n, four);
+    many_activities();
+    s_pages = four;
+    s_page_count = 4;
+
+    /* a name with control characters is drawn without them */
+    static const page_t dirty[] = { { "Big\nRoom\x7f", BIT(1) }, { "B", 0x1FE } };
+    s_pages = dirty;
+    s_page_count = 2;
+    push(all, n);
+    home(0);
+    CHECK(strcmp(title(), "Big Room ") == 0, "its title has spaces for them (%s)", title());
+
+    /* one page for everything is the one list */
+    static const page_t one[] = { { "All", 0x1FF } };
+    s_pages = one;
+    s_page_count = 1;
+    push(all, n);
+    CHECK(!home_has_pages() && strcmp(title(), "Activities") == 0 && strcmp(order(), "1 2 3 4 5 6 7 8 9") == 0, "one page: one list (%s)", order());
+
+    /* the setting off: the one list, whatever the Hub sends */
+    s_pages = three;
+    s_page_count = 3;
+    g_activity_pages = false;
+    push(all, n);
+    CHECK(!home_has_pages() && strcmp(order(), "1 2 3 4 5 6 7 8 9") == 0, "Activity Pages off: one list (%s)", order());
+    g_activity_pages = true;
+
+    /* a push without names brings Watch and Music back */
+    s_page_count = 0;
+    push(all, n);
+    home(0);
+    CHECK(home_page_count() == 2 && strcmp(title(), "Watch") == 0 && strcmp(order(), "1 3 4 6 7 8 2 5 9") == 0, "no names: Watch and Music (%s, %s)", title(), order());
+    g_language = 1;
+    CHECK(strcmp(title(), "Ansehen") == 0, "in the language chosen since (%s)", title());
+    g_language = 0;
+}
+
 int main(void) {
     int p[2];
     if (pipe(p) != 0) { perror("pipe"); return 1; }
@@ -237,21 +463,21 @@ int main(void) {
     CHECK(strcmp(tapped(), "1 3 4 6 7") == 0, "down goes back to the first screen (%s)", tapped());
 
     /* Nothing runs: Watch, Music, the devices, and the same way back */
-    ui_view_t pages[8];
-    int cur = -1, count = ui_top_nav_pages(pages, 8, &cur);
-    CHECK(count == 4 && cur == 0 && pages[0] == VIEW_ACTIVITIES && pages[1] == VIEW_MUSIC &&
+    ui_view_t pages[TOP_NAV_MAX];
+    int cur = -1, count = ui_top_nav_pages(pages, TOP_NAV_MAX, &cur);
+    CHECK(count == 4 && cur == 0 && pages[0] == VIEW_ACTIVITIES && pages[1] == VIEW_PAGE_2 &&
           pages[2] == VIEW_DEVICE_BROWSER && pages[3] == VIEW_SETTINGS, "four dots, the first filled (%d, %d)", count, cur);
     swipe_right();
     CHECK(ui_current_page() == VIEW_ACTIVITIES, "a swipe back on Watch stays: it is the first page");
     swipe_left();
     ui_top_nav_pages(NULL, 0, &cur);
-    CHECK(ui_current_page() == VIEW_MUSIC && cur == 1 && strcmp(title(), "Music") == 0, "one swipe opens Music (%s, dot %d)", title(), cur);
+    CHECK(ui_current_page() == VIEW_PAGE_2 && cur == 1 && strcmp(title(), "Music") == 0, "one swipe opens Music (%s, dot %d)", title(), cur);
     CHECK(g_current_view == VIEW_ACTIVITIES, "Music is the activity list to everything else");
     CHECK(strcmp(tapped(), "2 5 9") == 0 && activity_list_count() == 3, "Music holds the music (%s)", tapped());
     swipe_left();
     CHECK(g_current_view == VIEW_DEVICE_BROWSER, "the next swipe goes to the devices");
     swipe_right();
-    CHECK(ui_current_page() == VIEW_MUSIC, "back from the devices is Music, the page before them");
+    CHECK(ui_current_page() == VIEW_PAGE_2, "back from the devices is Music, the page before them");
     swipe_right();
     CHECK(ui_current_page() == VIEW_ACTIVITIES, "and back again Watch");
 
@@ -259,11 +485,11 @@ int main(void) {
     running("3");
     home(0);
     swipe_left();
-    CHECK(ui_current_page() == VIEW_MUSIC, "with an activity running the swipe still goes to Music first");
+    CHECK(ui_current_page() == VIEW_PAGE_2, "with an activity running the swipe still goes to Music first");
     swipe_left();
     CHECK(g_current_view == VIEW_DEVICES, "then to the running activity's commands");
     swipe_right();
-    CHECK(ui_current_page() == VIEW_MUSIC, "back from the commands is Music");
+    CHECK(ui_current_page() == VIEW_PAGE_2, "back from the commands is Music");
     CHECK(ui_go_back() && ui_current_page() == VIEW_ACTIVITIES && !ui_go_back(), "Back goes on to Watch and stops there");
 
     /* The Activities key opens the page of what runs */
@@ -271,7 +497,7 @@ int main(void) {
     g_selected_activity = 0;
     running("5");
     activities_key();
-    CHECK(ui_current_page() == VIEW_MUSIC && strcmp(selected(), "5") == 0, "music runs: the Activities key opens Music (%s)", selected());
+    CHECK(ui_current_page() == VIEW_PAGE_2 && strcmp(selected(), "5") == 0, "music runs: the Activities key opens Music (%s)", selected());
     running("8");
     activities_key();
     CHECK(ui_current_page() == VIEW_ACTIVITIES && strcmp(selected(), "8") == 0 && strcmp(tapped(), "8") == 0,
@@ -292,7 +518,7 @@ int main(void) {
     touch(x + w / 2, y + h / 2, x + w / 2, y + h / 2);
     CHECK(g_confirm_pending_idx >= 0 && strcmp(g_activities[g_confirm_pending_idx].id, "3") == 0, "the same spot on Watch is Watch's second row");
     swipe_left();
-    CHECK(ui_current_page() == VIEW_MUSIC && g_confirm_pending_idx == -1, "the other way too");
+    CHECK(ui_current_page() == VIEW_PAGE_2 && g_confirm_pending_idx == -1, "the other way too");
     activity_slot_rect(3, &x, &y, &w, &h);
     touch(x + w / 2, y + h / 2, x + w / 2, y + h / 2);
     CHECK(g_confirm_pending_idx == -1, "the empty place under the last music row is no activity");
@@ -300,7 +526,7 @@ int main(void) {
     /* A push while Music is up keeps the page and the activity */
     home(7);
     push(mixed, n);
-    CHECK(ui_current_page() == VIEW_MUSIC && strcmp(selected(), "5") == 0, "a config push keeps the selection (%s)", selected());
+    CHECK(ui_current_page() == VIEW_PAGE_2 && strcmp(selected(), "5") == 0, "a config push keeps the selection (%s)", selected());
 
     /* Most used first sorts inside each page */
     g_activity_order = ACTIVITY_ORDER_MOST_USED;
@@ -344,13 +570,13 @@ int main(void) {
     transition_reset();
 
     running("-1");
-    home(0); preview_matches(VIEW_MUSIC, "list, Watch to Music");
+    home(0); preview_matches(VIEW_PAGE_2, "list, Watch to Music");
     preview_matches(VIEW_ACTIVITIES, "list, Music to Watch");
     running("8");
     home(6); preview_matches(VIEW_ACTIVITIES, "list, Music to a Watch page running on its second screen");
     running("-1");
     g_home_layout = HOME_LAYOUT_GRID;
-    home(0); preview_matches(VIEW_MUSIC, "grid, Watch to Music");
+    home(0); preview_matches(VIEW_PAGE_2, "grid, Watch to Music");
     CHECK(strcmp(tapped(), "2 5 9") == 0, "the grid of Music (%s)", tapped());
     home(0);
     CHECK(strcmp(tapped(), "1 3 4 6 7 8") == 0 , "the grid of Watch (%s)", tapped());
@@ -363,16 +589,16 @@ int main(void) {
         home(0);
         list_scroll_to(0);
         CHECK(home_scrolls_continuously() && strncmp(tapped(), "1 3 4", 5) == 0 && !strstr(tapped(), "2"), "continuous Watch (%s)", tapped());
-        preview_matches(VIEW_MUSIC, i ? "continuous grid" : "continuous list");
+        preview_matches(VIEW_PAGE_2, i ? "continuous grid" : "continuous list");
         CHECK(strcmp(tapped(), "2 5 9") == 0, "continuous Music (%s)", tapped());
         swipe_right();
         CHECK(ui_current_page() == VIEW_ACTIVITIES, "back to Watch");
         list_scroll_to(1000);
         CHECK(strstr(tapped(), "8") && !strstr(tapped(), "9"), "Watch scrolls to its own end (%s)", tapped());
         swipe_left();
-        CHECK(ui_current_page() == VIEW_MUSIC && strcmp(tapped(), "2 5 9") == 0, "Music opens at its top (%s)", tapped());
+        CHECK(ui_current_page() == VIEW_PAGE_2 && strcmp(tapped(), "2 5 9") == 0, "Music opens at its top (%s)", tapped());
         swipe_left();
-        CHECK(ui_current_page() == VIEW_MUSIC, "nothing runs: Music is the last page of this theme");
+        CHECK(ui_current_page() == VIEW_PAGE_2, "nothing runs: Music is the last page of this theme");
     }
     g_home_layout = HOME_LAYOUT_LIST;
     running("5");
@@ -551,7 +777,7 @@ int main(void) {
     CHECK(g_current_view == VIEW_DEVICE_BROWSER, "Next Tab from Music goes to the devices");
     g_selected_activity = 0;
     key(TAB_PREV);
-    CHECK(ui_current_page() == VIEW_MUSIC, "Prev Tab from the devices is Music");
+    CHECK(ui_current_page() == VIEW_PAGE_2, "Prev Tab from the devices is Music");
     key(TAB_PREV);
     CHECK(ui_current_page() == VIEW_ACTIVITIES, "Prev Tab again is Watch");
     key(TAB_PREV);
@@ -567,7 +793,7 @@ int main(void) {
     running("3");
     g_current_view = VIEW_DEVICES;
     key(TAB_PREV);
-    CHECK(ui_current_page() == VIEW_MUSIC, "Prev Tab from the commands is Music");
+    CHECK(ui_current_page() == VIEW_PAGE_2, "Prev Tab from the commands is Music");
     running("-1");
     g_physical_nav_enabled = false;
     g_touch_enabled = true;
@@ -597,10 +823,25 @@ int main(void) {
     load_rf_config();
     CHECK(home_has_pages() && strcmp(order(), "1 3 4 6 7 8 2 5 9") == 0, "the pages come back after a restart (%s)", order());
 
+    named_pages(mixed, n);
+
     /* Off again */
     g_settings_subview = SETTINGS_VIEW_ACTIVITIES;
     execute_settings_action(PAGE_ACTIVITY);
     CHECK(!home_has_pages() && strcmp(order(), "1 2 3 4 5 6 7 8 9") == 0, "off again: the Hub's order (%s)", order());
+
+    /* A remote that is unpaired forgets the pages of its Hub */
+    static const page_t two[] = { { "A", BIT(1) }, { "B", 0x1FE } };
+    s_pages = two;
+    s_page_count = 2;
+    push(mixed, n);
+    CHECK(g_rf_act_page_count == 2, "two pages");
+    int fd = g_rf_fd;
+    g_rf_fd = open("/dev/null", O_RDWR);
+    rf_perform_unpair_cleanup(false);
+    close(g_rf_fd);
+    g_rf_fd = fd;
+    CHECK(g_rf_act_page_count == 0 && !home_has_pages(), "unpaired: no pages (%d)", g_rf_act_page_count);
 
     if (s_failures) {
         printf("[-] test_remote_activity_pages: %d of %d checks failed\n", s_failures, s_checks);

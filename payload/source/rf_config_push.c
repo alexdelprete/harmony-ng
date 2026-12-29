@@ -539,6 +539,29 @@ void rf_request_config_push(void) {
     if (rf_create_thread(&th, 128 * 1024, config_push_worker, NULL) == 0) pthread_detach(th);
 }
 
+/* The pages of the activity list that the activities name, in the activities' order: pages[p] is page
+ * p's name, masks[p] its activities. An activity without a name, or with one past RF_ACT_PAGES_MAX, is
+ * on the first page. Returns how many, 0 when no activity names one. */
+static int act_pages(const char *const *names, int count, char pages[][RF_ACT_PAGE_NAME_SIZE], uint32_t *masks) {
+    int n = 0;
+    uint32_t rest = 0;
+    for (int i = 0; i < count; i++) {
+        int p = 0;
+        while (p < n && strcmp(pages[p], names[i]) != 0) p++;
+        if (!names[i][0] || p >= RF_ACT_PAGES_MAX) {
+            rest |= 1u << i;
+            continue;
+        }
+        if (p == n) {
+            snprintf(pages[n], RF_ACT_PAGE_NAME_SIZE, "%s", names[i]);
+            masks[n++] = 0;
+        }
+        masks[p] |= 1u << i;
+    }
+    if (n) masks[0] |= rest;
+    return n;
+}
+
 /* The page an activity of the remote map opens on, as RF_ACT_START_* bits of RF_MSG_ACT_FLAGS:
  * "startPage" "numpad" or "favorites" (anything else, or none, is its commands). A map saved
  * before startPage existed has "numpadFirst": true for the number pad, read the same way. */
@@ -634,6 +657,7 @@ static void *config_push_once(void *arg) {
         uint16_t icon_id;
         uint8_t icon_type;
         bool music;
+        char page[RF_ACT_PAGE_NAME_SIZE];
         char dev_ids[RF_MAX_DEVICES][8];  /* deviceIds, matched to the device list in section 3a */
         int dev_id_count;
     } acts[RF_MAX_ACTIVITIES];
@@ -676,6 +700,9 @@ static void *config_push_once(void *arg) {
                                     acts[act_count].name[sizeof(acts[0].name) - 1] = '\0';
                                     acts[act_count].icon_type = rf_activity_icon_type(icon_str, j_name->valuestring, type_str);
                                     acts[act_count].music = rf_activity_is_music(icon_str, j_name->valuestring, type_str);
+                                    cJSON *j_page = cJSON_GetObjectItemCaseSensitive(act_obj, "page");
+                                    rf_label_copy(acts[act_count].page, sizeof(acts[0].page),
+                                                  cJSON_IsString(j_page) ? j_page->valuestring : "");
 
                                     uint16_t icon_id = 0;
                                     char custom_name[64] = {0};
@@ -730,6 +757,12 @@ static void *config_push_once(void *arg) {
         fclose(fa);
     }
 
+    char act_page_names[RF_ACT_PAGES_MAX][RF_ACT_PAGE_NAME_SIZE] = {{0}};
+    uint32_t act_page_masks[RF_ACT_PAGES_MAX] = {0};
+    const char *page_of[RF_MAX_ACTIVITIES];
+    for (int i = 0; i < act_count; i++) page_of[i] = acts[i].page;
+    int act_page_count = act_pages(page_of, act_count, act_page_names, act_page_masks);
+
     for (int t = 0; t < num_targets; t++) {
         uint8_t target_slot = target_slots[t];
         for (int i = 0; i < act_count; i++) {
@@ -752,6 +785,14 @@ static void *config_push_once(void *arg) {
             rf_build_frame(&f, target_slot, RF_MSG_ACTIVITY_LIST_CHUNK, ++g_tx_seq, RF_FLAG_ACK_REQ, payload, 26);
             push_queue_add(&queue[t], &f);
             queue_name_tail(&queue[t], target_slot, 0, i, acts[i].name, name_room);
+        }
+        if (!(g_remote_versions[target_slot - 1].caps9 & RF_CAP9_ACT_PAGES)) continue;
+        for (int i = 0; i < act_page_count; i++) {
+            uint8_t payload[25] = { (uint8_t)i, (uint8_t)act_page_count };
+            for (int b = 0; b < 4; b++) payload[2 + b] = (uint8_t)(act_page_masks[i] >> (8 * b));
+            strncpy((char *)&payload[6], act_page_names[i], RF_ACT_PAGE_NAME_SIZE - 1);
+            rf_build_frame(&f, target_slot, RF_MSG_ACT_PAGE, ++g_tx_seq, RF_FLAG_ACK_REQ, payload, 25);
+            push_queue_add(&queue[t], &f);
         }
     }
 
@@ -1146,6 +1187,14 @@ static void *config_push_once(void *arg) {
                                 alen = 13 + 2 * RF_NAV_ROLE_COUNT;
                             }
                             rf_build_frame(&f, target_slot, RF_MSG_ACT_FLAGS, ++g_tx_seq, RF_FLAG_ACK_REQ, ap, alen);
+                            push_queue_add(&queue[t], &f);
+                        }
+                        const cJSON *jsa = ci > 0 ? cJSON_GetObjectItemCaseSensitive(aobj, "startApp") : NULL;
+                        if (cJSON_IsString(jsa) && rf_plugin_id_valid(jsa->valuestring) &&
+                            (g_remote_versions[target_slot - 1].caps9 & RF_CAP9_ACT_APPS)) {
+                            uint8_t ap[1 + RF_PLUGIN_ID_MAX] = { (uint8_t)(ci - 1) };
+                            memcpy(&ap[1], jsa->valuestring, strlen(jsa->valuestring));
+                            rf_build_frame(&f, target_slot, RF_MSG_ACT_APP, ++g_tx_seq, RF_FLAG_ACK_REQ, ap, sizeof(ap));
                             push_queue_add(&queue[t], &f);
                         }
                     }

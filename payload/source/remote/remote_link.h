@@ -54,5 +54,6 @@ void link_tx_reset(void);
  * select(); -1 if it could not be made. link_tx_wake_drain() empties it. */
 int link_tx_wake_fd(void);
 void link_tx_wake_drain(void);
+void link_tx_wake(void); /* any thread: the UI loop looks for something to draw now, not within 100 ms */
 
 #endif

@@ -34,6 +34,7 @@
     draftFromActivity,
     hasNewWarning,
     inputCount,
+    pageTooLong,
     proposeInputs,
     withoutProposed,
     type ActivityDraft,
@@ -66,7 +67,7 @@
   interface Props extends ScreenProps {
     http?: Pick<HubHttpClient, 'get' | 'post'> & IconPickerHttp;
     hub?: Pick<HubStore, 'configChanged' | 'staleFiles' | 'markFresh' | 'rfStatus'> &
-      Partial<Pick<HubStore, 'snapshot'>>;
+      Partial<Pick<HubStore, 'snapshot' | 'deviceStates'>>;
     snackbar?: SnackbarService;
     inventory?: Pick<InventoryStore, 'devices' | 'error' | 'follow' | 'load'>;
     /** The app's, so a test still running keeps the button off in a later editor. */
@@ -94,6 +95,8 @@
   const devices = $derived<Device[]>([...(inventory.devices ?? [])]);
   let saved = $state<ActivityDraft | null>(null);
   let draft = $state<ActivityDraft | null>(null);
+  /** The Hub's activities, as last read. */
+  let stored = $state.raw<readonly Activity[]>([]);
   let missing = $state(false);
   let failed = $state(false);
   let current = $state(0);
@@ -122,10 +125,14 @@
   );
   const rules = $derived(hasStepRules(hub));
   const conditions = $derived(hasStepConditions(hub));
+  const hasPages = $derived(hub.snapshot?.hub.capabilities.includes('activity_pages') === true);
   const problems = $derived(draft ? checkDraft(draft, inventory.devices, rules) : []);
   /** The first problem that keeps the activity from being saved. */
   const blocking = $derived(problems.find((problem) => problem.level === 'error'));
   const nameMissing = $derived(step === 'name' && (draft?.name.trim() ?? '') === '');
+  const nameStepWrong = $derived(
+    nameMissing || (step === 'name' && draft !== null && pageTooLong(draft)),
+  );
 
   // A save in flight still holds the changes: the RF banner keeps Push back until the Hub has them.
   guardUnsavedChanges(() => changed, { holdsPush: true });
@@ -155,6 +162,7 @@
   function show({ address, activities }: Read): void | false {
     if (address !== opening) return false;
     const opened = openDraft(activities, params);
+    stored = activities;
     missing = opened === null;
     failed = false;
     // A copy or a new activity is not on the Hub: a change made there leaves it as it is.
@@ -225,7 +233,7 @@
   }
 
   function next(): void {
-    if (nameMissing) {
+    if (nameStepWrong) {
       tried = true;
       return;
     }
@@ -235,7 +243,9 @@
 
   /** The step that solves a problem which stops the save. Power Off has no name step. */
   function stepOf(problem: DraftProblem): StepId {
-    return problem.code === 'name_missing' && !powerOff ? 'name' : 'sequences';
+    return ['name_missing', 'page_too_long'].includes(problem.code) && !powerOff
+      ? 'name'
+      : 'sequences';
   }
 
   /** Moves to the field that solves a problem, once its step is drawn. */
@@ -429,7 +439,7 @@
     <!-- Off while saving: the editor closes on the answer, which would lose a later edit. -->
     <fieldset disabled={saving} bind:this={stepElement}>
       {#if step === 'name'}
-        <NameStep bind:draft showErrors={tried} {http} />
+        <NameStep bind:draft showErrors={tried} activities={hasPages ? stored : undefined} {http} />
       {:else if step === 'devices'}
         <DevicesStep bind:draft {devices} />
       {:else if step === 'inputs'}
@@ -444,6 +454,7 @@
           {liveTest}
           bind:selected={sequence}
           {rules}
+          states={hub.deviceStates}
           {conditions}
         />
       {:else}

@@ -1027,7 +1027,12 @@ fn sanitize_binding_map(v: &Value) -> Value {
             Value::Bool(b) => {
                 out.insert(ck, json!(b));
             }
-            Value::String(_) if matches!(ck.as_str(), "numpadDevice" | "startPage" | "icon") => {
+            Value::String(_)
+                if matches!(
+                    ck.as_str(),
+                    "numpadDevice" | "startPage" | "startApp" | "icon"
+                ) =>
+            {
                 out.insert(ck, json!(text(val)));
             }
             // The screen's navigation keys: a key name for each role.

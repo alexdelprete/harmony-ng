@@ -22,6 +22,7 @@
 #define RPKG_MEMORY_KB_MAX      16384      /* the largest memory_kb a manifest may ask (phase 0 sets the real ceiling) */
 #define RPKG_MEMORY_KB_DEFAULT  4096
 #define RPKG_PERMISSIONS_MAX    24
+#define RPKG_PLUGINS_MAX        8       /* Hub plugins an app asks */
 
 /* entries (where an app shows) */
 #define RPKG_ENTRY_APPS         0x01
@@ -63,6 +64,8 @@ typedef struct {
     int draw;                              /* RPKG_DRAW_* */
     int permission_count;
     char permissions[RPKG_PERMISSIONS_MAX][32];
+    int plugin_count;
+    char plugins[RPKG_PLUGINS_MAX][64];     /* the Hub plugins it asks (plugin.call) */
 } rpkg_manifest_t;
 
 /* Parses and checks manifest.json text. Returns 0, or an RF_PLUGIN_ERR_* with a reason in err. */

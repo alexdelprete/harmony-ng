@@ -1667,8 +1667,48 @@ cleanup_stale() {
 # next boot, before it mounts it, build/kernel6/init.c), then writes the kernel. Staged first: a failure leaves the old kernel
 # with the old root file system.
 # kernel6_fetch: 0 with K6=1 when the image is ready, 0 with K6=0 when there is none to write (no
-# 6.18 system, no image in the release, the old flash layout), 1 when the update must stop.
+# 6.18 system, no image in the release, the old flash layout, or the Hub runs this very image:
+# K6_SAME=1), 1 when the update must stop.
+
+# flash_holds FILE MTD...: 0 when the partitions, one after the other, start with FILE of the signed
+# manifest in $TMPDIR (its size and SHA-256). 1 also when anything cannot be read.
+flash_holds() {
+  _fh_sha=$(kpkg_manifest_sha "$1")
+  _fh_size=$(awk -v k="\"$1\"" 'index($0, k) { f = 1 } f && /"size"/ { sub(/.*"size"[: ]*/, ""); sub(/[^0-9].*/, ""); print; exit }' \
+    "$TMPDIR/manifest.json" 2>/dev/null)
+  shift
+  [ ${#_fh_sha} -eq 64 ] || return 1
+  case "$_fh_size" in ''|0|*[!0-9]*) return 1 ;; esac
+  _fh_devs=""
+  for _fh_n; do
+    _fh_m=$(grep "\"$_fh_n\"" /proc/mtd 2>/dev/null | cut -d: -f1)
+    [ -n "$_fh_m" ] || return 1
+    _fh_devs="$_fh_devs /dev/$_fh_m"
+  done
+  # shellcheck disable=SC2086
+  [ "$(cat $_fh_devs 2>/dev/null | head -c "$_fh_size" 2>/dev/null | sha256sum 2>/dev/null | cut -d' ' -f1)" = "$_fh_sha" ]
+}
+
+# kernel6_same: 0 when the flash holds the release's kernel and root file system already, so there is
+# nothing to download, stage or write. A release carries the image of the one before when neither the
+# system's sources, the sources of hub_util (http_util.c, wifi_config.c and the others) nor this
+# script changed (build/build_rootfs6.sh). Not while
+# another root file system or staged programs wait for the next boot (the whole path replaces them),
+# nor after a kernel write that did not end.
+kernel6_same() {
+  [ ! -e /cache/kernel6/rootfs.sqfs ] && [ ! -e /tmp/harmony_kernel_incomplete ] || return 1
+  [ ! -d "$STAGE_DIR" ] && [ ! -d "$STAGE_DIR.old" ] || return 1
+  grep -q '^overlay / overlay' /proc/mounts 2>/dev/null || return 1
+  # (a layout with one kernel partition has no kernel2)
+  _ks_k2=""
+  grep -q '"kernel2"' /proc/mtd 2>/dev/null && _ks_k2=kernel2
+  # shellcheck disable=SC2086
+  flash_holds kernel6/harmony-hub-flash.uImage kernel $_ks_k2 &&
+    flash_holds kernel6/harmony-hub-rootfs.sqfs root
+}
+
 K6=0
+K6_SAME=0
 # A system on a USB stick (U-Boot-NG, harmony.usb=<name>, docs/USB_BOOT.md): K6_USB=1, its folder
 # K6_STICK on the stick (/usb, K6_USB_MNT in tests), and the kernel is the USB one
 K6_USB=0
@@ -1714,6 +1754,7 @@ k6_stick_settle() {
 
 kernel6_fetch() {
   K6=0
+  K6_SAME=0
   K6_USB=0
   K6_STICK=""
   K6_KERNEL=harmony-hub-flash.uImage
@@ -1769,6 +1810,17 @@ kernel6_fetch() {
     echo "[-] This Hub still has the old flash layout (separate cache partition): the system image is not updated."
     echo "    Run the install tool from a PC: python tools/install_kernel6.py <hub-ip>"
     return 0
+  fi
+  if [ "$K6_USB" = 0 ] && kernel6_same; then
+    K6_PF=$(kpkg_platform)
+    kpkg_prune
+    kpkg_plan required
+    # (a package the Hub cannot do without and that is missing comes with the whole image, below)
+    if [ -z "$KPKG_NEW" ]; then
+      K6_SAME=1
+      echo "[+] The Hub runs the release's Linux 6.18 system image already: it is not written again."
+      return 0
+    fi
   fi
   echo "[*] Linux 6.18 system image in the release: kernel and root file system${K6_STICK:+ (for the USB stick)}..."
   for _f in "$K6_KERNEL" harmony-hub-rootfs.sqfs; do
@@ -2113,7 +2165,11 @@ kernel6_killed() {
 }
 
 apply_kernel6() {
-  [ "$K6" = 1 ] || return 1
+  if [ "$K6" != 1 ]; then
+    # the same system stays: only the packages asked for that are not there yet
+    [ "$K6_SAME" = 1 ] && kpkg_bring_optional "$K6_PF"
+    return 1
+  fi
   # an earlier run left the kernel partition incomplete (before this run sets the mark itself)
   K6_WAS_INCOMPLETE=0
   [ -e /tmp/harmony_kernel_incomplete ] && K6_WAS_INCOMPLETE=1

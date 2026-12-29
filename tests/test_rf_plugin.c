@@ -46,10 +46,10 @@ int http_request_local(int port, const char *method, const char *endpoint, const
 }
 int rf_set_power_mode(uint8_t mode) { (void)mode; return 0; }
 int rf_wake_remote(uint8_t slot, int attempts) { (void)slot; (void)attempts; return 0; }
-bool rf_send_windowed(FILE *f, uint8_t target_slot, uint32_t start, uint32_t tot_chunks, uint32_t tot_bytes,
-                      void (*progress)(uint32_t contig, uint32_t tot_chunks, uint32_t tot_bytes),
+bool rf_send_windowed(FILE *f, uint8_t target_slot, const uint8_t *start_ack, uint32_t tot_bytes,
+                      void (*progress)(uint32_t sent, uint32_t total),
                       const char *label, char *err, size_t err_sz) {
-    (void)f; (void)target_slot; (void)start; (void)tot_chunks; (void)tot_bytes; (void)progress; (void)label;
+    (void)f; (void)target_slot; (void)start_ack; (void)tot_bytes; (void)progress; (void)label;
     if (err && err_sz) snprintf(err, err_sz, "no radio in this test");
     return false;
 }

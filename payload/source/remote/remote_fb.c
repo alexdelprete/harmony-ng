@@ -1,4 +1,5 @@
 #define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG /* pictures from the Hub (fb_decode_jpeg) */
 /* Refuse images wider or taller than this before decoding them. A custom icon is limited in
    bytes only (16 KB) and a flat PNG compresses about 700:1, so a small file could declare
    thousands of pixels per side and be decoded (and cached) at that size: 34 MB for 3000x3000.
@@ -1011,4 +1012,21 @@ void fb_invalidate_png_cache(const char *substr) {
         }
     }
     pthread_mutex_unlock(&g_render_mutex);
+}
+
+bool fb_decode_jpeg(const char *path, uint16_t *out) {
+    int w, h, n;
+    uint8_t *rgb = stbi_load(path, &w, &h, &n, 3);
+    if (!rgb) return false;
+    bool ok = w <= FB_WIDTH && h <= FB_HEIGHT;
+    if (ok) {
+        memset(out, 0, sizeof(uint16_t) * FB_WIDTH * FB_HEIGHT);
+        uint16_t *row = out + (FB_HEIGHT - h) / 2 * FB_WIDTH + (FB_WIDTH - w) / 2;
+        const uint8_t *p = rgb;
+        for (int y = 0; y < h; y++, row += FB_WIDTH)
+            for (int x = 0; x < w; x++, p += 3)
+                row[x] = (uint16_t)((p[0] >> 3) << 11 | (p[1] >> 2) << 5 | p[2] >> 3);
+    }
+    stbi_image_free(rgb);
+    return ok;
 }

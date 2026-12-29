@@ -95,6 +95,11 @@ int main(void) {
         snprintf((char *)&af.payload[0], 12, "%d", RF_MAX_ACTIVITIES);
         af.payload[12] = RF_ACT_FLAG_FAVORITES_ENABLED;
         handle_hub_frame_remote(&af);
+        memset(&af, 0, sizeof(af));
+        af.msg_type = RF_MSG_ACT_APP;
+        af.payload[0] = RF_MAX_ACTIVITIES - 1;
+        memcpy(&af.payload[1], "sixteen-letters1", 16);
+        handle_hub_frame_remote(&af);
     }
     save_rf_config();
     g_rf_activity_count = 0;
@@ -110,10 +115,11 @@ int main(void) {
         char want_name[16];
         snprintf(want_name, sizeof(want_name), "Act%d", RF_MAX_ACTIVITIES);
         if (strcmp(g_activities[RF_MAX_ACTIVITIES - 1].name, want_name) != 0 ||
-            g_rf_activities[RF_MAX_ACTIVITIES - 1].ui_flags != RF_ACT_FLAG_FAVORITES_ENABLED) {
-            printf("[-] test_remote_config_limits: last activity mismatch (name=%s flags=0x%02x)\n",
+            g_rf_activities[RF_MAX_ACTIVITIES - 1].ui_flags != RF_ACT_FLAG_FAVORITES_ENABLED ||
+            strcmp(g_rf_activities[RF_MAX_ACTIVITIES - 1].start_app, "sixteen-letters1") != 0 || g_rf_activities[0].start_app[0]) {
+            printf("[-] test_remote_config_limits: last activity mismatch (name=%s flags=0x%02x app=%s)\n",
                    g_activities[RF_MAX_ACTIVITIES - 1].name,
-                   g_rf_activities[RF_MAX_ACTIVITIES - 1].ui_flags);
+                   g_rf_activities[RF_MAX_ACTIVITIES - 1].ui_flags, g_rf_activities[RF_MAX_ACTIVITIES - 1].start_app);
             return 1;
         }
     }

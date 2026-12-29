@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { APP_STORAGE_PREFIX } from '../services/storage';
-import { THEME_PLUGIN_STORAGE_KEY } from './app-theme';
+import { THEME_IMPORTED_STORAGE_KEY, THEME_PLUGIN_STORAGE_KEY } from './app-theme';
 import { THEME_STORAGE_KEY } from './theme.svelte';
 
 // The app folder, whatever the working folder. A `new URL()` into public/ would be rewritten by
@@ -43,10 +43,13 @@ describe('theme-boot.js', () => {
     expect(root.dataset.theme).toBeUndefined();
   });
 
-  it("sets a saved app theme plugin's base and tokens, checked again", () => {
-    localStorage.setItem(`${APP_STORAGE_PREFIX}${THEME_STORAGE_KEY}`, 'plugin:ocean');
+  it.each([
+    ['app theme plugin', 'plugin:ocean', THEME_PLUGIN_STORAGE_KEY],
+    ['imported theme', 'imported', THEME_IMPORTED_STORAGE_KEY],
+  ])("sets a saved %s's base and tokens, checked again", (_case, preference, key) => {
+    localStorage.setItem(`${APP_STORAGE_PREFIX}${THEME_STORAGE_KEY}`, preference);
     localStorage.setItem(
-      `${APP_STORAGE_PREFIX}${THEME_PLUGIN_STORAGE_KEY}`,
+      `${APP_STORAGE_PREFIX}${key}`,
       JSON.stringify({
         id: 'ocean',
         base: 'light',

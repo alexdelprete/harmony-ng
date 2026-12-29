@@ -172,7 +172,7 @@ static void *requests(void *arg) {
             orch_switch_activity(k_acts[rand_r(&seed) % 4], 0, NULL, 0);
             pthread_mutex_unlock(&s_client);
             break;
-        case 6: orch_config_sink(&s_saved, NULL); break;
+        case 6: orch_event_sink(&s_saved, NULL); break;
         case 7: case 8: orch_get_status(&st); orch_is_sending(); orch_get_state(); break;
         default: orch_switch_activity(k_acts[rand_r(&seed) % 4], 0, NULL, 0); break;
         }

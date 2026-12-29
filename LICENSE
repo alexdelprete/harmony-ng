@@ -26,6 +26,7 @@ SOFTWARE.
 - **BTstack (`hub_btstack`)**: Free for non-commercial use, Copyright (c) BlueKitchen GmbH.
 - **cJSON (`payload/source/cJSON.*`)**: MIT License, Copyright (c) 2009-2017 Dave Gamble and cJSON contributors.
 - **stb libraries (`payload/source/stb_*`)**: MIT / Public Domain, Copyright (c) Sean Barrett.
+- **pl_mpeg (`payload/source/pl_mpeg.h`)**: MIT License, Copyright (c) 2019 Dominic Szablewski (`phoboslab/pl_mpeg`, commit `c871f2be0`, with Harmony-NG corrupt-stream guards).
 - **Dropbear (`dropbearmulti`)**: MIT/X11-style, Copyright (c) Matt Johnston.
 
 ### Trademark Notice

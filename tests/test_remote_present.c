@@ -3,6 +3,7 @@
 #include "remote/remote_state.h"
 #include "remote/remote_power.h"
 #include <assert.h>
+#include <errno.h>
 #include <linux/fb.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -14,6 +15,8 @@ static uint16_t display[3 * FB_WIDTH * FB_HEIGHT];
 static uint16_t frame[FB_WIDTH * FB_HEIGHT];
 static uint64_t clock_us = 1000000;
 static int pages, pans, shown, wakes, vsyncs;
+/* as the 6.18 kernel counts: fb_info's yoffset, and the line the display really starts at */
+static int info_y, mode_y;
 static bool fail_pan, have_vsync;
 int g_fb_fd = 7;
 uint16_t *g_fb_mem = display;
@@ -43,12 +46,24 @@ int __wrap_ioctl(int fd, unsigned long op, ...) {
     if (op == FBIOGET_VSCREENINFO) {
         memset(v, 0, sizeof(*v));
         v->yres_virtual = FB_HEIGHT * pages;
+        v->yoffset = info_y;
+        return 0;
+    }
+    if (op == FBIOPUT_VSCREENINFO) {
+        info_y = v->yoffset;
         return 0;
     }
     assert(op == FBIOPAN_DISPLAY && v->yoffset < pages * FB_HEIGHT);
     pans++;
     if (fail_pan) return -1;
-    shown = v->yoffset / FB_HEIGHT;
+    int y = mode_y + (int)v->yoffset - info_y; /* a pan moves both by the same amount */
+    if (y < 0 || y >= pages * FB_HEIGHT) {
+        errno = ENOSPC;
+        return -1;
+    }
+    mode_y = y;
+    info_y = v->yoffset;
+    shown = mode_y / FB_HEIGHT;
     return 0;
 }
 
@@ -89,6 +104,29 @@ int main(void) {
     memset(frame, 8, FB_SIZE);
     assert(fb_present(frame, true) && vsyncs > waits && clock_us - start >= 25000);
     assert(!memcmp(display + shown * FB_WIDTH * FB_HEIGHT, frame, FB_SIZE));
+    /* One of the two offsets is reset while page p is shown (#982): the frames go on being flipped,
+       and the page on the screen holds each new one once a pan has failed */
+    for (int which = 0; which < 2; which++) {
+        for (int p = 0; p < 3; p++) {
+            for (int i = 0; shown != p; i++) {
+                assert(i < 3);
+                present(20 + i, true);
+            }
+            *(which ? &info_y : &mode_y) = 0;
+            shown = mode_y / FB_HEIGHT;
+            memset(frame, 30, FB_SIZE);
+            for (int i = 0; i < 3; i++) assert(fb_present(frame, true)); /* a full round reaches the pan that fails */
+            assert(info_y == mode_y);
+            for (int i = 0; i < 4; i++) present(40 + i, true);
+        }
+    }
+    /* A restarted remote_ui that finds them apart */
+    info_y = 2 * FB_HEIGHT;
+    mode_y = FB_HEIGHT;
+    fb_present_init();
+    assert(info_y == 0 && mode_y == 0);
+    wakes = 0;
+    present(50, true);
     fail_pan = true;
     present(5, false);
     old = pans;
@@ -96,6 +134,7 @@ int main(void) {
     assert(pans == old); /* no repeated attempts to pan a failed display */
     /* A display that copies into the page being shown waits for a refresh even after a slow frame */
     fail_pan = false;
+    info_y = mode_y = shown = 0;
     pages = 1;
     g_fb_size = FB_SIZE;
     wakes = 0;

@@ -63,6 +63,7 @@ static const char *const k_capabilities[] = {
     "sleep_timer_actions", /* the get_sleep_timer and sleep_timer actions, WebSocket and MQTT (10.6e) */
     "device_command",      /* the event of every command sent to a device (API.md 14) */
     "backup_secrets",      /* an export leaves the secrets out, an import keeps the Hub's (API.md 9) */
+    "device_state_audio",  /* volumeText, soundMode, signal on device_state (API.md 13.4, 13.5) */
     "fsm",                 /* complete, on_fail, class, the frames' result, step-answer (API.md 4.3a, 4.6, 10.9) */
     "step_conditions",     /* If steps in the sequences of an activity (API.md 4.6c) */
     "plugin_events",       /* a manifest's "events": the Hub sends them to the plugin (PLUGINS.md) */
@@ -74,6 +75,7 @@ static const char *const k_capabilities[] = {
     "ha_climate",          /* a thermostat: a slider with range, step and unit, stateField mode and fan_mode, the
                             * state's mode, fan_mode and temperature (API.md 12.2, 13.4) */
     "ha_value_by",         /* a slider's "by" in the catalog, "by" in ha_command (API.md 12.2, 12.4) */
+    "activity_pages",      /* page of an activity: the pages of a touchscreen remote's activity list (API.md 4.6) */
     NULL
 };
 

@@ -8,6 +8,7 @@
   import SwitchRow from '../../../lib/components/SwitchRow.svelte';
   import { t } from '../../../lib/i18n/index.svelte';
   import type { Device } from '../../../lib/services/types';
+  import type { DeviceStates } from '../../../lib/services/wsProtocol';
   import SequenceList from '../../activities/editor/SequenceList.svelte';
   import {
     autoPower,
@@ -33,9 +34,11 @@
     inventory?: readonly Device[];
     /** Offers when a step is done and what its failure does (capability `fsm`). */
     rules?: boolean;
+    /** The states of the devices, for the waits the rules suggest. */
+    states?: DeviceStates;
   }
 
-  let { device, form = $bindable(), inventory = [], rules = false }: Props = $props();
+  let { device, form = $bindable(), inventory = [], rules = false, states }: Props = $props();
 
   // What a step can wait for and what a retry does depend on the settings as a save sends them.
   const edited = $derived<Device>({
@@ -133,6 +136,7 @@
               {inventory}
               switched={false}
               {rules}
+              {states}
             />
           {:else}
             <SequenceList
@@ -143,6 +147,7 @@
               switched={false}
               turnsOff
               {rules}
+              {states}
             />
           {/if}
         </div>

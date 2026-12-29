@@ -29,6 +29,11 @@ function setup(
     plugins: null,
   },
   rolledBack: RolledBackUpdate | null = null,
+  theme: ConstructorParameters<typeof SettingsStatus>[5] = {
+    preference: 'dark',
+    appThemes: [],
+    imported: null,
+  },
 ) {
   const http = mockHubHttp(
     async (path: string): Promise<unknown> => {
@@ -62,7 +67,7 @@ function setup(
     updates as ConstructorParameters<typeof SettingsStatus>[2],
     http,
     { active: null },
-    { preference: 'dark', appThemes: [] },
+    theme,
   );
   return { status, http };
 }
@@ -205,5 +210,15 @@ describe('SettingsStatus', () => {
       bluetooth: undefined,
       integrations: undefined,
     });
+  });
+
+  it('names the theme imported from a file', () => {
+    const imported = { id: 'imported', name: 'Lagoon', base: 'dark' as const, tokens: {} };
+    const { status } = setup({}, null, undefined, undefined, undefined, null, {
+      preference: 'imported',
+      appThemes: [],
+      imported,
+    });
+    expect(status.lines.app).toBe('Lagoon · English');
   });
 });

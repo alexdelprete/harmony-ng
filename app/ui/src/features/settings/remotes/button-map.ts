@@ -55,6 +55,7 @@ const screenOnly = new Set([
   'favoritesIconOnly',
   'numpadFirst',
   'startPage',
+  'startApp',
   'deviceOrder',
   'navKeys',
   'SwipeUp',

@@ -56,7 +56,8 @@
 #define HNG_UI_PAUSE            0x85
 #define HNG_UI_RESUME           0x86   /* the screen was redrawn by remote_ui: send a frame */
 #define HNG_UI_STOP             0x87
-#define HNG_UI_FRAME_DONE       0x88   /* [1] buffer remote_ui has copied: the app may draw in it again */
+#define HNG_UI_FRAME_DONE       0x88   /* [1] buffer remote_ui is done with (copied, or replaced by a newer
+                                          frame before it was drawn): the app may draw in it again */
 #define HNG_UI_VIEW_EVENT       0x89   /* [1..] JSON text: what the user did in a view */
 
 #define HNG_KEY_RELEASE         0

@@ -2,6 +2,7 @@
  * only in order must still get every frame once, in order, ending with CONFIG_END complete. */
 #include "rf_push_queue.h"
 #include "rf_spi.h"
+#include "rf_blob.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,6 +55,50 @@ int rf_send_frame(rf_frame_t *f) {
     return 0;
 }
 
+/* The push as one blob: the frames come back out of its records */
+static bool s_large;
+static rf_blob_result_t s_blob_res;
+static uint8_t s_blob_status;
+static int s_blobs, s_blob_frames;
+static bool s_blob_ok;
+
+bool rf_radio_large(void) { return s_large; }
+
+rf_blob_result_t rf_blob_send_buf(const uint8_t *data, size_t len, uint8_t slot, uint8_t kind, uint8_t fmt,
+                                  const char *label, uint8_t *status, char *err, size_t err_sz) {
+    (void)slot; (void)label; (void)err; (void)err_sz;
+    s_blobs++;
+    *status = s_blob_status;
+    s_blob_ok = kind == RF_BLOB_KIND_CONFIG && fmt == RF_BLOB_FMT_RAW;
+    s_blob_frames = 0;
+    for (size_t i = 0; i + 2 <= len; i += 2 + data[i + 1], s_blob_frames++) {
+        uint8_t p[25] = {0};
+        if (data[i + 1] > sizeof(p) || i + 2 + data[i + 1] > len) { s_blob_ok = false; break; }
+        memcpy(p, &data[i + 2], data[i + 1]);
+        if ((p[0] | (p[1] << 8)) != s_blob_frames) s_blob_ok = false;
+    }
+    return s_blob_res;
+}
+
+static void run_blob(const char *name, rf_blob_result_t res, uint8_t status, int want, bool streamed) {
+    printf("[-] %s\n", name);
+    s_blob_res = res;
+    s_blob_status = status;
+    s_drop_every = s_drop_acks = s_sent = s_blobs = 0;
+    s_contig = 0;
+    push_queue_t q = {0};
+    for (int i = 0; i < 300; i++) {
+        rf_frame_t f;
+        uint8_t p[2] = { (uint8_t)(i & 0xFF), (uint8_t)(i >> 8) };
+        rf_build_frame(&f, 1, RF_MSG_DEVICE_CMD_CHUNK, 0, RF_FLAG_ACK_REQ, p, sizeof(p));
+        push_queue_add(&q, &f);
+    }
+    CHECK(push_queue_send(1, 7, &q) == want, "result");
+    CHECK(s_blobs == 1 && s_blob_ok && s_blob_frames == 300, "every frame is in the blob, in order");
+    CHECK((s_contig == 300) == streamed && (s_sent > 0) == streamed, streamed ? "then streamed" : "nothing streamed");
+    free(q.frames);
+}
+
 static void run(const char *name, int frames, int drop_every, int drop_acks) {
     printf("[-] %s\n", name);
     s_drop_every = drop_every;
@@ -87,6 +132,14 @@ int main(void) {
     run("every 5th ACK lost", 300, 0, 5);
     run("frames and ACKs lost", 500, 11, 3);
     run("one frame", 1, 0, 0);
+    s_large = true;
+    run_blob("as a blob", RF_BLOB_SENT, RF_BLOB_OK, 300, false);
+    run_blob("a remote without the blob kind", RF_BLOB_REFUSED, RF_BLOB_BAD_KIND, 300, true);
+    run_blob("another blob on its way", RF_BLOB_LOCAL, 0, 300, true);
+    run_blob("a remote with another blob open", RF_BLOB_REFUSED, RF_BLOB_BUSY, 300, true);
+    run_blob("a remote without room for it", RF_BLOB_REFUSED, RF_BLOB_NO_SPACE, 300, true);
+    run_blob("a remote that did not complete it", RF_BLOB_REFUSED, RF_BLOB_INSTALL_FAILED, -1, false);
+    run_blob("a remote that is gone", RF_BLOB_NO_ANSWER, 0, -1, false);
     if (s_fail) { printf("[-] test_rf_push_stream: FAILED\n"); return 1; }
     printf("[+] test_rf_push_stream: all checks passed\n");
     return 0;

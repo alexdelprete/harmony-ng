@@ -30,9 +30,9 @@ int rf_send_frame(rf_frame_t *frame) {
     return 0;
 }
 int rf_send_frame_acked(rf_frame_t *frame, int timeout_ms) { (void)frame; (void)timeout_ms; return -1; }
-bool rf_send_windowed(FILE *f, uint8_t slot, uint32_t start, uint32_t tot_chunks, uint32_t tot_bytes,
-                      void (*progress)(uint32_t, uint32_t, uint32_t), const char *label, char *err, size_t err_sz) {
-    (void)f; (void)slot; (void)start; (void)tot_chunks; (void)tot_bytes; (void)progress; (void)label; (void)err; (void)err_sz;
+bool rf_send_windowed(FILE *f, uint8_t slot, const uint8_t *start_ack, uint32_t tot_bytes,
+                      void (*progress)(uint32_t, uint32_t), const char *label, char *err, size_t err_sz) {
+    (void)f; (void)slot; (void)start_ack; (void)tot_bytes; (void)progress; (void)label; (void)err; (void)err_sz;
     return false;
 }
 void rf_ir_learned_received(uint8_t slot, const uint8_t *code, size_t len) {

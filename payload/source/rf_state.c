@@ -16,6 +16,7 @@
 #include <errno.h>
 #include <time.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <sys/select.h>
@@ -219,7 +220,7 @@ static const char *nav_off_entry(cJSON *acts) {
     }
     cJSON *off = (filled == 1) ? cJSON_Duplicate(only, 1) : cJSON_CreateObject();
     static const char *const own[] = { "screen_buttons", "favorites", "favoritesEnabled", "favorites_enabled",
-                                       "favoritesIconOnly", "favorites_icon_only", "startPage", "numpadFirst",
+                                       "favoritesIconOnly", "favorites_icon_only", "startPage", "startApp", "numpadFirst",
                                        "navKeys", NULL };
     for (int k = 0; off && own[k]; k++) cJSON_DeleteItemFromObjectCaseSensitive(off, own[k]);
     if (off) cJSON_AddItemToObject(acts, "-1", off);
@@ -480,6 +481,8 @@ void rf_slot_forget(uint8_t slot) {
     v->config_version = 0;
     v->caps = 0;
     v->caps9 = 0;
+    v->plugin_api = 0;
+    v->theme_api = 0;
     v->libc = RF_LIBC_NONE;
     v->shared_refused = 0;
     v->last_report_ms = 0;
@@ -1108,6 +1111,88 @@ void rf_slot_saw_protocol_frame(uint8_t slot) {
     }
 }
 
+const char *g_rf_picture_keys_sock = RF_PICTURE_KEYS_SOCK;
+#define PIC_KEYS_HELD 16 /* at once; one more goes to the activity */
+static pthread_mutex_t s_pic_keys_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+    char names[RF_PICTURE_KEYS_MAX + 2]; /* ",Name,Name," */
+    uint64_t until;
+    struct {
+        char name[18]; /* a key whose press the source has: its release goes there too; "" = free */
+        bool up;       /* released, but the socket was full: again with the next picture or key */
+    } keys[PIC_KEYS_HELD];
+} s_pic_keys[MAX_PAIRED_REMOTES];
+
+static int picture_key_send(uint8_t slot, const char *name, const char *action);
+
+/* under s_pic_keys_lock */
+static void picture_release_send(uint8_t slot) {
+    for (int i = 0; i < PIC_KEYS_HELD; i++) {
+        char *name = s_pic_keys[slot - 1].keys[i].name;
+        if (s_pic_keys[slot - 1].keys[i].up &&
+            (picture_key_send(slot, name, "release") || (errno != EAGAIN && errno != ENOBUFS))) {
+            name[0] = 0;
+            s_pic_keys[slot - 1].keys[i].up = false;
+        }
+    }
+}
+
+void rf_picture_keys_set(uint8_t slot, const char *names) {
+    if (slot < 1 || slot > MAX_PAIRED_REMOTES) return;
+    pthread_mutex_lock(&s_pic_keys_lock);
+    picture_release_send(slot);
+    snprintf(s_pic_keys[slot - 1].names, sizeof(s_pic_keys[0].names), names && names[0] ? ",%s," : "", names);
+    s_pic_keys[slot - 1].until = (uint64_t)get_monotonic_ms() + RF_PICTURE_KEYS_MS;
+    pthread_mutex_unlock(&s_pic_keys_lock);
+}
+
+static int picture_key_send(uint8_t slot, const char *name, const char *action) {
+    char msg[64];
+    struct sockaddr_un sun = { .sun_family = AF_UNIX };
+    int len = snprintf(msg, sizeof(msg), "%u %s %s", slot, name, action);
+    int s = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (s < 0) return 0;
+    snprintf(sun.sun_path, sizeof(sun.sun_path), "%s", g_rf_picture_keys_sock);
+    int ok = sendto(s, msg, (size_t)len, MSG_DONTWAIT, (struct sockaddr *)&sun, sizeof(sun)) == len;
+    int e = errno;
+    close(s);
+    errno = e;
+    return ok;
+}
+
+int rf_picture_key(uint8_t slot, const char *name, const char *action) {
+    if (slot < 1 || slot > MAX_PAIRED_REMOTES || !name || !name[0] || strlen(name) >= sizeof(s_pic_keys[0].keys[0].name)) return 0;
+    char item[24];
+    int taken = 0;
+    snprintf(item, sizeof(item), ",%s,", name);
+    pthread_mutex_lock(&s_pic_keys_lock);
+    picture_release_send(slot);
+    int k = -1, spare = -1; /* its place, a free one */
+    for (int i = 0; i < PIC_KEYS_HELD; i++) {
+        if (strcmp(s_pic_keys[slot - 1].keys[i].name, name) == 0) k = i;
+        else if (!s_pic_keys[slot - 1].keys[i].name[0]) spare = i;
+    }
+    bool up = k >= 0 && s_pic_keys[slot - 1].keys[k].up; /* the source has not heard of the last release yet */
+    if (strcmp(action, "press") == 0) {
+        if (!up && (k >= 0 || spare >= 0) && (uint64_t)get_monotonic_ms() < s_pic_keys[slot - 1].until &&
+            strstr(s_pic_keys[slot - 1].names, item) && picture_key_send(slot, name, action)) {
+            if (k < 0) snprintf(s_pic_keys[slot - 1].keys[spare].name, sizeof(s_pic_keys[0].keys[0].name), "%s", name);
+            taken = 1;
+        } else if (k >= 0) { /* this press goes elsewhere, and the release of the last one got lost */
+            s_pic_keys[slot - 1].keys[k].up = true;
+            picture_release_send(slot);
+        }
+    } else if (k >= 0 && !up) {
+        taken = 1; /* a hold says nothing new */
+        if (strcmp(action, "release") == 0) {
+            s_pic_keys[slot - 1].keys[k].up = true;
+            picture_release_send(slot);
+        }
+    }
+    pthread_mutex_unlock(&s_pic_keys_lock);
+    return taken;
+}
+
 /* Key event counter, per slot. Key frames are sent once and never acknowledged; a remote that
  * numbers them (1..255, then 1 again) lets the Hub count the ones that did not arrive. */
 static struct {
@@ -1319,7 +1404,7 @@ int rf_state_version_json(int slot, char *buf, size_t len) {
     const remote_version_t *v = &g_remote_versions[slot - 1];
     const paired_remote_t *p = &g_paired_remotes[slot - 1];
     int n;
-    char extra[128] = "";
+    char extra[192] = "";
     if (v->remote_id[0]) snprintf(extra, sizeof(extra), ",\"remote_id\":\"%s\"", v->remote_id);
     if (v->skin) {
         size_t el = strlen(extra);
@@ -1328,6 +1413,14 @@ int rf_state_version_json(int slot, char *buf, size_t len) {
     if (v->caps9) {
         size_t el = strlen(extra);
         snprintf(extra + el, sizeof(extra) - el, ",\"caps9\":%u", (unsigned)v->caps9);
+    }
+    if (v->plugin_api) {
+        size_t el = strlen(extra);
+        snprintf(extra + el, sizeof(extra) - el, ",\"plugin_api\":%u", (unsigned)v->plugin_api);
+    }
+    if (v->theme_api) {
+        size_t el = strlen(extra);
+        snprintf(extra + el, sizeof(extra) - el, ",\"theme_api\":%u", (unsigned)v->theme_api);
     }
     char sent[56] = "";
     if (v->ota_sent[0]) snprintf(sent, sizeof(sent), ",\"ota_sent\":\"%s\"", v->ota_sent);
@@ -1436,6 +1529,8 @@ void rf_state_load_version_file(int slot) {
             cJSON *jcv = cJSON_GetObjectItem(vroot, "config_version");
             cJSON *jcaps = cJSON_GetObjectItem(vroot, "caps");
             cJSON *jcaps9 = cJSON_GetObjectItem(vroot, "caps9");
+            cJSON *jplugin_api = cJSON_GetObjectItem(vroot, "plugin_api");
+            cJSON *jtheme_api = cJSON_GetObjectItem(vroot, "theme_api");
             cJSON *jid = cJSON_GetObjectItem(vroot, "remote_id");
             cJSON *jskin = cJSON_GetObjectItem(vroot, "skin");
             cJSON *jaddr = cJSON_GetObjectItem(vroot, "rf_address");
@@ -1445,6 +1540,8 @@ void rf_state_load_version_file(int slot) {
             if (cJSON_IsNumber(jskin) && jskin->valueint > 0 && jskin->valueint < 256) v->skin = (uint8_t)jskin->valueint;
             if (cJSON_IsNumber(jcaps) && jcaps->valuedouble >= 0 && jcaps->valuedouble <= 0xFFFFFF) v->caps = (uint32_t)jcaps->valuedouble;
             if (cJSON_IsNumber(jcaps9) && jcaps9->valueint >= 0 && jcaps9->valueint < 256) v->caps9 = (uint8_t)jcaps9->valueint;
+            if (cJSON_IsNumber(jplugin_api) && jplugin_api->valueint >= 0 && jplugin_api->valueint < 256) v->plugin_api = (uint8_t)jplugin_api->valueint;
+            if (cJSON_IsNumber(jtheme_api) && jtheme_api->valueint >= 0 && jtheme_api->valueint < 256) v->theme_api = (uint8_t)jtheme_api->valueint;
             if (jv && cJSON_IsString(jv) && jv->valuestring) snprintf(v->sw_version, sizeof(v->sw_version), "%s", jv->valuestring);
             if (jcv && cJSON_IsNumber(jcv)) v->config_version = (uint8_t)jcv->valueint;
             if (jid && cJSON_IsString(jid) && jid->valuestring) snprintf(v->remote_id, sizeof(v->remote_id), "%s", jid->valuestring);

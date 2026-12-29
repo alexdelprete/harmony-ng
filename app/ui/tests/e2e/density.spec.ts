@@ -377,6 +377,20 @@ test('fills the wide Remote page: the activities to start, the keys under them',
   expect((await box(keypad)).width).toBe(1200);
 });
 
+for (const width of [360, 800, 1440]) {
+  test(`ends the tabs of a button map after the last one at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await rfHub(page);
+    await page.goto('/#/settings/remotes/1/buttons/100');
+    const bar = page.getByRole('tablist', { name: 'Mapping scope' });
+    await expect(bar).toBeVisible();
+    const track = await box(bar);
+    const last = await box(bar.getByRole('tab').last());
+    // The track's own padding is 4 px.
+    expect(track.x + track.width - (last.x + last.width)).toBeCloseTo(4, 0);
+  });
+}
+
 test('keeps the forms inside wide pages at 720 px', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await a11yHub(page);

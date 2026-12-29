@@ -60,8 +60,9 @@
 
 /* RF thread: a frame of RF_MSG_BLOB_START/CHUNK/END or RF_MSG_PLUGIN_CTRL. True when handled. */
 bool remote_plugin_handle_frame(const rf_frame_t *f);
-/* RF thread: a windowed data frame (header RF_OTA_HDR_DATA) while a blob is open; true when taken */
-bool remote_plugin_blob_data(const uint8_t *pkt);
+/* RF thread: a windowed data frame from its header RF_OTA_HDR_DATA on, with <bytes> data bytes, while a
+ * blob is open; true when taken */
+bool remote_plugin_blob_data(const uint8_t *d, uint16_t bytes);
 /* A blob transfer is open (the streamed config push leaves the power mode alone then) */
 bool remote_plugin_blob_active(void);
 /* Main loop: drops a blob that went quiet */

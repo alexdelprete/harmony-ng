@@ -1136,6 +1136,11 @@ const fr: Catalog = {
     start_page_commands: 'Commandes',
     start_page_numpad: 'Pavé numérique',
     start_page_favorites: 'Favoris',
+    start_app: 'Application',
+    start_app_hint:
+      "S'ouvre par-dessus cette page quand l'activité est lancée sur cette télécommande, et se ferme avec l'activité.",
+    start_app_none: 'Aucune',
+    start_app_missing: '{app} (absente de cette télécommande)',
     numpad_device: 'Les touches numériques vont à',
     numpad_device_hint:
       "Une touche affectée ici l'emporte ; les autres envoient la commande du même nom de l'appareil.",
@@ -2277,6 +2282,16 @@ const fr: Catalog = {
     command_missing: 'L’appareil n’a pas de commande de ce nom.',
     invalid: 'Corrigez d’abord les entrées.',
   },
+  device_links: {
+    title: 'Appareils liés',
+    help: 'Liez les appareils qui fonctionnent ensemble, comme un téléviseur et sa barre de son. Leurs plugins peuvent alors utiliser l’état de l’autre. Un lien n’allume et n’éteint jamais un appareil.',
+    add: 'Lier un appareil',
+    remove: 'Retirer',
+    pick_title: 'Lier à {name}',
+    none: 'Il n’y a pas d’autre appareil.',
+    full: '{name} a {max} liens, le maximum pour un appareil. Décochez-en un pour lier un autre appareil.',
+    other_full: 'A déjà {max} liens.',
+  },
   device_settings: {
     details: 'Détails',
     name: 'Nom',
@@ -2404,7 +2419,8 @@ const fr: Catalog = {
       'Lancez l’appairage, puis sur la TV ou le boîtier cherchez les appareils Bluetooth et choisissez le nom ci-dessus. Une fois appairé, l’hôte est lié à cet appareil.',
     bt_reconnect: 'Reconnexion',
     bt_auto_reconnect: 'Se reconnecter seul',
-    bt_auto_reconnect_detail: 'Le Hub se reconnecte à l’hôte quand une commande le réveille.',
+    bt_auto_reconnect_detail:
+      'Le Hub se connecte à l’hôte quand une activité avec cet appareil démarre et quand une touche est envoyée à l’appareil.',
     bt_identity: 'Identité annoncée',
     bt_identity_help:
       'Ce que le Hub présente à l’hôte quand il se connecte en clavier : son nom Bluetooth et les identifiants vendeur et produit de son enregistrement SDP Device ID. Laissez un champ vide pour la valeur par défaut du Hub. Modifiez-les avant d’appairer ou de connecter un hôte à l’appareil.',
@@ -2417,14 +2433,15 @@ const fr: Catalog = {
     bt_id_invalid: 'Un ID vendeur ou produit fait 1 à 4 chiffres hexadécimaux, par exemple 0x000D.',
     bt_trigger: 'Se reconnecter après',
     bt_trigger_hint:
-      'La commande qui réveille l’hôte, comme le PowerOn de la prise connectée qui l’alimente.',
-    bt_trigger_any: 'Toute touche envoyée à cet appareil',
+      'La commande qui réveille l’hôte, comme le PowerOn de la prise connectée qui l’alimente. Le Hub l’attend alors au lieu du démarrage de l’activité.',
+    bt_trigger_any: 'Le démarrage de l’activité ou toute touche envoyée à cet appareil',
     bt_trigger_any_device: '{command} sur n’importe quel appareil',
     bt_delay: 'Attente avant la reconnexion (s)',
     bt_delay_hint:
-      'Après la commande ci-dessus. Une touche envoyée à l’appareil reconnecte tout de suite.',
+      'Après la commande ci-dessus. Le démarrage de l’activité et une touche envoyée à l’appareil connectent tout de suite.',
     bt_duration: 'Essayer pendant (s)',
-    bt_duration_hint: '0 : tant que l’activité est en cours.',
+    bt_duration_hint:
+      '0 : tant que l’activité est en cours, mais au plus 120 s pour la connexion au démarrage de l’activité.',
     calibrate: 'Mesurer le délai',
     calibrate_intro:
       'Éteignez l’appareil puis lancez : le Hub envoie la commande ci-dessous et mesure le temps que l’hôte met à se connecter.',
@@ -2540,6 +2557,17 @@ const fr: Catalog = {
     name_required: 'Donnez un nom à l’activité.',
     order: 'Ordre d’affichage',
     order_hint: 'Les plus petits nombres passent en premier, sur les télécommandes aussi.',
+    page: 'Page sur la télécommande',
+    page_hint_first:
+      'Par exemple Films : donne des pages à vous à la liste des activités d’une télécommande à écran tactile. Activez « Pages séparées » sur la télécommande.',
+    page_hint_none: 'Sans page, elle est sur la première, {page}.',
+    page_hint:
+      'Jusqu’à {max} pages, sur les télécommandes à écran tactile où « Pages séparées » est activé.',
+    page_hint_full: 'Il y a déjà {max} pages : elle serait donc sur la première, {page}.',
+    page_hint_pushes_out:
+      'Il n’y a de place que pour {max} pages : {page} ne serait pas affichée et ses activités seraient sur la première, {first}.',
+    page_too_long: 'Ce nom est trop long pour la télécommande.',
+    pages_used: 'Pages utilisées',
     more_icons: 'Plus d’icônes',
     icon: 'Icône',
     power_order: 'Ordre d’allumage',
@@ -2715,6 +2743,9 @@ const fr: Catalog = {
     state_seconds: 'Pendant au plus (secondes)',
     state_seconds_hint:
       'Un test réseau ou Home Assistant peut remarquer un changement avec quelques secondes de retard.',
+    suggest_wait:
+      'Après cette commande, le Hub attend seulement {wait} s. Il peut aussi attendre que l’état de l’appareil montre « {state} », pendant {limit} s au plus. L’attente fixe reste.',
+    suggest_wait_take: 'Attendre aussi l’état',
     if_it_fails: 'En cas d’échec',
     fail_go_on: 'Passer à l’étape suivante',
     fail_retry: 'L’envoyer encore une fois',
@@ -2751,6 +2782,7 @@ const fr: Catalog = {
     },
     inputs: 'Entrées',
     problem_name_missing: 'L’activité n’a pas de nom.',
+    problem_page_too_long: 'Le nom de la page est trop long.',
     problem_device_missing:
       'L’appareil {device} n’existe plus sur le Hub : retirez-le des appareils.',
     problem_step_device_missing:
@@ -3386,12 +3418,13 @@ const fr: Catalog = {
     state: 'Pont',
     connected: 'Connecté',
     disconnected: 'Non connecté',
+    not_set_up: 'Non configuré',
     connected_since: 'Connecté depuis {time}',
     left_at: 'Parti le {time}',
     instance: 'Instance',
     none_linked: 'Aucune liée',
     link_hint:
-      'Aucune instance Home Assistant n’est liée. Pour en lier une, activez la connexion, créez un jeton d’accès avec le rôle Administrateur dans Utilisateurs et accès et ajoutez l’intégration Harmony-NG dans Home Assistant.',
+      'Aucune instance Home Assistant n’est liée. Pour en lier une, activez la connexion, créez un jeton d’accès avec le rôle Administrateur dans Utilisateurs et accès et ajoutez l’intégration Harmony-NG dans Home Assistant. Ouvrez-y ensuite Configurer pour l’intégration, choisissez « Export to Harmony-NG » et sélectionnez au moins une entité : le pont se connecte à la première exportation.',
     copy_id: 'Copier l’ID d’instance',
     devices: 'Appareils',
     devices_count: {
@@ -3910,6 +3943,30 @@ const fr: Catalog = {
     theme_plugin_hint: 'Un plugin de thème de ce Hub.',
     theme_plugin_missing:
       'Ce Hub ne propose pas ce thème pour le moment. Il revient dès que le Hub l’a de nouveau.',
+    theme_import: 'Importer un thème',
+    theme_import_replace: 'Remplacer le thème importé',
+    theme_import_remove: 'Supprimer le thème importé',
+    theme_imported_hint: 'Importé depuis un fichier, sur cet appareil seulement.',
+    theme_file_too_large: 'Ce fichier est trop gros pour un thème.',
+    theme_file_not_json: 'Ce fichier n’est pas un thème : ce n’est pas du JSON valide.',
+    theme_file_not_theme:
+      'Ce fichier n’est pas un thème pour cette app. Il lui faut « name », « base » (« dark » ou « light ») et « tokens ».',
+    theme_file_no_colour: 'Ce thème n’a aucune couleur que cette app peut utiliser.',
+    theme_file_bad_value:
+      'Ce thème n’a pas été importé : l’app ne peut pas utiliser sa valeur pour {token}.',
+    theme_contrast_title: 'Ce thème risque d’être difficile à lire',
+    theme_contrast_message: 'Certaines parties ont trop peu de contraste avec leur fond.',
+    theme_contrast_ratio: '{part} : {ratio}:1, il faut au moins {target}:1',
+    theme_contrast_use: 'L’utiliser quand même',
+    theme_part_text: 'Texte',
+    theme_part_secondary: 'Texte secondaire',
+    theme_part_links: 'Liens, titres de section et focus du clavier',
+    theme_part_status: 'Couleurs d’état et d’erreur',
+    theme_part_buttons: 'Boutons et éléments sélectionnés',
+    theme_part_power: 'Boutons d’arrêt et de suppression',
+    theme_part_messages: 'Messages courts en bas',
+    theme_part_borders: 'Bordures des champs et des boutons',
+    theme_part_equipment: 'Panneau de commande des appareils',
     about: 'À propos',
     version: 'Version',
     licences: 'Licences',
@@ -4054,6 +4111,7 @@ const fr: Catalog = {
     permissions_title: 'Autoriser {name} à utiliser :',
     permissions_sensitive:
       'Certaines vont au-delà de la télécommande : ne les autorisez que pour une app de confiance.',
+    permissions_plugins: 'Interroge ces plugins du Hub : {plugins}',
     accept: 'Autoriser et installer',
     apps_need_auth: 'Activez la connexion sur le Hub avant d’installer des apps.',
     version: 'Version {version}',

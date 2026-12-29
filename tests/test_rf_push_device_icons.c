@@ -17,7 +17,8 @@
  *   "7" (hidden): one name on two plugins, the binding's plugin decides. A number deviceId names
  *   no device. An activity button with targetDevice only: its icon and its tap name that device.
  * - A VERSION_REPORT whose payload[9] changed raises the config version once; the version file
- *   keeps caps9, a load reads it back, and GET /api/rf/status shows device_icons.
+ *   keeps caps9, a load reads it back, and GET /api/rf/status shows device_icons. The same file
+ *   keeps payload[10] and [11], the plugin and theme APIs (#1274).
  * Same harness as test_rf_push_device_scopes.c: the real hub_rf sources, /dev/rfspi a socket
  * pair, a radio thread that ACKs every frame. */
 #undef main
@@ -155,12 +156,16 @@ static unsigned button_icon(int slot, const char *label) {
     return 0;
 }
 
+static uint8_t s_plugin_api, s_theme_api; /* of the next version reports */
+
 static void version_report(uint8_t caps9) {
     uint16_t caps = (uint16_t)g_remote_versions[0].caps;
     rf_frame_t f;
     uint8_t payload[25] = {4, 0, 1, (uint8_t)g_config_version, (uint8_t)(caps & 0xFF), (uint8_t)(caps >> 8)};
     payload[9] = caps9;
-    rf_build_frame(&f, 1, RF_MSG_VERSION_REPORT, 0x21, 0, payload, 10);
+    payload[10] = s_plugin_api;
+    payload[11] = s_theme_api;
+    rf_build_frame(&f, 1, RF_MSG_VERSION_REPORT, 0x21, 0, payload, 12);
     handle_rf_frame(&f);
 }
 
@@ -333,6 +338,31 @@ int main(void) {
     g_remote_versions[0].config_version = (uint8_t)g_config_version;
     version_report(RF_CAP9_DEVICE_ICONS | RF_CAP9_HA_LIGHT_COLOR | RF_CAP9_HA_OWN_ORDER | RF_CAP9_HA_CLIMATE);
     CHECK(g_config_version == raised + 3, "and that one not again");
+    version_report(RF_CAP9_DEVICE_ICONS | RF_CAP9_HA_LIGHT_COLOR | RF_CAP9_HA_OWN_ORDER | RF_CAP9_HA_CLIMATE | RF_CAP9_ACT_PAGES);
+    CHECK(g_config_version == raised + 4, "RF_CAP9_ACT_PAGES from an updated remote raises the config version");
+    g_remote_versions[0].config_version = (uint8_t)g_config_version;
+    version_report(RF_CAP9_DEVICE_ICONS | RF_CAP9_HA_LIGHT_COLOR | RF_CAP9_HA_OWN_ORDER | RF_CAP9_HA_CLIMATE | RF_CAP9_ACT_PAGES | RF_CAP9_ACT_APPS);
+    CHECK(g_config_version == raised + 5, "RF_CAP9_ACT_APPS from an updated remote raises the config version");
+    g_remote_versions[0].config_version = (uint8_t)g_config_version;
+
+    /* payload[10] and [11], the plugin and theme APIs, survive a hub_rf restart (#1274): each one
+       alone rewrites the version file, also when an update takes it away, and no push is due */
+    static const uint8_t apis[][2] = { { 3, 0 }, { 3, 5 }, { 0, 5 }, { 0, 0 }, { 3, 5 } };
+    for (size_t i = 0; i < sizeof(apis) / sizeof(apis[0]); i++) {
+        s_plugin_api = apis[i][0];
+        s_theme_api = apis[i][1];
+        version_report(g_remote_versions[0].caps9);
+        g_remote_versions[0].plugin_api = g_remote_versions[0].theme_api = 0;
+        rf_state_load_version_file(1);
+        char msg[96];
+        snprintf(msg, sizeof(msg), "a restart keeps plugin_api %u, theme_api %u", apis[i][0], apis[i][1]);
+        CHECK(g_remote_versions[0].plugin_api == apis[i][0] && g_remote_versions[0].theme_api == apis[i][1], msg);
+    }
+    CHECK(g_config_version == raised + 5, "the plugin and theme APIs raise no config version");
+    remote_version_t kept = g_remote_versions[0];
+    rf_slot_forget(1);
+    CHECK(!g_remote_versions[0].plugin_api && !g_remote_versions[0].theme_api, "a forgotten slot has neither API");
+    g_remote_versions[0] = kept;
 
     /* the saved config version (rf_config_version_load()): raised once at the start of a hub_rf that
        pushes something new, whichever remote or hub_rf ran before */

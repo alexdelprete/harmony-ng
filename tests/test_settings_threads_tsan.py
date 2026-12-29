@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """
 Settings saved over HTTP while the main loop runs the MQTT client and the mDNS and SSDP
-responders: ThreadSanitizer must find no data race in mqtt_client.c, hub_mqtt.c, hub_mdns.c or
-hub_ssdp.c.
+responders, and clients send commands: ThreadSanitizer must find no data race in the files of WATCHED.
 
 The HTTP worker that saved the settings used to disconnect and set up the MQTT client, and close,
 reopen and rebuild the mDNS and SSDP responders, while the main loop read the same sockets and
 records. The settings now wait for the main loop, and the MQTT client keeps its connection state
 under one lock (the connect worker installs its socket only if nothing replaced it meanwhile).
+
+Commands of WebSocket and MQTT clients (single ones, jobs, holds, a cancel) run on a thread of their
+own (cmd_worker.h) at the same time.
 
 Builds hub_daemon_test with -fsanitize=thread (run with ASLR off: setarch -R), a mock broker on
 9105, daemon 9108, mDNS 9106, SSDP 9107, shim 9109. Skipped when the compiler has no TSan.
@@ -20,18 +22,48 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_harness import HubHarness, BUILD_DIR, SAMPLE_CONFIG, build_hub_daemon_test  # noqa: E402
-from mock_mqtt import MockBroker  # noqa: E402
+from mock_mqtt import MockBroker, MockClient  # noqa: E402
+from test_live_key_gaps import devices_with_bt  # noqa: E402
 
 PORT = 9108
 BROKER_PORT = 9105
 MDNS_PORT = 9106
 SSDP_PORT = 9107
 LEGACY_PORT = 9109
-WATCHED = ("mqtt_client.c", "hub_mqtt.c", "hub_mdns.c", "hub_ssdp.c")
+WATCHED = ("mqtt_client.c", "hub_mqtt.c", "hub_mdns.c", "hub_ssdp.c", "cmd_worker.c", "hub_cmd.c")
+
+
+def clients(hub, stop, acks):
+    """A WebSocket and an MQTT client that send until stop: commands, jobs, a hold and cancels"""
+    ws = hub.ws()
+    mq = MockClient("127.0.0.1", BROKER_PORT, "tsan-client")
+    n = 0
+    while not stop.is_set():
+        n += 1
+        one = {"deviceId": "7", "command": "DirectionUp"} if n % 2 else {"deviceId": "8", "command": "Home"}
+        ws.send_json(dict(one, action="send_command", msgId=n))
+        if n % 5 == 1:
+            ws.send_json({"action": "send_command", "deviceId": "7", "msgId": 1000 + n, "delay": 0.1,
+                          "command": ["DirectionUp", "DirectionDown"], "repeats": 3})
+            ws.send_json(dict(one, action="send_command", msgId=2000 + n, hold_secs=0.3))
+        if n % 7 == 6:
+            ws.send_json({"action": "cancel_commands", "msgId": 3000 + n})
+        for base in ("harmony/hub0", "harmony/hub1"):
+            mq.publish(base + "/cmd", json.dumps(dict(one, action="send_command", id="t%d" % n)))
+            mq.publish(base + "/send_command", json.dumps(dict(one, repeats=2)))
+        while True:
+            m = ws.recv_json(timeout=0.02)
+            if m is None:
+                break
+            acks.append(m.get("msgId"))
+        stop.wait(0.1)
+    mq.close()
+    ws.close()
 
 
 def main():
@@ -59,21 +91,30 @@ def main():
     env = {"HARMONY_MQTT_LIVE": "1",
            "TSAN_OPTIONS": "log_path=%s/tsan report_signal_unsafe=0 history_size=4" % logdir}
     args = ["--mdns-port", str(MDNS_PORT), "--ssdp-port", str(SSDP_PORT), "--legacy-port", str(LEGACY_PORT)]
-    print("[-] settings saved while the main loop runs MQTT, mDNS and SSDP (ThreadSanitizer)")
+    print("[-] settings saved while the main loop runs MQTT, mDNS and SSDP, and clients send (ThreadSanitizer)")
+    acks, stop = [], threading.Event()
     try:
         with HubHarness(port=PORT, hub_bin=wrapper, env=env, args=args,
-                        extra_config_files={"settings.json": settings},
+                        extra_config_files={"settings.json": settings, "devices.json": devices_with_bt()},
                         extra_data_files={"mqtt.json": mqtt_cfg}) as hub:
             time.sleep(1.0)
+            sender = threading.Thread(target=clients, args=(hub, stop, acks))
+            sender.start()
             for i in range(12):
                 hub.http_post("/api/mqtt-save", {"baseTopic": "harmony/hub%d" % (i % 2), "haDiscovery": False})
                 hub.http_post("/api/settings", {"hub_name": "Hub %d" % i, "mdns_enabled": i % 3 != 0,
                                                 "legacy_enabled": i % 2 == 0})
                 time.sleep(0.15)
             time.sleep(1.0)
+            stop.set()
+            sender.join(15)
             online = [t for t, v in broker.retained.items() if t.endswith("/status") and v == b"online"]
     finally:
         broker.close()
+    acks = [a for a in acks if a]
+    if len([a for a in acks if a < 1000]) < 5 or not any(1000 < a < 2000 for a in acks) or not any(a > 3000 for a in acks):
+        print("  FAIL the client's commands were not answered: %s" % acks)
+        sys.exit(1)
     if not online:
         print("  FAIL the Hub never connected to the mock broker")
         sys.exit(1)

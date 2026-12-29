@@ -43,6 +43,7 @@ const char *rf_blob_status_text(uint8_t st) {
         case RF_BLOB_BAD_DIGEST: return "arrived damaged (SHA-256)";
         case RF_BLOB_INSTALL_FAILED: return "the remote could not install it";
         case RF_BLOB_HAVE: return "the remote has it already";
+        case RF_BLOB_CLOSED: return "closed on the remote";
         case RF_BLOB_NO_POWER: return "the remote must be on its cradle or a charger";
         default: return "unknown status";
     }
@@ -80,14 +81,8 @@ static bool file_digests(FILE *f, uint32_t size, uint32_t *crc_out, uint8_t dige
     return ok;
 }
 
-/* the progress callback of rf_send_windowed() has no user pointer: one transfer at a time */
+/* of send_stop_and_wait(): one transfer at a time */
 static void (*s_progress)(uint32_t sent, uint32_t total);
-
-static void windowed_progress(uint32_t contig, uint32_t tot_chunks, uint32_t tot_bytes) {
-    (void)tot_chunks;
-    uint64_t done = (uint64_t)contig * RF_OTA_DATA_BYTES;
-    if (s_progress) s_progress(done > tot_bytes ? tot_bytes : (uint32_t)done, tot_bytes);
-}
 
 /* The stop-and-wait transfer (RF_MSG_BLOB_CHUNK) for a remote that takes no windowed frames */
 static bool send_stop_and_wait(FILE *f, uint8_t slot, uint32_t start, uint32_t size, char *err, size_t err_sz) {
@@ -184,11 +179,7 @@ rf_blob_result_t rf_blob_send(FILE *f, uint32_t size, uint8_t slot, uint8_t kind
         snprintf(err, err_sz, "%s", rf_blob_status_text((uint8_t)g_ack_status));
         res = RF_BLOB_REFUSED;
     } else if (g_ack_payload[4] == RF_OTA_WINDOWED) {
-        uint32_t tot = (size + RF_OTA_DATA_BYTES - 1) / RF_OTA_DATA_BYTES;
-        uint32_t resume = rf_get_resume(g_ack_payload);
-        if (resume > tot) resume = 0;
-        if (resume) printf("[*] Hub RF %s: resuming at chunk %u of %u\n", label, resume, tot);
-        ok = rf_send_windowed(f, slot, resume, tot, size, windowed_progress, label, err, err_sz);
+        ok = rf_send_windowed(f, slot, g_ack_payload, size, progress, label, err, err_sz);
     } else if (size > RF_BLOB_STOP_WAIT_MAX_BYTES) {
         snprintf(err, err_sz, "%s", rf_blob_status_text(RF_BLOB_TOO_LARGE));
     } else {

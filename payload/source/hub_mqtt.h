@@ -59,7 +59,11 @@ int hub_mqtt_queue_commands_ref(const char *dev, int is_id, const char cmd_list[
                                 int num_repeats, int btn_action, double delay_secs, double hold_secs,
                                 int hold_by_class, int allow_ambiguous);
 int hub_mqtt_queue_busy(void);
-/* Drops every queued command job (a held command is released first); returns how many */
+/* The next step of the first job, when it is due: on the clients' thread (cmd_worker.h), on the main
+ * loop without one. hub_mqtt_queue_next_ms: milliseconds until then, -1 without a job. */
+void hub_mqtt_queue_tick(void);
+int hub_mqtt_queue_next_ms(void);
+/* Drops every queued command job (a held command is released); returns how many */
 int hub_mqtt_queue_clear(void);
 
 #ifdef __cplusplus

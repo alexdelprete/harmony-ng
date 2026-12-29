@@ -10,6 +10,15 @@ const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
 /** Each critical or serious violation as `rule: element`, so a failure names what to fix. */
 async function seriousViolations(page: Page): Promise<string[]> {
+  // A button that was just enabled fades in, and has too little contrast until then.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((animation) => animation instanceof CSSTransition)
+        .map(({ finished }) => finished),
+    ),
+  );
   const { violations } = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
   return violations
     .filter(({ impact }) => impact === 'critical' || impact === 'serious')
@@ -103,11 +112,13 @@ for (const theme of ['light', 'dark', 'signature', 'signature-glass'] as const) 
         await a11yHub(page);
         const devices = inventoryFixture.devices.map((device) => ({
           ...device,
-          stateSource: 'probe',
+          stateSource: 'ha',
         }));
         await page.route('**/api/inventory', (route) => route.fulfill({ json: { devices } }));
         await page.goto('/#/activities/1001/edit');
         await page.getByRole('button', { name: 'Steps', exact: true }).click();
+        await expect(page.getByRole('button', { name: 'Also wait for the state' })).toBeVisible();
+        expect(await seriousViolations(page)).toEqual([]);
         await page.getByText('When it is done, and if it fails').first().click();
         await page
           .getByRole('combobox', { name: 'The step is done' })

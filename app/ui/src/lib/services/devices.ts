@@ -67,6 +67,8 @@ export interface DeviceChanges extends NetConnectionSave {
   btAdapter?: string | null;
   stateSource?: StateSource | null;
   stateProbe?: StateProbe | null;
+  /** The ids of all devices it is linked to; `[]` removes its links (3.12). */
+  linkedDevices?: string[];
   /** The whole list, which replaces the stored one; `[]` removes it (3.2). */
   inputs?: DeviceInput[];
   /** A combined device's HTTP and TCP connections (3.10); another's are its own fields. */

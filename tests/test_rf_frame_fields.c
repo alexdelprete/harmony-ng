@@ -18,12 +18,14 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <sys/socket.h>
+#include <poll.h>
 #include "rf_state.h"
 #include "rf_spi.h"
 #include "rf_keymap.h"
 #include "rf_ota.h"
 #include "rf_sync.h"
 #include "rf_api.h"
+#include "rf_receiver.h"
 #include "rf_cmdstate.h"
 #include "cJSON.h"
 #include "wait_until.h"
@@ -361,6 +363,83 @@ int main(void) {
     rf_send_long_press_feedback(1, NULL);
     fl = recv(s_radio, out, sizeof(out), MSG_DONTWAIT);
     CHECK(fl == 30 && out[6] == 0 && out[7] == 0, "an on-screen button has no key code");
+
+    /* RF_MSG_UNIT_ID after a lost VERSION_REPORT: receiver info goes again, whole */
+    {
+        g_remote_versions[0].caps9 = RF_CAP9_RECEIVER;
+        g_remote_versions[1].caps9 = 0;
+        unlink("/tmp/current_activity");
+        FILE *af = fopen("/data/harmony/current_activity", "w");
+        if (af) { fputs("1\n", af); fclose(af); }
+        FILE *km = fopen("/data/harmony/remote_slot1_map.json", "w");
+        if (km) {
+            fputs("{\"activities\":{\"1\":{\"VolumeUp\":{\"deviceId\":\"61234567\",\"command\":\"VolumeUp\"}}}}", km);
+            fclose(km);
+        }
+        rf_keymap_invalidate_map(1);
+        const char *rcv_path = "/tmp/rf_rcv_unit_id.json";
+        FILE *rf = fopen(rcv_path, "w");
+        if (rf) { fputs("[{\"device\":\"61234567\",\"volume\":0.45,\"soundMode\":\"Stereo\"}]", rf); fclose(rf); }
+        rf_receiver_set_state_file(rcv_path);
+
+        while (recv(s_radio, out, sizeof(out), MSG_DONTWAIT) > 0) {}
+        /* Poll, drain & ACK any RF_MSG_RECEIVER_INFO frames from slot 1 */
+        int rcv_n = 0, rcv_same = 0;
+        uint8_t mode_txt[24] = {0};
+        struct pollfd pfd = { .fd = s_radio, .events = POLLIN };
+        rf_receiver_poll();
+        while (poll(&pfd, 1, 200) > 0) {
+            ssize_t rn = recv(s_radio, out, sizeof(out), MSG_DONTWAIT);
+            if (rn >= 30 && out[0] == 0x12 && out[3] == RF_MSG_RECEIVER_INFO) {
+                rcv_n++;
+                if (out[5] == RF_RCV_PART_LEVEL && (out[7] & RF_RCV_SAME_TEXTS)) rcv_same = 1;
+                if (out[5] == RF_RCV_PART_MODE) memcpy(mode_txt, &out[7], 23);
+                rf_signal_ack_from(out[1] & 0x0F, out[2] & 0x0F, 0, NULL);
+            }
+        }
+        CHECK(rcv_n == 2 && !rcv_same && strcmp((char *)mode_txt, "Stereo") == 0,
+              "initial receiver info: expected 2 whole frames, got %d (same=%d, mode='%s')", rcv_n, rcv_same, mode_txt);
+
+        /* A unit id right after a version report sends nothing more */
+        uint8_t uid[25] = {0};
+        g_remote_versions[0].last_report_ms = get_monotonic_ms();
+        frame(1, RF_MSG_UNIT_ID, 0, uid, sizeof(uid));
+        while (recv(s_radio, out, sizeof(out), MSG_DONTWAIT) > 0) {}
+        rcv_n = 0;
+        rf_receiver_poll();
+        while (poll(&pfd, 1, 200) > 0) {
+            ssize_t rn = recv(s_radio, out, sizeof(out), MSG_DONTWAIT);
+            if (rn >= 30 && out[0] == 0x12 && out[3] == RF_MSG_RECEIVER_INFO) {
+                rcv_n++;
+                rf_signal_ack_from(out[1] & 0x0F, out[2] & 0x0F, 0, NULL);
+            }
+        }
+        CHECK(rcv_n == 0, "unit id after a recent version report resent %d receiver frame(s)", rcv_n);
+
+        /* A unit id whose version report was lost resends the whole receiver state */
+        g_remote_versions[0].last_report_ms = get_monotonic_ms() - 60000;
+        frame(1, RF_MSG_UNIT_ID, 0, uid, sizeof(uid));
+        while (recv(s_radio, out, sizeof(out), MSG_DONTWAIT) > 0) {}
+        rcv_n = 0; rcv_same = 0; memset(mode_txt, 0, sizeof(mode_txt));
+        rf_receiver_poll();
+        while (poll(&pfd, 1, 200) > 0) {
+            ssize_t rn = recv(s_radio, out, sizeof(out), MSG_DONTWAIT);
+            if (rn >= 30 && out[0] == 0x12 && out[3] == RF_MSG_RECEIVER_INFO) {
+                rcv_n++;
+                if (out[5] == RF_RCV_PART_LEVEL && (out[7] & RF_RCV_SAME_TEXTS)) rcv_same = 1;
+                if (out[5] == RF_RCV_PART_MODE) memcpy(mode_txt, &out[7], 23);
+                rf_signal_ack_from(out[1] & 0x0F, out[2] & 0x0F, 0, NULL);
+            }
+        }
+        CHECK(rcv_n == 2 && !rcv_same && strcmp((char *)mode_txt, "Stereo") == 0,
+              "unit id with lost version report: expected 2 whole frames, got %d (same=%d, mode='%s')", rcv_n, rcv_same, mode_txt);
+
+        rf_receiver_set_state_file(NULL);
+        unlink(rcv_path);
+        unlink("/data/harmony/remote_slot1_map.json");
+        unlink("/data/harmony/current_activity");
+        rf_keymap_invalidate_map(1);
+    }
 
     test_restart_seen();
 

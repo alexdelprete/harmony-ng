@@ -238,6 +238,7 @@ static struct {
     int on_demand;
     unsigned events; /* 1 << PLUGIN_EV_*: the manifest's "events", read at the start */
     unsigned all;    /* those of them with ":all" */
+    int apps;        /* the manifest's "apps", read at the start */
 } s_kids[MAX_CHILDREN];
 static unsigned s_events_wanted; /* the events of all running plugins (atomic) */
 static pthread_mutex_t s_kids_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -697,6 +698,16 @@ int plugin_mgr_is_running(const char *plugin_id) {
     if (installed_output(plugin_id) || installed_app_theme(plugin_id))
         return is_plugin_enabled(plugin_id) && !is_stopped_by_request(plugin_id);
     return running_pid(plugin_id) > 0;
+}
+
+int plugin_mgr_takes_apps(const char *plugin_id) {
+    int takes = 0;
+    if (!is_safe_plugin_id(plugin_id)) return 0;
+    pthread_mutex_lock(&s_kids_lock);
+    int i = kid_find_locked(plugin_id);
+    if (i >= 0 && kid_alive_locked(i)) takes = s_kids[i].apps;
+    pthread_mutex_unlock(&s_kids_lock);
+    return takes;
 }
 
 int plugin_mgr_output_plugin_state(const char *plugin_id) {
@@ -1302,9 +1313,11 @@ const char *plugin_mgr_event_name(plugin_event_t ev) {
 
 /* The events a starting plugin asks for: the masks of s_kids, and text for HARMONY_EVENTS (each name once,
  * as the manifest writes it). One this Hub does not know is left out and logged: the plugin was made
- * for a newer one, and sees in HARMONY_EVENTS that it has to go without. */
-static void dir_events(const char *plug_dir, const char *plugin_id, unsigned *events, unsigned *all, char *text, size_t text_sz) {
+ * for a newer one, and sees in HARMONY_EVENTS that it has to go without. *apps: whether it takes the
+ * questions of the remotes' apps. */
+static void dir_events(const char *plug_dir, const char *plugin_id, unsigned *events, unsigned *all, int *apps, char *text, size_t text_sz) {
     cJSON *root = dir_manifest(plug_dir);
+    *apps = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "apps"));
     const cJSON *list = cJSON_GetObjectItemCaseSensitive(root, "events"), *e = NULL;
     unsigned bare = 0;
     size_t len = 0;
@@ -1605,8 +1618,9 @@ static int do_start(const char *plugin_id) {
     snprintf(e_hub_sock, sizeof(e_hub_sock), "HARMONY_HUB_SOCKET=%s/hub.sock", HARMONY_PLUGINS_RUN_DIR);
     snprintf(e_data, sizeof(e_data), "HARMONY_PLUGIN_DATA=%s", data_dir);
     unsigned events, all;
+    int apps;
     char ev_names[192], e_events[sizeof(ev_names) + 16]; /* 8 names of at most 18 characters */
-    dir_events(plug_dir, plugin_id, &events, &all, ev_names, sizeof(ev_names));
+    dir_events(plug_dir, plugin_id, &events, &all, &apps, ev_names, sizeof(ev_names));
     snprintf(e_events, sizeof(e_events), "HARMONY_EVENTS=%s", ev_names);
     snapshot_env();
     if (!s_env_path || !s_env_ldpath) return -1;
@@ -1679,6 +1693,7 @@ static int do_start(const char *plugin_id) {
             s_kids[slot].on_demand = on_demand;
             s_kids[slot].events = events;
             s_kids[slot].all = all;
+            s_kids[slot].apps = apps;
             events_wanted_locked();
         }
     }
@@ -2649,6 +2664,15 @@ static int validate_manifest(const cJSON *m, const char *src_dir, char *err_msg,
     const cJSON *j_od = cJSON_GetObjectItemCaseSensitive(m, "on_demand");
     if (j_od && !cJSON_IsBool(j_od)) {
         if (err_msg) snprintf(err_msg, err_msg_sz, "Manifest on_demand must be a boolean");
+        return -1;
+    }
+    const cJSON *j_apps = cJSON_GetObjectItemCaseSensitive(m, "apps");
+    if (j_apps && !cJSON_IsBool(j_apps)) {
+        if (err_msg) snprintf(err_msg, err_msg_sz, "Manifest apps must be a boolean");
+        return -1;
+    }
+    if (cJSON_IsTrue(j_od) && cJSON_IsTrue(j_apps)) {
+        if (err_msg) snprintf(err_msg, err_msg_sz, "An on_demand plugin cannot have apps: it does not run when they ask");
         return -1;
     }
     if (cJSON_IsTrue(j_od) && cJSON_GetObjectItemCaseSensitive(m, "events")) {

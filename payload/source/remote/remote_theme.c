@@ -236,7 +236,7 @@ static unsigned read_large_views(const cJSON *root) {
 void theme_select_fonts(unsigned view, bool inside_device) {
     if (!s_large_views) return;
     if (view == VIEW_DEVICE_BROWSER && inside_device) view = INSIDE_DEVICE;
-    if (view == VIEW_MUSIC) view = VIEW_ACTIVITIES; /* two pages of one list */
+    if (home_page_index(view) > 0) view = VIEW_ACTIVITIES; /* pages of one list */
     bool large = view < FONT_VIEW_COUNT && (s_large_views & (1u << view));
     const font_aa_t *sized_main = s_sized_main ? s_sized_main : g_theme.font_main_base;
     const font_aa_t *sized_title = s_sized_title ? s_sized_title : g_theme.font_title_base;

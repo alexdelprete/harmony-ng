@@ -52,6 +52,7 @@
 #define APP_TMP_KEEP        (RPLUGIN_TMP_RESERVE / 2)
 #define APP_LIST_MAX        24
 #define TX_QUEUE            4
+#define APP_OPEN_WITH_MS    120000              /* how long an activity's app waits for it to run, and for the screen */
 
 typedef enum { APP_NONE = 0, APP_STARTING, APP_RUNNING, APP_STOPPING } app_phase_t;
 
@@ -67,11 +68,13 @@ static struct {
     bool paused;
     bool stop_asked;              /* by us: its end is no crash */
     bool page;                    /* opened as a main page (RF_PLUGIN_ENTRY_PAGE) */
+    char activity[sizeof(g_active_activity_id)]; /* opened with this activity (app_open_with()): ends with it */
     int leave;                    /* the page is over: -1 to the main page before it, 1 after it */
     bool failed;                  /* stopped by us for what it did (the storage it filled): a crash */
     uint64_t started_ms, last_msg_ms, paused_ms, stop_ms, space_ms;
     uint16_t *canvas;             /* HNG_CANVAS_BUFFERS images, shared with the app */
     int ready;                    /* the buffer the app finished last, -1 none */
+    bool ready_sent;              /* HNG_UI_FRAME_DONE sent for ready */
     bool hello;
 } s_app = { .fd = -1, .ready = -1 };
 
@@ -268,11 +271,13 @@ void remote_plugin_app_forget(const char *id) {
     }
 }
 
-static void send_ui(const uint8_t *msg, size_t len) {
-    if (s_app.fd < 0) return;
+/* True when the message is in the app's queue */
+static bool send_ui(const uint8_t *msg, size_t len) {
+    if (s_app.fd < 0) return false;
     /* never wait on the app: a full queue drops the message */
-    if (send(s_app.fd, msg, len, MSG_DONTWAIT | MSG_NOSIGNAL) < 0 && errno != EAGAIN)
-        printf("[-] Remote app %s: send failed (%s)\n", s_app.id, strerror(errno));
+    if (send(s_app.fd, msg, len, MSG_DONTWAIT | MSG_NOSIGNAL) >= 0) return true;
+    if (errno != EAGAIN) printf("[-] Remote app %s: send failed (%s)\n", s_app.id, strerror(errno));
+    return false;
 }
 
 static void send_ui_type(uint8_t type) { send_ui(&type, 1); }
@@ -468,6 +473,7 @@ static void canvas_free_locked(void) {
     if (s_app.canvas) munmap(s_app.canvas, HNG_CANVAS_BYTES);
     s_app.canvas = NULL;
     s_app.ready = -1;
+    s_app.ready_sent = false;
     rview_clear();
 }
 
@@ -573,10 +579,13 @@ static int launch_locked(const char *id, int entry, const char *args) {
     s_app.paused = false;
     s_app.stop_asked = false;
     s_app.page = entry == RF_PLUGIN_ENTRY_PAGE;
+    snprintf(s_app.activity, sizeof(s_app.activity), "%s",
+             entry == RF_PLUGIN_ENTRY_ACTIVITY && args && strcmp(id, activity_start_app()) == 0 ? args : "");
     s_app.leave = 0;
     s_app.failed = false;
     s_app.hello = false;
     s_app.ready = -1;
+    s_app.ready_sent = false;
     rview_clear();
     s_app.started_ms = s_app.last_msg_ms = get_monotonic_ms();
     memset(s_keys_taken, 0, sizeof(s_keys_taken));
@@ -655,19 +664,20 @@ static unsigned key_class(int code) {
     switch (code) {
         case 103: case 108: case 105: case 106: return RPKG_KEY_DPAD;
         case 28: case 352: return RPKG_KEY_OK;
-        case 158: case 174: return RPKG_KEY_BACK;
+        case 158: case 174: case 412: return RPKG_KEY_BACK;
         case 2: case 3: case 4: case 5: case 6: case 7: case 8: case 9: case 10: case 11:
         case 512: case 513: case 514: case 515: case 516: case 517: case 518: case 519: case 520: case 521:
             return RPKG_KEY_DIGITS;
         case 207: case 119: case 164: case 167: case 159: case 168: case 128: case 163: case 165:
             return RPKG_KEY_MEDIA;
         case 398: case 399: case 400: case 401: return RPKG_KEY_COLOURS;
-        case 402: case 403: case 412: case 104: case 109: return RPKG_KEY_CHANNEL;
+        case 402: case 403: case 104: case 109: return RPKG_KEY_CHANNEL;
         default: return 0;
     }
 }
 
 static void send_key_locked(int code, int value) {
+    if (code == 412) code = 158; /* the remotes' Back button: apps know KEY_BACK */
     uint16_t rf = linux_to_harmony_rf_key(code);
     uint8_t k[6] = { HNG_UI_KEY, (uint8_t)value, (uint8_t)(code & 0xFF), (uint8_t)(code >> 8),
                      (uint8_t)(rf & 0xFF), (uint8_t)(rf >> 8) };
@@ -768,8 +778,10 @@ void remote_plugin_app_draw(void) {
     } else if (s_app.canvas && s_app.ready >= 0) {
         const uint16_t *src = s_app.canvas + (size_t)s_app.ready * HNG_SCREEN_W * HNG_SCREEN_H;
         memcpy(g_backbuffer, src, sizeof(uint16_t) * HNG_SCREEN_W * HNG_SCREEN_H);
-        uint8_t done[2] = { HNG_UI_FRAME_DONE, (uint8_t)s_app.ready };
-        send_ui(done, sizeof(done));
+        if (!s_app.ready_sent) {
+            uint8_t done[2] = { HNG_UI_FRAME_DONE, (uint8_t)s_app.ready };
+            s_app.ready_sent = send_ui(done, sizeof(done));
+        }
     } else {
         /* no frame or view yet (starting): the app's name on a plain screen */
         fb_fill_rect(0, 0, FB_WIDTH, FB_HEIGHT, RGB_BG);
@@ -917,7 +929,12 @@ static void read_app_locked(void) {
                 break;
             case HNG_APP_FRAME:
                 if (n >= 2 && msg[1] < HNG_CANVAS_BUFFERS && s_app.canvas) {
+                    if (s_app.ready >= 0 && s_app.ready != msg[1] && !s_app.ready_sent) {
+                        uint8_t done[2] = { HNG_UI_FRAME_DONE, (uint8_t)s_app.ready };
+                        send_ui(done, sizeof(done));
+                    }
                     s_app.ready = msg[1];
+                    s_app.ready_sent = false;
                     if (s_app.foreground && !s_app.paused) g_screen_dirty = true;
                 }
                 break;
@@ -946,6 +963,45 @@ static void read_app_locked(void) {
 
 static void page_tick(int leave);
 
+/* The activity whose app is still to open */
+static struct {
+    char activity[sizeof(g_active_activity_id)];
+    uint64_t at; /* get_boot_ms(): of the request, then of the last look at its start */
+} s_with;
+
+void app_open_with(const char *act_id) {
+    pthread_mutex_lock(&s_lock);
+    snprintf(s_with.activity, sizeof(s_with.activity), "%s", act_id ? act_id : "");
+    s_with.at = get_boot_ms();
+    pthread_mutex_unlock(&s_lock);
+}
+
+static void open_with_tick(void) {
+    char act[sizeof(s_with.activity)] = "";
+    pthread_mutex_lock(&s_lock);
+    if (s_with.activity[0]) {
+        uint64_t now = get_boot_ms();
+        bool over = ms_since(now, s_with.at) > APP_OPEN_WITH_MS;
+        if (g_is_switching_activity) {
+            over = strcmp(s_with.activity, g_switching_target_id) != 0;
+            s_with.at = now;
+        } else if (!over && strcmp(s_with.activity, g_active_activity_id) == 0 && g_screen_on && !g_is_syncing_config &&
+                   !g_is_ota_updating && s_app.phase != APP_STOPPING) {
+            bool first_page = g_current_view == VIEW_DEVICES || g_current_view == VIEW_NUMPAD || g_current_view == VIEW_FAVORITES;
+            if (first_page && s_app.phase == APP_NONE && !g_menu_open && !ui_help_active() && !ui_sleep_active() && !ui_apps_active())
+                snprintf(act, sizeof(act), "%s", s_with.activity);
+            over = true;
+        }
+        if (over) s_with.activity[0] = '\0';
+    }
+    pthread_mutex_unlock(&s_lock);
+    char id[RF_PLUGIN_ID_MAX + 1];
+    snprintf(id, sizeof(id), "%s", act[0] ? activity_start_app() : "");
+    if (!id[0]) return;
+    int rc = remote_plugin_app_launch(id, RF_PLUGIN_ENTRY_ACTIVITY, act, true);
+    if (rc) printf("[-] Remote app %s: does not open with activity %s (error %d)\n", id, act, rc);
+}
+
 void remote_plugin_app_tick(void) {
     char ended_id[RF_PLUGIN_ID_MAX + 1] = "";
     uint8_t ended_state = RF_APP_STATE_STOPPED;
@@ -969,6 +1025,8 @@ void remote_plugin_app_tick(void) {
             send_ui_type(HNG_UI_RESUME);
         }
         if (s_app.paused && ms_since(now, s_app.paused_ms) > HNG_PAUSED_MAX_MS) stop_locked();
+        if (s_app.activity[0] && strcmp(s_app.activity, g_is_switching_activity ? g_switching_target_id : g_active_activity_id) != 0)
+            stop_locked();
         /* an app fills neither /data (the remote's settings and themes) nor /tmp (transfers):
          * RLIMIT_FSIZE bounds one file, not how many */
         if (s_app.phase != APP_STOPPING && (!s_app.space_ms || ms_since(now, s_app.space_ms) >= APP_SPACE_CHECK_MS)) {
@@ -1020,6 +1078,7 @@ void remote_plugin_app_tick(void) {
         g_screen_dirty = true;
     }
     page_tick(leave);
+    open_with_tick();
 }
 
 /* ---------------------------------------------------------------- the app page */

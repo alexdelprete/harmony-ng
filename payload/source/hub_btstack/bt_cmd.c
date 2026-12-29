@@ -68,8 +68,9 @@ static void raw_report_sent(const uint8_t *r, int len, uint16_t cid) {
 }
 
 /* The address argument of connect_host and disconnect_host: 0 none (empty, or for connect_host
- * only the duration in seconds that POST /bt/reconnect adds), 1 an address, -1 something that is
- * not an address. That last case does nothing: it used to mean "every host". */
+ * only the duration in seconds that POST /bt/reconnect adds, with "once" or without), 1 an
+ * address, -1 something that is not an address. That last case does nothing: it used to mean
+ * "every host". */
 static int cmd_addr_arg(const char *arg, bd_addr_t out, bool duration_ok) {
     while (*arg == ' ') arg++;
     if (!*arg) return 0;
@@ -78,6 +79,7 @@ static int cmd_addr_arg(const char *arg, bd_addr_t out, bool duration_ok) {
     while (*p >= '0' && *p <= '9') p++;
     size_t digits = (size_t)(p - arg);
     while (*p == ' ') p++;
+    if (digits > 0 && strcmp(p, "once") == 0) p += 4;
     return (duration_ok && *p == '\0' && digits > 0 && digits <= 5) ? 0 : -1;
 }
 
@@ -824,9 +826,10 @@ void execute_btstack_cmd(const char *cmd_in) {
     } else if (strncasecmp(cmd, "pin_reply", 9) == 0 || strncasecmp(cmd, "pin_cancel", 10) == 0) {
         bt_pin_command(cmd);
     } else if (strncasecmp(cmd, "connect_host", 12) == 0) {
-        /* "connect_host [<addr>] [pages=kbd+media] [<seconds>]": pages= sets what a keyboard
+        /* "connect_host [<addr>] [pages=kbd+media] [<seconds> [once]]": pages= sets what a keyboard
          * host gets from now on (taken out before the address and duration are read); the Hub stops
-         * trying after the seconds, 0 or none: no limit */
+         * trying after the seconds, 0 or none: no limit. "once" (an activity start): the next key
+         * tries without a limit */
         char args[128];
         snprintf(args, sizeof(args), "%s", cmd + 12);
         int new_pages = 0;
@@ -850,7 +853,12 @@ void execute_btstack_cmd(const char *cmd_in) {
             log_msg("connect_host: not a Bluetooth address, ignored");
             return;
         }
-        unsigned long secs = strtoul(has_addr ? addr_str + 17 : addr_str, NULL, 10);
+        char *secs_end = NULL;
+        unsigned long secs = strtoul(has_addr ? addr_str + 17 : addr_str, &secs_end, 10);
+        while (*secs_end == ' ') secs_end++;
+        void (*try_limit)(const bd_addr_t, unsigned long) =
+            strncmp(secs_end, "once", 4) == 0 ? host_try_limit_once : host_try_limit;
+        if (has_addr) host_choose_for_activity(tgt);
         if (new_pages > 0) {
             /* a host in the table, or one the Hub has a link key for: an unknown address gets
              * no line in the profile file */
@@ -893,14 +901,14 @@ void execute_btstack_cmd(const char *cmd_in) {
             /* Another connection attempt is running: this host waits for its turn instead of
              * the command being dropped */
             if (has_addr && !is_host_connected(tgt)) {
-                host_try_limit(tgt, secs);
+                try_limit(tgt, secs);
                 try_connect_host_addr(tgt); /* inside the window it queues the host */
             }
             return;
         }
         if (has_addr) {
             if (is_host_connected(tgt)) return;
-            host_try_limit(tgt, secs);
+            try_limit(tgt, secs);
             start_host_reconnect_forced(tgt, MAX_HOST_RECONNECT_ATTEMPTS);
         } else {
             /* No address: the host keys go to (the activity's target, else the pinned host).
@@ -909,11 +917,11 @@ void execute_btstack_cmd(const char *cmd_in) {
             bd_addr_t def_tgt;
             if (get_reconnect_target(def_tgt)) {
                 if (is_host_connected(def_tgt)) return;
-                host_try_limit(def_tgt, secs);
+                try_limit(def_tgt, secs);
                 start_host_reconnect_forced(def_tgt, MAX_HOST_RECONNECT_ATTEMPTS);
             } else if (!is_null_bd_addr(g_host_addr)) {
                 if (is_host_connected(g_host_addr)) return;
-                host_try_limit(g_host_addr, secs);
+                try_limit(g_host_addr, secs);
                 start_host_reconnect_forced(g_host_addr, MAX_HOST_RECONNECT_ATTEMPTS);
             } else {
                 try_connect_host();

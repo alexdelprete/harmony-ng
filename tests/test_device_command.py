@@ -117,7 +117,10 @@ def config_dir():
         {"id": "7", "name": "Unpaired", "type": "BT", "commands": [{"name": "Home", "raw": "HID:0C:0223"}]},
     ]
     json.dump(devices, open(os.path.join(d, "devices.json"), "w"))
-    shutil.copy(os.path.join(SAMPLE_CONFIG, "activities.json"), d)
+    acts = json.load(open(os.path.join(SAMPLE_CONFIG, "activities.json")))
+    acts["activities"].append({"id": "12", "name": "Lamp", "type": "Custom", "order": 3, "startSequence": [
+        {"type": "Command", "deviceId": "3", "command": "PowerToggle"}], "stopSequence": []})
+    json.dump(acts, open(os.path.join(d, "activities.json"), "w"))
     json.dump(T.settings_legacy(), open(os.path.join(d, "settings.json"), "w"))
     return d
 
@@ -360,6 +363,8 @@ def results(cfg, tmp):
             check(len(got) == 1 and has(got[0], result="failed") and got[0].get("reason"), "a refused connection: failed", got)
             one("MQTT without a broker: failed", {"transport": "mqtt", "result": "failed", "reason": "MQTT broker not connected"},
                 "3", "PowerToggle")
+            lamp_step("no broker set up: the step does not fail, the button event carries it (#1280)", hub, ev, 0,
+                      {"result": "sent", "reason": "no MQTT broker set: button event only"})
             one("Bluetooth without a host: skipped", {"transport": "bt", "result": "skipped",
                                                       "reason": "no Bluetooth host paired"}, "7", "Home")
 
@@ -422,6 +427,36 @@ def results(cfg, tmp):
             s.close()
 
 
+def lamp_step(name, hub, ev, fails, want):
+    """Activity 12, one step on the MQTT device"""
+    ev.take_other("activity")
+    hub.http_post("/api/activity", {"activity": "12"})
+    got = ev.take(1)
+    end = time.monotonic() + 8
+    s = {}
+    while time.monotonic() < end and (s.get("busy", True) or str(s.get("activity")) != "12"):
+        s = hub.http_get("/api/activity")[1] or {}
+        time.sleep(0.05)
+    ev.take(1, 0.5)
+    other, ev.other = ev.other, []
+    done = [m for m in other if "failedSteps" in m]
+    check(len(got) == 1 and has(got[0], transport="mqtt", device="3", activity="12", **want), name, got)
+    check(max([m["failedSteps"] for m in done] or [0]) == fails, "failedSteps is %d" % fails, other)
+    check(any(m.get("type") == "button" and m.get("deviceId") == "3" for m in other), "the button event is there", other)
+
+
+def broker_down(cfg):
+    print("[-] a broker that is set up but down, dry run off")
+    mqtt = {"enabled": True, "host": "127.0.0.1", "port": CLOSED_PORT, "baseTopic": BASE, "clientId": "dcdown",
+            "haDiscovery": False}
+    with HubHarness(port=PORT, config_dir=cfg, env={"HARMONY_MQTT_LIVE": "1"},
+                    extra_data_files={"mqtt.json": mqtt}) as hub:
+        hub.http_post("/api/settings", {"dry_run": False})
+        ev = Events(hub.ws())
+        lamp_step("the pulse is lost: the step fails", hub, ev, 1,
+                  {"result": "failed", "reason": "MQTT broker not connected"})
+
+
 def home_assistant(tmp):
     print("[-] Home Assistant")
     T.PORT = PORT
@@ -461,6 +496,7 @@ def main():
     try:
         sources(cfg, tmp)
         results(cfg, tmp)
+        broker_down(cfg)
         home_assistant(tmp)
     finally:
         shutil.rmtree(cfg, ignore_errors=True)

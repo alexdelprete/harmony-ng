@@ -1120,6 +1120,11 @@ const nb: Catalog = {
     start_page_commands: 'Kommandoer',
     start_page_numpad: 'Talltastatur',
     start_page_favorites: 'Favoritter',
+    start_app: 'App',
+    start_app_hint:
+      'Åpnes over den siden når aktiviteten startes på denne fjernkontrollen, og lukkes sammen med aktiviteten.',
+    start_app_none: 'Ingen',
+    start_app_missing: '{app} (ikke på denne fjernkontrollen)',
     numpad_device: 'Talltastene går til',
     numpad_device_hint:
       'En tast som er tilordnet her, vinner; de andre sender enhetens kommando med samme navn.',
@@ -2244,6 +2249,16 @@ const nb: Catalog = {
     command_missing: 'Enheten har ingen kommando med det navnet.',
     invalid: 'Rett opp inngangene først.',
   },
+  device_links: {
+    title: 'Koblede enheter',
+    help: 'Koble sammen enheter som virker sammen, for eksempel en TV og lydplanken dens. Utvidelsene deres kan da bruke hverandres tilstand. En kobling slår aldri en enhet på eller av.',
+    add: 'Koble til en enhet',
+    remove: 'Fjern',
+    pick_title: 'Koble til {name}',
+    none: 'Det finnes ingen annen enhet.',
+    full: '{name} har {max} koblinger, det meste en enhet kan ha. Fjern et kryss for å koble til en annen enhet.',
+    other_full: 'Har allerede {max} koblinger.',
+  },
   device_settings: {
     details: 'Detaljer',
     name: 'Navn',
@@ -2367,7 +2382,8 @@ const nb: Catalog = {
       'Start paringen, søk deretter etter Bluetooth-enheter på TV-en eller boksen og velg navnet ovenfor. Når den er paret, kobles verten til denne enheten.',
     bt_reconnect: 'Koble til igjen',
     bt_auto_reconnect: 'Koble til igjen automatisk',
-    bt_auto_reconnect_detail: 'Huben kobler seg til verten igjen når en kommando vekker den.',
+    bt_auto_reconnect_detail:
+      'Huben kobler seg til verten når en aktivitet med denne enheten starter, og når en tast sendes til enheten.',
     bt_identity: 'Annonsert identitet',
     bt_identity_help:
       'Det Huben viser verten når den kobler til som tastatur: Bluetooth-navnet og leverandør- og produkt-ID-en i SDP Device ID-oppføringen. La et felt stå tomt for Hubens standardverdi. Endre dem før du parer eller kobler en vert til enheten.',
@@ -2381,14 +2397,15 @@ const nb: Catalog = {
       'En leverandør- eller produkt-ID har 1 til 4 heksadesimale sifre, for eksempel 0x000D.',
     bt_trigger: 'Koble til igjen etter',
     bt_trigger_hint:
-      'Kommandoen som vekker verten, for eksempel PowerOn for smartpluggen den står i.',
-    bt_trigger_any: 'Hvilken som helst tast sendt til denne enheten',
+      'Kommandoen som vekker verten, for eksempel PowerOn for smartpluggen den står i. Huben venter da på den i stedet for på at aktiviteten starter.',
+    bt_trigger_any: 'Start av aktiviteten eller hvilken som helst tast sendt til denne enheten',
     bt_trigger_any_device: '{command} på hvilken som helst enhet',
     bt_delay: 'Vent før ny tilkobling (s)',
     bt_delay_hint:
-      'Etter kommandoen ovenfor. En tast sendt til enheten kobler til igjen med en gang.',
+      'Etter kommandoen ovenfor. Start av aktiviteten og en tast sendt til enheten kobler til med en gang.',
     bt_duration: 'Fortsett å prøve i (s)',
-    bt_duration_hint: '0: så lenge aktiviteten kjører.',
+    bt_duration_hint:
+      '0: så lenge aktiviteten kjører, men høyst 120 s for tilkoblingen når aktiviteten starter.',
     calibrate: 'Mål forsinkelsen',
     calibrate_intro:
       'Slå av enheten, og start så: huben sender kommandoen nedenfor og måler hvor lang tid verten bruker på å koble til.',
@@ -2503,6 +2520,17 @@ const nb: Catalog = {
     name_required: 'Gi aktiviteten et navn.',
     order: 'Visningsrekkefølge',
     order_hint: 'Lavere tall kommer først, også på fjernkontrollene.',
+    page: 'Side på fjernkontrollen',
+    page_hint_first:
+      'For eksempel Film: gir aktivitetslisten på en fjernkontroll med berøringsskjerm egne sider. Slå på «Activity pages» på fjernkontrollen.',
+    page_hint_none: 'Uten side er den på den første, {page}.',
+    page_hint:
+      'Opptil {max} sider, på fjernkontroller med berøringsskjerm der «Activity pages» er på.',
+    page_hint_full: 'Det er allerede {max} sider, så den ville vært på den første, {page}.',
+    page_hint_pushes_out:
+      'Det er bare plass til {max} sider: {page} ville ikke blitt vist, og aktivitetene der ville vært på den første, {first}.',
+    page_too_long: 'Dette navnet er for langt for fjernkontrollen.',
+    pages_used: 'Sider i bruk',
     more_icons: 'Flere ikoner',
     icon: 'Ikon',
     power_order: 'Påslåingsrekkefølge',
@@ -2673,6 +2701,9 @@ const nb: Catalog = {
     state_seconds: 'I høyst (sekunder)',
     state_seconds_hint:
       'En nettverkssjekk eller Home Assistant kan merke en endring noen sekunder for sent.',
+    suggest_wait:
+      'Etter denne kommandoen venter Huben bare i {wait} s. Den kan også vente til enhetens tilstand viser «{state}», i høyst {limit} s. Den faste ventetiden blir værende.',
+    suggest_wait_take: 'Vent også på tilstanden',
     if_it_fails: 'Hvis det mislykkes',
     fail_go_on: 'Fortsett med neste trinn',
     fail_retry: 'Send den én gang til',
@@ -2709,6 +2740,7 @@ const nb: Catalog = {
     },
     inputs: 'Innganger',
     problem_name_missing: 'Aktiviteten har ikke noe navn.',
+    problem_page_too_long: 'Navnet på siden er for langt.',
     problem_device_missing: 'Enheten {device} finnes ikke lenger på huben: fjern den fra enhetene.',
     problem_step_device_missing:
       '{sequence}, trinn {step}: enheten finnes ikke lenger på huben ({command}).',
@@ -3335,12 +3367,13 @@ const nb: Catalog = {
     state: 'Bro',
     connected: 'Tilkoblet',
     disconnected: 'Ikke tilkoblet',
+    not_set_up: 'Ikke satt opp',
     connected_since: 'Tilkoblet siden {time}',
     left_at: 'Koblet fra {time}',
     instance: 'Instans',
     none_linked: 'Ingen koblet til',
     link_hint:
-      'Ingen Home Assistant-instans er koblet til. Slå på innlogging, lag et tilgangstoken med rollen Administrator under Brukere og tilgang, og legg til Harmony-NG-integrasjonen i Home Assistant.',
+      'Ingen Home Assistant-instans er koblet til. Slå på innlogging, lag et tilgangstoken med rollen Administrator under Brukere og tilgang, og legg til Harmony-NG-integrasjonen i Home Assistant. Åpne deretter Konfigurer for integrasjonen der, velg «Export to Harmony-NG» og minst én entitet: Broen kobler til med den første eksporten.',
     copy_id: 'Kopier instans-ID',
     devices: 'Enheter',
     devices_count: {
@@ -3851,6 +3884,29 @@ const nb: Catalog = {
     theme_plugin_hint: 'Et temaprogramtillegg på denne huben.',
     theme_plugin_missing:
       'Denne huben har ikke dette temaet nå. Det kommer tilbake når huben har det igjen.',
+    theme_import: 'Importer et tema',
+    theme_import_replace: 'Erstatt det importerte temaet',
+    theme_import_remove: 'Fjern det importerte temaet',
+    theme_imported_hint: 'Importert fra en fil, bare på denne enheten.',
+    theme_file_too_large: 'Denne filen er for stor for et tema.',
+    theme_file_not_json: 'Denne filen er ikke et tema: den er ikke gyldig JSON.',
+    theme_file_not_theme:
+      'Denne filen er ikke et tema for denne appen. Den trenger «name», «base» («dark» eller «light») og «tokens».',
+    theme_file_no_colour: 'Dette temaet har ingen farge som denne appen kan bruke.',
+    theme_file_bad_value: 'Temaet ble ikke importert: appen kan ikke bruke verdien for {token}.',
+    theme_contrast_title: 'Dette temaet kan være vanskelig å lese',
+    theme_contrast_message: 'Noen deler har for lite kontrast mot bakgrunnen.',
+    theme_contrast_ratio: '{part}: {ratio}:1, minst {target}:1 trengs',
+    theme_contrast_use: 'Bruk det likevel',
+    theme_part_text: 'Tekst',
+    theme_part_secondary: 'Sekundær tekst',
+    theme_part_links: 'Lenker, seksjonstitler og tastaturfokus',
+    theme_part_status: 'Status- og feilfarger',
+    theme_part_buttons: 'Knapper og valgte elementer',
+    theme_part_power: 'Knapper for å slå av og slette',
+    theme_part_messages: 'Korte meldinger nederst',
+    theme_part_borders: 'Kanter på felt og knapper',
+    theme_part_equipment: 'Kontrollpanel for enheter',
     about: 'Om',
     version: 'Versjon',
     licences: 'Lisenser',
@@ -3995,6 +4051,7 @@ const nb: Catalog = {
     permissions_title: 'La {name} bruke:',
     permissions_sensitive:
       'Noen av disse går utover fjernkontrollen: tillat dem bare for apper du stoler på.',
+    permissions_plugins: 'Spør disse hub-pluginene: {plugins}',
     accept: 'Tillat og installer',
     apps_need_auth: 'Slå på pålogging på huben før du installerer apper.',
     version: 'Versjon {version}',

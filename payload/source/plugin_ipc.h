@@ -3,6 +3,8 @@
 
 #include <stddef.h>
 
+#include "cJSON.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -50,14 +52,15 @@ int plugin_ipc_wait_reply(const char *req_id, int timeout_ms, int *out_ok,
  * request is done with), 1 while it is outstanding, -1 for an unknown req_id. */
 int plugin_ipc_check_reply(const char *req_id, int *out_ok, char *out_reason, size_t reason_sz);
 
-/* fn(arg, ok, reason) once when the tracked request is over, on another thread than the sender's:
+/* fn(arg, ok, reason, data) once when the tracked request is over, on another thread than the sender's:
  * ok 1 or 0 with the plugin's reply, -1 when none came within PLUGIN_IPC_REPLY_MAX_MS (or its slot
- * was needed, or the hub stops). Set before the request is sent. Returns -1 when the request is not
+ * was needed, or the hub stops). data is the reply's "data", NULL without one; fn copies
+ * what it keeps. Set before the request is sent. Returns -1 when the request is not
  * tracked (fn is not called). fn runs without a lock of this file. */
 #ifndef PLUGIN_IPC_REPLY_MAX_MS
 #define PLUGIN_IPC_REPLY_MAX_MS 5000
 #endif
-typedef void (*plugin_ipc_reply_fn)(void *arg, int ok, const char *reason);
+typedef void (*plugin_ipc_reply_fn)(void *arg, int ok, const char *reason, const cJSON *data);
 
 /* Ends a request whose command never reached the plugin, as a reply with "ok": false would. A
  * request that is not tracked or is over does nothing. */

@@ -29,6 +29,12 @@ cJSON *hub_cmd_execute(const cJSON *req, int role);
  * origin. Only one update check runs at a time; another request meanwhile gets 409. */
 cJSON *hub_cmd_execute_from(const cJSON *req, int role, int origin);
 
+/* A request of a WebSocket client or of the broker (HUB_CMD_ORIGIN_MQTT) that sends something goes to
+ * the clients' thread (cmd_worker.h), as does one whose order counts while an earlier one of that
+ * client is not done. 1: taken, req is freed and the client answered there. 0: the caller runs it
+ * (hub_cmd_execute_from) and keeps req. */
+int hub_cmd_submit(cJSON *req, int role, int origin);
+
 /* Main loop: delivers the replies of finished slow actions (MQTT <base>/cmd/response, or the
  * WebSocket client if it is still connected) */
 void hub_cmd_poll(void);

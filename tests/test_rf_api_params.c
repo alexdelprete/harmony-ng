@@ -3,6 +3,8 @@
  * body, a typing error) meant "every remote" for unpair, "GET /api/rf/pairing-state" started
  * pairing, and the POST /api/rf/stop-pair both web UIs send got the status object. Runs the real
  * hub_rf sources (main renamed) with the RF API on a test port and /dev/rfspi a socket pair.
+ * Also POST /api/rf/picture: one at a time, no slot without a screen, not beside a config push, and
+ * the keys of its source set only by a request that was taken.
  * Also the raw frame route, GET /api/rf/send (docs/API.md 7.3): the bytes the radio gets. */
 #undef main
 #include <stdio.h>
@@ -11,6 +13,7 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include "rf_state.h"
@@ -110,6 +113,86 @@ static void test_raw_frame(int radio) {
     }
 }
 
+/* The remote of the pictures: it answers a START after 400 ms, with s_pic_status */
+static volatile int s_pic_starts, s_pic_stop;
+static volatile uint8_t s_pic_status;
+static void *picture_remote(void *arg) {
+    uint8_t b[64];
+    while (!s_pic_stop) {
+        ssize_t n = recv(*(int *)arg, b, sizeof(b), MSG_DONTWAIT);
+        if (n <= 0) { usleep(2000); continue; }
+        if (n < 30 || b[0] != 0x12 || !(b[4] & RF_FLAG_ACK_REQ)) continue;
+        if (b[3] == RF_MSG_BLOB_START) { s_pic_starts++; usleep(400000); }
+        uint8_t p[25] = {0};
+        p[1] = s_pic_status;
+        rf_signal_ack_from(1, b[2] & 0x0F, s_pic_status, p);
+    }
+    return NULL;
+}
+
+static char s_first_body[256];
+static volatile int s_first_status;
+static void *first_picture(void *arg) {
+    s_first_status = api_body(arg, s_first_body, sizeof(s_first_body));
+    return NULL;
+}
+
+#define PICTURE(q) "POST /api/rf/picture" q " HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n"
+static void test_picture(int radio) {
+    char body[256], req[700], names[420], sock[64];
+    pthread_t rem, first;
+    pair_both();
+    snprintf(sock, sizeof(sock), "/tmp/pic_api_%d.sock", (int)getpid());
+    extern const char *g_rf_picture_keys_sock;
+    g_rf_picture_keys_sock = sock;
+    struct sockaddr_un sun = { .sun_family = AF_UNIX };
+    snprintf(sun.sun_path, sizeof(sun.sun_path), "%s", sock);
+    int src = socket(AF_UNIX, SOCK_DGRAM, 0);
+    CHECK(bind(src, (struct sockaddr *)&sun, sizeof(sun)) == 0, "bind");
+    FILE *f = fopen("/tmp/rf_picture.jpg", "w");
+    CHECK(f != NULL, "the picture's file");
+    if (!f) return;
+    fputs("a picture", f);
+    fclose(f);
+    s_pic_status = RF_BLOB_CLOSED;
+    pthread_create(&rem, NULL, picture_remote, &radio);
+
+    g_paired_remotes[1].active = false;
+    int st = api_body(PICTURE("?slot=2"), body, sizeof(body));
+    CHECK(st == 400 && !s_pic_starts, "a slot without a remote: %d, %d START", st, s_pic_starts);
+    g_paired_remotes[1].active = true;
+    memset(names, 'A', sizeof(names));
+    names[RF_PICTURE_KEYS_MAX] = 0;
+    snprintf(req, sizeof(req), PICTURE("?slot=1&keys=%s"), names);
+    st = api_body(req, body, sizeof(body));
+    CHECK(st == 400 && !s_pic_starts, "keys too long: %d, %d START", st, s_pic_starts);
+    g_config_push_running = 1;
+    st = api_body(PICTURE("?slot=1&keys=Mute"), body, sizeof(body));
+    CHECK(st == 409 && strstr(body, "config push") && !s_pic_starts, "during a config push: %d %s", st, body);
+    g_config_push_running = 0;
+    CHECK(rf_picture_key(1, "Mute", "press") == 0, "a refused request set its keys");
+
+    pthread_create(&first, NULL, first_picture, PICTURE("?slot=1&keys=Select"));
+    for (int i = 0; i < 500 && !s_pic_starts; i++) usleep(2000);
+    st = api_body(PICTURE("?slot=1"), body, sizeof(body));
+    CHECK(st == 409 && strstr(body, "busy") && strstr(body, "\"closed\":false"), "a second one meanwhile: %d %s", st, body);
+    CHECK(rf_picture_key(1, "Select", "press") == 1 && rf_picture_key(1, "Select", "release") == 1,
+          "the refused one took the keys of the first");
+    pthread_join(first, NULL);
+    CHECK(s_pic_starts == 1 && s_first_status == 409 && strstr(s_first_body, "\"closed\":true"),
+          "closed by the user: %d %s, %d START", s_first_status, s_first_body, s_pic_starts);
+    CHECK(rf_picture_key(1, "Select", "press") == 0, "closed: the key goes to the activity again");
+
+    unlink("/tmp/rf_picture.jpg");
+    st = api_body(PICTURE("?slot=1&keys=Select"), body, sizeof(body));
+    CHECK(st == 409 && strstr(body, "no picture") && s_pic_starts == 1, "no file: %d %s", st, body);
+    CHECK(rf_picture_key(1, "Select", "press") == 0, "no file: keys set");
+    s_pic_stop = 1;
+    pthread_join(rem, NULL);
+    close(src);
+    unlink(sock);
+}
+
 int main(void) {
     int sv[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv) != 0) return 1;
@@ -119,6 +202,7 @@ int main(void) {
     pthread_create(&th, NULL, api_server_worker, NULL);
 
     test_raw_frame(sv[1]);
+    test_picture(sv[1]);
 
     char language_body[4096];
     int language_status = api_body(

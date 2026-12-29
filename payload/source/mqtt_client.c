@@ -718,6 +718,7 @@ static int mqtt_tick_locked(void) {
      * next tick (one TCP read may carry several MQTT packets, or a piece of one) */
     uint8_t *rxbuf = g_rxbuf;
     const int fd = g_fd;
+    const unsigned int gen = g_gen;
     ssize_t n = recv(g_fd, rxbuf + g_rxlen, sizeof(g_rxbuf) - g_rxlen, MSG_DONTWAIT);
     if (n < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -796,17 +797,24 @@ static int mqtt_tick_locked(void) {
                         memcpy(payload, p, plen);
                         payload[plen] = '\0';
                         g_msg_retained = pkt[0] & 0x01;
-                        for (size_t i = 0; i < g_sub_count; i++) {
+                        for (size_t i = 0; i < g_sub_count && gen == g_gen; i++) {
                             if (mqtt_topic_matches(g_subs[i].topic, topic) && g_subs[i].cb) {
-                                g_subs[i].cb(topic, payload, plen, g_subs[i].user_data);
+                                mqtt_msg_cb cb = g_subs[i].cb;
+                                void *ud = g_subs[i].user_data;
+                                /* without the lock: a callback can wait for another thread that
+                                 * publishes (a cancel releases a held key, and a command to an MQTT
+                                 * device has the turn). Only this function reads g_rxbuf. */
+                                client_unlock();
+                                cb(topic, payload, plen, ud);
+                                client_lock();
                             }
                         }
                         g_msg_retained = 0;
                         free(payload);
                     }
-                    /* A callback that ended the connection (settings saved over MQTT) also
-                     * emptied the buffer: the rest belonged to the old connection */
-                    if (g_fd != fd) return 0;
+                    /* The connection ended meanwhile (settings saved, a publish that failed), which
+                     * also emptied the buffer: the rest belonged to the old connection */
+                    if (g_fd != fd || g_gen != gen) return 0;
                 }
             }
         }

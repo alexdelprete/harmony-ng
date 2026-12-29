@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { ActivityStep, Device } from '../../lib/services/types';
+  import type { DeviceStates } from '../../lib/services/wsProtocol';
   import SequenceList from '../../features/activities/editor/SequenceList.svelte';
 
   /** A sequence list with its steps kept, as the activity editor keeps them. */
@@ -9,11 +10,12 @@
     devices: Device[];
     conditions?: boolean;
     rules?: boolean;
+    states?: DeviceStates;
     turnsOff?: boolean;
     onsteps: (steps: ActivityStep[]) => void;
   }
 
-  let { steps, devices, conditions, rules, turnsOff, onsteps }: Props = $props();
+  let { steps, devices, conditions, rules, states, turnsOff, onsteps }: Props = $props();
 
   // The steps it starts with.
   let current = $state.raw(untrack(() => steps));
@@ -25,5 +27,6 @@
   {devices}
   {conditions}
   {rules}
+  {states}
   {turnsOff}
 />

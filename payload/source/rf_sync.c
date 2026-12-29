@@ -1,7 +1,9 @@
 #define _GNU_SOURCE
 #include "rf_sync.h"
+#include "rf_blob.h"
 #include "rf_config_push.h"
 #include "rf_sleep.h"
+#include "rf_receiver.h"
 #include "rf_cmdstate.h"
 #include "rf_step_state.h"
 #include "rf_spi.h"
@@ -669,6 +671,18 @@ static int icon_push_file_unlocked(int target_slot, const char *file_path, const
         return -1;
     }
 
+    if (g_ack_payload[2] == RF_ICON_BY_BLOB) {
+        uint8_t bstatus = 0;
+        char err[96];
+        rf_blob_result_t r = rf_blob_send_buf(img_buf, tot_bytes, (uint8_t)target_slot, RF_BLOB_KIND_ICON, RF_BLOB_FMT_RAW,
+                                              "icon", &bstatus, err, sizeof(err));
+        if (r != RF_BLOB_LOCAL && !(r == RF_BLOB_REFUSED && (bstatus == RF_BLOB_BAD_KIND || bstatus == RF_BLOB_BUSY))) {
+            free(img_buf);
+            return r == RF_BLOB_SENT ? 0 : -1;
+        }
+        /* another blob is on its way or the remote refused the kind: send as chunks */
+    }
+
     /* 2. Stream chunks */
     uint16_t c_idx = 0;
     uint32_t sent = 0;
@@ -785,6 +799,7 @@ void *activity_sync_worker(void *arg) {
                 }
             }
             rf_sleep_poll(); /* the sleep timer icon on the remotes */
+            rf_receiver_poll(); /* the volume and sound mode on the remotes */
             rf_cmdstate_poll(); /* the reported state of commands on the remotes' buttons */
         }
         usleep(200000);

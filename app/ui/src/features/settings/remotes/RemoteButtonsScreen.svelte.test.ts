@@ -50,6 +50,7 @@ function setup({
   btStatus = null as BtStatusEvent | null,
   expanded = false,
   layouts = {} as Record<string, unknown> | Error,
+  installed = null as { id: string; type: string; name?: string }[] | null,
   inventory = { devices, error: null } as { devices: Device[] | null; error: unknown },
 } = {}) {
   // What the Hub stores: a test changes it to what a save or a copy writes.
@@ -66,6 +67,7 @@ function setup({
       if (path === '/api/devices') return { devices };
       if (path.startsWith('/api/rf/remote-config')) return config;
       if (path === '/api/rf/status') return rfStatus;
+      if (path === `/api/remote-plugins?slot=${slot}` && installed) return { ok: true, installed };
       if (path === '/api/ui-remote-layout') {
         if (layouts instanceof Error) throw layouts;
         return { layouts };
@@ -201,6 +203,8 @@ describe('RemoteButtonsScreen', () => {
 
     expect(screen.getByRole('tab', { name: 'Ultimate · Slot 1' })).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Ultimate · Slot 4' })).toBeTruthy();
+    const remotes = within(screen.getByRole('tablist', { name: 'Remotes' })).getAllByRole('tab');
+    expect(remotes.map((tab) => tab.querySelectorAll('svg').length)).toEqual([1, 1, 1]);
     await userEvent.click(screen.getByRole('tab', { name: 'Bluetooth remote' }));
     expect(navigate).toHaveBeenCalledWith('/settings/remotes/b25/buttons/100', {
       replace: true,
@@ -1805,6 +1809,72 @@ describe('RemoteButtonsScreen', () => {
     await userEvent.selectOptions(opens, 'favorites');
     await userEvent.click(save());
     expect(posts[0]).toMatchObject({ body: { activities: { '100': { startPage: 'favorites' } } } });
+  });
+
+  const onRemote = [
+    { id: 'roon', type: 'app', name: 'Roon' },
+    { id: 'dusk', type: 'theme', name: 'Dusk' },
+    { id: 'weather', type: 'app' },
+  ];
+  const optionsOf = (select: HTMLElement) =>
+    within(select)
+      .getAllByRole('option')
+      .map((option) => option.textContent?.trim());
+
+  it('opens an app with an activity: one of those on the remote', async () => {
+    const { posts } = setup({
+      installed: onRemote,
+      map: { activities: { '-1': {}, '100': { startPage: 'numpad' } } },
+    });
+    await ready();
+    expect(screen.queryByRole('combobox', { name: 'App' })).toBeNull();
+    await pickActivity('Watch TV');
+    const app = screen.getByRole('combobox', { name: 'App' });
+    expect(app).toHaveValue('');
+    expect(optionsOf(app)).toEqual(['None', 'Roon', 'weather']);
+    await userEvent.selectOptions(app, 'Roon');
+    await userEvent.click(save());
+    const [{ body }] = posts as unknown as [{ body: RemoteSlotMap }];
+    expect(body.activities).toEqual({ '-1': {}, '100': { startPage: 'numpad', startApp: 'roon' } });
+  });
+
+  it('takes the app of an activity away', async () => {
+    const { posts } = setup({
+      installed: onRemote,
+      map: { activities: { '-1': {}, '100': { startPage: 'numpad', startApp: 'roon' } } },
+    });
+    await ready();
+    await pickActivity('Watch TV');
+    const app = screen.getByRole('combobox', { name: 'App' });
+    expect(app).toHaveValue('roon');
+    await userEvent.selectOptions(app, 'None');
+    await userEvent.click(save());
+    const [{ body }] = posts as unknown as [{ body: RemoteSlotMap }];
+    expect(body.activities).toEqual({ '-1': {}, '100': { startPage: 'numpad' } });
+  });
+
+  it('says that the app of an activity is not on the remote', async () => {
+    setup({ installed: [], map: { activities: { '-1': {}, '100': { startApp: 'roon' } } } });
+    await ready();
+    await pickActivity('Watch TV');
+    const app = screen.getByRole('combobox', { name: 'App' });
+    expect(app).toHaveValue('roon');
+    expect(optionsOf(app)).toEqual(['None', 'roon (not on this remote)']);
+  });
+
+  it('shows the stored app by its id alone when the Hub does not say what is installed', async () => {
+    setup({ map: { activities: { '-1': {}, '100': { startApp: 'roon' } } } });
+    await ready();
+    await pickActivity('Watch TV');
+    expect(optionsOf(screen.getByRole('combobox', { name: 'App' }))).toEqual(['None', 'roon']);
+  });
+
+  it('asks for no app on a remote without apps', async () => {
+    setup({ installed: [onRemote[1]!], map: { activities: { '-1': {}, '100': {} } } });
+    await ready();
+    await pickActivity('Watch TV');
+    expect(screen.getByRole('combobox', { name: 'Opens on' })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'App' })).toBeNull();
   });
 
   it('reads the numpadFirst of a map saved before startPage, and replaces it', async () => {

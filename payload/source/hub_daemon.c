@@ -39,6 +39,7 @@
 #include "ota_autocheck.h"
 #include "backup_gist_daemon.h"
 #include "hub_key_channel.h"
+#include "cmd_worker.h"
 #include "key_latency.h"
 #include "net_action.h"
 #include "bt_ack.h"
@@ -224,6 +225,23 @@ static void on_switch_progress(const char *activity_id, orch_state_t state, int 
                                const char *desc, int step_error, int failed_steps, void *user_data) {
     activity_step_note(activity_id, state, step, total, step_error, orch_progress_frame());
     on_orch_progress(activity_id, state, step, total, desc, step_error, failed_steps, user_data);
+}
+
+/* Between two items of the clients' thread: the step of a queued job and of the macros that is due */
+static void client_work_tick(void) {
+    hub_mqtt_queue_tick();
+    if (hw_macro_active_count() > 0) hw_macro_tick();
+    /* a burst of commands without gaps (Home Assistant's) must not fill the events' ring before the
+     * main loop empties it */
+    for (int i = 0; i < 5 && hub_events_waiting() > 8; i++) usleep(10000);
+}
+
+/* A cancel came while an item ran: the macro, script or job it started since then goes too */
+static void client_work_cancelled(int switches) {
+    if (switches) orch_cancel();
+    hw_macro_cancel_all();
+    bt_script_cancel(NULL);
+    hub_mqtt_queue_clear();
 }
 
 int main(int argc, char **argv) {
@@ -441,6 +459,10 @@ int main(int argc, char **argv) {
     int orch_on_thread = orch_thread_start(hub_events_waiting) == 0;
     if (!orch_on_thread) HUB_LOG_WARN("Orch: no thread for the activity steps, the main loop sends them");
 
+    /* What clients send, their queued jobs and the steps of device macros: a thread too */
+    if (cmd_worker_start(client_work_tick, hub_mqtt_queue_next_ms, client_work_cancelled) != 0)
+        HUB_LOG_WARN("No thread for the clients' commands, the main loop sends them");
+
     HUB_LOG_NOTICE("Entering master non-blocking event loop...");
 
     /* A key held when the previous hub_daemon died (a deploy, the OOM killer) stays pressed on
@@ -482,6 +504,13 @@ int main(int argc, char **argv) {
         int client_fds[WS_MAX_CLIENTS];
         int client_count = ws_get_clients(client_fds, WS_MAX_CLIENTS);
         for (int i = 0; i < client_count; i++) {
+            /* one with many commands waiting is read again when one of them is done; a Logitech
+             * client, which has no cancel, when all are: what it asks next keeps its place */
+            if (cmd_worker_waiting(client_fds[i], ws_client_gen(client_fds[i])) >=
+                (ws_is_client_legacy(client_fds[i]) ? 1 : CMD_LANE_MAX)) {
+                ws_client_not_read(client_fds[i]);
+                continue;
+            }
             if (client_fds[i] < FD_SETSIZE) {
                 FD_SET(client_fds[i], &rset);
                 if (client_fds[i] > max_fd) max_fd = client_fds[i];
@@ -521,7 +550,8 @@ int main(int argc, char **argv) {
 
         if (!orch_on_thread) orch_tick();
         /* Tick device command macros (hw_macro.c) */
-        hw_macro_tick();
+        if (!cmd_worker_running()) hw_macro_tick();
+        else if (hw_macro_active_count() > 0) cmd_worker_wake(); /* client_work_tick() */
         /* Sleep timer: its warning, and the power off when it runs out */
         sleep_timer_tick();
         /* The front light's night window (hub_led_night.c) */
@@ -571,6 +601,7 @@ int main(int argc, char **argv) {
     }
 
     HUB_LOG_NOTICE("Shutting down hub_daemon...");
+    cmd_worker_stop();
     plugin_events_shutdown();
     plugin_mgr_shutdown();
     plugin_ipc_shutdown();

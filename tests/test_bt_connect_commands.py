@@ -93,11 +93,11 @@ def main():
         acts_sent = [l.split("BTstack command simulated: ", 1)[1].strip() for l in log[:mark] if "BTstack command simulated: " in l]
         dev_sent = [l.split("BTstack command simulated: ", 1)[1].strip() for l in log[mark:] if "BTstack command simulated: " in l]
 
-        check("connect_host" in acts_sent, "BTCommand CONNECT step: connect_host", str(acts_sent))
+        check("connect_host 120 once" in acts_sent, "BTCommand CONNECT step: connect_host, for 120 s", str(acts_sent))
         check("disconnect_host" in acts_sent, "BTCommand DISCONNECT step: disconnect_host", str(acts_sent))
-        check("connect_host %s" % STREAMER in dev_sent, "device command Connect: connect_host <its host>", str(dev_sent))
+        check("connect_host %s 0" % STREAMER in dev_sent, "device command Connect: connect_host <its host>", str(dev_sent))
         check("disconnect_host %s" % STREAMER in dev_sent, "device command Disconnect: disconnect_host <its host>", str(dev_sent))
-        check(dev_sent.count("connect_host %s" % STREAMER) == 1, "the release of the Connect key sends nothing", str(dev_sent))
+        check(dev_sent.count("connect_host %s 0" % STREAMER) == 1, "the release of the Connect key sends nothing", str(dev_sent))
         check(not any(c.split(" ", 1)[0] in ("CONNECT", "DISCONNECT") for c in sent),
               "no CONNECT / DISCONNECT, which hub_btstack does not know", str(sent))
     finally:

@@ -40,6 +40,22 @@
 #define OTA_WIN_GAP_US      3000
 #define OTA_WIN_IN_FLIGHT   64
 #define OTA_WIN_RADIO_QUEUE 6
+/* A radio that takes two frames per report (nRF52840 dongle) sends about 1650 frames/s. Every ACK
+ * costs the remote's radio several polls, so they are rarer. The window stays below the 128 frames the
+ * remote's driver holds: a write to flash can stop its reader for longer than 128 frames take, and a
+ * larger window (192, 512) lost frames there and came down to a tenth of the speed. */
+#define OTA_WIN_PAIR_ACK_EVERY 48
+#define OTA_WIN_PAIR_IN_FLIGHT 112
+#define OTA_WIN_PAIR_QUEUE  16 /* of its 32 */
+/* Large frames in bursts: the radio itself repeats what is lost, and USB holds back what it has no room
+ * for. An ACK costs the remote's radio several milliseconds. Measured on a Harmony Elite: a window of 192
+ * with an ACK for every 48 gives 72 KB/s, 384 / 96 gives 82, 640 / 160 gives 91. The remote's driver
+ * holds 1024 frames, its blob receiver 64 KB. */
+#define OTA_WIN_LARGE_IN_FLIGHT 640
+#define OTA_WIN_LARGE_ACK_EVERY 160
+#define OTA_WIN_LARGE_REWIND_MS 1000 /* the ACKs come up to 0.3 s apart */
+#define OTA_WIN_LARGE_TRY_MS   2000
+#define OTA_WIN_LARGE_RETRY_MS 600000
 #define OTA_WIN_REPORT_MS   100
 #define OTA_WIN_REWIND_MS   300
 #define OTA_WIN_STALL_MS    20000
@@ -48,33 +64,50 @@
 #define OTA_END_WAIT_MS     6000
 
 static volatile uint32_t s_win_contig;
+static volatile uint32_t s_win_repeats; /* ACKs that brought the count no further */
+static volatile uint8_t s_win_chunk; /* data bytes of its chunks */
 static volatile uint8_t s_win_slot; /* slot of the windowed transfer in progress, 0 = none */
 
 void ota_note_chunk_ack(uint8_t slot, const uint8_t *payload) {
     if (!payload || payload[4] != RF_OTA_WINDOWED) return;
     if (!s_win_slot || (slot & 0x0F) != s_win_slot) return; /* another remote's ACK */
+    /* a late one from the try with large frames: its count is of other chunks */
+    if (rf_is_data_ack(payload) && payload[14] && payload[14] != s_win_chunk) return;
     uint32_t c = rf_get_contig(payload);
     if (c > s_win_contig) s_win_contig = c; /* ACKs can arrive out of order */
+    else if (c == s_win_contig) s_win_repeats++;
 }
 
-/* The windowed sender, shared by the OTA and the remote plugin blobs (rf_plugin.c). Returns true
- * when the remote has every chunk; otherwise err says why (the transfer can resume). progress
- * gets the remote's contiguous chunk count; label names the transfer in the log. */
-bool rf_send_windowed(FILE *f, uint8_t target_slot, uint32_t start, uint32_t tot_chunks, uint32_t tot_bytes,
-                      void (*progress)(uint32_t contig, uint32_t tot_chunks, uint32_t tot_bytes),
-                      const char *label, char *err, size_t err_sz) {
+static bool win_want_ack(uint32_t idx, uint32_t tot_chunks) {
+    return idx + 1 == tot_chunks || idx % (rf_radio_pairs() ? OTA_WIN_PAIR_ACK_EVERY : OTA_WIN_ACK_EVERY) == 0;
+}
+
+/* Large frames: what the remote of a slot did with them. One that never took any gets the small ones,
+ * and a new try after OTA_WIN_LARGE_RETRY_MS (its CC2544 may have the loop by then). */
+static uint64_t s_large_retry_ms[16];
+
+static bool send_windowed(FILE *f, uint8_t target_slot, uint32_t start, uint32_t tot_chunks, uint32_t tot_bytes, bool large,
+                          void (*progress)(uint32_t sent, uint32_t total), const char *label, bool *no_large,
+                          char *err, size_t err_sz) {
     s_win_contig = start;
+    s_win_chunk = large ? RF_LARGE_DATA_BYTES : RF_OTA_DATA_BYTES;
     s_win_slot = target_slot & 0x0F;
     uint32_t next = start, last_contig = start, last_logged = start;
     /* last_progress moves only when the remote's count grows (stall abort); last_rewind paces
      * the resends, which must not count as progress or a remote that is gone is retried forever */
     uint64_t last_progress = get_monotonic_ms(), last_rewind = last_progress, t0 = last_progress;
     unsigned rewinds = 0;
+    uint32_t repeats = s_win_repeats;
+    const uint32_t rewind_ms = large ? OTA_WIN_LARGE_REWIND_MS : OTA_WIN_REWIND_MS;
+    const uint32_t chunk = large ? RF_LARGE_DATA_BYTES : RF_OTA_DATA_BYTES;
     uint32_t reports, last_reports; /* the radio's count of reports: frames that left its queue */
     bool fixed_pace = false;
     rf_radio_queue_reset(target_slot);
     rf_radio_queued(target_slot, &last_reports);
     uint64_t last_report = t0;
+    uint8_t data[RF_LARGE_DATA_BYTES];
+    uint32_t held = UINT32_MAX; /* the chunk in data */
+    size_t rd = 0;
 
     while (g_running) {
         uint32_t contig = s_win_contig;
@@ -84,18 +117,24 @@ bool rf_send_windowed(FILE *f, uint8_t target_slot, uint32_t start, uint32_t tot
             last_contig = contig;
             last_progress = now;
         }
+        if (large && last_contig == start && now - t0 > OTA_WIN_LARGE_TRY_MS) {
+            s_large_retry_ms[target_slot & 0x0F] = now + OTA_WIN_LARGE_RETRY_MS;
+            s_win_slot = 0;
+            *no_large = true;
+            return false;
+        }
         if (now - last_progress > OTA_WIN_STALL_MS) {
             snprintf(err, err_sz, "Chunk %u: no progress for %d s (can resume)", contig, OTA_WIN_STALL_MS / 1000);
             s_win_slot = 0;
             return false;
         }
-        if (now - last_progress > OTA_WIN_REWIND_MS && now - last_rewind > OTA_WIN_REWIND_MS && next > contig) {
+        if (now - last_progress > rewind_ms && now - last_rewind > rewind_ms && next > contig) {
             next = contig; /* go back to the first chunk the remote is missing */
             rewinds++;
             last_rewind = now; /* give the resend a full period */
         }
         if (next < contig) next = contig;
-        if (progress) progress(contig, tot_chunks, tot_bytes);
+        if (progress) progress(contig >= tot_bytes / chunk ? tot_bytes : contig * chunk, tot_bytes);
         if (contig / 1000 != last_logged / 1000) {
             last_logged = contig;
             printf("[*] Hub RF %s to Slot %d: %u%% (%u/%u chunks, windowed)\n", label, target_slot,
@@ -120,17 +159,54 @@ bool rf_send_windowed(FILE *f, uint8_t target_slot, uint32_t start, uint32_t tot
             queued = 0;
         }
 
-        if (next < tot_chunks && next - contig < OTA_WIN_IN_FLIGHT && (fixed_pace || queued < OTA_WIN_RADIO_QUEUE)) {
-            uint8_t chunk_data[RF_OTA_DATA_BYTES];
+        if (large) {
+            int sent = 0;
+            /* the count stands still from one ACK to the next: the chunk there got lost, that one again */
+            bool again = s_win_repeats != repeats && contig < next;
+            uint32_t idx = again ? contig : next;
+            if (again || (next < tot_chunks && next - contig < OTA_WIN_LARGE_IN_FLIGHT)) {
+                if (idx != held) { /* else read before, and the radio had no room */
+                    rd = fseek(f, (long)(idx * chunk), SEEK_SET) == 0 ? fread(data, 1, chunk, f) : 0;
+                    held = idx;
+                }
+                if (rd == 0) {
+                    s_win_slot = 0;
+                    snprintf(err, err_sz, "%s image read error", label);
+                    return false;
+                }
+                sent = rf_send_ota_large(target_slot, idx, again || idx + 1 == tot_chunks || idx % OTA_WIN_LARGE_ACK_EVERY == 0,
+                                         data, rd);
+            }
+            if (sent < 0) {
+                s_win_slot = 0;
+                snprintf(err, err_sz, "Chunk %u: the radio is gone (can resume)", contig);
+                return false;
+            }
+            if (!again) next += (uint32_t)sent;
+            else if (sent) repeats = s_win_repeats;
+            if (!sent) usleep(rf_radio_pairs() ? 300 : 100); /* a Hub's CC2544 holds 7 frames only */
+            continue;
+        }
+
+        unsigned radio_queue = rf_radio_pairs() ? OTA_WIN_PAIR_QUEUE : OTA_WIN_RADIO_QUEUE;
+        unsigned window = rf_radio_pairs() ? OTA_WIN_PAIR_IN_FLIGHT : OTA_WIN_IN_FLIGHT;
+        if (next < tot_chunks && next - contig < window && (fixed_pace || queued < radio_queue)) {
+            uint8_t chunk_data[2 * RF_OTA_DATA_BYTES];
+            bool pair = rf_radio_pairs() && !fixed_pace && next + 1 < tot_chunks;
             fseek(f, (long)next * RF_OTA_DATA_BYTES, SEEK_SET);
-            size_t rd = fread(chunk_data, 1, sizeof(chunk_data), f);
+            size_t rd = fread(chunk_data, 1, pair ? 2 * RF_OTA_DATA_BYTES : RF_OTA_DATA_BYTES, f);
             if (rd == 0) {
                 s_win_slot = 0;
                 snprintf(err, err_sz, "%s image read error", label);
                 return false;
             }
-            bool want_ack = (next + 1 == tot_chunks) || (next % OTA_WIN_ACK_EVERY == 0);
-            rf_send_ota_data(target_slot, next, want_ack, chunk_data, rd);
+            if (rd > RF_OTA_DATA_BYTES) {
+                rf_send_ota_data_pair(target_slot, next, win_want_ack(next, tot_chunks),
+                                      win_want_ack(next + 1, tot_chunks), chunk_data, rd);
+                next++;
+            } else {
+                rf_send_ota_data(target_slot, next, win_want_ack(next, tot_chunks), chunk_data, rd);
+            }
             next++;
             if (fixed_pace) usleep(OTA_WIN_GAP_US);
         } else {
@@ -148,19 +224,30 @@ bool rf_send_windowed(FILE *f, uint8_t target_slot, uint32_t start, uint32_t tot
     return true;
 }
 
-static void ota_win_progress(uint32_t contig, uint32_t tot_chunks, uint32_t tot_bytes) {
-    (void)tot_chunks;
-    uint64_t done = (uint64_t)contig * RF_OTA_DATA_BYTES;
-    ota_set_progress(done > tot_bytes ? tot_bytes : (uint32_t)done, (uint16_t)contig);
+/* The windowed sender, shared by the OTA and the blobs (rf_blob.c, rf_plugin.c): rf_ota.h */
+bool rf_send_windowed(FILE *f, uint8_t target_slot, const uint8_t *start_ack, uint32_t tot_bytes,
+                      void (*progress)(uint32_t sent, uint32_t total), const char *label, char *err, size_t err_sz) {
+    uint32_t resume = rf_get_resume(start_ack);
+    uint32_t tot = (tot_bytes + RF_OTA_DATA_BYTES - 1) / RF_OTA_DATA_BYTES;
+    if (rf_radio_large() && start_ack[9] == RF_LARGE_DATA_BYTES &&
+        get_monotonic_ms() >= s_large_retry_ms[target_slot & 0x0F]) {
+        uint32_t tot_large = (tot_bytes + RF_LARGE_DATA_BYTES - 1) / RF_LARGE_DATA_BYTES;
+        uint32_t from = rf_get_large_resume(start_ack);
+        bool no_large = false;
+        if (from > tot_large) from = 0;
+        if (from) printf("[*] Hub RF %s: resuming at chunk %u of %u\n", label, from, tot_large);
+        if (send_windowed(f, target_slot, from, tot_large, tot_bytes, true, progress, label, &no_large, err, err_sz)) return true;
+        if (!no_large) return false;
+        printf("[*] Hub RF %s: the remote's radio takes no large frames, small ones\n", label);
+    }
+    if (resume > tot) resume = 0; /* resume == tot: the remote has every chunk, only the END was lost */
+    if (resume) printf("[*] Hub RF %s: resuming at chunk %u of %u\n", label, resume, tot);
+    return send_windowed(f, target_slot, resume, tot, tot_bytes, false, progress, label, NULL, err, err_sz);
 }
 
-/* Returns true when the remote has every chunk; otherwise the status is set (resumable) */
-static bool ota_send_windowed(FILE *f, uint8_t target_slot, uint32_t start, uint32_t tot_chunks, uint32_t tot_bytes) {
-    char err[128];
-    if (rf_send_windowed(f, target_slot, start, tot_chunks, tot_bytes, ota_win_progress, "OTA", err, sizeof(err)))
-        return true;
-    if (g_running) ota_set_status(-1, false, err);
-    return false;
+static void ota_win_progress(uint32_t sent, uint32_t total) {
+    (void)total;
+    ota_set_progress(sent, (uint16_t)((sent + RF_OTA_DATA_BYTES - 1) / RF_OTA_DATA_BYTES));
 }
 
 /* rf_blob.c's; this default for the tests that link rf_ota.c without it: no blob ever runs */
@@ -828,21 +915,12 @@ void *rf_ota_sender_worker(void *arg) {
     uint32_t sent_bytes = 0;
     bool windowed = (g_ack_payload[4] == RF_OTA_WINDOWED);
     if (windowed) {
-        uint32_t tot_data = (tot_bytes + RF_OTA_DATA_BYTES - 1) / RF_OTA_DATA_BYTES;
-        uint32_t resume = (uint32_t)g_ack_payload[6] | ((uint32_t)g_ack_payload[7] << 8);
-        /* resume == tot_data: the remote has every chunk (its OTA_END was lost), only OTA_END */
-        if (resume > tot_data) resume = 0;
+        char err[128];
         pthread_mutex_lock(&g_ota_lock);
-        g_rf_ota.total_chunks = (uint16_t)tot_data;
+        g_rf_ota.total_chunks = (uint16_t)((tot_bytes + RF_OTA_DATA_BYTES - 1) / RF_OTA_DATA_BYTES);
         pthread_mutex_unlock(&g_ota_lock);
-        printf("[*] Remote supports the windowed OTA transfer: %u chunks of %d bytes%s\n", tot_data,
-               RF_OTA_DATA_BYTES, resume ? ", resuming" : "");
-        if (resume) {
-            ota_set_progress(resume * RF_OTA_DATA_BYTES, (uint16_t)resume);
-            printf("[+] Remote requested resume from chunk %u (%u / %u bytes, %u%%)\n", resume,
-                   resume * RF_OTA_DATA_BYTES, tot_bytes, (uint32_t)((resume * RF_OTA_DATA_BYTES * 100ULL) / tot_bytes));
-        }
-        if (!ota_send_windowed(f, target_slot, resume, tot_data, tot_bytes)) {
+        if (!rf_send_windowed(f, target_slot, g_ack_payload, tot_bytes, ota_win_progress, "OTA", err, sizeof(err))) {
+            if (g_running) ota_set_status(-1, false, err); /* can resume */
             fclose(f);
             return NULL;
         }

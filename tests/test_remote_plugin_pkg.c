@@ -149,6 +149,19 @@ int main(void) {
     CHECK(m.entries == (RPKG_ENTRY_APPS | RPKG_ENTRY_ACTIVITY) && m.draw == RPKG_DRAW_CANVAS);
     CHECK(m.permission_count == 1 && !strcmp(m.permissions[0], "devices.read"));
     CHECK(!m.page);
+    /* an app that asks Hub plugins names them, and only such an app does */
+#define ASKS(perms, rest) "{\"target\":\"remote\",\"type\":\"app\",\"api\":1,\"id\":\"snake\",\"name\":\"S\",\"version\":\"1.0.0\"," \
+                          "\"platform\":\"v4-time64\",\"entrypoint\":\"bin/s\",\"permissions\":[" perms "]" rest "}"
+    CHECK(m.plugin_count == 0);
+    CHECK(rpkg_parse_manifest(ASKS("\"plugin.call\"", ",\"plugins\":[\"roon\",\"My_Tv-2\"]"), &m, err, sizeof(err)) == 0);
+    CHECK(m.plugin_count == 2 && !strcmp(m.plugins[0], "roon") && !strcmp(m.plugins[1], "My_Tv-2"));
+    CHECK(rpkg_parse_manifest(ASKS("\"plugin.call\"", ""), &m, err, sizeof(err)) == RF_PLUGIN_ERR_MANIFEST && strstr(err, "go together"));
+    CHECK(rpkg_parse_manifest(ASKS("\"plugin.call\"", ",\"plugins\":[]"), &m, err, sizeof(err)) == RF_PLUGIN_ERR_MANIFEST);
+    CHECK(rpkg_parse_manifest(ASKS("\"devices\"", ",\"plugins\":[\"roon\"]"), &m, err, sizeof(err)) == RF_PLUGIN_ERR_MANIFEST);
+    CHECK(rpkg_parse_manifest(ASKS("\"plugin.call\"", ",\"plugins\":\"roon\""), &m, err, sizeof(err)) == RF_PLUGIN_ERR_MANIFEST);
+    CHECK(rpkg_parse_manifest(ASKS("\"plugin.call\"", ",\"plugins\":[\"../roon\"]"), &m, err, sizeof(err)) == RF_PLUGIN_ERR_MANIFEST);
+    CHECK(rpkg_parse_manifest(ASKS("\"plugin.call\"", ",\"plugins\":[\"\"]"), &m, err, sizeof(err)) == RF_PLUGIN_ERR_MANIFEST);
+    CHECK(rpkg_parse_manifest(ASKS("\"plugin.call\"", ",\"plugins\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\"]"), &m, err, sizeof(err)) == RF_PLUGIN_ERR_MANIFEST);
     CHECK(rpkg_parse_manifest("{\"target\":\"remote\",\"type\":\"app\",\"api\":1,\"id\":\"snake\",\"name\":\"S\",\"version\":\"1.0.0\","
                               "\"platform\":\"v4-time64\",\"entrypoint\":\"bin/s\",\"page\":true}", &m, err, sizeof(err)) == 0 && m.page);
     CHECK(rpkg_parse_manifest("{\"target\":\"remote\",\"type\":\"app\",\"api\":1,\"id\":\"snake\",\"name\":\"S\",\"version\":\"1.0.0\","
@@ -265,13 +278,14 @@ int main(void) {
         CHECK(rf_is_valid_frame(hub, sizeof(hub)));
         CHECK(rf_is_valid_frame(rem, sizeof(rem)));
     }
-    /* 0x46 (icons of device entries), 0x47 (the pulse of a long press) and 0x4A-0x4C (the step of a switch, Help's fixes) are taken,
-       the numbers between and after them are not */
-    for (int t = RF_MSG_DEVICE_CMD_ICONS; t <= RF_MSG_FIX_STATUS + 1; t++) {
+    /* 0x46 (icons of device entries), 0x47 (the pulse of a long press), 0x49 (the receiver on the volume keys),
+       0x4A-0x4E (the step of a switch, Help's fixes, a page, an activity's app) are taken, the numbers between and after them are not */
+    for (int t = RF_MSG_DEVICE_CMD_ICONS; t <= RF_MSG_ACT_APP + 1; t++) {
         uint8_t hub[30] = { 0x12, 1, 0x40, (uint8_t)t };
         uint8_t rem[32] = { RF_REPORT_ID, 1, 0x12, 1, 0x40, (uint8_t)t };
-        int taken = t == RF_MSG_DEVICE_CMD_ICONS || t == RF_MSG_KEY_FEEDBACK || t == RF_MSG_STEP_STATE ||
-                     t == RF_MSG_FIX_REQUEST || t == RF_MSG_FIX_STATUS;
+        int taken = t == RF_MSG_DEVICE_CMD_ICONS || t == RF_MSG_KEY_FEEDBACK || t == RF_MSG_RECEIVER_INFO ||
+                     t == RF_MSG_STEP_STATE || t == RF_MSG_FIX_REQUEST || t == RF_MSG_FIX_STATUS ||
+                     t == RF_MSG_ACT_PAGE || t == RF_MSG_ACT_APP;
         CHECK(!rf_is_valid_frame(hub, sizeof(hub)) == !taken);
         CHECK(!rf_is_valid_frame(rem, sizeof(rem)) == !taken);
     }

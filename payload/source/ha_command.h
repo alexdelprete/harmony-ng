@@ -32,8 +32,7 @@ extern "C" {
 /* 12.4: each requestId waits 2 s for its result, in a table of 32 entries */
 #define HA_CMD_TABLE_MAX 32
 #define HA_CMD_TIMEOUT_MS 2000
-/* Results are read by the main loop only, which can be busy for seconds (an activity step's
- * device gap, a test sequence, an MQTT job). An answer that waits unread in the bridge's socket
+/* Results are read by the main loop only, which can be busy for a moment. An answer that waits unread in the bridge's socket
  * still counts as in time: the 2 s end only once the main loop saw the socket empty after them,
  * and at the latest this much later (12.4: the 2 s can stretch by the time the main loop was
  * busy) */

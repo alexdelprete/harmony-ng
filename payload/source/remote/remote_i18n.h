@@ -139,6 +139,8 @@ typedef enum {
     STR_BATTERY_DISPLAY,
     STR_BATTERY_ICON,
     STR_BATTERY_PERCENT,
+    STR_BATTERY_FILLED,
+    STR_BATTERY_LEVEL_NUMBER,
     STR_BATTERY_VOLTAGE,
     STR_SUSPEND_RAM,
 
@@ -374,7 +376,6 @@ typedef enum {
     STR_HA_BY_DOMAIN,
     STR_HA_NO_AREA,
     STR_HA_ROOM,
-
     /* Settings > Preferences > Activity Pages, and the two pages */
     STR_ACTIVITY_PAGES,
     STR_PAGE_WATCH,
@@ -402,8 +403,8 @@ typedef enum {
     STR_STEP_STOP_OLD_ACT,
     STR_STEP_ACTIVITY_SWITCHED,
     STR_PAIR_REMOTE_RF,
-
     STR_APP_PAGE,
+    STR_MUTED,
     STR_COUNT
 } remote_str_id_t;
 
