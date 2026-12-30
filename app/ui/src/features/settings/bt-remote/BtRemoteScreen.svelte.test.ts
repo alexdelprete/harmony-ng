@@ -889,7 +889,9 @@ describe('BtRemoteScreen', () => {
 
   it('offers Retry when the map cannot be read', async () => {
     setup({}, 'Hub busy');
-    expect(await screen.findByText('The key map could not be read: Hub busy')).toBeInTheDocument();
+    expect(
+      await screen.findByText('The button map could not be read: Hub busy'),
+    ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Auto-map' })).toBeDisabled();
   });
 });

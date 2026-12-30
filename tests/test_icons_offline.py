@@ -131,7 +131,7 @@ class FromBackup(unittest.TestCase):
         with tarfile.open(archive) as tar:
             self.assertEqual(len(tar.getnames()), 2)
 
-    def test_archive_with_android_or_out_dir_does_not_skip_firmware_extraction(self):
+    def test_archive_with_out_dir_does_not_skip_firmware_extraction(self):
         hub = self.tmp / "harmony-hub-v4.0.0"
         remote_backup(hub / "backups" / "remote" / "g.tar", BACKUP_FILES)
         fw_file = hub / "firmware" / "remote_111_4.15.330.hfw2"
@@ -140,17 +140,16 @@ class FromBackup(unittest.TestCase):
         archive = hub / "icons.tar.gz"
         calls = []
 
-        def fake_extract(fw_path, out_dir, archive_path=None, android_sync=False):
-            calls.append((fw_path, out_dir, archive_path, android_sync))
+        def fake_extract(fw_path, out_dir, archive_path=None):
+            calls.append((fw_path, out_dir, archive_path))
             return 1
 
-        for extra in (["--android"], ["--out-dir", str(self.tmp / "loose")]):
-            calls.clear()
-            argv = ["harmony_firmware.py", "extract-icons", "--archive", str(archive), *extra]
-            with patch.object(fw, "REPO_DIR", hub), patch.object(sys, "argv", argv), \
-                    patch.object(fw, "extract_remote_icons", fake_extract):
-                fw.main()
-            self.assertEqual(len(calls), 1, extra)
+        argv = ["harmony_firmware.py", "extract-icons", "--archive", str(archive),
+                "--out-dir", str(self.tmp / "loose")]
+        with patch.object(fw, "REPO_DIR", hub), patch.object(sys, "argv", argv), \
+                patch.object(fw, "extract_remote_icons", fake_extract):
+            fw.main()
+        self.assertEqual(len(calls), 1)
 
     def test_hng_backup_dir_is_searched(self):
         hub = self.tmp / "harmony-hub-v4.0.0"

@@ -261,6 +261,34 @@ int main(void) {
         free(got);
     }
 
+    printf("== the password for fastboot over the network\n");
+    {
+        uint8_t salt[16], rec[UBOOTNG_PASSWORD_REC], blank[UBOOTNG_PASSWORD_REC];
+        for (int i = 0; i < 16; i++) salt[i] = (uint8_t)i;
+        /* python3: b"HNGFBPW1" + salt + sha256(salt + b"correct-horse") + crc32, big-endian:
+         * U-Boot-NG reads these bytes (struct hub_password) */
+        static const uint8_t tail[] = {
+            0xfa, 0x13, 0xbd, 0x8b, 0x8a, 0xb8, 0xc5, 0x98, 0x62, 0xb8, 0xef, 0xe5,
+            0x05, 0xa7, 0xcd, 0x1d, 0x3d, 0x7b, 0xa2, 0xae, 0x1b, 0x2c, 0x5e, 0x75,
+            0x23, 0xb4, 0xf5, 0x34, 0x14, 0xdc, 0xf3, 0xae, 0x3e, 0x7d, 0x90, 0xdf };
+        CHECK(ubootng_password_record("correct-horse", salt, rec) == 0, "a record is made");
+        CHECK(memcmp(rec, "HNGFBPW1", 8) == 0 && memcmp(rec + 8, salt, 16) == 0 &&
+              memcmp(rec + 24, tail, sizeof(tail)) == 0, "its bytes are the ones U-Boot-NG reads");
+        CHECK(ubootng_password_set(rec), "it counts as set");
+        rec[30] ^= 1;
+        CHECK(!ubootng_password_set(rec), "a damaged record is no password");
+        memset(blank, 0xFF, sizeof(blank));
+        CHECK(!ubootng_password_set(blank), "an erased block is no password");
+        char p[58];
+        memset(p, 'a', sizeof(p));
+        p[56] = '\0';
+        CHECK(ubootng_password_record(p, salt, rec) == -1, "56 characters refused");
+        p[55] = '\0';
+        CHECK(ubootng_password_record(p, salt, rec) == 0, "55 taken");
+        CHECK(ubootng_password_record("1234567", salt, rec) == -1, "7 refused");
+        CHECK(ubootng_password_record("with a space", salt, rec) == -1, "a space refused");
+    }
+
     free(buf);
     free(kimg);
     free(ung);

@@ -65,6 +65,8 @@ def key_answer(body):
         return {"ok": True, "kind": "command", "deviceId": ha_dev["id"], "command": "Broken"}
     if b == "Green":
         return {"ok": True, "kind": "command", "deviceId": ha_dev["id"], "command": "Level", "by": 5}
+    if b == "Yellow":
+        return {"ok": True, "kind": "sequence", "sequenceId": "seq_lamp"}
     return {"ok": False, "reason": "unbound"}
 
 
@@ -221,6 +223,30 @@ def main():
         check(resp.get("action") == "activity_key" and resp.get("ok") is False and resp.get("code") == 400
               and resp.get("reason") == "bad_request" and rf_keyruns[0] == n,
               "MQTT: cmdAction 5 is refused with 400 bad_request, hub_rf not asked", str(resp))
+        # a key bound to a global sequence (5.6): its Home Assistant step follows the client's route, so
+        # without a broker login nothing is sent (12.1), as for the command itself
+        st, r = call("POST", "/api/sequences", {"id": "seq_lamp", "name": "Lamp", "steps": [
+            {"type": "command", "deviceId": ha_dev["id"], "command": "PowerOn"}]}, session)
+        check(st == 200, "a sequence with a Home Assistant step saved", "%s %s" % (st, r))
+        m = br.mark()
+        cmdc.publish(BASE + "/cmd", json.dumps({"action": "activity_key", "button": "Yellow", "id": "k5"}), qos=1)
+        got = br.wait_cmds(m, 1)
+        check([(x.get("commandKey"), x.get("origin")) for x in got] == [("on", "mqtt")],
+              "MQTT with a login: the sequence's step is sent, origin mqtt", str(got))
+        cmdc.close()
+        st, r = call("POST", "/api/mqtt-save", dict(mqtt_cfg, username="", password=""), session)
+        time.sleep(1.5)
+        cmdc = MockClient("127.0.0.1", broker.port, "keys-nologin")
+        cmdc.subscribe(BASE + "/cmd/response")
+        time.sleep(0.5)
+        m = br.mark()
+        lt0 = len(T.log_text(log))
+        cmdc.publish(BASE + "/cmd", json.dumps({"action": "activity_key", "button": "Yellow", "id": "k6"}), qos=1)
+        mm = cmdc.wait_for(BASE + "/cmd/response", 5, lambda p: b'"k6"' in p)
+        time.sleep(0.8)
+        check(st == 200 and mm and br.since(m) == [] and "user name and a password" in T.log_text(log)[lt0:],
+              "MQTT without a login: the sequence's Home Assistant step is refused, nothing sent, logged",
+              "%s %s %s" % (st, mm, br.since(m)))
         cmdc.close()
         br.close()
 

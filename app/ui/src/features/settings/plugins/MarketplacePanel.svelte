@@ -5,16 +5,13 @@
   import { appSnackbar } from '../../../lib/components/snackbar.svelte.js';
   import { t } from '../../../lib/i18n/index.svelte';
   import type { HubHttpClient } from '../../../lib/services/http';
-  import {
-    getMarketplace,
-    installFromMarketplace,
-    marketplaceOffer,
-  } from '../../../lib/services/plugins';
+  import { installFromMarketplace, marketplaceOffer } from '../../../lib/services/plugins';
   import type {
     InstalledPlugin,
     MarketplacePlugin,
     PluginStorage,
   } from '../../../lib/services/types';
+  import { appUpdates, type Updates } from '../../update/updates.svelte';
   import { pluginMatcher } from './library';
   import PluginFrame from './PluginFrame.svelte';
   import { pluginStorageFit } from './fit';
@@ -34,6 +31,8 @@
     oneColumn?: boolean;
     /** The search and the one-column toggle, shown once there is a catalog to search. */
     filters?: Snippet;
+    /** Shared updates store holding the marketplace catalog. */
+    updates?: Pick<Updates, 'catalog' | 'catalogError' | 'catalogLoading' | 'loadCatalog'>;
     oninstalled: () => Promise<void>;
   }
 
@@ -45,28 +44,15 @@
     query = '',
     oneColumn = false,
     filters,
+    updates = appUpdates(),
     oninstalled,
   }: Props = $props();
 
-  let entries = $state.raw<MarketplacePlugin[] | null>(null);
+  const entries = $derived(updates.catalog);
   const matches = $derived((entries ?? []).filter(pluginMatcher(query)));
-  let loading = $state(false);
-  let loadError = $state('');
   let installing = $state<string | null>(null);
 
-  async function load(refresh: boolean): Promise<void> {
-    loading = true;
-    try {
-      entries = await getMarketplace(http, refresh);
-      loadError = '';
-    } catch (error) {
-      loadError = errorMessage(error);
-    } finally {
-      loading = false;
-    }
-  }
-
-  onMount(() => void load(false));
+  onMount(() => void updates.loadCatalog(false));
 
   async function install(entry: MarketplacePlugin): Promise<void> {
     const name = entry.name ?? entry.id;
@@ -87,13 +73,18 @@
 
 <div class="bar">
   <p class="note">{t('plugins.market_note')}</p>
-  <Button size="small" variant="tonal" {loading} onclick={() => void load(true)}>
+  <Button
+    size="small"
+    variant="tonal"
+    loading={updates.catalogLoading}
+    onclick={() => void updates.loadCatalog(true)}
+  >
     {t('plugins.refresh')}
   </Button>
 </div>
 
-{#if loadError}
-  <p class="note" role="alert">{t('plugins.market_failed', { error: loadError })}</p>
+{#if updates.catalogError}
+  <p class="note" role="alert">{t('plugins.market_failed', { error: updates.catalogError })}</p>
 {:else if entries === null}
   <p class="note" role="status">{t('plugins.market_loading')}</p>
 {:else if entries.length === 0}

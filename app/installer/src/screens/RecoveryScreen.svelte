@@ -5,7 +5,9 @@
   import ListRow from '@ui/lib/components/ListRow.svelte';
   import ScreenTitle from '@ui/lib/components/ScreenTitle.svelte';
   import SectionLabel from '@ui/lib/components/SectionLabel.svelte';
+  import TextField from '@ui/lib/components/TextField.svelte';
   import { t } from '@ui/lib/i18n/index.svelte';
+  import { isAddress } from '../lib/address';
   import { ti } from '../lib/i18n/index.svelte';
   import type { Install } from '../lib/install.svelte';
   import { actionErrorText, stepLabel } from '../lib/messages';
@@ -21,6 +23,24 @@
   const STEPS = ['kernel6', 'verify'] as const;
   const beforeId = $props.id();
   const stepsId = `${beforeId}-steps`;
+
+  /** The address last refused: the error shows until the field changes. */
+  let refused = $state<string | null>(null);
+  const addressError = $derived(
+    refused !== null && refused === install.recoveryAddress
+      ? ti('start.address_invalid')
+      : undefined,
+  );
+
+  function start(): void {
+    const typed = install.recoveryAddress.trim();
+    if (typed && !isAddress(typed)) {
+      refused = install.recoveryAddress;
+      return;
+    }
+    refused = null;
+    void install.startRecovery();
+  }
 </script>
 
 <ScreenTitle title={ti('recovery.title')} />
@@ -39,6 +59,16 @@
   <ListRow title={ti('recovery.remote')} />
 </ListGroup>
 
+<TextField
+  label={ti('recovery.address')}
+  hint={ti('recovery.address_hint')}
+  error={addressError}
+  bind:value={install.recoveryAddress}
+  autocomplete="off"
+  inputmode="url"
+  code
+/>
+
 <SectionLabel id={stepsId} label={ti('recovery.steps')} />
 <ListGroup labelledby={stepsId}>
   {#each STEPS as step (step)}
@@ -48,12 +78,7 @@
 
 <div class="actions">
   <Button variant="outlined" onclick={() => install.showStart()}>{t('actions.back')}</Button>
-  <Button
-    size="large"
-    disabled={!install.canStart}
-    loading={install.starting}
-    onclick={() => void install.startRecovery()}
-  >
+  <Button size="large" disabled={!install.canStart} loading={install.starting} onclick={start}>
     {ti('recovery.start')}
   </Button>
 </div>

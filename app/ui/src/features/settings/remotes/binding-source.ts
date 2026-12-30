@@ -55,6 +55,7 @@ export function isBound(binding: RemoteKeyBinding | null | undefined): boolean {
     binding.action ||
     binding.type ||
     binding.command ||
+    binding.sequenceId ||
     binding.activityId ||
     binding.longPress ||
     binding.doublePress,

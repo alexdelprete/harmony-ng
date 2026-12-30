@@ -45,7 +45,7 @@ run on its tag fails.
 
 These releases are marked as pre-releases, also after 1.0.0. **Do not clear that mark.** A Hub that
 cannot read the `VERSION` file of its update channel asks GitHub for the repository's latest
-release (`payload/scripts/update.sh`), and so does the legacy web UI. GitHub never returns a
+release (`payload/scripts/update.sh`). GitHub never returns a
 pre-release there, so the answer stays a firmware release. `tests/test_app_release.py` checks this,
 and that the tags start no firmware release.
 

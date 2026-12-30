@@ -48,7 +48,7 @@ describe('OidcSection', () => {
 
     expect(
       await screen.findByText(
-        'Turn on authentication first: single sign-on is offered only while it is on.',
+        'Turn on “Require sign-in” first: single sign-on is offered only while it is on.',
       ),
     ).toBeInTheDocument();
   });
@@ -58,7 +58,7 @@ describe('OidcSection', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Change Identity provider' }));
     const sheet = screen.getByRole('dialog', { name: 'Single sign-on (OpenID Connect)' });
-    const admins = within(sheet).getByLabelText('Values for admin (comma separated)');
+    const admins = within(sheet).getByLabelText('Values for administrators (comma separated)');
     await userEvent.clear(admins);
     await userEvent.type(admins, 'hub-admins , ops,');
     await userEvent.click(within(sheet).getByRole('button', { name: 'Save' }));

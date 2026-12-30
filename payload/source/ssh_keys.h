@@ -20,12 +20,13 @@
 extern "C" {
 #endif
 
-#define SSH_KEYS_MAX 32            /* keys in the file (an add past it is refused) */
+#include "harmony_limits.h"
+/* SSH_KEYS_MAX lives in harmony_limits.h. */
 #define SSH_KEY_LINE_MAX 4096      /* bytes of one key line an add takes */
 #define SSH_KEY_COMMENT_MAX 256    /* bytes of a comment, NUL included */
 #define SSH_KEY_TYPE_MAX 40        /* "sk-ecdsa-sha2-nistp256@openssh.com" fits */
 #define SSH_KEY_FP_MAX 52          /* "SHA256:" + 43 characters + NUL */
-#define SSH_KEYS_FILE_MAX 65536    /* a larger authorized_keys is not read or changed */
+/* SSH_KEYS_FILE_MAX lives in harmony_limits.h. */
 #define SSH_KEYS_DEFAULT_HOME "/home/root"
 
 /* Results; the HTTP route maps them to status codes (ssh_keys_http_status) */

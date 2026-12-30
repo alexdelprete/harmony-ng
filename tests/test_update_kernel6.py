@@ -1734,7 +1734,7 @@ class PruneWww(unittest.TestCase):
     def test_unused_bundles_go_used_ones_stay(self):
         self.gz("index.html.gz", '<script src="./assets/index-CURRENT1.js"></script>'
                                  '<link href="./assets/index-CSSNOW12.css">')
-        # the bundle imports the language chunk statically (android-app/vite.config.js)
+        # the bundle imports the language chunk statically
         self.gz("assets/index-CURRENT1.js.gz", 'import "./web-languages-LANGNOW1.js"; import("./web-LAZYNOW1.js"); '
                                                'fetch("remote_render.wasm")')
         for keep in ("index-CSSNOW12.css.gz", "web-LAZYNOW1.js.gz", "web-languages-LANGNOW1.js.gz",

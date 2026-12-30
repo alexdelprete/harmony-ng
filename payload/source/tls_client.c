@@ -173,7 +173,7 @@ static int load_anchors(const char *path)
     }
     fclose(f);
     free(der.buf);
-    if (bad && count == 0) {
+    if (count == 0) {
         free(tas);
         return -1;
     }
@@ -183,6 +183,74 @@ static int load_anchors(const char *path)
     g_ta_count = count;
     snprintf(g_ta_path, sizeof g_ta_path, "%s", path);
     g_ta_loaded = 1;
+    return 0;
+}
+
+/* ---- An IPv4 address in a certificate ---- */
+
+/* The next DER element of *p: its tag and value, and *p behind it. 0 at the end or when it does
+ * not fit. */
+static int der_next(const unsigned char **p, const unsigned char *end, int *tag,
+                    const unsigned char **val, size_t *len)
+{
+    const unsigned char *q = *p;
+    if (end - q < 2) return 0;
+    *tag = *q++;
+    size_t n = *q++;
+    if (n & 0x80) {
+        int k = n & 0x7f;
+        if (k < 1 || k > 3 || end - q < k) return 0;
+        for (n = 0; k > 0; k--) n = n << 8 | *q++;
+    }
+    if (n > (size_t)(end - q)) return 0;
+    *val = q;
+    *len = n;
+    *p = q + n;
+    return 1;
+}
+
+/* Whether the subject alternative names of a certificate hold the address ip, as an iPAddress or
+ * (some home certificates) as text in a dNSName. BearSSL compares names only. */
+static int cert_has_ipv4(const unsigned char *der, size_t der_len, const char *ip)
+{
+    static const unsigned char san_oid[] = { 0x55, 0x1d, 0x11 };
+    struct in_addr want;
+    if (!der || inet_pton(AF_INET, ip, &want) != 1) return 0;
+    const unsigned char *p = der, *end = der + der_len, *v;
+    size_t n;
+    int tag;
+    /* Certificate, TBSCertificate, then its [3] (extensions) and the list in it */
+    for (int depth = 0; depth < 2; depth++) {
+        if (!der_next(&p, end, &tag, &v, &n) || tag != 0x30) return 0;
+        p = v;
+        end = v + n;
+    }
+    do {
+        if (!der_next(&p, end, &tag, &v, &n)) return 0;
+    } while (tag != 0xa3);
+    p = v;
+    end = v + n;
+    if (!der_next(&p, end, &tag, &v, &n) || tag != 0x30) return 0;
+    p = v;
+    end = v + n;
+    while (der_next(&p, end, &tag, &v, &n)) {
+        const unsigned char *e = v, *e_end = v + n;
+        if (!der_next(&e, e_end, &tag, &v, &n) || tag != 0x06) return 0;
+        if (n != sizeof san_oid || memcmp(v, san_oid, n) != 0) continue;
+        do { /* over the optional "critical" */
+            if (!der_next(&e, e_end, &tag, &v, &n)) return 0;
+        } while (tag != 0x04);
+        e = v;
+        e_end = v + n;
+        if (!der_next(&e, e_end, &tag, &v, &n) || tag != 0x30) return 0;
+        e = v;
+        e_end = v + n;
+        while (der_next(&e, e_end, &tag, &v, &n)) {
+            if (tag == 0x87 && n == 4 && memcmp(v, &want, 4) == 0) return 1;
+            if (tag == 0x82 && n == strlen(ip) && memcmp(v, ip, n) == 0) return 1;
+        }
+        return 0;
+    }
     return 0;
 }
 
@@ -199,7 +267,15 @@ typedef struct {
     int pin_mismatch;
     const char *expect;
     char pin_hex[NET_PIN_HEX_LEN + 1];
+    /* NET_TLS_VERIFY of an IPv4 address: BearSSL checks the chain without a name, end_chain the
+     * address against the first certificate (der) and its common name */
+    const char *ip;
+    bvec der;
+    br_name_element cn;
+    char cn_buf[64];
 } cert_check;
+
+#define CERT_MAX_DER 16384 /* a longer one is not searched for the address */
 
 static void cc_start_chain(const br_x509_class **ctx, const char *server_name)
 {
@@ -222,6 +298,10 @@ static void cc_append(const br_x509_class **ctx, const unsigned char *buf, size_
 {
     cert_check *c = (cert_check *)(void *)ctx;
     if (c->first) br_x509_decoder_push(&c->dec, buf, len);
+    if (c->first && c->ip) {
+        if (c->der.len + len > CERT_MAX_DER) c->der.oom = 1;
+        bvec_append(&c->der, buf, len);
+    }
     if (c->mode == NET_TLS_VERIFY) c->mini.vtable->append(&c->mini.vtable, buf, len);
 }
 
@@ -261,7 +341,12 @@ static void cc_end_cert(const br_x509_class **ctx)
 static unsigned cc_end_chain(const br_x509_class **ctx)
 {
     cert_check *c = (cert_check *)(void *)ctx;
-    if (c->mode == NET_TLS_VERIFY) return c->mini.vtable->end_chain(&c->mini.vtable);
+    if (c->mode == NET_TLS_VERIFY) {
+        unsigned e = c->mini.vtable->end_chain(&c->mini.vtable);
+        if (e != 0 || !c->ip) return e;
+        int named = c->cn.status == 1 && strcmp(c->cn_buf, c->ip) == 0;
+        return named || (!c->der.oom && cert_has_ipv4(c->der.buf, c->der.len, c->ip)) ? 0 : BR_ERR_X509_BAD_SERVER_NAME;
+    }
     if (!c->have_key) return BR_ERR_X509_NOT_TRUSTED;
     if (c->mode == NET_TLS_PIN && c->expect && c->expect[0] &&
             strcasecmp(c->expect, c->pin_hex) != 0) {
@@ -303,6 +388,7 @@ struct net_conn {
     br_sslio_context io;
     unsigned char iobuf[BR_SSL_BUFSIZE_BIDI];
 #endif
+    const char *code; /* NET_ERR_* of a failed handshake */
     char err[160];
 };
 
@@ -332,27 +418,41 @@ static int sock_write(void *ctx, const unsigned char *buf, size_t len)
 }
 
 #ifndef NET_NO_TLS
+static int clock_is_set(void);
+
 static void set_tls_error(net_conn *c)
 {
     int e = br_ssl_engine_last_error(&c->sc.eng);
     const char *m = NULL;
-    if (c->xc.pin_mismatch) m = "server key does not match the pinned key";
-    else if (c->timed_out) m = "timed out";
+    c->code = NET_ERR_TLS;
+    if (c->xc.pin_mismatch) { m = "server key does not match the pinned key"; c->code = NET_ERR_CERT_UNTRUSTED; }
+    else if (c->timed_out) { m = "timed out"; c->code = NET_ERR_NOT_TLS; }
     else switch (e) {
-    case BR_ERR_X509_NOT_TRUSTED: m = "certificate not trusted (no CA in the bundle)"; break;
-    case BR_ERR_X509_BAD_SERVER_NAME: m = "certificate does not match the host name"; break;
-    case BR_ERR_X509_EXPIRED: m = "certificate expired or not yet valid"; break;
+    case BR_ERR_X509_NOT_TRUSTED: m = "certificate not trusted (no CA in the bundle)"; c->code = NET_ERR_CERT_UNTRUSTED; break;
+    case BR_ERR_X509_BAD_SERVER_NAME: m = "certificate does not match the host name"; c->code = NET_ERR_CERT_NAME; break;
+    case BR_ERR_X509_EXPIRED:
+        if (clock_is_set()) { m = "certificate expired or not yet valid"; c->code = NET_ERR_CERT_EXPIRED; }
+        else { m = "the Hub's clock is not set yet, the certificate's dates cannot be checked"; c->code = NET_ERR_CLOCK; }
+        break;
     case BR_ERR_X509_FORBIDDEN_KEY_USAGE: m = "certificate key usage forbids TLS"; break;
     case BR_ERR_BAD_VERSION:
-    case BR_ERR_UNSUPPORTED_VERSION: m = "server needs an unsupported TLS version (TLS 1.2 is needed to check its certificate)"; break;
+    case BR_ERR_UNSUPPORTED_VERSION:
+        /* no version yet: the first bytes that came are no TLS record */
+        c->code = c->sc.eng.version_in ? NET_ERR_TLS_VERSION : NET_ERR_NOT_TLS;
+        m = c->sc.eng.version_in ? "server needs an unsupported TLS version (TLS 1.2 is needed to check its certificate)"
+                                 : "the server does not speak TLS on this port";
+        break;
     case BR_ERR_BAD_CIPHER_SUITE: m = "no common cipher suite"; break;
-    case BR_ERR_IO: m = c->eof ? "connection closed by the server" : "network error"; break;
+    case BR_ERR_OK: /* run_handshake closed the engine after a failed read or write */
+    case BR_ERR_IO: m = c->eof ? "connection closed by the server" : "network error"; c->code = NET_ERR_NOT_TLS; break;
     default: break;
     }
     if (m) {
         snprintf(c->err, sizeof c->err, "TLS: %s", m);
     } else if (e >= BR_ERR_RECV_FATAL_ALERT && e < BR_ERR_RECV_FATAL_ALERT + 256) {
-        snprintf(c->err, sizeof c->err, "TLS: server sent alert %d", e - BR_ERR_RECV_FATAL_ALERT);
+        int alert = e - BR_ERR_RECV_FATAL_ALERT;
+        if (alert == 70 /* protocol_version */) c->code = NET_ERR_TLS_VERSION;
+        snprintf(c->err, sizeof c->err, "TLS: server sent alert %d", alert);
     } else if (e >= BR_ERR_SEND_FATAL_ALERT && e < BR_ERR_SEND_FATAL_ALERT + 256) {
         snprintf(c->err, sizeof c->err, "TLS: handshake refused (alert %d)", e - BR_ERR_SEND_FATAL_ALERT);
     } else {
@@ -396,6 +496,13 @@ static int connect_any(const struct addrinfo *res, const char *host, int port, i
     return -1;
 }
 
+static void set_timeouts(int fd, int timeout_ms)
+{
+    struct timeval tv = { .tv_sec = timeout_ms / 1000, .tv_usec = (timeout_ms % 1000) * 1000 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+}
+
 static int tcp_connect(const char *host, const char *addrs, int port, int timeout_ms, char *err, size_t err_sz)
 {
     struct addrinfo hints, *res = NULL;
@@ -435,11 +542,7 @@ static int tcp_connect(const char *host, const char *addrs, int port, int timeou
     }
     if (fd < 0) return -1;
     err[0] = '\0'; /* a failed earlier address left its message: the connection is up */
-    struct timeval tv;
-    tv.tv_sec = timeout_ms / 1000;
-    tv.tv_usec = (timeout_ms % 1000) * 1000;
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    set_timeouts(fd, timeout_ms);
     int one = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
     return fd;
@@ -458,23 +561,31 @@ static uint32_t days_from_civil(int y, int m, int d)
     return (uint32_t)(era * 146097 + (int)doe - 719468 + 719528);
 }
 
+/* The first day the clock can show: before the build date it is not set yet (no SNTP answer) */
+static uint32_t build_days(void)
+{
+#ifdef HUB_BUILD_DATE_UTC
+    return days_from_civil(HUB_BUILD_DATE_UTC / 10000, (HUB_BUILD_DATE_UTC / 100) % 100, HUB_BUILD_DATE_UTC % 100);
+#else
+    return days_from_civil(2020, 1, 1);
+#endif
+}
+
+static uint32_t clock_days(void)
+{
+    return (uint32_t)(time(NULL) / 86400) + 719528;
+}
+
+static int clock_is_set(void)
+{
+    return clock_days() >= build_days();
+}
+
 static void set_validation_time(br_x509_minimal_context *mini)
 {
-    time_t now = time(NULL);
-    uint32_t days = (uint32_t)(now / 86400) + 719528;
-    uint32_t secs = (uint32_t)(now % 86400);
-#ifdef HUB_BUILD_DATE_UTC
-    /* a clock before the build date is not set yet (no SNTP answer): use the build date */
-    uint32_t build = days_from_civil(HUB_BUILD_DATE_UTC / 10000, (HUB_BUILD_DATE_UTC / 100) % 100,
-                                     HUB_BUILD_DATE_UTC % 100);
-    if (days < build) {
-        days = build;
-        secs = 0;
-    }
-#else
-    (void)days_from_civil;
-#endif
-    br_x509_minimal_set_time(mini, days, secs);
+    /* a clock that is not set yet: the build date */
+    if (clock_is_set()) br_x509_minimal_set_time(mini, clock_days(), (uint32_t)(time(NULL) % 86400));
+    else br_x509_minimal_set_time(mini, build_days(), 0);
 }
 
 static int is_ip_literal(const char *host)
@@ -560,6 +671,156 @@ static int run_handshake(net_conn *c)
 }
 #endif /* NET_NO_TLS */
 
+#ifndef NET_NO_TLS
+/* The TLS part of a connection: c->fd is connected. NULL (c is gone) with err on failure. */
+static net_conn *start_tls(net_conn *c, const char *host, const net_conn_opts *opts,
+                           char *pin_out, char *err, size_t err_sz)
+{
+    int mode = opts->verify;
+    if (opts->code) *opts->code = NET_ERR_TLS;
+    if (mode == NET_TLS_VERIFY && load_anchors(opts->ca_bundle) != 0) {
+        if (opts->code) *opts->code = NET_ERR_CA_FILE;
+        snprintf(err, err_sz, "TLS: cannot read the CA bundle %s",
+                 opts->ca_bundle ? opts->ca_bundle : TLS_DEFAULT_CA_BUNDLE);
+        net_conn_close(c);
+        return NULL;
+    }
+    c->tls = 1;
+    engine_setup(&c->sc);
+    c->xc.vtable = &cert_check_vtable;
+    c->xc.mode = mode;
+    c->xc.expect = opts->pin;
+    if (mode == NET_TLS_VERIFY) {
+        /* a checked certificate means a current server: no TLS 1.0 / 1.1 (pin and insecure
+         * modes are for old LAN devices) */
+        br_ssl_engine_set_versions(&c->sc.eng, BR_TLS12, BR_TLS12);
+        br_x509_minimal_init_full(&c->xc.mini, g_tas, g_ta_count);
+        set_validation_time(&c->xc.mini);
+        struct in_addr a4;
+        if (inet_pton(AF_INET, host, &a4) == 1) {
+            static const unsigned char cn_oid[] = { 3, 0x55, 0x04, 0x03 };
+            c->xc.ip = host;
+            c->xc.cn.oid = cn_oid;
+            c->xc.cn.buf = c->xc.cn_buf;
+            c->xc.cn.len = sizeof c->xc.cn_buf;
+            br_x509_minimal_set_name_elements(&c->xc.mini, &c->xc.cn, 1);
+        }
+    }
+    br_ssl_engine_set_x509(&c->sc.eng, &c->xc.vtable);
+    br_ssl_engine_set_buffer(&c->sc.eng, c->iobuf, sizeof c->iobuf, 1);
+    /* No SNI for an IP address: cert_check compares an IPv4 address itself. Any other host is
+     * always passed in verify mode: without a name BearSSL skips the name check. */
+    const char *sni = c->xc.ip || (mode != NET_TLS_VERIFY && is_ip_literal(host)) ? NULL : host;
+    if (!br_ssl_client_reset(&c->sc, sni, 0)) {
+        snprintf(err, err_sz, "TLS: engine reset failed");
+        net_conn_close(c);
+        return NULL;
+    }
+    br_sslio_init(&c->io, &c->sc.eng, sock_read, c, sock_write, c);
+    int hs = run_handshake(c);
+    free(c->xc.der.buf);
+    memset(&c->xc.der, 0, sizeof c->xc.der);
+    if (pin_out && c->xc.pin_hex[0]) snprintf(pin_out, NET_PIN_HEX_LEN + 1, "%s", c->xc.pin_hex);
+    if (hs != 0) {
+        set_tls_error(c);
+        if (opts->code) *opts->code = c->code;
+        snprintf(err, err_sz, "%s", c->err);
+        net_conn_close(c);
+        return NULL;
+    }
+    return c;
+}
+
+net_conn *net_conn_start_tls(int fd, const char *host, const net_conn_opts *opts,
+                             char *pin_out, char *err, size_t err_sz)
+{
+    if (pin_out) pin_out[0] = '\0';
+    net_conn *c = calloc(1, sizeof *c);
+    if (!c) {
+        snprintf(err, err_sz, "out of memory");
+        close(fd);
+        return NULL;
+    }
+    c->fd = fd;
+    set_timeouts(fd, opts->timeout_ms > 0 ? opts->timeout_ms : 5000);
+    return start_tls(c, host, opts, pin_out, err, err_sz);
+}
+
+/* A short read or write of a non-blocking socket: more than 0, 0 to try again later, -1 the end */
+static ssize_t io_result(ssize_t n)
+{
+    if (n > 0) return n;
+    return n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) ? 0 : -1;
+}
+
+void net_conn_relay(net_conn *c, int fd)
+{
+    br_ssl_engine_context *eng = &c->sc.eng;
+    int closing = 0; /* fd ended: the last records and close_notify go out, nothing comes in */
+    fcntl(c->fd, F_SETFL, fcntl(c->fd, F_GETFL, 0) | O_NONBLOCK);
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+    for (;;) {
+        unsigned st = br_ssl_engine_current_state(eng);
+        if (st & BR_SSL_CLOSED) return;
+        if (closing && !(st & BR_SSL_SENDREC)) return;
+        struct pollfd p[2] = { { .fd = c->fd }, { .fd = fd } };
+        if (st & BR_SSL_SENDREC) p[0].events |= POLLOUT;
+        if (!closing) {
+            if (st & BR_SSL_RECVREC) p[0].events |= POLLIN;
+            if (st & BR_SSL_SENDAPP) p[1].events |= POLLIN;
+            if (st & BR_SSL_RECVAPP) p[1].events |= POLLOUT;
+        }
+        /* a side with nothing to do is left out: poll() reports its end at once, again and again */
+        for (int i = 0; i < 2; i++) if (!p[i].events) p[i].fd = -1;
+        int n = poll(p, 2, closing ? 2000 : -1);
+        if (n == 0) return; /* closing, and the server takes nothing */
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return;
+        }
+        size_t len;
+        ssize_t k;
+        /* one step each time round: every one changes what the engine can do next */
+        if (p[0].revents && (st & BR_SSL_SENDREC)) {
+            unsigned char *b = br_ssl_engine_sendrec_buf(eng, &len);
+            if ((k = io_result(send(c->fd, b, len, MSG_NOSIGNAL))) < 0) return;
+            if (k > 0) {
+                br_ssl_engine_sendrec_ack(eng, (size_t)k);
+                continue;
+            }
+        }
+        if (p[1].revents && (st & BR_SSL_RECVAPP)) {
+            unsigned char *b = br_ssl_engine_recvapp_buf(eng, &len);
+            k = io_result(send(fd, b, len, MSG_NOSIGNAL));
+            if (k != 0) {
+                /* fd ended: its last bytes may still wait to be read below, these go nowhere */
+                br_ssl_engine_recvapp_ack(eng, k > 0 ? (size_t)k : len);
+                continue;
+            }
+        }
+        if (p[1].revents && !closing && (st & BR_SSL_SENDAPP)) {
+            unsigned char *b = br_ssl_engine_sendapp_buf(eng, &len);
+            k = io_result(recv(fd, b, len, 0));
+            if (k > 0) {
+                br_ssl_engine_sendapp_ack(eng, (size_t)k);
+                br_ssl_engine_flush(eng, 0);
+                continue;
+            }
+            if (k < 0) {
+                closing = 1;
+                br_ssl_engine_close(eng);
+                continue;
+            }
+        }
+        if (p[0].revents && !closing && (st & BR_SSL_RECVREC)) {
+            unsigned char *b = br_ssl_engine_recvrec_buf(eng, &len);
+            if ((k = io_result(recv(c->fd, b, len, 0))) < 0) return;
+            if (k > 0) br_ssl_engine_recvrec_ack(eng, (size_t)k);
+        }
+    }
+}
+#endif /* NET_NO_TLS */
+
 net_conn *net_conn_open(const char *host, int port, const net_conn_opts *opts,
                         char *pin_out, char *err, size_t err_sz)
 {
@@ -570,17 +831,9 @@ net_conn *net_conn_open(const char *host, int port, const net_conn_opts *opts,
     }
     int timeout_ms = opts && opts->timeout_ms > 0 ? opts->timeout_ms : 5000;
     int tls = opts && opts->tls;
-    int mode = opts ? opts->verify : NET_TLS_VERIFY;
 #ifdef NET_NO_TLS
-    (void)mode;
     if (tls) {
         snprintf(err, err_sz, "TLS is not built into this program (hub_fetch has it)");
-        return NULL;
-    }
-#else
-    if (tls && mode == NET_TLS_VERIFY && load_anchors(opts->ca_bundle) != 0) {
-        snprintf(err, err_sz, "TLS: cannot read the CA bundle %s",
-                 opts->ca_bundle ? opts->ca_bundle : TLS_DEFAULT_CA_BUNDLE);
         return NULL;
     }
 #endif
@@ -594,43 +847,10 @@ net_conn *net_conn_open(const char *host, int port, const net_conn_opts *opts,
         free(c);
         return NULL;
     }
-    c->tls = tls;
-    if (!tls) return c;
-#ifdef NET_NO_TLS
-    return c;   /* not reached: refused above */
-#else
-    engine_setup(&c->sc);
-    c->xc.vtable = &cert_check_vtable;
-    c->xc.mode = mode;
-    c->xc.expect = opts->pin;
-    if (mode == NET_TLS_VERIFY) {
-        /* a checked certificate means a current server: no TLS 1.0 / 1.1 (pin and insecure
-         * modes are for old LAN devices) */
-        br_ssl_engine_set_versions(&c->sc.eng, BR_TLS12, BR_TLS12);
-        br_x509_minimal_init_full(&c->xc.mini, g_tas, g_ta_count);
-        set_validation_time(&c->xc.mini);
-    }
-    br_ssl_engine_set_x509(&c->sc.eng, &c->xc.vtable);
-    br_ssl_engine_set_buffer(&c->sc.eng, c->iobuf, sizeof c->iobuf, 1);
-    /* No SNI for an IP address. Verify mode always passes the name: without it BearSSL
-     * skips the name check, and a CA certificate for an IP literal is not supported anyway. */
-    const char *sni = (mode != NET_TLS_VERIFY && is_ip_literal(host)) ? NULL : host;
-    if (!br_ssl_client_reset(&c->sc, sni, 0)) {
-        snprintf(err, err_sz, "TLS: engine reset failed");
-        net_conn_close(c);
-        return NULL;
-    }
-    br_sslio_init(&c->io, &c->sc.eng, sock_read, c, sock_write, c);
-    int hs = run_handshake(c);
-    if (pin_out && c->xc.pin_hex[0]) snprintf(pin_out, NET_PIN_HEX_LEN + 1, "%s", c->xc.pin_hex);
-    if (hs != 0) {
-        set_tls_error(c);
-        snprintf(err, err_sz, "%s", c->err);
-        net_conn_close(c);
-        return NULL;
-    }
-    return c;
+#ifndef NET_NO_TLS
+    if (tls) return start_tls(c, host, opts, pin_out, err, err_sz);
 #endif
+    return c;
 }
 
 int net_conn_write(net_conn *c, const void *buf, size_t len)

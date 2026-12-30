@@ -15,15 +15,16 @@
   import {
     hasInputMenu,
     inputCommands,
+    inputMacroCommands,
     inputProblems,
     INPUTS_MAX,
     INPUT_NAME_MAX_BYTES,
   } from './device-inputs';
 
   /**
-   * A device's inputs (docs/API.md 3.2, docs/ACTIVITY_FSM_DESIGN.md section 5, legacy
-   * `device_inputs.js`): a row per input, its name and the command that selects it, checked as
-   * the Hub checks them. A Home Assistant device's come from its input select: shown, not edited.
+   * A device's inputs (docs/API.md 3.2, docs/ACTIVITY_FSM_DESIGN.md section 5): a row per input,
+   * its name and the command that selects it, checked as the Hub checks them. A Home Assistant
+   * device's come from its input select: shown, not edited.
    */
   interface Props {
     device: Device;
@@ -36,6 +37,7 @@
   let { device, kinds, form = $bindable(), refusal = null }: Props = $props();
 
   const commands = $derived(inputCommands(device));
+  const macroCommands = $derived(inputMacroCommands(device));
   const problems = $derived(inputProblems(form.inputs, commands, hasInputMenu(device)));
   const trashPaths = phosphorPaths(trashIcon);
 
@@ -44,7 +46,10 @@
     const names = command && !commands.includes(command) ? [command, ...commands] : commands;
     return [
       { value: '', label: t('device_inputs.command_choose') },
-      ...names.map((name) => ({ value: name, label: name })),
+      ...names.map((name) => ({
+        value: name,
+        label: macroCommands.has(name) ? t('device_inputs.command_macro', { name }) : name,
+      })),
     ];
   }
 
@@ -68,6 +73,7 @@
     {/if}
   {:else}
     <p class="help">{t('device_inputs.help')}</p>
+    <p class="help">{t('device_inputs.macro_hint', { button: t('commands.new_macro') })}</p>
     {#if form.inputs.length === 0}
       <p class="help">{t('device_inputs.none')}</p>
     {/if}

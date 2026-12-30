@@ -16,6 +16,9 @@ void execute_btstack_cmd(const char *cmd_in);
  * for to the instance that has it. Answers 1 when the command went there (not run here). NULL in
  * the unit tests. */
 extern int (*bt_cmd_forward)(const char *cmd, const char *verb);
+/* Set by bt_main.c: reload BT_SETTINGS_FILE and apply link policy / exit sniff immediately.
+ * NULL in unit tests that do not install a handler. */
+extern void (*bt_cmd_reload_settings)(void);
 void poll_bthid_fifo(void);
 void init_cmd_socket(void);
 void cleanup_cmd_socket(void);

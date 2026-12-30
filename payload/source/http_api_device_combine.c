@@ -25,6 +25,7 @@
 #include "orchestrator.h"
 #include "ha_catalog.h"
 #include "net_device.h" /* device_is_ha_typed */
+#include "sequence_store.h"
 #include "remote_slots.h" /* REMOTE_MAP_FILE_MAX */
 #include "utf8_cut.h"
 
@@ -34,11 +35,12 @@
  * the activities and remote maps move to it, and the old devices go last; a failed step puts
  * back what the steps before it wrote. */
 
-#define MAP_FILES 8
+#define MAP_FILES 9
+#define SEQUENCES_FILE 7           /* the global sequences: not a map, rewritten and undone with them */
 #define REMOTE_SLOTS_IN_MAPS 6   /* the first ones: remote_slot1 to 6 */
 static const char *const k_map_files[MAP_FILES] = {
     "remote_slot1_map.json", "remote_slot2_map.json", "remote_slot3_map.json", "remote_slot4_map.json",
-    "remote_slot5_map.json", "remote_slot6_map.json", "bt_remote_map.json", "web_remote_layouts.json",
+    "remote_slot5_map.json", "remote_slot6_map.json", "bt_remote_map.json", "sequences.json", "web_remote_layouts.json",
 };
 
 struct map_change {
@@ -93,7 +95,16 @@ static int write_synced(const char *path, const char *text) {
     return ok ? 0 : -1;
 }
 
-/* The remote maps and layouts with the references moved; read without the configuration lock
+/* The global sequences (5.6) moved to the new device: how many change */
+static int rewrite_sequences(cJSON *root, const cJSON *remap, const char *new_id) {
+    int changed = 0;
+    cJSON *seq;
+    cJSON_ArrayForEach(seq, cJSON_GetObjectItemCaseSensitive(root, "sequences"))
+        changed += device_combine_rewrite(seq, remap, new_id) > 0;
+    return changed;
+}
+
+/* The remote maps, sequences and layouts with the references moved; read without the configuration lock
  * (the maps are not under it), under the maps' own. -1 with err when one cannot be read (its
  * references could not move: the old devices would leave it pointing at nothing) or would grow
  * past what the Hub reads (REMOTE_MAP_FILE_MAX). */
@@ -111,7 +122,8 @@ static int maps_prepare(struct map_change *m, const cJSON *remap, const char *ne
             snprintf(err, err_sz, "%s could not be read: fix or remove it first", k_map_files[i]);
             return -1;
         }
-        m[i].changes = i == MAP_FILES - 1 ? device_combine_rewrite_layouts(j, remap, new_id)
+        m[i].changes = i == SEQUENCES_FILE ? rewrite_sequences(j, remap, new_id)
+                     : i == MAP_FILES - 1 ? device_combine_rewrite_layouts(j, remap, new_id)
                                           : device_combine_rewrite_map(j, remap, new_id);
         if (m[i].changes > 0) m[i].after = cJSON_PrintUnformatted(j); /* compact, as the editors save */
         cJSON_Delete(j);
@@ -387,9 +399,10 @@ int http_api_device_combine_handle(int client_fd, const char *method, const char
     cJSON_AddNumberToObject(resp, "powerSteps", n_power);
     cJSON_AddNumberToObject(resp, "activities", n_acts);
     cJSON_AddNumberToObject(resp, "devices", n_devs);
+    cJSON_AddNumberToObject(resp, "sequences", maps[SEQUENCES_FILE].changes);
     cJSON *mo = cJSON_AddArrayToObject(resp, "maps");
     for (int i = 0; i < MAP_FILES; i++) {
-        if (!maps[i].after) continue;
+        if (!maps[i].after || i == SEQUENCES_FILE) continue;
         cJSON *e = cJSON_CreateObject();
         cJSON_AddStringToObject(e, "file", k_map_files[i]);
         cJSON_AddNumberToObject(e, "changes", maps[i].changes);
@@ -447,6 +460,7 @@ int http_api_device_combine_handle(int client_fd, const char *method, const char
             bt_script_cancel(s->string);
         }
     }
+    if (maps[SEQUENCES_FILE].after) sequence_store_file_replaced();
     if (maps[6].after) bt_route_send_all("reload_map");
     printf("[*] Combined %d devices into device %s\n", cJSON_GetArraySize(remap), new_id);
     send_cjson_resp(client_fd, 200, resp);

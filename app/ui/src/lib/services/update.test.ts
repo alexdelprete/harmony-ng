@@ -36,15 +36,15 @@ function fakeHttp() {
 }
 
 describe('update requests', () => {
-  it('sends the token of a private source only when there is one, and never a source', async () => {
+  it('sends the token only when there is one, never a source, and gives a check 60 s', async () => {
     const http = fakeHttp();
     await checkForUpdate(http);
     await checkForUpdate(http, 'ghp_abc');
     await applyUpdate(http);
     await applyUpdate(http, 'ghp_abc');
     expect(http.post.mock.calls).toEqual([
-      ['/api/update-check', {}],
-      ['/api/update-check', { token: 'ghp_abc' }],
+      ['/api/update-check', {}, { timeoutMs: 60_000 }],
+      ['/api/update-check', { token: 'ghp_abc' }, { timeoutMs: 60_000 }],
       ['/api/update-apply', {}],
       ['/api/update-apply', { token: 'ghp_abc' }],
     ]);
@@ -55,7 +55,7 @@ describe('update requests', () => {
     await setUpdateChannel(http, { channel: 'pr', pr: 317 });
     await getDevBuilds(http);
     expect(http.post).toHaveBeenCalledWith('/api/update-channel', { channel: 'pr', pr: 317 });
-    expect(http.get).toHaveBeenCalledWith('/api/update-dev-builds');
+    expect(http.get).toHaveBeenCalledWith('/api/update-dev-builds', { timeoutMs: 30_000 });
   });
 });
 

@@ -705,6 +705,20 @@ int main(void) {
     sp[24] = (uint8_t)(RF_SET_UI_OPTS_VALID | RF_SET_NUMPAD_DISABLED);
     hub(RF_MSG_SETTINGS_PUSH, RF_FLAG_ACK_REQ, sp, sizeof(sp));
     CHECK(g_font_size == RF_FONT_NORMAL && !g_numpad_enabled, "and Normal with the number pad off");
+    /* Key Backlight Level (bits 4..6): 0 or missing valid bit keeps stored level; 1..5 updates */
+    g_btn_backlight_level = 3;
+    sp[24] = 0;
+    hub(RF_MSG_SETTINGS_PUSH, RF_FLAG_ACK_REQ, sp, sizeof(sp));
+    CHECK(g_btn_backlight_level == 3, "byte 24 of 0 keeps Key Backlight Level");
+    sp[24] = RF_SET_UI_OPTS_VALID;
+    hub(RF_MSG_SETTINGS_PUSH, RF_FLAG_ACK_REQ, sp, sizeof(sp));
+    CHECK(g_btn_backlight_level == 3, "byte 24 with valid bit and key bl 0 keeps Key Backlight Level");
+    sp[24] = (uint8_t)(RF_SET_UI_OPTS_VALID | (2 << RF_SET_KEY_BL_SHIFT));
+    hub(RF_MSG_SETTINGS_PUSH, RF_FLAG_ACK_REQ, sp, sizeof(sp));
+    CHECK(g_btn_backlight_level == 2, "byte 24 with key bl 2 sets Key Backlight Level to 2");
+    sp[24] = (uint8_t)(RF_SET_UI_OPTS_VALID | (6 << RF_SET_KEY_BL_SHIFT));
+    hub(RF_MSG_SETTINGS_PUSH, RF_FLAG_ACK_REQ, sp, sizeof(sp));
+    CHECK(g_btn_backlight_level == 2, "byte 24 with out-of-range key bl 6 keeps Key Backlight Level");
     sp[24] = 0;
 
     /* The blob frames go to their receiver: a START by its kind (plugin packages to
@@ -750,9 +764,10 @@ int main(void) {
     send_version_report_rf();
     uint8_t caps = 0;
     CHECK(sent_type(RF_MSG_VERSION_REPORT, &caps) && (caps & RF_CAP_DEVICE_CMDS), "version report caps 0x%02X", caps);
-    const uint8_t p7_always = (uint8_t)((RF_CAP_NAV_KEYS | RF_CAP_UI_STATE | RF_CAP_HA_DEVICES | RF_CAP_KEY_FEEDBACK) >> 16);
+    const uint8_t p7_always = (uint8_t)((RF_CAP_NAV_KEYS | RF_CAP_UI_STATE | RF_CAP_HA_DEVICES | RF_CAP_PLUGIN_CONTROLS |
+                                         RF_CAP_KEY_FEEDBACK) >> 16);
     CHECK((s_sent_p7 & p7_always) == p7_always && !(s_sent_p7 & (uint8_t)~(p7_always | ((RF_CAP_IR_TX | RF_CAP_IR_RX) >> 16))),
-          "version report payload[7] 0x%02X: RF_CAP_NAV_KEYS, RF_CAP_UI_STATE, RF_CAP_HA_DEVICES, RF_CAP_KEY_FEEDBACK (and the IR bits the remote has)", s_sent_p7);
+          "version report payload[7] 0x%02X: RF_CAP_NAV_KEYS, RF_CAP_UI_STATE, RF_CAP_HA_DEVICES, RF_CAP_PLUGIN_CONTROLS, RF_CAP_KEY_FEEDBACK (and the IR bits the remote has)", s_sent_p7);
     /* payload[9]: RF_CAP9_DEVICE_ICONS (#741), RF_CAP9_STEP_STATE */
     send_version_report_rf();
     {

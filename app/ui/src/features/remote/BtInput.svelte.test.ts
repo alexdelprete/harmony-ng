@@ -102,7 +102,7 @@ describe('BtInput, keyboard', () => {
     const { sent, user } = setup('keyboard', undefined, memoryStore(), hostStatus(true, ['media']));
     expect(
       screen.getByText(
-        'The host of Streaming Box has no keyboard page: it takes no letters and no text, only the keys that have a media key.',
+        'The host of Streaming Box gets no keyboard from the Hub: no letters and no text, only the keys that have a media key.',
       ),
     ).toBeInTheDocument();
 
@@ -112,7 +112,7 @@ describe('BtInput, keyboard', () => {
     expect(box).toHaveValue('hello');
     expect(
       screen.getByText(
-        'Not sent: the host of Streaming Box has no keyboard page. The text stays here.',
+        'Not sent: the host of Streaming Box gets no keyboard from the Hub. The text stays here.',
       ),
     ).toBeInTheDocument();
   });
@@ -447,7 +447,9 @@ describe('Touchpad', () => {
   it('says when the host takes no mouse input', () => {
     setup('touchpad', undefined, memoryStore(), hostStatus(true, ['keyboard', 'media']));
     expect(
-      screen.getByText('The host of Streaming Box has no mouse page: it ignores the touchpad.'),
+      screen.getByText(
+        'The host of Streaming Box gets no mouse from the Hub: the touchpad does nothing.',
+      ),
     ).toBeInTheDocument();
   });
 

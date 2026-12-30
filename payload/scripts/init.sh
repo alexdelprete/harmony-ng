@@ -221,22 +221,12 @@ fi
 mkdir -p /cache/www/assets/icons 2>/dev/null || true
 [ -L /data/harmony/www ] || ln -sfn /cache/www /data/harmony/www 2>/dev/null || true
 
-# Prune unreferenced/orphaned web UI bundles in /cache/www/assets
-if [ -f /cache/www/index.html ] && [ -d /cache/www/assets ]; then
-  _ajs=$(sed -n 's/.*src=["'\'']\.\/assets\/\(index-[^"'\'']*\.js\)["'\''].*/\1/p' /cache/www/index.html 2>/dev/null)
-  _acss=$(sed -n 's/.*href=["'\'']\.\/assets\/\(index-[^"'\'']*\.css\)["'\''].*/\1/p' /cache/www/index.html 2>/dev/null)
-  if [ -n "$_ajs" ] && [ -n "$_acss" ]; then
-    _ajsb="${_ajs%.js}"
-    _acssb="${_acss%.css}"
-    for _f in /cache/www/assets/index-*.js* /cache/www/assets/index-*.css*; do
-      [ -f "$_f" ] || continue
-      _fn="${_f##*/}"
-      case "$_fn" in
-        "${_ajsb}"*|"${_acssb}"*) ;;
-        *) rm -f "$_f" ;;
-      esac
-    done
-  fi
+# The old web UI, replaced by the app. Removed here and not in update.sh: the first update to a
+# version without it is done by the update.sh of the version before
+if [ -f /cache/www/app/index.html ] || [ -f /cache/www/app/index.html.gz ]; then
+  rm -f /cache/www/index.html /cache/www/index.html.gz /cache/www/favicon.png /cache/www/favicon.png.gz \
+    /cache/www/assets/index-*.js* /cache/www/assets/index-*.css* /cache/www/assets/web-*.js* \
+    /cache/www/assets/favicon-*.png 2>/dev/null || true
 fi
 
 # 3. Shell Profile & Extended BusyBox (Installed strictly into /cache/bin; /bin/sh is NEVER touched)

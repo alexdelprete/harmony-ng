@@ -112,6 +112,7 @@ typedef enum {
     STR_DISPLAY_BRIGHTNESS,
     STR_DISPLAY_TIMEOUT,
     STR_BTN_BACKLIGHT,
+    STR_BTN_BACKLIGHT_LEVEL,
     STR_NIGHT_START,
     STR_NIGHT_END,
     STR_DISPLAY_THEME,
@@ -167,6 +168,7 @@ typedef enum {
 
     /* Notices / toasts */
     STR_NOTICE_NAV_MOVED,
+    STR_NOTICE_NAV_DPAD,        /* the same on a remote without those buttons */
     STR_NOTICE_HUB_NOT_CONNECTED,
     STR_NOTICE_SYNCING,
     STR_NOTICE_REBOOTING,
@@ -405,6 +407,12 @@ typedef enum {
     STR_PAIR_REMOTE_RF,
     STR_APP_PAGE,
     STR_MUTED,
+    STR_UNPAIR_ASKING,
+    STR_UNPAIR_NO_ANSWER,
+    STR_UNPAIR_STILL_PAIRED,
+    STR_UNPAIR_STAYS_LISTED,
+    STR_UNPAIR_ANYWAY,
+    STR_TRY_AGAIN,
     STR_COUNT
 } remote_str_id_t;
 

@@ -640,6 +640,7 @@ def off_unseen(room, tv):
 def test_off_after_late_start(room):
     print("[-] the state said on, but the TV was off: an Off that comes while it starts")
     tv = room.ir_tv
+    tv.warm_up_s = 1.8   # the Off below comes well within it, also on a busy machine
     for how in ("Off", "Off, asked again", "a cancel, then Off"):
         off_unseen(room, tv)
         room.request(WATCH)

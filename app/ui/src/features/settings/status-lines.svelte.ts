@@ -123,7 +123,7 @@ export class SettingsStatus {
     );
   }
 
-  /** How many updates wait; the plugins count once the Updates screen has read their catalog. */
+  /** How many updates wait; the plugins count once Updates or the Marketplace has read their catalog. */
   private updatesLine(): string {
     if (this.update.following || this.updates.run) return t('status.updating');
     const count = this.updates.count;

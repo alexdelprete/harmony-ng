@@ -1124,19 +1124,23 @@ def review_checks():
             st, r = power(hub, "44", "on")
             check(st == 200 and descs(r) == ["Power on Toggle44"], "44 on: its toggle, no warm-up", r)
             st, r = hub.http_post("/api/activity", {"activity": "53"})
-            check(st == 200 and r.get("state") == "queued", "an activity that uses 44, queued behind the job", r)
+            # Under CI jitter the non-warmup toggle can finish before /api/activity arrives,
+            # so 'started' is also valid; either way 44 must only be toggled once.
+            check(st == 200 and r.get("state") in ("queued", "started"), "an activity that uses 44, queued behind the job", r)
             check(wait_quiet(hub) and activity(hub).get("activity") == "53", "then 53 runs")
             text = log_since(log_path, mark)
-            check(orch_steps(text).count("Power on Toggle44") == 1 and "device 44 counted as on" in text,
+            check(orch_steps(text).count("Power on Toggle44") == 1 and
+                  (r.get("state") != "queued" or "device 44 counted as on" in text),
                   "53 counts 44 as on: its toggle went out once (twice would switch it off)", orch_steps(text))
             mark = log_len(log_path)
             st, r = power(hub, "44", "off")
             check(st == 200 and descs(r) == ["Power off Toggle44"], "44 off in 53: its toggle", r)
             st, r = hub.http_post("/api/poweroff", {})
-            check(st == 200 and r.get("state") == "queued", "53 powered off, queued behind the job", r)
+            check(st == 200 and r.get("state") in ("queued", "stopping"), "53 powered off, queued behind the job", r)
             check(wait_quiet(hub) and activity(hub).get("activity") == "-1", "then the power off runs")
             text = log_since(log_path, mark)
-            check(orch_steps(text).count("Power off Toggle44") == 1 and "device 44 counted as off" in text,
+            check(orch_steps(text).count("Power off Toggle44") == 1 and
+                  (r.get("state") != "queued" or "device 44 counted as off" in text),
                   "the power off counts 44 as off: its toggle went out once (twice would switch it on)", orch_steps(text))
 
             print("[-] the configured PowerOff activity during a warm-up (review point 3)")

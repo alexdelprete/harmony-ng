@@ -35,10 +35,10 @@ test('binds a key, keeps it through a live event, saves it and reverts the next 
   ).toBeVisible();
   await expect(key(page, 'Guide')).toHaveAccessibleName('Guide: Living Room TV › Guide (Set here)');
   // The banner pushes what the Hub stored; the screen's own Push waits for the save.
-  await expect(page.getByRole('button', { name: 'Push to remote' }).last()).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Send to remote' }).last()).toBeDisabled();
 
   await page.getByRole('button', { name: 'Save to the Hub' }).click();
-  await expect(page.getByText('Remote map saved to Hub.')).toBeVisible();
+  await expect(page.getByText('Button map saved on the Hub.')).toBeVisible();
   expect(hub.posts).toEqual([
     {
       path: '/api/rf-mapping-save?slot=1',
@@ -63,8 +63,8 @@ test('binds a key, keeps it through a live event, saves it and reverts the next 
   await page.getByRole('button', { name: 'Revert' }).click();
   await expect(key(page, 'Mute')).toHaveAccessibleName('Mute: Amplifier › Mute (Inherited)');
   await expect(page.getByRole('button', { name: 'Save to the Hub' })).toBeDisabled();
-  await page.getByRole('button', { name: 'Push to remote' }).last().click();
-  await expect(page.getByText('Push to remote requested.')).toBeVisible();
+  await page.getByRole('button', { name: 'Send to remote' }).last().click();
+  await expect(page.getByText('The Hub is sending the configuration to the remote.')).toBeVisible();
 });
 
 test('adds, edits and orders the on-screen buttons of an activity and of a device page', async ({
@@ -99,7 +99,7 @@ test('adds, edits and orders the on-screen buttons of an activity and of a devic
   await page.getByRole('menuitem', { name: 'Remove' }).click();
 
   await page.getByRole('button', { name: 'Save to the Hub' }).click();
-  await expect(page.getByText('Remote map saved to Hub.')).toBeVisible();
+  await expect(page.getByText('Button map saved on the Hub.')).toBeVisible();
   const body = hub.posts[0]!.body as {
     activities: Record<string, { screen_buttons?: unknown }>;
     devices: Record<string, { screen_buttons?: unknown }>;
@@ -123,7 +123,7 @@ test('copies a slot, then previews a preset before it binds the activity only', 
   // The Companion: its number keys on the picture, no device pages, no push.
   await expect(key(page, 'Number 5')).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Device' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Push to remote' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Send to remote' })).toHaveCount(0);
 
   await page.getByRole('tab', { name: 'Elite' }).click();
   await expect(page).toHaveURL(/#\/settings\/remotes\/1\/buttons$/);
@@ -146,9 +146,9 @@ test('copies a slot, then previews a preset before it binds the activity only', 
     'Volume down → VolumeDown',
     'Mute → Mute',
   ]);
-  await preset.getByRole('button', { name: 'Bind 6 keys' }).click();
+  await preset.getByRole('button', { name: 'Map 6 keys' }).click();
   await page.getByRole('button', { name: 'Save to the Hub' }).click();
-  await expect(page.getByText('Remote map saved to Hub.')).toBeVisible();
+  await expect(page.getByText('Button map saved on the Hub.')).toBeVisible();
 
   const saved = hub.posts.at(-1)!;
   expect(saved.path).toBe('/api/rf-mapping-save?slot=1');
@@ -184,7 +184,7 @@ test('goes from one remote to the next in the same activity, asking about unsave
   const editor = page.getByRole('dialog', { name: /Guide/ });
   await editor.getByLabel('Action type').selectOption('activity_stop');
   await editor.getByRole('button', { name: 'Save' }).click();
-  await page.getByRole('button', { name: 'Brighter' }).click();
+  await page.getByRole('button', { name: 'Brighter', exact: true }).click();
 
   await tab('Companion').click();
   const leave = page.getByRole('alertdialog');

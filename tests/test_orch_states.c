@@ -50,18 +50,29 @@ int config_input_position(const char *id, unsigned rev, int pos) { (void)id; (vo
 int config_sync_input(const char *id, const char *set, char current[64]) { (void)id; (void)set; (void)current; return 1; }
 #define ORCH_STATE_STUB_QUIET
 #define load_activity_inventory no_activity_inventory
+#define free_activity_inventory no_free_activity_inventory
 #include "orch_state_stub.h"
 #undef load_activity_inventory
+#undef free_activity_inventory
 /* activity B has a device "box", A a device "tv" */
 int load_activity_inventory(struct activity_inventory *inv) {
     static const char *const ids[2][2] = {{"A", "tv"}, {"B", "box"}};
+    inv->items = calloc(2, sizeof(*inv->items));
     for (int i = 0; i < 2; i++) {
         snprintf(inv->items[i].id, sizeof(inv->items[i].id), "%s", ids[i][0]);
+        inv->items[i].device_ids = calloc(1, sizeof(*inv->items[i].device_ids));
         snprintf(inv->items[i].device_ids[0], sizeof(inv->items[i].device_ids[0]), "%s", ids[i][1]);
         inv->items[i].device_count = 1;
     }
     inv->count = 2;
     return 0;
+}
+void free_activity_inventory(struct activity_inventory *inv) {
+    if (!inv || !inv->items) return;
+    for (int i = 0; i < inv->count; i++) free(inv->items[i].device_ids);
+    free(inv->items);
+    inv->items = NULL;
+    inv->count = 0;
 }
 int load_ir_inventory(struct ir_inventory *inv) { inv->device_count = 0; return 0; }
 void free_ir_inventory(struct ir_inventory *inv) { (void)inv; }

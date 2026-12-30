@@ -235,6 +235,7 @@
     overflow-y: auto;
     max-height: calc(100vh - var(--touch-min) - var(--space-2));
     min-width: 180px;
+    max-width: calc(100vw - 2 * var(--space-4));
     margin: 0;
     padding: var(--space-1);
     list-style: none;
@@ -269,6 +270,8 @@
     font-family: var(--font-sans);
     font-size: var(--size-body);
     text-align: start;
+    /* Unlike the body's `anywhere`, the menu widens to its longest word (large text). */
+    overflow-wrap: break-word;
     cursor: pointer;
   }
 

@@ -11,6 +11,7 @@
  * (tests/test_device_state.c runs them on a fake clock); the rest is the wiring.
  */
 #define _GNU_SOURCE
+#include "harmony_limits.h"
 #include "device_state.h"
 #include "config_sanitize.h"
 #include "config_store.h"
@@ -78,17 +79,47 @@ enum {
     DS_F_INPUT = 1, DS_F_VOLUME = 2, DS_F_MUTED = 4, DS_F_PLAYING = 8, DS_F_APP = 16, DS_F_LEVEL = 32,
     DS_F_TITLE = 64, DS_F_ARTIST = 128, DS_F_ALBUM = 256, DS_F_ELAPSED = 512, DS_F_DURATION = 1024,
     DS_F_COLOR_TEMP = 2048, DS_F_HUE = 4096, DS_F_MODE = 8192, DS_F_FAN_MODE = 16384, DS_F_TEMPERATURE = 32768,
-    DS_F_VOLUME_TEXT = 65536, DS_F_SOUND_MODE = 131072, DS_F_SIGNAL = 262144
+    DS_F_VOLUME_TEXT = 65536, DS_F_SOUND_MODE = 131072, DS_F_SIGNAL = 262144,
+    DS_F_ASSUMED = 524288 /* no field: the values are what a plugin last sent, never confirmed (rule 2) */
+#if HARMONY_NOW_PLAYING_V2
+    , DS_F_SHUFFLE = 1048576, DS_F_REPEAT = 2097152, DS_F_COVER = 4194304, DS_F_CONTROLS = 8388608
+#endif
 };
 /* What changed an entry since its last event: the Hub or another source, or only its plugin's own report */
 enum { DS_DIRTY = 1, DS_DIRTY_OWN = 2 };
 enum { DS_PLAY_PLAYING = 1, DS_PLAY_PAUSED, DS_PLAY_IDLE };
+#if HARMONY_NOW_PLAYING_V2
+#define DS_COVER_URL_MAX 512
+#define DS_COVER_HASH_LEN 16
+enum { DS_REPEAT_OFF = 1, DS_REPEAT_ONE, DS_REPEAT_ALL };
+#endif
 
 typedef struct {
     char title[DS_MEDIA_TEXT_MAX + 1];
     char artist[DS_MEDIA_TEXT_MAX + 1];
     char album[DS_MEDIA_TEXT_MAX + 1];
+#if HARMONY_NOW_PLAYING_V2
+    signed char shuffle;                 /* 0 false, 1 true (valid when DS_F_SHUFFLE set) */
+    signed char repeat;                  /* DS_REPEAT_* (valid when DS_F_REPEAT set) */
+    char cover[DS_COVER_URL_MAX + 1];    /* internal only: NEVER emitted or logged */
+    char cover_hash[DS_COVER_HASH_LEN + 1]; /* out only: 16 lowercase hex chars, or "" */
+    uint32_t controls;                   /* MC_BIT(c) mask (valid when DS_F_CONTROLS set) */
+#endif
 } ds_media_t;
+
+#if HARMONY_NOW_PLAYING_V2
+/* Last non-null values of playing, title, artist, app for media_ms change detection (Section 4).
+ * Allocated only once a device reports one of those fields, so non-media devices pay nothing. */
+typedef struct {
+    int playing;                         /* 0 unset, else DS_PLAY_* */
+    char app[DS_APP_MAX + 1];
+    int has_app;
+    char title[DS_MEDIA_TEXT_MAX + 1];
+    int has_title;
+    char artist[DS_MEDIA_TEXT_MAX + 1];
+    int has_artist;
+} ds_media_seen_t;
+#endif
 
 /* The state of one command of a device (13.4 "commands"): a device that is a group of things
  * switched one command each, such as the lights of a room behind one Home Assistant device. The
@@ -149,7 +180,11 @@ typedef struct {
     /* ha and plugin: input and the display fields of the last accepted report (13.4) */
     char plugin[64];          /* plugin id when source == STATE_SRC_PLUGIN */
     ds_fields_t rep;
-    ds_media_t *media;        /* allocated only when title, artist or album is non-null */
+    ds_media_t *media;        /* allocated only when a media field is non-null */
+#if HARMONY_NOW_PLAYING_V2
+    ds_media_seen_t *last_media; /* last non-null playing/title/artist/app for media_ms */
+    long long media_ms;       /* monotonic time of last change in playing, title, artist or app */
+#endif
     ds_cmds_t *cmds;          /* allocated only when the last report gave command states */
     long long elapsed_ms;     /* monotonic time rep.elapsed was reported; 0: unset */
     long long elapsed_wall_ms;/* elapsed_ms in Hub wall clock ms as last given; 0: unset */
@@ -157,8 +192,7 @@ typedef struct {
 } ds_entry_t;
 
 /* What the Hub keeps of a reporter (13.4): "ha" plus one record per reporting plugin (roadmap 1.5).
- * RAM only. */
-#define DS_MAX_PLUGIN_REPORTERS 32
+ * RAM only. (DS_MAX_PLUGIN_REPORTERS, harmony_limits.h) */
 typedef struct {
     int known;                /* a session is stored (forgotten after 90 s without a report) */
     long long session, seq;   /* of the last accepted report: 64-bit, never a 32-bit long */
@@ -450,6 +484,9 @@ static void ds_reload_locked(const cJSON *root, long long now) {
         if (same) {
             *e = *old;  /* its state, its probe address and counters, its event timing */
             old->media = NULL; /* ownership moved to next[] */
+#if HARMONY_NOW_PLAYING_V2
+            old->last_media = NULL;
+#endif
             old->cmds = NULL;
             e->probe = target;
             ds_input_follow_list(e, dev, now);
@@ -473,6 +510,10 @@ static void ds_reload_locked(const cJSON *root, long long now) {
         if (!kept && g_n_removed < DS_REMOVED_MAX) snprintf(g_removed[g_n_removed++], DS_ID_LEN, "%.63s", g_ent[i].id);
         free(g_ent[i].media); /* non-NULL only for removed or reset entries */
         g_ent[i].media = NULL;
+#if HARMONY_NOW_PLAYING_V2
+        free(g_ent[i].last_media);
+        g_ent[i].last_media = NULL;
+#endif
         free(g_ent[i].cmds);
         g_ent[i].cmds = NULL;
     }
@@ -588,22 +629,28 @@ static void ds_bt_locked(const cJSON *bt, int alive, long long now) {
 /* ---- reports (13.4) ---- */
 
 #define DS_F_MEDIA_TEXT (DS_F_TITLE | DS_F_ARTIST | DS_F_ALBUM)
+#if HARMONY_NOW_PLAYING_V2
+#define DS_F_MEDIA_ANY (DS_F_MEDIA_TEXT | DS_F_SHUFFLE | DS_F_REPEAT | DS_F_COVER | DS_F_CONTROLS)
+static long long g_cover_log_ms; /* rate-limit plugin cover drop logs (once/min, never logs URL) */
+#else
+#define DS_F_MEDIA_ANY DS_F_MEDIA_TEXT
+#endif
 
 static ds_media_t *ds_media_alloc(void) {
     return (ds_media_t *)calloc(1, sizeof(ds_media_t));
 }
 
 static void ds_entry_set_media(ds_entry_t *e, const ds_media_t *m, unsigned mask) {
-    if (!(mask & DS_F_MEDIA_TEXT) || !m) {
+    if (!(mask & DS_F_MEDIA_ANY) || !m) {
         free(e->media);
         e->media = NULL;
-        e->rep.set &= ~DS_F_MEDIA_TEXT;
+        e->rep.set &= ~DS_F_MEDIA_ANY;
         return;
     }
     if (!e->media) {
         e->media = ds_media_alloc();
         if (!e->media) {
-            e->rep.set &= ~DS_F_MEDIA_TEXT;
+            e->rep.set &= ~DS_F_MEDIA_ANY;
             return;
         }
     }
@@ -613,6 +660,22 @@ static void ds_entry_set_media(ds_entry_t *e, const ds_media_t *m, unsigned mask
     else e->media->artist[0] = '\0';
     if (mask & DS_F_ALBUM) memcpy(e->media->album, m->album, sizeof(e->media->album));
     else e->media->album[0] = '\0';
+#if HARMONY_NOW_PLAYING_V2
+    if (mask & DS_F_SHUFFLE) e->media->shuffle = m->shuffle;
+    else e->media->shuffle = 0;
+    if (mask & DS_F_REPEAT) e->media->repeat = m->repeat;
+    else e->media->repeat = 0;
+    if (mask & DS_F_COVER) {
+        /* Clear coverHash whenever the cover URL changes so a new title never shows an old cover. */
+        if (strcmp(e->media->cover, m->cover) != 0) e->media->cover_hash[0] = '\0';
+        memcpy(e->media->cover, m->cover, sizeof(e->media->cover));
+    } else {
+        e->media->cover[0] = '\0';
+        e->media->cover_hash[0] = '\0';
+    }
+    if (mask & DS_F_CONTROLS) e->media->controls = m->controls;
+    else e->media->controls = 0;
+#endif
 }
 
 static int media_str_equal(unsigned aset, const char *a, unsigned bset, const char *b, unsigned bit) {
@@ -643,6 +706,12 @@ static int fields_equal_no_elapsed(const ds_entry_t *e, const ds_fields_t *b, co
     if (!media_str_equal(a->set, am ? am->title : NULL, b->set, bm ? bm->title : NULL, DS_F_TITLE)) return 0;
     if (!media_str_equal(a->set, am ? am->artist : NULL, b->set, bm ? bm->artist : NULL, DS_F_ARTIST)) return 0;
     if (!media_str_equal(a->set, am ? am->album : NULL, b->set, bm ? bm->album : NULL, DS_F_ALBUM)) return 0;
+#if HARMONY_NOW_PLAYING_V2
+    if ((a->set & DS_F_SHUFFLE) && (!am || !bm || am->shuffle != bm->shuffle)) return 0;
+    if ((a->set & DS_F_REPEAT) && (!am || !bm || am->repeat != bm->repeat)) return 0;
+    if (!media_str_equal(a->set, am ? am->cover : NULL, b->set, bm ? bm->cover : NULL, DS_F_COVER)) return 0;
+    if ((a->set & DS_F_CONTROLS) && (!am || !bm || am->controls != bm->controls)) return 0;
+#endif
     return 1;
 }
 
@@ -676,6 +745,7 @@ static void ds_set_reported(ds_entry_t *e, int available, int power, const ds_fi
     int had_el = (e->rep.set & DS_F_ELAPSED) != 0;
     int has_el = (f->set & DS_F_ELAPSED) != 0;
     ds_set(e, available, power, now);
+    if ((e->rep.set ^ f->set) & DS_F_ASSUMED) g_cmd_dirty = 1; /* hub_rf gets no assumed command states */
     if (input_changed) {
         e->since_ms = now;
         e->since_wall = 0;
@@ -708,6 +778,42 @@ static void ds_set_reported(ds_entry_t *e, int available, int power, const ds_fi
     }
     e->rep = *f;
     ds_entry_set_media(e, m, f->set);
+#if HARMONY_NOW_PLAYING_V2
+    /* Update media_ms only when non-null playing, title, artist, or app differs from the last
+     * non-null value (Section 4), so polling null reports never bump recency. */
+    int has_p = (f->set & DS_F_PLAYING) != 0;
+    int has_a = (f->set & DS_F_APP) != 0;
+    int has_t = (f->set & DS_F_TITLE) && m;
+    int has_ar = (f->set & DS_F_ARTIST) && m;
+    if (has_p || has_a || has_t || has_ar) {
+        if (!e->last_media) e->last_media = (ds_media_seen_t *)calloc(1, sizeof(ds_media_seen_t));
+        if (e->last_media) {
+            ds_media_seen_t *lm = e->last_media;
+            int ch = 0;
+            if (has_p && lm->playing != f->playing) { lm->playing = f->playing; ch = 1; }
+            if (has_a && (!lm->has_app || strcmp(lm->app, f->app) != 0)) {
+                memcpy(lm->app, f->app, sizeof(lm->app));
+                lm->has_app = 1;
+                ch = 1;
+            }
+            if (has_t && (!lm->has_title || strcmp(lm->title, m->title) != 0)) {
+                memcpy(lm->title, m->title, sizeof(lm->title));
+                lm->has_title = 1;
+                ch = 1;
+            }
+            if (has_ar && (!lm->has_artist || strcmp(lm->artist, m->artist) != 0)) {
+                memcpy(lm->artist, m->artist, sizeof(lm->artist));
+                lm->has_artist = 1;
+                ch = 1;
+            }
+            if (ch) e->media_ms = now;
+        }
+    } else if (!available) {
+        free(e->last_media);
+        e->last_media = NULL;
+        e->media_ms = 0;
+    }
+#endif
 }
 
 /* A device its reporter left out, or whose reporter went silent: unknown, every field null and no
@@ -764,6 +870,9 @@ typedef struct {
     const char *input_dropped; /* input not one of the device's names (13.4): the entry is applied
                                 * with input null and named in inputs_dropped; only when the state
                                 * source takes the entry, so a rejection says the more basic reason */
+#if HARMONY_NOW_PLAYING_V2
+    const char *cover_dropped; /* invalid cover URL: entry applied with cover null, named in covers_dropped */
+#endif
     int available, power;
     ds_fields_t f;
     ds_media_t *media;
@@ -1044,7 +1153,70 @@ static const char *parse_entry_values(const cJSON *it, ds_rep_entry_t *re) {
     parse_sound_text(it, "volumeText", f->volume_text, DS_VOLUME_TEXT_MAX, f, DS_F_VOLUME_TEXT);
     parse_sound_text(it, "soundMode", f->sound_mode, DS_SOUND_TEXT_MAX, f, DS_F_SOUND_MODE);
     parse_sound_text(it, "signal", f->signal, DS_SOUND_TEXT_MAX, f, DS_F_SIGNAL);
+#if HARMONY_NOW_PLAYING_V2
+    j = cJSON_GetObjectItemCaseSensitive(it, "shuffle");
+    if (j && !cJSON_IsNull(j)) {
+        if (!cJSON_IsBool(j)) return "shuffle must be true, false or null";
+        if (!re->media && !(re->media = ds_media_alloc())) return "out of memory";
+        re->media->shuffle = cJSON_IsTrue(j) ? 1 : 0;
+        f->set |= DS_F_SHUFFLE;
+    }
+    j = cJSON_GetObjectItemCaseSensitive(it, "repeat");
+    if (j && !cJSON_IsNull(j)) {
+        const char *s = cJSON_GetStringValue(j);
+        int rv = 0;
+        if (s && strcmp(s, "off") == 0) rv = DS_REPEAT_OFF;
+        else if (s && strcmp(s, "one") == 0) rv = DS_REPEAT_ONE;
+        else if (s && strcmp(s, "all") == 0) rv = DS_REPEAT_ALL;
+        else return "repeat must be off, one, all or null";
+        if (!re->media && !(re->media = ds_media_alloc())) return "out of memory";
+        re->media->repeat = (signed char)rv;
+        f->set |= DS_F_REPEAT;
+    }
+    j = cJSON_GetObjectItemCaseSensitive(it, "cover");
+    if (j && !cJSON_IsNull(j)) {
+        const char *u = cJSON_IsString(j) ? j->valuestring : NULL;
+        size_t l = u ? strlen(u) : 0;
+        int ok = u && l >= 1 && l <= DS_COVER_URL_MAX && utf8_text_ok(u) &&
+                 (strncmp(u, "http://", 7) == 0 || strncmp(u, "https://", 8) == 0);
+        if (!ok) {
+            re->cover_dropped = "cover is not an http(s) URL of at most 512 bytes";
+        } else {
+            if (!re->media && !(re->media = ds_media_alloc())) return "out of memory";
+            memcpy(re->media->cover, u, l + 1);
+            f->set |= DS_F_COVER;
+        }
+    }
+    j = cJSON_GetObjectItemCaseSensitive(it, "controls");
+    if (j && !cJSON_IsNull(j)) {
+        if (!cJSON_IsArray(j)) return "controls must be an array of control names, or null";
+        uint32_t mask = 0;
+        const cJSON *ci = NULL;
+        cJSON_ArrayForEach(ci, j) {
+            if (!cJSON_IsString(ci) || !ci->valuestring)
+                return "controls entries must be strings";
+            int id = media_control_from_name(ci->valuestring);
+            if (id >= 0) mask |= MC_BIT(id); /* unknown or duplicate names ignored */
+        }
+        if (!re->media && !(re->media = ds_media_alloc())) return "out of memory";
+        re->media->controls = mask;
+        f->set |= DS_F_CONTROLS;
+    }
+#endif
     parse_entry_commands(it, re);
+    return NULL;
+}
+
+/* "assumed" of a plugin's entry (13.4 rule 2): what the plugin last sent to a device that never confirms
+ * anything. The activity engine goes by power and input (rule 8), so neither is kept. NULL, or why the
+ * entry is rejected */
+static const char *parse_entry_assumed(const cJSON *it, ds_rep_entry_t *re) {
+    const cJSON *assumed = cJSON_GetObjectItemCaseSensitive(it, "assumed");
+    if (!assumed || cJSON_IsFalse(assumed)) return NULL;
+    if (!cJSON_IsTrue(assumed)) return "assumed must be true or false";
+    re->power = DS_P_UNKNOWN;
+    re->f.input[0] = '\0';
+    re->f.set = (re->f.set & ~(unsigned)DS_F_INPUT) | DS_F_ASSUMED;
     return NULL;
 }
 
@@ -1105,6 +1277,7 @@ static int ds_parse_report(const cJSON *obj, int sender, ds_report_t *r, char *e
         memset(re, 0, sizeof(*re));
         snprintf(re->device, sizeof(re->device), "%s", dev);
         re->error = parse_entry_values(it, re);
+        if (!re->error && sender == DEVICE_STATE_SENDER_PLUGIN) re->error = parse_entry_assumed(it, re);
     }
     return 0;
 }
@@ -1166,6 +1339,17 @@ static int ds_report_locked(ds_report_t *r, int is_plugin, long long now, cJSON 
     cJSON *rej = ans ? cJSON_CreateArray() : NULL;
     cJSON *dropped = rej ? cJSON_CreateArray() : NULL;
     cJSON *cdropped = dropped ? cJSON_CreateArray() : NULL;
+#if HARMONY_NOW_PLAYING_V2
+    cJSON *covdropped = cdropped ? cJSON_CreateArray() : NULL;
+    if (!covdropped) {
+        cJSON_Delete(cdropped);
+        cJSON_Delete(dropped);
+        cJSON_Delete(rej);
+        cJSON_Delete(ans);
+        *out = NULL;
+        return 500; /* nothing applied: the reporter sends it again */
+    }
+#else
     if (!cdropped) {
         cJSON_Delete(dropped);
         cJSON_Delete(rej);
@@ -1173,6 +1357,7 @@ static int ds_report_locked(ds_report_t *r, int is_plugin, long long now, cJSON 
         *out = NULL;
         return 500; /* nothing applied: the reporter sends it again */
     }
+#endif
     char seen[DS_MAX];
     memset(seen, 0, sizeof(seen));
     int accepted = 0;
@@ -1211,6 +1396,20 @@ static int ds_report_locked(ds_report_t *r, int is_plugin, long long now, cJSON 
                 cJSON_AddItemToArray(dropped, o);
             }
         }
+#if HARMONY_NOW_PLAYING_V2
+        if (re->cover_dropped) {
+            cJSON *o = cJSON_CreateObject();
+            if (o) {
+                cJSON_AddStringToObject(o, "device", re->device);
+                cJSON_AddStringToObject(o, "error", re->cover_dropped);
+                cJSON_AddItemToArray(covdropped, o);
+            }
+            if (is_plugin && (!g_cover_log_ms || now - g_cover_log_ms >= 60000)) {
+                g_cover_log_ms = now;
+                log_later("reporter %s device %s: cover dropped (%s)", r->reporter, re->device, re->cover_dropped);
+            }
+        }
+#endif
         if (re->cmd_dropped) { /* taken without those names, the others apply */
             cJSON *o = cJSON_CreateObject();
             if (o) {
@@ -1258,6 +1457,10 @@ static int ds_report_locked(ds_report_t *r, int is_plugin, long long now, cJSON 
     else cJSON_Delete(dropped); /* left out when no input was dropped */
     if (cJSON_GetArraySize(cdropped) > 0) cJSON_AddItemToObject(ans, "commands_dropped", cdropped);
     else cJSON_Delete(cdropped);
+#if HARMONY_NOW_PLAYING_V2
+    if (cJSON_GetArraySize(covdropped) > 0) cJSON_AddItemToObject(ans, "covers_dropped", covdropped);
+    else cJSON_Delete(covdropped);
+#endif
     *out = ans;
     return 200;
 }
@@ -1354,6 +1557,7 @@ static cJSON *entry_json(ds_entry_t *e, long long now, long long wall_ms) {
     /* neither measured source knows the input; a reporter may (13.4) */
     if (reported && (e->rep.set & DS_F_INPUT)) cJSON_AddStringToObject(o, "input", e->rep.input);
     else cJSON_AddNullToObject(o, "input");
+    if (reported && (e->rep.set & DS_F_ASSUMED)) cJSON_AddTrueToObject(o, "assumed");
     if (reported) {
         /* the display fields: always all sixteen for a reported source, null when not reported */
         const ds_fields_t *f = &e->rep;
@@ -1408,6 +1612,27 @@ static cJSON *entry_json(ds_entry_t *e, long long now, long long wall_ms) {
         else cJSON_AddNullToObject(o, "soundMode");
         if (f->set & DS_F_SIGNAL) cJSON_AddStringToObject(o, "signal", f->signal);
         else cJSON_AddNullToObject(o, "signal");
+#if HARMONY_NOW_PLAYING_V2
+        /* cover is NEVER emitted (Section 2); emit shuffle, repeat, coverHash, controls. */
+        if ((f->set & DS_F_SHUFFLE) && m) cJSON_AddBoolToObject(o, "shuffle", m->shuffle);
+        else cJSON_AddNullToObject(o, "shuffle");
+        if ((f->set & DS_F_REPEAT) && m) {
+            cJSON_AddStringToObject(o, "repeat", m->repeat == DS_REPEAT_OFF ? "off" :
+                                                 m->repeat == DS_REPEAT_ONE ? "one" : "all");
+        } else {
+            cJSON_AddNullToObject(o, "repeat");
+        }
+        if (m && m->cover_hash[0]) cJSON_AddStringToObject(o, "coverHash", m->cover_hash);
+        else cJSON_AddNullToObject(o, "coverHash");
+        if ((f->set & DS_F_CONTROLS) && m) {
+            cJSON *ca = cJSON_AddArrayToObject(o, "controls");
+            for (int c = 0; ca && c < MC_COUNT; c++) {
+                if (m->controls & MC_BIT(c)) cJSON_AddItemToArray(ca, cJSON_CreateString(media_control_name(c)));
+            }
+        } else {
+            cJSON_AddNullToObject(o, "controls");
+        }
+#endif
         /* the command states, only for a device that has some */
         cJSON *cmds = e->cmds ? cJSON_AddObjectToObject(o, "commands") : NULL;
         for (int i = 0; cmds && i < e->cmds->n; i++) {
@@ -1518,7 +1743,7 @@ static char *ds_cmd_file_text_locked(void) {
     buf[0] = '\0';
     for (int i = 0; i < g_n; i++) {
         const ds_entry_t *e = &g_ent[i];
-        if (!e->cmds) continue;
+        if (!e->cmds || (e->rep.set & DS_F_ASSUMED)) continue; /* the remotes cannot mark them yet */
         for (int k = 0; k < e->cmds->n; k++) {
             const ds_cmd_t *c = &e->cmds->c[k];
             int code = c->power == DS_P_ON ? 2 : c->power == DS_P_OFF ? 1 : 0;
@@ -1595,6 +1820,7 @@ static cJSON *ds_audio_locked(void) {
         const ds_entry_t *e = &g_ent[i];
         const ds_fields_t *f = &e->rep;
         if ((e->source != STATE_SRC_HA && e->source != STATE_SRC_PLUGIN) || !e->available || e->power == DS_P_OFF) continue;
+        if (f->set & DS_F_ASSUMED) continue; /* the remotes cannot mark it as assumed yet */
         if (!(f->set & (DS_F_VOLUME | DS_F_MUTED | DS_F_VOLUME_TEXT | DS_F_SOUND_MODE | DS_F_SIGNAL))) continue;
         cJSON *o = cJSON_CreateObject();
         if (!o) break;
@@ -2250,3 +2476,151 @@ int device_state_init(void) {
     pthread_attr_destroy(&attr);
     return rc == 0 ? 0 : -1;
 }
+
+#if HARMONY_NOW_PLAYING_V2
+/* Section 4 selection rule with optional held session overlay (Section 5).
+ * Caller holds g_lock. Returns 1 and fills *out if a device is selected, 0 otherwise. */
+static int ds_select_now_playing_locked(const char *media_device,
+                                        const char *const *device_ids, int n_devices,
+                                        const ds_np_hold_t *hold,
+                                        ds_np_sel_t *out) {
+    if (out) memset(out, 0, sizeof(*out));
+    if (media_device && strcmp(media_device, "none") == 0) return 0;
+
+    /* Helper macro evaluates one candidate device against Section 4 rules. */
+    int explicit_dev = (media_device && media_device[0]);
+    int count = explicit_dev ? 1 : (device_ids && n_devices > 0 ? n_devices : 0);
+    int best_set = 0;
+    ds_np_sel_t best;
+    memset(&best, 0, sizeof(best));
+
+    for (int i = 0; i < count; i++) {
+        const char *id = explicit_dev ? media_device : device_ids[i];
+        if (!id || !id[0]) continue;
+        ds_entry_t *e = find_entry(id);
+        if (!e || !e->available) continue;
+        if (e->source != STATE_SRC_HA && e->source != STATE_SRC_PLUGIN) continue;
+
+        int playing = (e->rep.set & DS_F_PLAYING) ? e->rep.playing : 0;
+        int has_title = (e->rep.set & DS_F_TITLE) && e->media && e->media->title[0];
+        int from_hold = 0;
+
+        /* Held session overlays stored nulls without moving media_ms (Section 4 & 5). */
+        if (playing == 0 && hold && hold->device[0] && strcmp(hold->device, id) == 0 &&
+            (hold->playing == DS_PLAY_PLAYING || hold->playing == DS_PLAY_PAUSED)) {
+            playing = hold->playing;
+            has_title = hold->has_title ? 1 : 0;
+            from_hold = 1;
+        }
+        if (playing != DS_PLAY_PLAYING && playing != DS_PLAY_PAUSED) continue;
+
+        ds_np_sel_t cand;
+        memset(&cand, 0, sizeof(cand));
+        snprintf(cand.device, sizeof(cand.device), "%s", id);
+        cand.playing = playing;
+        cand.has_title = has_title ? 1 : 0;
+        cand.media_ms = e->media_ms;
+        cand.from_hold = from_hold;
+
+        if (!best_set) {
+            best = cand;
+            best_set = 1;
+        } else {
+            /* 1. playing before paused; 2. title before none; 3. newest media_ms; 4. deviceIds order */
+            int better = 0;
+            if (cand.playing != best.playing) better = (cand.playing == DS_PLAY_PLAYING);
+            else if (cand.has_title != best.has_title) better = cand.has_title;
+            else if (cand.media_ms != best.media_ms) better = (cand.media_ms > best.media_ms);
+            if (better) best = cand;
+        }
+        if (explicit_dev) break;
+    }
+
+    if (best_set && out) *out = best;
+    return best_set;
+}
+
+int device_state_select_now_playing(const char *media_device,
+                                    const char *const *device_ids, int n_devices,
+                                    const ds_np_hold_t *hold,
+                                    ds_np_sel_t *out) {
+    follow_config();
+    pthread_mutex_lock(&g_lock);
+    int r = ds_select_now_playing_locked(media_device, device_ids, n_devices, hold, out);
+    pthread_mutex_unlock(&g_lock);
+    return r;
+}
+
+int device_state_set_cover_hash(const char *device, const char *cover_url, const char *cover_hash) {
+    if (!device || !device[0] || !cover_url || !cover_url[0]) return -1;
+    pthread_mutex_lock(&g_lock);
+    ds_entry_t *e = find_entry(device);
+    if (!e || !(e->rep.set & DS_F_COVER) || !e->media || strcmp(e->media->cover, cover_url) != 0) {
+        pthread_mutex_unlock(&g_lock);
+        return -1;
+    }
+    char next[DS_COVER_HASH_LEN + 1];
+    next[0] = '\0';
+    if (cover_hash && cover_hash[0]) {
+        if (strlen(cover_hash) != DS_COVER_HASH_LEN) {
+            pthread_mutex_unlock(&g_lock);
+            return -1;
+        }
+        for (int i = 0; i < DS_COVER_HASH_LEN; i++) {
+            char c = cover_hash[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+                pthread_mutex_unlock(&g_lock);
+                return -1;
+            }
+        }
+        memcpy(next, cover_hash, DS_COVER_HASH_LEN + 1);
+    }
+    if (strcmp(e->media->cover_hash, next) != 0) {
+        memcpy(e->media->cover_hash, next, sizeof(e->media->cover_hash));
+        e->dirty = DS_DIRTY;
+        ds_changed();
+    }
+    pthread_mutex_unlock(&g_lock);
+    return 0;
+}
+
+int device_state_get_media_view(const char *device, ds_media_view_t *out) {
+    if (!out) return 0;
+    memset(out, 0, sizeof(*out));
+    if (!device || !device[0]) return 0;
+    follow_config();
+    pthread_mutex_lock(&g_lock);
+    ds_entry_t *e = find_entry(device);
+    if (!e) {
+        pthread_mutex_unlock(&g_lock);
+        return 0;
+    }
+    out->found = 1;
+    out->source = e->source;
+    snprintf(out->plugin, sizeof(out->plugin), "%s", e->plugin);
+    out->available = e->available;
+    if (e->rep.set & DS_F_PLAYING) out->playing = e->rep.playing;
+    if (e->rep.set & DS_F_APP) snprintf(out->app, sizeof(out->app), "%s", e->rep.app);
+    if (e->media) {
+        if (e->rep.set & DS_F_TITLE) snprintf(out->title, sizeof(out->title), "%s", e->media->title);
+        if (e->rep.set & DS_F_ARTIST) snprintf(out->artist, sizeof(out->artist), "%s", e->media->artist);
+        if (e->rep.set & DS_F_ALBUM) snprintf(out->album, sizeof(out->album), "%s", e->media->album);
+        if (e->rep.set & DS_F_SHUFFLE) { out->has_shuffle = 1; out->shuffle = e->media->shuffle; }
+        if (e->rep.set & DS_F_REPEAT) { out->has_repeat = 1; out->repeat = e->media->repeat; }
+        if (e->media->cover_hash[0]) snprintf(out->cover_hash, sizeof(out->cover_hash), "%s", e->media->cover_hash);
+        if (e->rep.set & DS_F_CONTROLS) { out->controls_known = 1; out->controls_mask = e->media->controls; }
+    }
+    if (e->rep.set & DS_F_ELAPSED) {
+        out->has_elapsed = 1;
+        out->elapsed = e->rep.elapsed;
+        out->elapsed_mono_ms = e->elapsed_ms;
+        out->elapsed_wall_ms = e->elapsed_wall_ms;
+    }
+    if (e->rep.set & DS_F_DURATION) {
+        out->has_duration = 1;
+        out->duration = e->rep.duration;
+    }
+    pthread_mutex_unlock(&g_lock);
+    return 1;
+}
+#endif

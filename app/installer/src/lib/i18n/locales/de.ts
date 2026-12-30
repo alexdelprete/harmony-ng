@@ -4,7 +4,7 @@ const de: InstallerCatalog = {
   start: {
     repair: 'Ein Hub, der nicht mehr startet',
     repair_hint:
-      'Ein Hub mit USB-Wiederherstellung (U-Boot-NG): sein System neu schreiben, über USB oder, bei einem Hub Pro 2400, über das Netzwerk.',
+      'Ein Hub mit USB-Wiederherstellung (U-Boot-NG): sein System neu schreiben, über USB oder über das Netzwerk bei einem Hub Pro 2400 oder einem Hub mit USB-Ethernet-Adapter.',
     title: 'Was möchten Sie installieren?',
     intro:
       'Harmony-NG ersetzt die Software des Logitech Harmony Hub und seiner Fernbedienungen mit Bildschirm. Die Originaldateien werden gesichert und geprüft, bevor Harmony-NG installiert wird.',
@@ -28,7 +28,7 @@ const de: InstallerCatalog = {
       'Lässt die Logitech-Einrichtung des Vorbesitzers aus Harmony-NG heraus. Vor der ersten Installation wählen: in dieser App nicht rückgängig zu machen.',
     uboot_ng: 'Auch USB-Wiederherstellung installieren (U-Boot-NG)',
     uboot_ng_hint:
-      'Fügt einen Bootloader hinzu, mit dem ein Hub, der nicht mehr startet, über USB repariert werden kann, ohne serielles Kabel. Nur Harmony Hub, nicht der Pro 2400. Optional: Der Hub läuft auch ohne ihn genauso. Damit startet die beim Einschalten gehaltene Pair-Taste die USB-Wiederherstellung statt des Zurücksetzens auf Werkseinstellungen.',
+      'Fügt einen Bootloader hinzu, mit dem ein Hub, der nicht mehr startet, über USB oder, beim Hub Pro 2400, über das Netzwerk repariert werden kann, ohne serielles Kabel. Optional: Der Hub läuft auch ohne ihn genauso. Damit startet die beim Einschalten gehaltene Pair-Taste die USB-Wiederherstellung statt des Zurücksetzens auf Werkseinstellungen.',
     stopped: 'Die Installation wurde angehalten.',
     network: 'Hubs in Ihrem Netzwerk',
     searching: 'Hubs in Ihrem Netzwerk werden gesucht…',
@@ -197,7 +197,10 @@ const de: InstallerCatalog = {
     enter:
       'Trennen Sie den Hub. Halten Sie Pair gedrückt, während Sie ihn mit einem USB-Datenkabel an diesen Computer anschließen, bis seine Leuchte gelb wird.',
     auto: 'Ein Hub, der sich immer wieder selbst neu startet, wechselt nach sieben Versuchen von selbst in die USB-Wiederherstellung: Seine Leuchte ist gelb. Ein Hub, der hängt oder vom Strom getrennt wurde, nicht: Verwenden Sie Pair.',
-    pro: 'Ein Hub Pro 2400 wird über das Netzwerk repariert: verbinden Sie ihn per Ethernet mit diesem Netzwerk.',
+    pro: 'Ein Hub Pro 2400 oder ein Hub mit einem USB-Ethernet-Adapter, der vor dem Start eingesteckt ist, wird über das Netzwerk repariert: verbinden Sie ihn per Ethernet mit diesem Netzwerk. Mit Pair: Halten Sie die Taste gedrückt, während der Hub Strom bekommt, bis seine Leuchte gelb wird.',
+    address: 'IP-Adresse des Hubs in Wiederherstellung (optional)',
+    address_hint:
+      'Leer lassen, um über USB und in diesem Netzwerk zu suchen. Ihr Router zeigt die Adresse an: Ein Hub Pro 2400 behält seine übliche, außer wenn am Hub eine feste Adresse eingestellt war.',
     remote:
       'Eine Bildschirm-Fernbedienung mit USB-Wiederherstellung wird über USB repariert: Schließen Sie sie an diesen Computer an und halten Sie beim Start OK und Stumm gedrückt, bis ihr Bildschirm das Fastboot-Band zeigt. Eine Fernbedienung, deren System nicht startet, zeigt es von selbst.',
     steps: 'Schritte',
@@ -325,7 +328,7 @@ const de: InstallerCatalog = {
       recovery_searching:
         'Suche nach einem Hub in der USB-Wiederherstellung, über USB und im Netzwerk',
       recovery_usb: 'Hub in der USB-Wiederherstellung über USB gefunden ({version})',
-      recovery_udp: 'Hub Pro 2400 in der Wiederherstellung unter {address} gefunden ({version})',
+      recovery_udp: 'Hub in der Wiederherstellung im Netzwerk unter {address} gefunden ({version})',
       recovery_remote: 'Fernbedienung in USB-Wiederherstellung über USB gefunden ({version})',
       looking: 'Hub wird gesucht',
       ssh_system: 'Der Hub unter {ip} antwortet per SSH (Linux-6.18-System)',
@@ -447,6 +450,9 @@ const de: InstallerCatalog = {
         '{file} wurde nicht gefunden. Jetzt erstellen (etwa 1.350 Geräte- und Aktivitätssymbole, aus einer Fernbedienungssicherung auf diesem Computer, falls vorhanden, sonst aus der Fernbedienungs-Firmware von Logitech)?',
       fallback_wifi_ssid: 'Name des Ersatz-WLANs (leer lassen zum Überspringen, nur Ethernet)',
       fallback_wifi_password: 'Passwort des Ersatz-WLANs (leer für ein offenes Netzwerk)',
+      fastboot_password: 'Das Wiederherstellungspasswort dieses Hubs',
+      fastboot_password_again:
+        'Dieses Passwort ist falsch. Das Wiederherstellungspasswort dieses Hubs',
       method_update: '{name} unter {address} über das Netzwerk aktualisieren (Harmony-NG)',
       method_install: 'Auf {name} unter {address} installieren (Original-Firmware)',
       remote_driver:
@@ -536,7 +542,7 @@ const de: InstallerCatalog = {
     },
     hint: {
       recovery_not_found:
-        'Halten Sie Pair gedrückt, während Sie den Hub anschließen, bis seine Leuchte gelb wird, und starten Sie erneut. Ein Hub Pro 2400 muss per Ethernet in diesem Netzwerk sein.',
+        'Halten Sie Pair gedrückt, während Sie den Hub anschließen, bis seine Leuchte gelb wird, und starten Sie erneut. Ein Hub Pro 2400 oder ein Hub mit USB-Ethernet-Adapter muss per Ethernet in diesem Netzwerk sein.',
       recovery_several: 'Schließen Sie nur den zu reparierenden Hub an und starten Sie erneut.',
       recovery_images: 'Verwenden Sie den Installer eines vollständigen Harmony-NG-Releases.',
       recovery_usb_access:
@@ -549,6 +555,8 @@ const de: InstallerCatalog = {
         'Lassen Sie den Hub angeschlossen und starten Sie erneut: Er bleibt in der USB-Wiederherstellung, bis ein System geschrieben ist.',
       recovery_no_start:
         'Ist seine Leuchte gelb, ist er wieder in der USB-Wiederherstellung: Starten Sie erneut und senden Sie das exportierte Protokoll, falls es wieder passiert.',
+      recovery_no_start_net:
+        'Das System wurde geschrieben. Ein Hub mit fester Adresse antwortet unter dieser Adresse, nicht unter der aus der Wiederherstellung, und ein Hub mit ausgeschaltetem Ethernet antwortet nicht im Netzwerk: Suchen Sie ihn dort. Ist seine Leuchte gelb, ist er wieder in der Wiederherstellung: Starten Sie erneut.',
       recovery_remote_no_start:
         'Zeigt sie das Logo mit dem Fastboot-Band, ist sie wieder in der USB-Wiederherstellung: Starten Sie erneut und senden Sie das exportierte Protokoll, wenn es wieder passiert.',
       host_key_changed:

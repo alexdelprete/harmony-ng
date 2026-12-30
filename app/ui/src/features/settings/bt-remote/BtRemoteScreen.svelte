@@ -27,6 +27,7 @@
     type BtRemoteHttp,
   } from '../../../lib/services/bt-remote';
   import { getButtonMap, saveButtonMap } from '../../../lib/services/button-maps';
+  import { getSequences } from '../../../lib/services/sequences';
   import { getHub, type HubStore } from '../../../lib/services/hub.svelte';
   import type { InventoryStore } from '../../../lib/services/inventory.svelte';
   import type { SessionStore } from '../../../lib/services/session.svelte';
@@ -37,6 +38,7 @@
     BtKeyBinding,
     BtRemoteMap,
     BtRemoteStatus,
+    GlobalSequence,
     RemoteSlotMap,
     RfStatus,
   } from '../../../lib/services/types';
@@ -120,6 +122,7 @@
   let saved = $state.raw<BtRemoteMap | null>(null);
   let draft = $state.raw<BtRemoteMap>({});
   let activities = $state.raw<Activity[]>([]);
+  let sequences = $state.raw<GlobalSequence[]>([]);
   /** The RF remotes whose key layers this one can share; none before the Hub answers. */
   let rf = $state.raw<RfStatus | null>(null);
   /** The map of the RF remote whose layers this one shares: its layers and the keys turning them on. */
@@ -246,6 +249,11 @@
         return binding?.layer
           ? t('b25.action_layer', { layer: binding.layer })
           : t('remotes.action_layer_toggle');
+      case 'sequence': {
+        const id = binding?.sequenceId ?? '';
+        const name = sequences.find((each) => each.id === id)?.name;
+        return `${t('sequences.action_label')}: ${name ?? t('b25.missing', { id })}`;
+      }
       case 'other':
         return t('b25.action_other', { action: String(binding?.action ?? binding?.type) });
     }
@@ -430,6 +438,14 @@
     }
   }
 
+  async function readSequences(): Promise<void> {
+    try {
+      sequences = await getSequences(http);
+    } catch {
+      // An older Hub has none: the keys offer no sequence then.
+    }
+  }
+
   async function readRf(): Promise<void> {
     try {
       rf = await getRfStatus(http);
@@ -540,6 +556,7 @@
     void readStatus();
     void load();
     void readRf();
+    void readSequences();
     timer = setInterval(() => void readStatus(), pollMs);
   });
   onDestroy(() => clearInterval(timer));
@@ -709,6 +726,7 @@
   binding={picked ? bindingOf(draft, context, picked.id, section) : undefined}
   {devices}
   {activities}
+  {sequences}
   onapply={apply}
   onclose={() => (picked = null)}
 />

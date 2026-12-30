@@ -19,5 +19,5 @@ values the Hub accepts. The store keeps a copy (`harmony-ng.theme-plugin`) for `
 which checks it again before the first paint.
 
 A theme imported from a file is the preference `imported`, kept under `harmony-ng.theme-imported` and
-applied the same way. `features/settings/app/` reads the file (`theme-file.ts`) and checks its
-contrast (`theme-contrast.ts`): a new pair of tokens drawn on each other goes in that list.
+applied the same way. `features/settings/app/` reads the file (`theme-file.ts`) and checks the
+contrast of a theme the user imports or picks from the Hub's (`theme-contrast.ts`): a new pair of tokens drawn on each other goes in that list.

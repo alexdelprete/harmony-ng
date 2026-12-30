@@ -105,7 +105,7 @@ store. Feature-specific logic stays in `src/features/`.
 - `device-templates.ts` — the device templates of harmony-ng-plugins (`devices/`), downloaded by
   the browser from jsDelivr, else raw.githubusercontent, once the user opens the list
   (`appTemplates()`), and the device a template becomes (`buildDeviceFromTemplate()`), as the
-  legacy `android-app/src/device_templates.js`.
+  retired legacy `device_templates.js`.
 - `ha-bridge.ts` — `getHaBridge()` and `forgetHaBridge()`: the Home Assistant bridge status and
   forgetting its stored instance (docs/API.md 12.6).
 - `inventory.svelte.ts` — `InventoryStore`: the active Hub's devices, read once for every screen

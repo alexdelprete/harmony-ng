@@ -1,7 +1,7 @@
 /**
  * Infrared codes of other formats turned into codes the Hub sends (docs/API.md 5.1): a Harmony
  * raw code (`F<carrier>P<mark>S<space>…`, hexadecimal) or a `G:` keycode. Ported from the legacy
- * client (android-app/src/irdb.js); every function answers '' for what it cannot turn.
+ * client; every function answers '' for what it cannot turn.
  */
 
 /** The most timings a raw code holds (payload/source/ir_encoder.h, `IR_RAW_MAX_TIMINGS`). */

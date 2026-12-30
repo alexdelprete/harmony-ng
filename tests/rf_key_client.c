@@ -5,6 +5,7 @@
  * hub_daemon has no key channel). tests/test_rf_key_channel.py uses it.
  *
  * Build: gcc -Wall -O2 -Ipayload/source tests/rf_key_client.c payload/source/rf_keymap.c \
+ *            payload/source/rf_plugin_controls.c \
  *            payload/source/rf_state.c payload/source/cJSON.c \
  *            -Wl,--wrap=http_post_local -lpthread -lm
  * Usage: rf_key_client <daemon port> <key socket path> <linger ms> < events

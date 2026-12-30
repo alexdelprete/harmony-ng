@@ -819,3 +819,34 @@ describe('hasNewWarning', () => {
     expect(hasNewWarning({ ...saved, name: '' }, saved, devices)).toBe(false);
   });
 });
+
+describe('mediaDevice', () => {
+  it('omits mediaDevice when unset and round-trips explicit, none, and clear values', () => {
+    const plain = draftFromActivity({
+      id: '1',
+      name: 'TV',
+      order: 0,
+      deviceIds: ['3'],
+      startSequence: [],
+      stopSequence: [],
+    });
+    expect(plain.mediaDevice).toBe('');
+    expect('mediaDevice' in saveRequest(plain)).toBe(false);
+
+    const set = { ...plain, mediaDevice: '8' };
+    expect(saveRequest(set).mediaDevice).toBe('8');
+
+    const loaded = draftFromActivity({
+      id: '1',
+      name: 'TV',
+      order: 0,
+      deviceIds: ['3'],
+      mediaDevice: '8',
+      startSequence: [],
+      stopSequence: [],
+    });
+    expect(loaded.mediaDevice).toBe('8');
+    expect(saveRequest({ ...loaded, mediaDevice: 'none' }).mediaDevice).toBe('none');
+    expect(saveRequest({ ...loaded, mediaDevice: '' }).mediaDevice).toBe('');
+  });
+});

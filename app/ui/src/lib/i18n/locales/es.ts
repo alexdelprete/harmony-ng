@@ -515,7 +515,7 @@ const es: Catalog = {
     sso_label: 'Texto del botón',
     sso_role_claim: 'Claim de roles',
     sso_admin_values: 'Valores para administrador (separados por comas)',
-    sso_user_values: 'Valores para operador (separados por comas)',
+    sso_user_values: 'Valores para usuario (separados por comas)',
     sso_username_claim: 'Claim del nombre de usuario',
     sso_scopes: 'Scopes adicionales',
     sso_saved: 'Ajustes de inicio de sesión único guardados',
@@ -1125,6 +1125,7 @@ const es: Catalog = {
       'Se abre sobre esa página cuando la actividad se inicia en este mando, y se cierra con la actividad.',
     start_app_none: 'Ninguna',
     start_app_missing: '{app} (no está en este mando)',
+    action_open_app: 'Abrir una aplicación',
     numpad_device: 'Las teclas numéricas van a',
     numpad_device_hint:
       'Una tecla asignada aquí tiene prioridad; las demás envían el comando del mismo nombre del dispositivo.',
@@ -1621,6 +1622,7 @@ const es: Catalog = {
     refused: 'El Hub ha rechazado la restauración: no se ha cambiado nada.',
     failed:
       'La restauración ha fallado y puede haber cambiado parte de la configuración. Abajo está lo que tiene ahora el Hub.',
+    restored_over_limits: 'Se ha restaurado todo. Es más de lo que usa este Hub:',
     restored_checked: 'Restaurado: el Hub guarda lo que contiene el archivo.',
     restored_differs: 'Restaurado, pero el Hub guarda algunas partes de forma distinta al archivo.',
     restored_unchecked:
@@ -1633,10 +1635,42 @@ const es: Catalog = {
     check_again: 'Volver a comprobar',
     details: 'Detalles',
   },
+  stock_import: {
+    title: 'Importar copia de seguridad original de Logitech',
+    hint: 'Sube DeviceList.json junto con ActivityList.json, MapList.json y Context.json opcionales. El Hub los convierte en el propio dispositivo.',
+    mode_label: 'Modo de importación',
+    mode_replace: 'Reemplazar',
+    mode_merge: 'Combinar',
+    mode_replace_hint:
+      'Reemplaza los dispositivos, las actividades y los mapas de mando del Hub con la copia original. Los dispositivos de Home Assistant se conservan.',
+    mode_merge_hint:
+      'Conserva los dispositivos y actividades existentes y añade solo los nuevos de la copia original.',
+    choose_files: 'Elegir archivos JSON originales',
+    selected_files: 'Archivos JSON originales seleccionados',
+    duplicate_files: 'Solo se usa un archivo de cada tipo. No usados: {files}',
+    ignored_files: 'Archivos no reconocidos omitidos: {files}',
+    need_devices: 'DeviceList.json es obligatorio para importar.',
+    kind_devices: 'Dispositivos',
+    kind_activities: 'Actividades',
+    kind_maps: 'Mapas de mando',
+    kind_context: 'Contexto',
+    no_timezone: 'Sin zona horaria',
+    import_button: 'Importar copia original',
+    confirm_title: '¿Importar copia de seguridad original?',
+    confirm_replace:
+      'Esto reemplaza los dispositivos, las actividades y los mapas de mando del Hub, también los de mandos Bluetooth y del mando web, y elimina sus secuencias globales. Los dispositivos de Home Assistant se conservan. No se puede deshacer: descarga antes una copia del Hub.',
+    confirm_merge:
+      'Esto conserva los elementos existentes y añade nuevos dispositivos y actividades desde los archivos originales.',
+    done: 'Se importaron {added_devices} dispositivos, {added_activities} actividades y {remote_maps} mapa(s) de mando.',
+    skipped: 'Entradas existentes conservadas: {devices} dispositivos, {activities} actividades.',
+    timezone_applied: 'Zona horaria establecida en {timezone}.',
+    warnings_title: '{count} aviso(s)',
+  },
   backup_part: {
     bundle: 'Copia de seguridad completa',
     devices: 'Dispositivos',
     activities: 'Actividades',
+    sequences: 'Secuencias globales',
     settings: 'Ajustes del Hub',
     mqtt: 'MQTT',
     network: 'Ethernet',
@@ -1650,6 +1684,7 @@ const es: Catalog = {
     users: 'Usuarios',
     hub_id: 'ID del Hub',
     bt_host_profiles: 'Perfiles de host Bluetooth',
+    bt_settings: 'Opciones de Bluetooth',
     ha_icons: 'Iconos de Home Assistant',
     btstack_keys: 'Claves de enlace Bluetooth',
   },
@@ -1721,7 +1756,7 @@ const es: Catalog = {
     pairing_open: 'Abierto durante 30 segundos',
     pairing_open_slot: 'Abierto durante 30 segundos: el próximo mando entra en la ranura {slot}',
     pairing_help:
-      'En un mando con pantalla, abre Ajustes y luego Emparejar mando. En un Companion, mantén pulsados sus botones de emparejamiento.',
+      'En un mando con pantalla táctil, toca «Vincular al Hub», o abre Ajustes, Sistema, Vinculación y toca «Iniciar vinculación». En un Companion, mantén pulsados sus botones de emparejamiento.',
     cancel_pairing: 'Cancelar el emparejamiento',
     unknown: 'Desconocido',
     none: 'Ninguna',
@@ -1783,6 +1818,9 @@ const es: Catalog = {
     update_available_version: 'Actualización disponible: {version}',
     update_usb:
       'Anterior a 2.4.0: instala una actualización por USB; las siguientes llegan por RF.',
+    newer_than_hub: 'Más reciente que el Hub: {version}',
+    newer_than_hub_hint:
+      'Puede que algunas funciones de este mando no vayan: actualiza el Hub a {version} o posterior.',
     update_same_build:
       'El mando indica {version}. La RF solo transmite tres campos de versión, así que una compilación de desarrollo instalada por USB también aparece como {version}: esta actualización puede volver a instalar la misma compilación.',
     update_title: '¿Actualizar {name}?',
@@ -1850,6 +1888,9 @@ const es: Catalog = {
     backlight_off: 'Siempre apagada',
     backlight_awake: 'Encendida mientras el mando está activo',
     backlight_night: 'Solo de noche',
+    backlight_level: 'Nivel de retroiluminación de los botones',
+    backlight_level_less: 'Botones con menos brillo',
+    backlight_level_more: 'Botones con más brillo',
     night_start: 'La noche empieza',
     night_end: 'La noche termina',
     theme: 'Tema',
@@ -2245,6 +2286,9 @@ const es: Catalog = {
     name: 'Nombre de la entrada',
     command: 'Comando',
     command_choose: 'Elija un comando',
+    command_macro: '{name} (secuencia)',
+    macro_hint:
+      'Una entrada que necesita varios comandos (InputTuner y luego InputFM) indica una secuencia del dispositivo: créela con {button}.',
     add: 'Añadir entrada',
     remove: 'Quitar la entrada {n}',
     too_many: 'Como máximo {max} entradas.',
@@ -2327,6 +2371,9 @@ const es: Catalog = {
     repeat_per_hold: 'Un paso por pulsación mantenida',
     repeat_per_hold_detail:
       'Una tecla mantenida envía el comando de nuevo en cada pulso del mando, con una pausa entre ellos, en lugar de una señal continua. Para un volumen que sube demasiado rápido al mantener.',
+    volume_jumps:
+      '¿El volumen da saltos? Prueba «{frames}» en 0 y «{hold}» activado. Una pulsación envía entonces una sola trama: si el dispositivo no la recibe, la pulsación se pierde, también para el encendido y las entradas.',
+    volume_jumps_take: 'Probar estos ajustes',
     state: 'Estado',
     state_source: 'De dónde viene su estado',
     state_assumed: 'Ninguna: el Hub lo supone por lo que envió',
@@ -2466,6 +2513,7 @@ const es: Catalog = {
     field_power: 'pasos de alimentación',
     bt_trigger: 'Reconexión Bluetooth de {name}',
     ha_commands: 'Comandos de Home Assistant de {name}',
+    sequence: 'Secuencia global {name}',
     slot: 'Mando de la ranura {slot}: {keys}',
     bt_remote: 'Mando Bluetooth: {keys}',
     keys: {
@@ -2620,6 +2668,12 @@ const es: Catalog = {
     no_remotes:
       'No hay ningún mando Harmony emparejado. Cuando lo haya, sus teclas se podrán configurar aquí o en Ajustes, Mandos.',
     control_no_remotes: 'Ningún mando Harmony emparejado',
+    media_device: 'Dispositivo multimedia',
+    media_auto: 'Automático',
+    media_off: 'Desactivado',
+    media_bound_hint: 'Se mantienen asignaciones de reserva: {keys}',
+    media_bound_offer: 'Las teclas asignadas anulan el control multimedia: {keys}',
+    media_clear_keys: 'Borrar teclas',
     saved_without_buttons: '{name} guardada, pero no todas sus teclas: {reasons}',
     slot_reason: '{slot}: {reason}',
     remotes_unreadable: 'No se pudieron leer los mandos emparejados: {reason}',
@@ -2861,6 +2915,7 @@ const es: Catalog = {
     check: 'Comprobar',
     found: 'La versión {version} está disponible.',
     check_failed: 'El Hub no pudo buscar actualizaciones: {error}',
+    source_unread: 'No se pudo leer la fuente de actualizaciones.',
     auto_check: 'Buscar actualizaciones cada día',
     auto_check_hint:
       'Una vez al día, y unos minutos después de arrancar, el Hub lee un pequeño archivo público de su fuente de actualizaciones para saber si hay una versión nueva. No envía nada sobre sí mismo y no instala nada por su cuenta.',
@@ -2958,6 +3013,7 @@ const es: Catalog = {
       'La transferencia se detuvo antes del final. Vuelve a intentarlo para reanudarla.',
     remote_lost: 'El mando no ha vuelto con su nueva versión: compruébalo y vuelve a intentarlo.',
     part_hub: 'el Hub',
+    part_hub_version: 'Hub {version}',
     part_remotes: {
       one: '{count} mando',
       other: '{count} mandos',
@@ -2965,6 +3021,10 @@ const es: Catalog = {
     part_plugins: {
       one: '{count} plugin',
       other: '{count} plugins',
+    },
+    found_summary: {
+      one: 'Actualización disponible: {list}.',
+      other: 'Actualizaciones disponibles: {list}.',
     },
     summary: 'Por instalar: {list}, en este orden.',
     running: 'Actualizando en orden',
@@ -3303,6 +3363,35 @@ const es: Catalog = {
     saved: 'Ajustes MQTT guardados: el Hub se vuelve a conectar.',
     save_failed: 'No guardado: {error}',
     load_failed: 'El Hub no envió sus ajustes MQTT: {error}',
+    tls: 'Usar TLS',
+    tls_hint: 'Cifra la conexión. Los brokers usan el puerto 8883 para ello.',
+    tls_check: 'Comprobación del certificado',
+    check_verify: 'Autoridad de certificación de confianza',
+    check_ca: 'Mi propio certificado',
+    check_insecure: 'Sin comprobación (solo cifrado)',
+    check_insecure_hint:
+      'Otro dispositivo de la red puede hacerse pasar por el broker y leer la contraseña. Úsalo solo para una prueba corta.',
+    ca: 'Certificado (PEM)',
+    ca_hint:
+      'El certificado de la autoridad que firmó el del broker (a menudo ca.crt), o el del propio broker. El certificado del broker debe nombrar la dirección de arriba.',
+    trust_hint_tls:
+      'Quien pueda publicar en el broker controla el Hub: da cuentas solo a personas y dispositivos de confianza.',
+    error_ca: 'Pega un certificado entero, de BEGIN CERTIFICATE a END CERTIFICATE.',
+    error_ca_key: 'Este texto contiene una clave privada: pega solo el certificado.',
+    fail_unresolved: 'El Hub no encuentra el nombre del broker en la red.',
+    fail_refused: 'Nada responde en este puerto del broker: comprueba el puerto.',
+    fail_timeout: 'El broker no responde: comprueba su dirección.',
+    fail_no_mqtt:
+      'El broker no responde a MQTT en este puerto. Un puerto para TLS necesita «Usar TLS».',
+    fail_login: 'El broker rechazó el nombre de usuario o la contraseña.',
+    fail_not_tls: 'El broker no habla TLS en este puerto: comprueba el puerto, casi siempre 8883.',
+    fail_tls_version: 'El broker no acepta TLS 1.2, que es el que usa el Hub.',
+    fail_cert_untrusted:
+      'El certificado del broker no es de confianza. Para un broker propio, elige «Mi propio certificado».',
+    fail_cert_expired: 'El certificado del broker ha caducado o aún no es válido.',
+    fail_cert_name: 'El certificado del broker es para otra dirección que la de arriba.',
+    fail_clock:
+      'El reloj del Hub aún no está en hora y no puede comprobar el certificado. Lo vuelve a intentar solo.',
   },
   ha: {
     title: 'Home Assistant',
@@ -3596,6 +3685,13 @@ const es: Catalog = {
     log_pin_refused: '{name} rechazó el código 0000',
     log_remote_connected: 'Mando Bluetooth conectado',
     log_remote_disconnected: 'Mando Bluetooth desconectado',
+    options: 'Opciones',
+    disable_sniff: 'Desactivar el modo Sniff de Bluetooth clásico',
+    disable_sniff_hint:
+      'Reduce el retraso de activación de la primera tecla en equipos como NVIDIA SHIELD; puede aumentar ligeramente el consumo en reposo en dispositivos con batería.',
+    disable_sniff_saved: 'Ajuste del modo Sniff de Bluetooth guardado.',
+    disable_sniff_pending:
+      'Guardado, pero Bluetooth no respondió: el ajuste se aplica cuando Bluetooth se reinicie.',
   },
   b25: {
     typing: 'Destino del teclado BLE',
@@ -3870,6 +3966,7 @@ const es: Catalog = {
     new_device: '{commands} comandos · {transports}',
     moves:
       'Actividades: {activities} · Otros dispositivos: {devices} · Mapas del mando y diseños: {maps}',
+    sequences: 'Secuencias globales: {count}',
     renamed: '«{from}» pasa a ser «{to}»',
     confirm_title: {
       one: '¿Combinar {count} dispositivo?',
@@ -3939,8 +4036,6 @@ const es: Catalog = {
     support: 'Ayuda',
     support_hint: 'Preguntas e informes de errores, en GitHub',
     design_credit: 'Diseño basado en Melodious',
-    legacy_ui: 'Interfaz web anterior',
-    legacy_ui_hint: 'La interfaz anterior del Hub, mientras esta app la sustituye',
   },
   hold_ui: {
     section_title: 'Comportamiento al mantener',
@@ -4105,6 +4200,36 @@ const es: Catalog = {
     generic: 'Algo ha ido mal: {error}',
     hub_unreachable: 'Hub inalcanzable',
     hub_sign_in: 'Este Hub requiere iniciar sesión',
+  },
+  sequences: {
+    title: 'Secuencias globales',
+    link_subtitle: 'Cadenas de comandos reutilizables entre dispositivos para los botones',
+    intro: 'Crea secuencias reutilizables que envían comandos a cualquier dispositivo con pausas.',
+    empty: 'Aún no hay secuencias globales.',
+    new_title: 'Nueva secuencia global',
+    edit_title: 'Editar secuencia global',
+    name_label: 'Nombre de la secuencia',
+    name_placeholder: 'Luces noche de cine',
+    steps_hint:
+      'Hasta 32 comandos o pausas (0 a 60000 ms). La secuencia propia de un dispositivo no puede ser un paso.',
+    step_device_label: 'Dispositivo',
+    stop_on_error: 'Detener si este paso falla',
+    no_commands: 'Ningún dispositivo tiene un comando que enviar.',
+    need_name_and_step: 'Escriba un nombre y añada al menos un paso.',
+    saved: 'Secuencia guardada.',
+    deleted: 'Secuencia eliminada.',
+    delete_title: '¿Eliminar {name}?',
+    delete_message: 'Las teclas y botones de los mandos que la ejecutan la pierden de inmediato.',
+    discard_message: 'Los cambios de esta secuencia aún no se han guardado.',
+    run: 'Ejecutar',
+    run_started: 'Secuencia iniciada.',
+    action_label: 'Secuencia global',
+    pick_label: 'Secuencia',
+    pick_one: 'Elija una secuencia.',
+    step_count: {
+      one: '{count} paso',
+      other: '{count} pasos',
+    },
   },
 };
 

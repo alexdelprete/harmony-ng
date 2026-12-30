@@ -575,7 +575,7 @@ class InstallUbootNg(unittest.TestCase):
     def test_nothing_written(self):
         """U-Boot-NG is optional: a refusal is a warning and the run goes on (no SystemExit), so
         install_hub.py deploys Harmony-NG all the same"""
-        hub, restart, err = self.run_install("ubootng-install: this is a Hub Pro 2400 (skin 115)\nrc=3\n")
+        hub, restart, err = self.run_install("ubootng-install: /cache/kernel6 has no room\nrc=3\n")
         self.assertIsNone(err)
         self.assertFalse(restart)
         self.assertTrue(any("init.sh start" in c for c in hub.cmds), "the services run again")
@@ -609,7 +609,7 @@ class InstallUbootNg(unittest.TestCase):
         """LED_WRITING for the write; on the paths that go on without a restart the light goes back
         to hub_daemon's (it writes it only on a change); exit 5 keeps the "do not unplug" light"""
         for answer, back in (("ubootng-install: U-Boot-NG updated, 2 blocks rewritten and verified\nrc=0\n", True),
-                             ("ubootng-install: this is a Hub Pro 2400 (skin 115)\nrc=3\n", True),
+                             ("ubootng-install: /cache/kernel6 has no room\nrc=3\n", True),
                              ("ubootng-install: an earlier install was cut\nrc=4\n", True),
                              ("ubootng-install: erase failed. Do not restart: run it again\nrc=5\n", False)):
             hub, _restart, _err = self.run_install(answer)

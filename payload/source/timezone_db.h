@@ -26,6 +26,9 @@ void timezone_to_posix(const char *in, char *out, size_t out_sz);
  * default), 0 for an Area/City name it would replace with the default */
 int timezone_is_known(const char *in);
 
+/* The listed IANA name that is in without case ("europe/rome": "Europe/Rome"), NULL when none is */
+const char *timezone_iana_name(const char *in);
+
 /**
  * Extracts a safe prefix for RF transmission in RF_MSG_TIME_SYNC (0x10).
  * Maximum length is TZ_MAX_RF_PREFIX_LEN (14 bytes) to prevent overwriting

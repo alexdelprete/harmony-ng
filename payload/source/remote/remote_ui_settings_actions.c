@@ -17,7 +17,8 @@
 
 static void set_touch_enabled(bool enable) {
     g_touch_enabled = enable;
-    if (!g_touch_enabled) show_notice(tr(STR_NOTICE_NAV_MOVED), 4000);
+    if (!g_touch_enabled)
+        show_notice(tr(remote_keys_activities_devices() ? STR_NOTICE_NAV_MOVED : STR_NOTICE_NAV_DPAD), 4000);
     save_settings_conf();
 }
 
@@ -189,7 +190,12 @@ void execute_settings_action(int idx) {
                 break;
             case SETTINGS_DISPLAY_KEYS:
                 g_btn_backlight_mode = (g_btn_backlight_mode + 1) % 3;
-                fb_set_blank(!g_screen_on);
+                update_btn_backlight(g_screen_on);
+                save_settings_conf();
+                break;
+            case SETTINGS_DISPLAY_KEYS_LEVEL:
+                g_btn_backlight_level = (g_btn_backlight_level % 5) + 1;
+                update_btn_backlight(g_screen_on);
                 save_settings_conf();
                 break;
             case SETTINGS_DISPLAY_FONT:

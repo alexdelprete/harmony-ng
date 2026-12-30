@@ -1,4 +1,4 @@
-/* Home Assistant devices from the Hub (docs/HARMONY_RF_PROTOCOL.md 5.3). See remote_ha.h. */
+/* Home Assistant and plugin devices from the Hub (docs/HARMONY_RF_PROTOCOL.md 5.3). See remote_ha.h. */
 #include "remote_ha.h"
 #include "remote_state.h"
 #include "remote_rf.h"
@@ -13,7 +13,8 @@
 #define HA_CMDS_MAX 256                   /* a command index is one byte */
 
 typedef struct {
-    bool is_ha;
+    bool is_ha;                           /* it has a page, a plugin's too */
+    bool plugin;                          /* RF_HA_DEV_PLUGIN */
     bool own_order;                       /* RF_HA_DEV_OWN_ORDER */
     int n;                                /* commands with a kind */
     uint8_t kinds[HA_CMDS_MAX];
@@ -53,6 +54,7 @@ static int s_range_count;
 /* A device's last RF_MSG_HA_STATE; -1 for what is not known. A device that is not available has
  * nothing known. */
 typedef struct {
+    bool assumed;                         /* RF_HA_STATE_ASSUMED */
     int8_t power, muted;
     int16_t level, volume, input;
     int16_t color_temp, hue;              /* a light's white and colour: at most one is known */
@@ -132,6 +134,7 @@ void remote_ha_device_frame(const uint8_t *p) {
     ha_dev_t *d = &s_devs[dev];
     d->is_ha = true;
     d->own_order = p[1] & RF_HA_DEV_OWN_ORDER;
+    d->plugin = p[1] & RF_HA_DEV_PLUGIN;
     int n = p[2] > RF_HA_FRAME_CMDS ? RF_HA_FRAME_CMDS : p[2], first = p[15];
     for (int i = 0; i < n && first + i < HA_CMDS_MAX; i++) {
         uint8_t b = p[3 + i / 2];
@@ -231,9 +234,9 @@ void remote_ha_bridge_frame(const uint8_t *p) {
     g_screen_dirty = true;
 }
 
-bool remote_ha_range(int dev, int cmd_idx, remote_ha_range_t *r) {
-    if (remote_ha_kind(dev, cmd_idx) != RF_HA_KIND_SLIDER || remote_ha_field(dev, cmd_idx) != RF_HA_FIELD_LEVEL)
-        return false;
+/* The range the push gave for a slider, whatever state it shows */
+static bool slider_range(int dev, int cmd_idx, remote_ha_range_t *r) {
+    if (remote_ha_kind(dev, cmd_idx) != RF_HA_KIND_SLIDER) return false;
     for (int i = 0; i < s_range_count; i++) {
         if (s_ranges[i].dev != dev || s_ranges[i].cmd != cmd_idx) continue;
         char *at = s_ranges[i].text;
@@ -245,6 +248,10 @@ bool remote_ha_range(int dev, int cmd_idx, remote_ha_range_t *r) {
         return r->high > r->low && r->step > 0;
     }
     return false;
+}
+
+bool remote_ha_range(int dev, int cmd_idx, remote_ha_range_t *r) {
+    return remote_ha_field(dev, cmd_idx) == RF_HA_FIELD_LEVEL && slider_range(dev, cmd_idx, r);
 }
 
 static long nearest(double v) {
@@ -291,6 +298,17 @@ void remote_ha_range_text(const remote_ha_range_t *r, int value, char *buf, size
     v = nearest(v * scale) / (double)scale; /* rounded here: "%.1f" makes "-0.0" of one just below zero */
     if (n < 1) n = decimals(v); /* one between two steps: 21.3 with a step of 1 */
     snprintf(buf, size, "%.*f %s", n, v, r->unit);
+}
+
+bool remote_ha_unit_text(int dev, int cmd_idx, int value, char *buf, size_t size) {
+    remote_ha_range_t r;
+    if (value < 0 || !slider_range(dev, cmd_idx, &r)) return false;
+    double width = r.high - r.low, at = width * value / RF_HA_SLIDER_SCALE;
+    /* as cmd_control_slider_value() on the Hub: half way goes up, and the end of the range is a step too */
+    double on_step = nearest(at / r.step + 1e-9) * r.step;
+    if (on_step > width || width - at <= at - on_step + r.step * 1e-9) on_step = width;
+    remote_ha_range_text(&r, (int)nearest(on_step * RF_HA_SLIDER_SCALE / width), buf, size);
+    return true;
 }
 
 bool remote_ha_room_text(int dev, char *buf, size_t size) {
@@ -357,9 +375,10 @@ void remote_ha_state_frame(const uint8_t *p) {
     int dev = -1;
     for (int i = 0; i < g_rf_device_count && dev < 0; i++)
         if (s_devs[i].is_ha && strncmp(g_rf_devices[i].id, id, 4) == 0 && strlen(g_rf_devices[i].id) <= 4) dev = i;
-    if (dev < 0) return; /* not a Home Assistant device of this remote's push */
+    if (dev < 0) return; /* no device with a page of this remote's push */
     ha_state_t st = STATE_UNKNOWN;
     if (p[4] & 1) {
+        st.assumed = p[24] & RF_HA_STATE_ASSUMED;
         st.power = p[5] > 1 ? -1 : (int8_t)p[5];
         st.level = thousandths(&p[6]);
         st.volume = thousandths(&p[8]);
@@ -400,6 +419,18 @@ int remote_ha_power(int dev) {
 
 bool remote_ha_is_device(int dev) {
     return dev >= 0 && dev < MAX_RF_DEVICES && s_devs[dev].is_ha;
+}
+
+bool remote_ha_is_plugin(int dev) {
+    return remote_ha_is_device(dev) && s_devs[dev].plugin;
+}
+
+bool remote_ha_assumed(int dev) {
+    if (!remote_ha_is_plugin(dev)) return false;
+    pthread_mutex_lock(&s_lock);
+    bool assumed = s_states[dev].assumed;
+    pthread_mutex_unlock(&s_lock);
+    return assumed;
 }
 
 bool remote_ha_own_order(int dev) {
@@ -450,6 +481,10 @@ const char *remote_ha_area(int dev) {
 
 bool remote_ha_away(void) {
     return g_ha_bridge == 0;
+}
+
+bool remote_ha_device_away(int dev) {
+    return remote_ha_away() && !remote_ha_is_plugin(dev);
 }
 
 int remote_ha_flag(int dev, int cmd_idx) {
@@ -670,7 +705,7 @@ static void send_later_due(uint64_t now_ms) {
     if (due) s_later.used = false;
     pthread_mutex_unlock(&s_lock);
     if (!due) return;
-    if (remote_ha_away()) show_notice(tr(STR_HA_AWAY), 3000);
+    if (remote_ha_device_away(dev)) show_notice(tr(STR_HA_AWAY), 3000);
     else if (!remote_ha_send_value(dev, cmd_idx, label, RF_HA_KIND_SLIDER, (unsigned)value))
         show_notice(tr(STR_HA_NOT_SENT), 3000);
     g_screen_dirty = true;
@@ -742,6 +777,7 @@ void remote_ha_save(cJSON *d, int dev) {
     cJSON *ha = cJSON_AddObjectToObject(d, "ha");
     if (!ha) return;
     if (s_devs[dev].own_order) cJSON_AddTrueToObject(ha, "own_order");
+    if (s_devs[dev].plugin) cJSON_AddTrueToObject(ha, "plugin");
     cJSON *k = cJSON_AddArrayToObject(ha, "kinds");
     for (int i = 0; i < s_devs[dev].n; i++) cJSON_AddItemToArray(k, cJSON_CreateNumber(s_devs[dev].kinds[i]));
     cJSON *fl = cJSON_AddArrayToObject(ha, "fields");
@@ -803,6 +839,7 @@ void remote_ha_load(const cJSON *d, int dev) {
     ha_dev_t *hd = &s_devs[dev];
     hd->is_ha = true;
     hd->own_order = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(ha, "own_order"));
+    hd->plugin = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(ha, "plugin"));
     const cJSON *k = NULL;
     cJSON_ArrayForEach(k, cJSON_GetObjectItemCaseSensitive(ha, "kinds")) {
         if (hd->n >= HA_CMDS_MAX) break;

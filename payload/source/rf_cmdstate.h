@@ -1,6 +1,7 @@
 #ifndef RF_CMDSTATE_H
 #define RF_CMDSTATE_H
 
+#include "harmony_limits.h"
 #include "rf_state.h"
 
 #ifdef __cplusplus
@@ -24,7 +25,6 @@ extern "C" {
  * that config.
  */
 
-#define RF_CMDSTATE_MAX_TARGETS 256
 
 typedef struct {
     uint8_t kind;   /* RF_UI_KIND_BUTTON or RF_UI_KIND_DEV_CMD */

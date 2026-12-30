@@ -1,13 +1,17 @@
-import { render, screen, waitFor, within } from '@testing-library/svelte';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { appSnackbar } from '../../../lib/components/snackbar.svelte.js';
 import { routerContext } from '../../../lib/router/context';
 import { createRouter } from '../../../lib/router/router.svelte';
+import { HubError } from '../../../lib/services/http';
+import type { SessionStatus } from '../../../lib/services/session.svelte';
 import { LocalStorageStore } from '../../../lib/services/storage';
 import type {
   HubSnapshot,
   HubUpdateStatus,
+  InstalledPlugin,
+  MarketplacePlugin,
   RfSlot,
   RfStatusEvent,
 } from '../../../lib/services/types';
@@ -34,33 +38,70 @@ const current = (version: string, extra: Partial<HubUpdateStatus> = {}): HubUpda
 });
 const hubOffers = current('4.0.0', { update_available: true, remote_version: '4.1.0' });
 
-async function setup(status: HubUpdateStatus) {
+const remoteNone: RfStatusEvent = {
+  ...rfStatusFixture,
+  slots: [{ ...ultimate, sw_version: '4.1.0', ota_available: false }, companion],
+};
+
+const remoteUsb: RfStatusEvent = {
+  ...rfStatusFixture,
+  slots: [{ ...ultimate, sw_version: '4.0.0', needs_usb: true }, companion],
+};
+const [tvOffer] = marketplaceFixture as [MarketplacePlugin, ...MarketplacePlugin[]];
+const twoOffers: MarketplacePlugin[] = [tvOffer, { ...tvOffer, id: 'demo-tv-2' }];
+const twoInstalled: InstalledPlugin[] = [runningPlugin, { ...runningPlugin, id: 'demo-tv-2' }];
+
+async function setup(
+  status: HubUpdateStatus,
+  {
+    rfStatus = remoteOffered,
+    catalog = marketplaceFixture,
+    checkResult,
+    checkFailure,
+    catalogFailure,
+    session = 'signed-in',
+    installed = [runningPlugin],
+  }: {
+    rfStatus?: RfStatusEvent;
+    catalog?: readonly MarketplacePlugin[];
+    checkResult?: { ok: boolean; update_available: boolean; remote_version: string };
+    checkFailure?: Error;
+    /** The catalog's downloads (`?refresh=1`) fail; the Hub's own copy answers. */
+    catalogFailure?: Error;
+    session?: SessionStatus;
+    installed?: InstalledPlugin[];
+  } = {},
+) {
   const http = mockHubHttp(
     async (path: string): Promise<unknown> => {
       if (path === '/api/update-status') return status;
       if (path === '/api/settings') return hubSettingsFixture;
-      if (path === '/api/plugins') return { ok: true, plugins: [runningPlugin] };
-      if (path.startsWith('/api/plugins/marketplace')) return { marketplace: marketplaceFixture };
+      if (path === '/api/plugins') return { ok: true, plugins: installed };
+      if (path.startsWith('/api/plugins/marketplace')) {
+        if (catalogFailure && path.endsWith('?refresh=1')) throw catalogFailure;
+        return { marketplace: catalog };
+      }
       throw new Error(`unexpected GET ${path}`);
     },
-    async (path: string): Promise<unknown> =>
-      path === '/api/update-check'
-        ? { ok: true, update_available: false, remote_version: status.current_version }
-        : { ok: true },
+    async (path: string): Promise<unknown> => {
+      if (path !== '/api/update-check') return { ok: true };
+      if (checkFailure) throw checkFailure;
+      return (
+        checkResult ?? {
+          ok: true,
+          update_available: false,
+          remote_version: status.current_version,
+        }
+      );
+    },
   );
   const update = new HubUpdate(http, new LocalStorageStore(null), { show: vi.fn() });
   await update.read();
   const hub = {
-    rfStatus: remoteOffered,
-    snapshot: { hub: { hub_name: 'Living room' } } as HubSnapshot,
+    rfStatus,
+    snapshot: { hub: { hub_name: 'Living room', version: status.current_version } } as HubSnapshot,
   };
-  const updates = new Updates(
-    http,
-    update,
-    hub,
-    { status: 'signed-in' },
-    new LocalStorageStore(null),
-  );
+  const updates = new Updates(http, update, hub, { status: session }, new LocalStorageStore(null));
   render(UpdatesScreen, {
     props: { http, hub, update, updates },
     context: routerContext(createRouter()),
@@ -128,6 +169,19 @@ describe('UpdatesScreen', () => {
     expect(one).toHaveBeenLastCalledWith(expect.objectContaining({ key: 'plugin:demo-tv' }));
   });
 
+  it('does not call a remote newer than the Hub up to date', async () => {
+    const newer = { ...ultimate, sw_version: '4.2.0', ota_available: false };
+    await setup(current('4.1.3'), {
+      rfStatus: { ...rfStatusFixture, slots: [newer, companion] },
+    });
+
+    const remotes = group('2 · Remotes');
+    expect(remotes.getByText('Harmony Ultimate · slot 1')).toBeInTheDocument();
+    expect(remotes.getByText(/update the Hub to 4\.2\.0 or later/)).toBeInTheDocument();
+    expect(remotes.queryByText('All remotes are up to date.')).toBeNull();
+    expect(screen.queryByText('Everything is up to date.')).toBeNull();
+  });
+
   it('shows where Update all stopped and offers to carry on', async () => {
     const { updates } = await setup(current('4.1.0'));
     updates.finished = {
@@ -159,9 +213,139 @@ describe('UpdatesScreen', () => {
       group('1 · Hub').getByText(/Development build: pull request #317, commit abc1234/),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Check' }));
-    expect(http.post).toHaveBeenCalledWith('/api/update-check', {});
+    expect(http.post).toHaveBeenCalledWith('/api/update-check', {}, expect.anything());
     expect(http.get).toHaveBeenCalledWith('/api/plugins/marketplace?refresh=1', expect.anything());
+    await waitFor(() =>
+      expect(appSnackbar().current?.message).toBe('Updates available: 1 remote and 1 plugin.'),
+    );
+  });
+
+  it('says on Check what was found and what could not be checked', async () => {
+    const cases: Array<{
+      name: string;
+      options: Parameters<typeof setup>[1];
+      expected: string;
+    }> = [
+      {
+        name: 'zero updates',
+        options: { rfStatus: remoteNone, catalog: [] },
+        expected: 'No update found.',
+      },
+      {
+        name: 'Hub-only update',
+        options: {
+          rfStatus: remoteNone,
+          catalog: [],
+          checkResult: { ok: true, update_available: true, remote_version: 'v4.1.0' },
+        },
+        expected: 'Version 4.1.0 is available.',
+      },
+      {
+        name: 'plugin-only update',
+        options: { rfStatus: remoteNone, catalog: marketplaceFixture },
+        expected: 'Update available: 1 plugin.',
+      },
+      {
+        name: 'remote and plugin updates',
+        options: { rfStatus: remoteOffered, catalog: marketplaceFixture },
+        expected: 'Updates available: 1 remote and 1 plugin.',
+      },
+      {
+        name: 'Hub, remote, and plugin updates',
+        options: {
+          rfStatus: remoteOffered,
+          catalog: marketplaceFixture,
+          checkResult: { ok: true, update_available: true, remote_version: '4.1.0' },
+        },
+        expected: 'Updates available: Hub 4.1.0, 1 remote, and 1 plugin.',
+      },
+      {
+        name: 'Hub and plugin updates',
+        options: {
+          rfStatus: remoteNone,
+          checkResult: { ok: true, update_available: true, remote_version: '4.1.0' },
+        },
+        expected: 'Updates available: Hub 4.1.0 and 1 plugin.',
+      },
+      {
+        name: 'two plugin updates: the plural is the total’s',
+        options: { rfStatus: remoteNone, catalog: twoOffers, installed: twoInstalled },
+        expected: 'Updates available: 2 plugins.',
+      },
+      {
+        name: 'updates that cannot be done from here (USB, sign-in off) do not count',
+        options: { rfStatus: remoteUsb, session: 'open' },
+        expected: 'No update found.',
+      },
+      {
+        name: 'a catalog that could not be downloaded',
+        options: { rfStatus: remoteNone, catalogFailure: new HubError('http', 'no route') },
+        expected: 'The catalogue could not be downloaded: no route',
+      },
+      {
+        name: 'a remote, and a catalog that could not be downloaded',
+        options: { catalogFailure: new HubError('http', 'no route') },
+        expected: 'Update available: 1 remote. The catalogue could not be downloaded: no route',
+      },
+      {
+        name: 'a failed Hub check, with the plugins found',
+        options: { rfStatus: remoteNone, checkFailure: new HubError('http', 'no answer') },
+        expected: 'Update available: 1 plugin. The Hub could not check for updates: no answer',
+      },
+    ];
+
+    for (const testCase of cases) {
+      appSnackbar().clear();
+      await setup(current('4.0.0'), testCase.options);
+      await userEvent.click(screen.getByRole('button', { name: 'Check' }));
+      await waitFor(() => expect(appSnackbar().current?.message).toBe(testCase.expected), {
+        timeout: 2000,
+      });
+      cleanup();
+    }
+  });
+
+  it('checks with the token of a private source', async () => {
+    const { http } = await setup(current('4.1.0'), { rfStatus: remoteNone, catalog: [] });
+    await userEvent.type(screen.getByLabelText('GitHub token'), ' ghp_x ');
+    await userEvent.click(screen.getByRole('button', { name: 'Check' }));
+    expect(http.post).toHaveBeenCalledWith(
+      '/api/update-check',
+      { token: 'ghp_x' },
+      expect.anything(),
+    );
     await waitFor(() => expect(appSnackbar().current?.message).toBe('No update found.'));
+  });
+
+  it('says that the check failed when the Hub could not read its update source', async () => {
+    const failed = 'The Hub could not check for updates: The update source could not be read.';
+    const { http } = await setup(current('4.1.0', { last_check: 1_000 }), {
+      rfStatus: remoteNone,
+      catalog: [],
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Check' }));
+    await waitFor(() => expect(appSnackbar().current?.message).toBe(failed));
+
+    // A Hub that says so itself, in English: its reason is shown for a development channel only.
+    for (const [channel, reason, shown] of [
+      ['stable', 'Could not fetch remote version from https://example.invalid/ota', failed],
+      ['beta', 'Could not fetch remote version from https://example.invalid/ota', failed],
+      [
+        'pr',
+        'No build published for the pr:317 channel',
+        'The Hub could not check for updates: No build published for the pr:317 channel',
+      ],
+    ]) {
+      appSnackbar().clear();
+      vi.mocked(http.post).mockRejectedValueOnce(
+        new HubError('http', reason, {
+          status: 502,
+          data: { ok: false, status: 'source_unread', channel },
+        }),
+      );
+      await userEvent.click(screen.getByRole('button', { name: 'Check' }));
+      await waitFor(() => expect(appSnackbar().current?.message).toBe(shown));
+    }
   });
 
   it('carries on a run kept over the reload once the state it plans from is read', async () => {

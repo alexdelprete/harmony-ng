@@ -6,25 +6,52 @@
  * activity progress overlay after the Hub confirmed the switch).
  *
  * Linked with -Wl,--wrap=fb_present: the request is made while the frame is being presented,
- * as the RF thread would make it.
+ * as the RF thread would make it. The same wrap sees which frames wait for the refresh: those of
+ * a picture or video from the Hub do, a page that only changes does not.
  */
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "remote/remote_state.h"
 #include "remote/remote_ui.h"
 #include "remote/remote_fb.h"
+#include "remote/remote_blob.h"
+#include "remote/remote_picture.h"
 
 static int s_presents;
+static bool s_waited; /* the last frame waited for the refresh */
 
 bool __wrap_fb_present(const uint16_t *frame, bool wait_vsync) {
     (void)frame;
-    (void)wait_vsync;
+    s_waited = wait_vsync;
     s_presents++;
     if (s_presents == 1) g_screen_dirty = true; /* state changed by another thread during the frame */
     return true;
+}
+
+/* A picture as remote_blob.c hands it over, with no JPEG to decode */
+static const remote_blob_kind_t *s_picture;
+void __wrap_remote_blob_register(const remote_blob_kind_t *k) { s_picture = k; }
+bool __wrap_fb_decode_jpeg(const char *path, uint16_t *out) {
+    (void)path;
+    memset(out, 0x55, FB_SIZE);
+    return true;
+}
+
+static bool open_picture(void) {
+    const char *path = "/tmp/test_remote_redraw_picture.jpg";
+    FILE *f = fopen(path, "w");
+    if (!f) return false;
+    fputs("a JPEG", f);
+    fclose(f);
+    remote_picture_init();
+    uint8_t detail = 0;
+    if (!s_picture || s_picture->install(path, &detail) != RF_BLOB_OK) return false;
+    for (int i = 0; !remote_picture_active() && i < 2000; i++) usleep(1000); /* decoded on a thread */
+    return remote_picture_active();
 }
 
 int main(void) {
@@ -52,6 +79,20 @@ int main(void) {
     render_screen();
     if (g_screen_dirty) {
         printf("[-] test_remote_redraw_request: the flag stays set after a frame without a request\n");
+        return 1;
+    }
+    if (s_waited) {
+        printf("[-] test_remote_redraw_request: a page that changes waited for the refresh\n");
+        return 1;
+    }
+    if (!open_picture()) {
+        printf("[-] test_remote_redraw_request: the picture did not open\n");
+        return 1;
+    }
+    g_screen_dirty = true;
+    render_screen();
+    if (!s_waited) {
+        printf("[-] test_remote_redraw_request: a picture did not wait for the refresh\n");
         return 1;
     }
     printf("[+] test_remote_redraw_request: a redraw requested during a frame gets its own frame\n");

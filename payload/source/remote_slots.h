@@ -1,10 +1,12 @@
 #ifndef HARMONY_REMOTE_SLOTS_H
 #define HARMONY_REMOTE_SLOTS_H
 
+#include "harmony_limits.h"
+
 /* RF remote slots of the Hub's CC2544, 1-based. Its pipe table has 6 entries (pipes 0x20..0x25,
  * 0x30..0x35, 0x40..0x45), and stock hal_hub (libhal_get_paired_device_info) reads paired devices
  * 1 to 6. Used by hub_rf and hub_daemon. */
-#define REMOTE_SLOT_MAX 6
+#define REMOTE_SLOT_MAX HARMONY_HARD_REMOTE_SLOT_MAX
 
 /* The key layers of the RF remote slots (rf_keymap.h), for hub_btstack: a Bluetooth remote whose
  * map has "layerSlot" shares one (docs/API.md 6.7) and reads it here at every key, with no
@@ -28,9 +30,7 @@
  * rewrites a larger one compact at its start when it then fits (remote_map_compact.c). Two
  * readers take more on purpose: the map clean-up after a delete and the Home Assistant reference
  * count read up to 512 KB (http_api_devices.c, ha_bridge_daemon.c), so they still clean and count
- * a map over the limit. http_api_remotes.c defines it again; a _Static_assert there against
- * REMOTE_MAP_FILE_MAX_HEADER fails the build when the two differ. */
-#define REMOTE_MAP_FILE_MAX (256 * 1024)
-enum { REMOTE_MAP_FILE_MAX_HEADER = REMOTE_MAP_FILE_MAX };
+ * a map over the limit. The limit is REMOTE_MAP_FILE_MAX (harmony_limits.h), the same on every
+ * storage: every reader above has to load what a save or a restore takes. */
 
 #endif /* HARMONY_REMOTE_SLOTS_H */

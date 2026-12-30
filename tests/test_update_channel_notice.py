@@ -68,7 +68,7 @@ class UpdateCheck(unittest.TestCase):
 
     def run_sh(self, repo_arg: str, cmd: str, tail: str, real_fetch: bool = False) -> str:
         """real_fetch: the script's own download_retry (attempts, waits) over a fake wget that logs
-        each request to <root>/requests, fails once for the URL named in <root>/fail_once, and a
+        each request to <root>/requests, fails once per line of <root>/fail_once (one URL), and a
         sleep that logs to <root>/sleeps. Otherwise download_retry serves a file in one call."""
         r = self.root
         text = SCRIPT.read_text()
@@ -100,8 +100,9 @@ fake_wget() {{
 {serve_cases}
     *) return 1 ;;
   esac
-  if [ -f "{r}/fail_once" ] && [ "$(cat "{r}/fail_once")" = "$_u" ]; then
-    rm -f "{r}/fail_once"
+  if [ -f "{r}/fail_once" ] && [ "$(sed -n 1p "{r}/fail_once")" = "$_u" ]; then
+    sed -i 1d "{r}/fail_once"
+    [ -s "{r}/fail_once" ] || rm -f "{r}/fail_once"
     return 1
   fi
   [ -f "$_s" ] && cp "$_s" "$_o"
@@ -263,38 +264,143 @@ pick_official_branch
         (self.root / "data/harmony/update_channel").write_text("beta\n")
         self.publish(STABLE, "3.5.0")
         self.publish(BETA, "3.6.0")
-        # a v3 branch also has the plain VERSION of the 1.x Hubs: the second try must be v2/VERSION
+        # a v3 branch also has the plain VERSION of the 1.x Hubs: either file may fail once
         (self.serve[BETA] / "VERSION").write_text("1.14.0\n")
-        for cmd, tail in (("check", "do_check"), ("apply", 'echo "$REPO|$PICKED_VER"')):
-            (self.root / "fail_once").write_text(f"{BETA}/v2/VERSION\n")
-            out = self.run_sh("", cmd, tail, real_fetch=True)
-            if cmd == "check":
-                self.assertEqual(json.loads(out.splitlines()[-1])["remote_version"], "3.6.0", out)
-                self.assertIn(f"source={BETA}", (self.root / "data/harmony/update_state.conf").read_text())
-            else:
-                self.assertEqual(out.strip(), f"{BETA}|3.6.0")
+        for failing in ("VERSION", "v2/VERSION"):
+            for cmd, tail in (("check", "do_check"), ("apply", 'echo "$REPO|$PICKED_VER"')):
+                with self.subTest(failing=failing, cmd=cmd):
+                    (self.root / "fail_once").write_text(f"{BETA}/{failing}\n")
+                    out = self.run_sh("", cmd, tail, real_fetch=True)
+                    self.assertFalse((self.root / "fail_once").exists(), "the file was asked for")
+                    if cmd == "check":
+                        self.assertEqual(json.loads(out.splitlines()[-1])["remote_version"], "3.6.0", out)
+                        self.assertIn(f"source={BETA}", (self.root / "data/harmony/update_state.conf").read_text())
+                    else:
+                        self.assertEqual(out.strip(), f"{BETA}|3.6.0")
         self.fetch_log("requests")
         self.fetch_log("sleeps")
-        # cost on beta without ota-beta: v2/VERSION twice and the plain VERSION once, one wait
+        # cost on beta without ota-beta: VERSION twice and v2/VERSION once, one wait
         for f in list((self.serve[BETA]).rglob("*")):
             if f.is_file():
                 f.unlink()
+        (self.serve[STABLE] / "VERSION").write_text("1.14.0\n")
         self.run_sh("", "apply", 'echo "$REPO"', real_fetch=True)
         beta_reqs = [u for u in self.fetch_log("requests") if u.startswith(BETA + "/")]
-        self.assertEqual(beta_reqs, [f"{BETA}/v2/VERSION"] * 2 + [f"{BETA}/VERSION"])
+        self.assertEqual(beta_reqs, [f"{BETA}/VERSION"] * 2 + [f"{BETA}/v2/VERSION"])
         self.assertEqual(len(self.fetch_log("sleeps")), 1)
         # fetch-remote-ota: the followed branch gets the second try, the other one is only compared
         self.publish(STABLE, "3.4.0")
         self.assertEqual(self.run_sh("", "fetch-remote-ota", 'echo "$REPO"', real_fetch=True).strip(), STABLE)
-        beta_reqs = [u for u in self.fetch_log("requests") if u.startswith(BETA + "/")]
-        self.assertEqual(beta_reqs, [f"{BETA}/v2/VERSION"] * 2 + [f"{BETA}/VERSION"])
+        reqs = self.fetch_log("requests")
+        self.assertEqual([u for u in reqs if u.startswith(BETA + "/")], [f"{BETA}/VERSION"] * 2 + [f"{BETA}/v2/VERSION"])
+        self.assertEqual([u for u in reqs if u.startswith(STABLE + "/")], [f"{STABLE}/VERSION", f"{STABLE}/v2/VERSION"])
         self.assertEqual(len(self.fetch_log("sleeps")), 1)
-        stable_reqs = [u for u in self.fetch_log("requests") if u.startswith(STABLE + "/")]
-        self.assertEqual(stable_reqs, [])  # fetch_log was emptied above; STABLE answered at once
+        # the other branch missing: one try of each file, no wait
+        (self.root / "data/harmony/update_channel").unlink()
+        self.publish(STABLE, "3.5.0")
+        self.assertEqual(self.run_sh(STABLE, "fetch-remote-ota", 'echo "$REPO"', real_fetch=True).strip(), STABLE)
+        self.assertEqual([u for u in self.fetch_log("requests") if u.startswith(BETA + "/")],
+                         [f"{BETA}/VERSION", f"{BETA}/v2/VERSION"])
+        self.assertEqual(self.fetch_log("sleeps"), [])
+        (self.root / "data/harmony/update_channel").write_text("beta\n")
         # one failed read of the followed branch, both holding the own version: it stays there
         self.publish(BETA, "3.4.0")
-        (self.root / "fail_once").write_text(f"{BETA}/v2/VERSION\n")
-        self.assertEqual(self.run_sh("", "fetch-remote-ota", 'echo "$REPO"', real_fetch=True).strip(), BETA)
+        (self.serve[BETA] / "VERSION").write_text("1.14.0\n")
+        for failing in ("VERSION", "v2/VERSION"):
+            (self.root / "fail_once").write_text(f"{BETA}/{failing}\n")
+            self.assertEqual(self.run_sh("", "fetch-remote-ota", 'echo "$REPO"', real_fetch=True).strip(), BETA)
+
+    def v4_branch(self, branch: str, version: str, installable: bool = True):
+        """a v4 branch as scripts/publish_ota.py writes it: VERSION and release.json, no v2/"""
+        d = self.serve[branch]
+        if (d / "v2").exists():
+            (d / "v2").rmdir()
+        (d / "VERSION").write_text(version + "\n")
+        (d / "release.json").write_text(json.dumps({"version": version, "ota_installable": installable}))
+
+    def test_a_check_asks_only_for_files_a_v4_branch_has(self):
+        (self.root / "data/harmony/VERSION").write_text("4.1.2\n")
+        self.v4_branch(STABLE, "4.1.3", installable=False)
+        st = json.loads(self.run_sh("", "check", "do_check", real_fetch=True).splitlines()[-1])
+        self.assertEqual((st["remote_version"], st["ota_installable"]), ("4.1.3", False))
+        self.assertEqual(self.fetch_log("requests"), [f"{STABLE}/VERSION", f"{STABLE}/release.json"])
+        (self.root / "data/harmony/update_channel").write_text("beta\n")
+        self.v4_branch(BETA, "4.2.0")
+        st = json.loads(self.run_sh("", "check", "do_check", real_fetch=True).splitlines()[-1])
+        self.assertEqual((st["remote_version"], st["ota_installable"]), ("4.2.0", True))
+        self.assertEqual(self.fetch_log("requests"),
+                         [f"{BETA}/VERSION", f"{STABLE}/VERSION", f"{BETA}/release.json"])
+        self.assertEqual(self.fetch_log("sleeps"), [], "no wait: nothing was missing")
+
+    def test_a_check_tries_version_three_times_and_reads_no_branch_twice(self):
+        (self.root / "data/harmony/VERSION").write_text("4.1.2\n")
+        self.v4_branch(STABLE, "4.1.3")
+        (self.root / "fail_once").write_text(f"{STABLE}/VERSION\n" * 2)
+        out = self.run_sh("", "check", "do_check", real_fetch=True)
+        self.assertEqual(json.loads(out.splitlines()[-1])["remote_version"], "4.1.3")
+        self.assertEqual(self.fetch_log("requests"), [f"{STABLE}/VERSION"] * 3 + [f"{STABLE}/release.json"])
+        self.assertEqual(len(self.fetch_log("sleeps")), 2)
+        # beta, nothing answers: each branch once with its tries, then the GitHub releases
+        (self.root / "data/harmony/update_channel").write_text("beta\n")
+        for f in ("VERSION", "release.json"):
+            (self.serve[STABLE] / f).unlink()
+        out = self.run_sh("", "check", "do_check || echo failed", real_fetch=True).splitlines()
+        self.assertEqual((json.loads(out[-2])["ok"], out[-1]), (False, "failed"))
+        reqs = self.fetch_log("requests")
+        self.assertEqual(reqs[:7], [f"{BETA}/VERSION"] * 2 + [f"{BETA}/v2/VERSION"]
+                         + [f"{STABLE}/VERSION"] * 3 + [f"{STABLE}/v2/VERSION"])
+        self.assertEqual([u.split("/")[2] for u in reqs[7:]], ["raw.githubusercontent.com", "api.github.com", "api.github.com"])
+
+    def test_an_unread_release_notice(self):
+        (self.root / "data/harmony/VERSION").write_text("4.1.2\n")
+        self.v4_branch(STABLE, "4.1.3", installable=False)
+        fails = self.root / "fail_once"
+
+        def installable():
+            out = self.run_sh("", "check", "do_check", real_fetch=True)
+            self.assertFalse(fails.exists(), "each failure was used")
+            return json.loads(out.splitlines()[-1])["ota_installable"]
+
+        # two failed reads: the third one counts
+        fails.write_text(f"{STABLE}/release.json\n" * 2)
+        self.assertFalse(installable())
+        self.assertEqual(self.fetch_log("requests"), [f"{STABLE}/VERSION"] + [f"{STABLE}/release.json"] * 3)
+        # never read: what the last check found for this version of this source stays
+        fails.write_text(f"{STABLE}/release.json\n" * 3)
+        self.assertFalse(installable())
+        self.assertIn("ota_installable=0", (self.root / "data/harmony/update_state.conf").read_text())
+        # of another version, or of another source: it says nothing
+        (self.serve[STABLE] / "VERSION").write_text("4.1.4\n")
+        fails.write_text(f"{STABLE}/release.json\n" * 3)
+        self.assertTrue(installable())
+        conf = self.root / "data/harmony/update_state.conf"
+        conf.write_text(f"remote_version=4.1.4\nsource={BETA}\nota_installable=0\n")
+        fails.write_text(f"{STABLE}/release.json\n" * 3)
+        self.assertTrue(installable())
+        # read again: the notice decides, not the last check
+        conf.write_text(f"remote_version=4.1.4\nsource={STABLE}\nota_installable=0\n")
+        (self.serve[STABLE] / "release.json").write_text('{"version": "4.1.4", "ota_installable": true}')
+        self.assertTrue(installable())
+
+    def test_a_v3_branch_names_its_release_in_v2(self):
+        # ota4 before its first v4 release: VERSION 1.14.0 for the 1.x Hubs, the release in v2/VERSION
+        (self.root / "data/harmony/VERSION").write_text("4.0.0\n")
+        (self.root / "data/harmony/update_channel").write_text("beta\n")
+        self.publish(STABLE, "4.0.1")
+        (self.serve[STABLE] / "VERSION").write_text("1.14.0\n")
+        self.v4_branch(BETA, "4.0.0")
+        out = self.run_sh("", "check", "do_check", real_fetch=True)
+        self.assertEqual(json.loads(out.splitlines()[-1])["remote_version"], "4.0.1")
+        self.fetch_log("requests")
+        # only VERSION_V2 (a source without v2/)
+        (self.serve[STABLE] / "v2" / "VERSION").rename(self.serve[STABLE] / "VERSION_V2")
+        self.assertEqual(self.run_sh("", "check", f'source_version "{STABLE}"', real_fetch=True).strip(), "4.0.1")
+        # a source that names 1.x only: said as it is, no newer release for this Hub
+        (self.serve[STABLE] / "VERSION_V2").unlink()
+        self.assertEqual(self.run_sh("", "check", f'source_version "{STABLE}"', real_fetch=True).strip(), "1.14.0")
+        # nothing at all
+        (self.serve[STABLE] / "VERSION").unlink()
+        self.assertEqual(self.run_sh("", "check", f'source_version "{STABLE}"', real_fetch=True).strip(), "")
 
     def test_stable_channel_never_sees_beta(self):
         self.publish(STABLE, "3.4.0")

@@ -6,6 +6,7 @@
   import ListGroup from '../../../lib/components/ListGroup.svelte';
   import ListRow from '../../../lib/components/ListRow.svelte';
   import SectionLabel from '../../../lib/components/SectionLabel.svelte';
+  import SwitchRow from '../../../lib/components/SwitchRow.svelte';
   import { appSnackbar, type SnackbarService } from '../../../lib/components/snackbar.svelte.js';
   import { t } from '../../../lib/i18n/index.svelte';
   import { appHubHttp, appInventory } from '../../../lib/services/app-hub';
@@ -14,13 +15,16 @@
     connectBtHost,
     disconnectBtHost,
     forgetBtHost,
+    getBtSettings,
     getBtStatus,
     linkBtDevice,
+    saveBtSettings,
     sendBtPin,
     startBtPairing,
     stopBtPairing,
     type BluetoothHttp,
   } from '../../../lib/services/bluetooth';
+  import { hubUnreachable } from '../../../lib/services/http';
   import { getHub, type HubStore } from '../../../lib/services/hub.svelte';
   import type { InventoryStore } from '../../../lib/services/inventory.svelte';
   import type { BtHost, BtPage, BtPairingRequest, BtStatus } from '../../../lib/services/types';
@@ -56,6 +60,10 @@
   }: Props = $props();
 
   let status = $state.raw<BtStatus | null>(null);
+  let disableSniff = $state<boolean | null>(null);
+  let savingSettings = $state(false);
+  /** The Hub answered whether it has the setting: an older one (404) keeps the switch hidden. */
+  let settingsKnown = false;
   let forgetting = $state<BtHost | null>(null);
   let reads = 0;
 
@@ -89,6 +97,7 @@
   /** Reads the status; only Refresh says when that fails, the connection banner covers the rest. */
   async function refresh(report = false): Promise<void> {
     const read = ++reads;
+    if (!settingsKnown) void loadSettings();
     try {
       const next = await getBtStatus(http);
       if (read === reads) show(next);
@@ -169,6 +178,35 @@
     await inventory.load();
   }
 
+  async function loadSettings(): Promise<void> {
+    try {
+      const next = await getBtSettings(http);
+      settingsKnown = true;
+      if (typeof next?.disable_sniff === 'boolean') disableSniff = next.disable_sniff;
+    } catch (error) {
+      // no answer is not an older Hub: the next read of the page asks again
+      settingsKnown = !hubUnreachable(error);
+    }
+  }
+
+  async function toggleDisableSniff(next: boolean): Promise<void> {
+    const previous = disableSniff;
+    disableSniff = next;
+    savingSettings = true;
+    try {
+      const saved = await saveBtSettings(http, { disable_sniff: next });
+      disableSniff = typeof saved?.disable_sniff === 'boolean' ? saved.disable_sniff : next;
+      snackbar.show(
+        t(saved?.applied === false ? 'bt.disable_sniff_pending' : 'bt.disable_sniff_saved'),
+      );
+    } catch (error) {
+      disableSniff = previous;
+      fail(error);
+    } finally {
+      savingSettings = false;
+    }
+  }
+
   onMount(() => void refresh());
 </script>
 
@@ -215,6 +253,19 @@
 </div>
 
 <BtAdaptersSection {http} {snackbar} />
+
+{#if disableSniff !== null}
+  <SectionLabel label={t('bt.options')} id="bt-options" />
+  <ListGroup labelledby="bt-options">
+    <SwitchRow
+      label={t('bt.disable_sniff')}
+      description={t('bt.disable_sniff_hint')}
+      checked={disableSniff}
+      disabled={savingSettings}
+      onchange={(next) => void toggleDisableSniff(next)}
+    />
+  </ListGroup>
+{/if}
 
 <SectionLabel label={t('bt.pairing')} id="bt-pairing" />
 <BtPairingForm

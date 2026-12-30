@@ -102,9 +102,11 @@ the running card; text on primary, on primary container and on the power contain
 5.8:1; `--live`, `--warning` and `--error` as text on a card are above 5:1. `--outline` on
 canvas is 4.1:1 (dark) and 4.5:1 (light), enough for borders, not used for text.
 
-Targets: at least 4.5:1 for text, 3:1 for borders and marks. A theme imported from a file is checked
-against them before it is applied, on the pairs the app draws (`theme-contrast.ts`, which Dark and
-Light pass). Below a target the app names the parts that are hard to read, and the user decides.
+Targets: at least 4.5:1 for text, 3:1 for borders and marks. A theme imported from a file, or a
+plugin's theme picked in the list, is checked against them before it is applied, on the pairs the app
+draws (`theme-contrast.ts`, which Dark and Light pass). Below a target the app names the parts that
+are hard to read, and the user decides. A theme already chosen is not checked again, neither at
+start-up nor when its plugin is updated.
 
 ### 3.2 Rules
 
@@ -482,6 +484,10 @@ sent with that device's "It's off".
   (`docs/API.md` 3.12) lists the devices this one works together with, each with Remove; "Link a
   device" opens a sheet to tick them, which says why one cannot be ticked: it has 16 links, or this
   device has. A line says that a link only shares the state and never switches anything.
+  While a device with infrared volume commands has the default key repeat ("Frames after the first"
+  at 3, "Step once per hold" off), a line under those two settings asks whether the volume jumps,
+  with "Try these settings": a click sets them to 0 and on in the form, and nothing is stored before
+  Save. The line says the drawback: a press is then a single frame, lost if the device misses it.
 - **Tools:** IR lab (send and compare codes), Send all (walk a command list with a gap, stop
   any time), capture monitor.
 
@@ -497,12 +503,12 @@ A list of groups; each row has an icon tile, a title, one line of status and a c
 | Bluetooth | "2 hosts connected" | hosts with state, connect, disconnect, pair, forget; default host |
 | Integrations | "MQTT connected · Home Assistant" | MQTT broker and discovery; Logitech-compatible mode; API tokens for integrations |
 | Network | "Wi-Fi · 192.168.1.20" | Wi-Fi, Ethernet, discovery (mDNS) |
-| Plugins | "3 installed" | Installed, Marketplace (an update is a link to Updates), Repositories |
+| Plugins | "3 installed" | Installed, Marketplace (in both, an update is a link to Updates), Repositories |
 | Users and access | "Sign-in required" | users, roles, tokens, sign-in on or off |
 | Backup | "Last backup 3 days ago" | download, restore, rolling backups |
 | System | "Uptime 4 d · 2 MB free" | status, storage, services, logs, reboot |
 | Hubs | "Living room" | known Hubs, discover, switch (wrapped apps and multi-Hub users) |
-| App | theme, language | theme (system, dark, light, Signature, then the Hub's app theme plugins and one theme imported from a file, docs/PLUGINS.md), language, phone home screen, control layout, about (version, licences, support, legacy web UI); haptics once the native shell offers them |
+| App | theme, language | theme (system, dark, light, Signature, then the Hub's app theme plugins and one theme imported from a file, docs/PLUGINS.md), language, phone home screen, control layout, about (version, licences, support); haptics once the native shell offers them |
 
 **The remotes' page** ("Edit remotes", `#/settings/remotes/<slot>/buttons/<activity>`): one tab per
 paired remote, the Bluetooth remote's included, which keeps the activity. Each has a remote icon, so
@@ -568,8 +574,8 @@ which fill the page until Save (`BUTTON_EDITING_DESIGN.md` 4.5).
   last seen; asleep is normal, not an error.
 - **Bluetooth host:** connected, connecting, not connected, pairing.
 - **MQTT, plugins:** one status word each in their Settings row.
-- **Updates:** how many wait, in the Updates row; the plugins count once the Updates screen has
-  read their catalog, which the Hub downloads from the internet (16).
+- **Updates:** how many wait, in the Updates row; the plugins count once the Updates screen or
+  the Marketplace has read their catalog, which the Hub downloads from the internet (16).
 - Everything above updates from the event stream while the screen is open.
 
 ## 10. Behaviour
@@ -745,8 +751,9 @@ need USB or SSH and exist only in the desktop app.
 
 - Everything the web app needs is on the Hub: one page, its scripts and stylesheets,
   icons inline. Targets, compressed and checked on every change: under 250 KiB for the first
-  load (the page, what it loads and one language), under 850 KiB for the whole app with
-  every translation, which the Hub stores gzipped on its flash.
+  load (the page, what it loads and one language), under 1,024 KiB (1 MiB) for the whole app with
+  every translation, which the Hub stores gzipped on its flash (raised from 850 KiB after retiring
+  the legacy UI and keeping only used stock icons; capped for 32 MB Hub `/tmp` update headroom).
 - A visit loads one language, asked for once the app's script runs: one more round trip before
   the first screen, in English too, for a smaller first load in every language.
 - Views load on demand; the Remote tab is usable before the Settings code is loaded.
@@ -770,9 +777,8 @@ need USB or SSH and exist only in the desktop app.
    Python scripts into the Rust library one at a time, each tested on a Hub and a remote before
    its script is retired.
 
-The new app is the Hub's default web UI: `/` is redirected to `/app/`. The legacy web UI stays
-at `/index.html` (and at `/` on a Hub without the app) until the new app has every function it
-has, then it is retired.
+The new app is the Hub's default web UI: `/` is redirected to `/app/`, and so
+is `/index.html`, the address of the old web UI, which is retired.
 
 ## 18. Do and don't
 

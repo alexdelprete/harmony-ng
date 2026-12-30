@@ -1,6 +1,7 @@
 /* Encrypted configuration backups to a secret GitHub gist: the thread, the private settings file
  * and the calls to GitHub through hub_fetch (TLS and the sealing are hub_fetch's: hub_daemon carries
  * no BearSSL). The rules are in backup_gist.c; docs/API.md 9.3. */
+#include "harmony_limits.h"
 #include "backup_gist_daemon.h"
 
 #include <fcntl.h>
@@ -22,7 +23,6 @@
 
 #define GITHUB_API "https://api.github.com"
 #define GIST_RAW "https://gist.githubusercontent.com"
-#define GIST_FILE_MAX (3 * 1024 * 1024)       /* a sealed backup as hub_fetch takes it, with room */
 #define GIST_ANSWER_MAX 65536                 /* the start of an answer (gist_scan_field) */
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;

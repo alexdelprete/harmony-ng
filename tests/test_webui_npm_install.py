@@ -47,8 +47,8 @@ class FakeNpm:
 class EnsureNodeModulesTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.app = pathlib.Path(self.tmp.name) / "android-app"
-        self.app.mkdir()
+        self.app = pathlib.Path(self.tmp.name) / "app" / "ui"
+        self.app.mkdir(parents=True)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -151,11 +151,11 @@ class EnsureNodeModulesTest(unittest.TestCase):
 
 
 class DeployHubTest(unittest.TestCase):
-    def test_deploy_hub_builds_through_build_ui(self):
-        """deploy_hub.py builds with build_webui.build_ui(), which installs before building (the
+    def test_deploy_hub_builds_through_build_webui(self):
+        """deploy_hub.py builds with build_webui.build_app(), which installs before building (the
         tests above), and runs no npm build of its own"""
         source = (REPO_DIR / "build" / "deploy_hub.py").read_text()
-        self.assertIn("build_webui.build_ui(ui_src_dir", source, "deploy_hub.py does not build with build_ui()")
+        self.assertIn("build_webui.build_app(", source, "deploy_hub.py does not build with build_app()")
         self.assertNotIn('"run", "build"]', source, "deploy_hub.py runs its own npm build")
 
 

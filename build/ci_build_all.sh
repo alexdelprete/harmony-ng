@@ -29,19 +29,15 @@ case "${DEV_OUT:-}" in
 esac
 export HARMONY_BUILD_KIND HARMONY_BUILD_REF
 
-# 1. The version everywhere the build reads it (VERSION, harmony_version.h, the web UI, the
-# OpenAPI document): the release tool's own sync. package.json and its lock stay as they are, so
-# npm ci sees the tree unchanged (no APK is built).
+# 1. The version everywhere the build reads it (VERSION, harmony_version.h, the
+# OpenAPI document): the release tool's own sync.
 printf '%s\n' "$DEV_VERSION" > VERSION
 python3 scripts/bump_version.py --sync
-git checkout -- android-app/package.json android-app/package-lock.json android-app/android/app/build.gradle 2>/dev/null || true
 
-# 2. Web UI with the remote screen renderer (WebAssembly), then the new app (/app/), as
-# release.yml builds them
-tools/remote_render/build.sh --wasm android-app/public/assets
-(cd android-app && npm ci && npm run build)
-mkdir -p payload/www
-cp -rf android-app/dist/* payload/www/
+# 2. Remote screen renderer (WebAssembly) and themes into payload/www/assets/, then the web app (/app/)
+mkdir -p payload/www/assets
+tools/remote_render/build.sh --wasm payload/www/assets
+python3 tools/remote_render/build_theme.py --tar payload/www/assets/themes
 python3 build/gzip_assets.py payload/www
 python3 build/build_webui.py --app-only
 

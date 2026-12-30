@@ -80,6 +80,12 @@
         {/each}
       </ul>
     {/if}
+    {#if phase.phase === 'done' && phase.overLimits.length > 0}
+      <Banner tone="warning" message={t('backup.restored_over_limits')} />
+      <ul class="lines">
+        {#each phase.overLimits as line, i (i)}<li class="line">{line}</li>{/each}
+      </ul>
+    {/if}
     {#if phase.phase === 'done' && phase.secrets}
       {@const secrets = phase.secrets}
       {#if secrets.missing.length > 0}

@@ -1,4 +1,5 @@
-/* Home Assistant devices from the Hub (docs/HARMONY_RF_PROTOCOL.md 5.3): their command kinds,
+/* Home Assistant devices, and plugin devices with sliders or selects, from the Hub
+ * (docs/HARMONY_RF_PROTOCOL.md 5.3): their command kinds,
  * state fields, group, area, long labels and select options (RF_MSG_HA_DEVICE, RF_MSG_HA_TEXT),
  * the bridge's state (RF_MSG_HA_BRIDGE), the devices' states (RF_MSG_HA_STATE) and the values a
  * device page sends (RF_MSG_HA_VALUE). */
@@ -28,7 +29,11 @@ void remote_ha_text_frame(const uint8_t *payload);
 void remote_ha_bridge_frame(const uint8_t *payload);
 void remote_ha_state_frame(const uint8_t *payload);
 
+/* The Hub sent a page for the device: a Home Assistant one, or a plugin's (remote_ha_is_plugin()) */
 bool remote_ha_is_device(int dev);
+/* The page is a plugin's (RF_HA_DEV_PLUGIN): the device is listed with the other devices, and the
+ * Home Assistant bridge has nothing to do with it */
+bool remote_ha_is_plugin(int dev);
 /* The device's page has an order chosen on the Hub (RF_HA_DEV_OWN_ORDER) */
 bool remote_ha_own_order(int dev);
 /* RF_HA_KIND_* of the device's command at the Hub's command index; a button on another device */
@@ -41,6 +46,8 @@ const char *remote_ha_group(int dev);
 const char *remote_ha_area(int dev);
 /* The Home Assistant devices are greyed: the Hub said the bridge is away */
 bool remote_ha_away(void);
+/* The same for one device: never a plugin's */
+bool remote_ha_device_away(int dev);
 /* The icon chosen on the Hub for a Home Assistant level (rf_ha_icon_index; 0 the "Home
  * Assistant" row): a stock icon id, a custom one (0x8000 set), 0 none (RF_MSG_HA_BRIDGE) */
 uint16_t remote_ha_icon(int idx);
@@ -51,6 +58,8 @@ bool remote_ha_sendable(int dev, int cmd_idx);
 /* The RF_MSG_HA_STATE field the command shows (RF_HA_FIELD_*) */
 uint8_t remote_ha_field(int dev, int cmd_idx);
 
+/* The values shown are assumed: a plugin sent them, the device never confirmed them */
+bool remote_ha_assumed(int dev);
 /* The device's power as the Hub last told it (RF_MSG_HA_STATE): 1 on, 0 off, -1 not known */
 int remote_ha_power(int dev);
 /* What a button or a switch shows: its field (power, muted) 1 or 0, -1 none or not known */
@@ -69,6 +78,9 @@ typedef struct {
 } remote_ha_range_t;
 /* False for any other command */
 bool remote_ha_range(int dev, int cmd_idx, remote_ha_range_t *r);
+/* The value of any other slider with a range, one that shows no state (a plugin's), as text on the
+ * nearest step, as the Hub sends it on; false for one in percent */
+bool remote_ha_unit_text(int dev, int cmd_idx, int value, char *buf, size_t size);
 /* The value (0..1000) one step up (way 1) or down (-1) from one: the next multiple of the step from
  * the range's start, at most its ends */
 int remote_ha_range_step(const remote_ha_range_t *r, int value, int way);

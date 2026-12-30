@@ -365,8 +365,8 @@ compact JSON, with names of 10 to 15 characters:
 | The same, on plugin commands of combined devices (three more fields per button) | about 10600 |
 | Legacy, its 40 places filled | about 4800, 7800 on such devices |
 
-The Hub runs up to 24 activities. With a full legacy layout for each, 24 ordinary new records make
-about 167000 bytes in all, which fits. 24 full ones make about 270000, which does not: the limit is
+The Hub runs up to 32 activities. With a full legacy layout for each, 32 ordinary new records make
+about 223000 bytes in all, which fits. 24 full ones make about 270000, which does not: the limit is
 then at 23 activities, or 14 on combined devices. The layouts of devices, legacy ones today and
 `web_device_<id>` later, take from the same room. So the limit is far for most Hubs, but it can be
 reached.

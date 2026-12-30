@@ -4,34 +4,23 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "cJSON.h"
+#include "harmony_limits.h"
 
-#ifndef MAX_HTTP_USERS
-#define MAX_HTTP_USERS 16
-#endif
+/* MAX_HTTP_USERS, MAX_AUTH_SESSIONS, HTTP_TOKENS_* live in harmony_limits.h. */
 #define MAX_USERNAME_LEN 64
 #define MAX_PASSWORD_LEN 64
-#define MAX_PASSWORD_BYTES 128 /* compute_ha1 hashes "user:realm:password" from a 256-byte buffer */
-#ifndef MAX_AUTH_SESSIONS
-#define MAX_AUTH_SESSIONS 32
-#endif
+#define MAX_PASSWORD_BYTES HARMONY_HARD_PASSWORD_BYTES /* compute_ha1 hashes "user:realm:password" from a 256-byte buffer */
 #define AUTH_SESSION_TTL 86400  /* 24 hours */
 #define HARMONY_AUTH_REALM "Harmony Hub"
 
 #define HARMONY_USERS_JSON "/data/harmony/config/users.json"
 #define HARMONY_AUTH_CONF  "/data/harmony/webui_auth.conf"
 #define HARMONY_TOKENS_JSON "/data/harmony/config/tokens.json"
-/* Personal access tokens: at most this many in all, and per operator (role user) account. One
- * entry is about 350 bytes in the file, so the list stays far below HTTP_TOKENS_FILE_MAX, the
- * size every reader accepts. */
-#define HTTP_TOKENS_MAX 64
-#define HTTP_TOKENS_PER_OPERATOR 10
-#define HTTP_TOKENS_FILE_MAX 65536
 /* Where POST /api/auth/tokens-reset moves an unreadable token file */
 #define HTTP_TOKENS_JSON_BAD "/data/harmony/config/tokens.json.bad"
 /* A request waits at most this long for the token file lock (503 after) */
 #define HTTP_TOKENS_LOCK_WAIT_MS 3000
-/* Token creates and deletes per operator account and minute (429 after) */
-#define HTTP_TOKENS_WRITES_PER_MIN 30
+/* Token creates and deletes per operator account and minute (429 after) (HTTP_TOKENS_WRITES_PER_MIN, harmony_limits.h) */
 /* The 500 text for a token file that cannot be read */
 #define HTTP_TOKENS_UNREADABLE_MSG "config/tokens.json cannot be read (cut, or larger than 64 KB) and was left unchanged; " \
     "an admin can move it aside with POST /api/auth/tokens-reset (every access token then has to be created again)"

@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "harmony_limits.h"
 #include "http_api_devices.h"
 #include <errno.h>
 #include "hub_cmd.h"
@@ -9,15 +10,18 @@
 #include "resource_cache.h"
 #include "hw_action.h"
 #include "hw_macro.h"
+#include "sequence_store.h"
 #include "bt_script.h"
 #include "ha_command.h"
 #include "ir_i2s.h"
 #include "ir_encoder.h"
 #include "config_sanitize.h"
 #include "utf8_cut.h"
+#include "cmd_control.h"
 #include "cmd_range.h"
 #include "cmd_ir_alt.h"
 #include "cmd_icon.h"
+#include "plugin_command.h"
 #include "plugin_mgr.h"
 #include "plugin_ipc.h"
 #include "net_device.h"
@@ -33,6 +37,7 @@
 #include "remote_slots.h"
 #include "ha_bridge.h"
 #include "ha_catalog.h"
+#include "media_control.h"
 #include "device_combine.h"
 #include "rf_proto.h"
 
@@ -493,8 +498,7 @@ static int device_delay_fields_in_range(const cJSON *p) {
 }
 
 /* Device references: what still uses a device, so that a delete can be refused (a deleted device
- * left its steps, key bindings and trigger behind, and they were skipped in silence). */
-#define DEVICE_USER_KEYS_MAX 32
+ * left its steps, key bindings and trigger behind, and they were skipped in silence). (DEVICE_USER_KEYS_MAX, harmony_limits.h) */
 
 /* j (string or number) names the device id */
 static int names_device(const cJSON *j, const char *dev_id) {
@@ -801,7 +805,11 @@ static int device_config_users(const char *dev_id, cJSON *users) {
                 cJSON_ArrayForEach(e, f) if (names_device(e, dev_id)) used = 1;
             } else if (cJSON_IsObject(f) || cJSON_IsArray(f)) {
                 used = tree_uses_device(f, dev_id);
-            } else if (strcmp(f->string, "deviceId") == 0) {
+            } else if (strcmp(f->string, "deviceId") == 0
+#if HARMONY_NOW_PLAYING_V2
+                       || strcmp(f->string, "mediaDevice") == 0
+#endif
+                       ) {
                 used = names_device(f, dev_id);
             }
             if (used) cJSON_AddItemToArray(fields, cJSON_CreateString(f->string));
@@ -821,6 +829,7 @@ static int device_config_users(const char *dev_id, cJSON *users) {
         cJSON_AddItemToArray(users, u);
     }
     cJSON_Delete(acts_root);
+    sequence_store_device_users(dev_id, users);
     return 1;
 }
 
@@ -992,34 +1001,130 @@ int remote_maps_drop_section(const char *section, const char *id) {
 
 static pthread_mutex_t s_capture_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/* The fields of a plugin's slider or select for a device's command, from the manifest; NULL for
+ * every other command. The caller deletes them */
+static cJSON *command_control_fields(const cJSON *dev, const cJSON *cmd) {
+    char plugin_id[64], code[256];
+    if (!plugin_command_code(dev, cmd, plugin_id, sizeof(plugin_id), code, sizeof(code))) return NULL;
+    return plugin_mgr_control_fields(plugin_id, code);
+}
+
+static int device_has_controls(const cJSON *dev) {
+    const cJSON *cmd = NULL;
+    cJSON_ArrayForEach(cmd, cJSON_GetObjectItemCaseSensitive(dev, "commands")) {
+        cJSON *fields = command_control_fields(dev, cmd);
+        cJSON_Delete(fields);
+        if (fields) return 1;
+    }
+    return 0;
+}
+
+static int devices_have_controls(const cJSON *root) {
+    const cJSON *dev = NULL;
+    cJSON_ArrayForEach(dev, cJSON_GetObjectItemCaseSensitive(root, "devices")) {
+        if (device_has_controls(dev)) return 1;
+    }
+    return 0;
+}
+
+/* 1 when name is a field of a slider or select */
+static int is_control_field(const char *name) {
+    for (size_t f = 0; cmd_control_field_name(f); f++) {
+        if (strcmp(cmd_control_field_name(f), name) == 0) return 1;
+    }
+    return 0;
+}
+
+/* A new object with references to the command's stored fields and the manifest's fields added. A
+ * "range" an older version stored is left out. Takes fields; NULL when out of memory */
+static cJSON *command_with_controls(const cJSON *cmd, cJSON *fields) {
+    cJSON *out = cJSON_CreateObject();
+    int ok = out != NULL;
+    const cJSON *item = NULL;
+    cJSON_ArrayForEach(item, cmd) {
+        if (ok && item->string && !is_control_field(item->string))
+            ok = cJSON_AddItemReferenceToObject(out, item->string, (cJSON *)item);
+    }
+    for (size_t f = 0; ok && cmd_control_field_name(f); f++) {
+        cJSON *field = cJSON_DetachItemFromObjectCaseSensitive(fields, cmd_control_field_name(f));
+        if (field) ok = cJSON_AddItemToObject(out, cmd_control_field_name(f), field);
+    }
+    cJSON_Delete(fields);
+    if (ok) return out;
+    cJSON_Delete(out);
+    return NULL;
+}
+
+/* The same for the device: references, with its sliders and selects as command_with_controls() */
+static cJSON *device_with_controls(const cJSON *dev) {
+    cJSON *out = cJSON_CreateObject();
+    int ok = out != NULL;
+    const cJSON *item = NULL;
+    cJSON_ArrayForEach(item, dev) {
+        if (!ok || !item->string) continue;
+        if (strcmp(item->string, "commands") != 0) {
+            ok = cJSON_AddItemReferenceToObject(out, item->string, (cJSON *)item);
+            continue;
+        }
+        cJSON *commands = cJSON_AddArrayToObject(out, "commands");
+        ok = commands != NULL;
+        const cJSON *cmd = NULL;
+        cJSON_ArrayForEach(cmd, item) {
+            if (!ok) break;
+            cJSON *fields = command_control_fields(dev, cmd);
+            ok = fields ? cJSON_AddItemToArray(commands, command_with_controls(cmd, fields))
+                        : cJSON_AddItemReferenceToArray(commands, (cJSON *)cmd);
+        }
+    }
+    if (ok) return out;
+    cJSON_Delete(out);
+    return NULL;
+}
+
+/* Puts the devices with sliders or selects in place of their references in view, a tree of
+ * config_devices_with_input_views(). 0 when out of memory */
+static int view_add_controls(cJSON *view) {
+    cJSON *devs = cJSON_GetObjectItemCaseSensitive(view, "devices");
+    cJSON *next = NULL;
+    for (cJSON *dev = devs ? devs->child : NULL; dev; dev = next) {
+        next = dev->next;
+        if (!device_has_controls(dev)) continue;
+        cJSON *with_controls = device_with_controls(dev);
+        if (!with_controls) return 0;
+        cJSON_ReplaceItemViaPointer(devs, dev, with_controls);
+    }
+    return 1;
+}
+
 /* The device list without the credentials of HTTP devices (net_device.h), with the input list of
- * each HomeAssistant device that has one (3.1, taken from its input select: it is not stored). The
- * shared tree is printed as it is when neither applies; with views only, a tree of references to
- * it (no copy); with credentials to hide, a copy is changed. */
+ * each HomeAssistant device that has one (3.1, taken from its input select: it is not stored) and
+ * the fields of a plugin's sliders and selects (3.1, from its manifest: not stored either). The
+ * shared tree is printed as it is when none applies; with credentials to hide, a copy is changed;
+ * the added fields are in a tree of references to it (no further copy). */
 static void send_devices_masked(int client_fd, const cJSON *root) {
     int secrets = config_devices_have_secrets(root);
-    if (!secrets && !config_devices_have_input_views(root)) {
-        send_cjson_resp(client_fd, 200, (cJSON *)root); /* printed only */
-        return;
-    }
-    if (!secrets) { /* views only: references to the shared tree, no copy */
-        cJSON *view = config_devices_with_input_views(root);
-        if (!view) {
-            send_json_error(client_fd, 500, "Out of memory");
-            return;
+    int controls = devices_have_controls(root);
+    int inputs = config_devices_have_input_views(root);
+    cJSON *copy = NULL, *view = NULL;
+    const cJSON *list = root;
+    int ok = 1;
+    if (secrets) {
+        copy = cJSON_Duplicate(root, 1);
+        ok = copy != NULL;
+        if (ok) {
+            config_mask_device_secrets(copy);
+            config_devices_add_input_views(copy);
         }
-        send_cjson_resp(client_fd, 200, view);
-        cJSON_Delete(view);
-        return;
+        list = copy;
     }
-    cJSON *copy = cJSON_Duplicate(root, 1);
-    if (!copy) {
-        send_json_error(client_fd, 500, "Out of memory");
-        return;
+    if (ok && (controls || (inputs && !secrets))) { /* references to list, no copy */
+        view = config_devices_with_input_views(list);
+        ok = view && (!controls || view_add_controls(view));
+        list = view;
     }
-    config_mask_device_secrets(copy);
-    config_devices_add_input_views(copy);
-    send_cjson_resp(client_fd, 200, copy);
+    if (ok) send_cjson_resp(client_fd, 200, (cJSON *)list); /* printed only */
+    else send_json_error(client_fd, 500, "Out of memory");
+    cJSON_Delete(view); /* before copy, which it points into */
     cJSON_Delete(copy);
 }
 
@@ -1540,9 +1645,11 @@ int http_api_devices_handle(int client_fd, const char *method, const char *clean
                 close(client_fd);
                 return 1;
             }
-            /* a value that is not an integer, sent to no Home Assistant command (an unknown device
-             * or command too): 400 as before 12.4, nothing went out */
-            if (bad_value && rc != 0 && hw_send_result_http(rc, NULL) == 0) {
+            /* a value that is not an integer, sent to a command that takes none (an unknown device
+             * or command too): 400 as before 12.4, nothing went out. For a slider or select the
+             * value was good, and the send failed for another reason */
+            if (bad_value && rc != 0 && hw_send_result_http(rc, NULL) == 0 &&
+                hw_device_command_needs_value_ref(dev_id, 0, cmd_id, cmd_name, cmd_tr, cmd_plug) != 2) {
                 send_json_error(client_fd, 400, "value must be an integer");
                 close(client_fd);
                 return 1;
@@ -2629,6 +2736,7 @@ int http_api_devices_handle(int client_fd, const char *method, const char *clean
                                 cJSON *cmd_it = NULL;
                                 cJSON_ArrayForEach(cmd_it, (cJSON_IsArray(def_cmds) ? def_cmds : NULL)) {
                                     cJSON *clone = cJSON_Duplicate(cmd_it, 1);
+                                    cmd_control_strip_clone(clone);
                                     cJSON *raw = cJSON_GetObjectItemCaseSensitive(clone, "raw");
                                     cJSON *kc = cJSON_GetObjectItemCaseSensitive(clone, "keyCode");
                                     if (!raw && kc && cJSON_IsString(kc)) cJSON_AddStringToObject(clone, "raw", kc->valuestring);
@@ -2706,6 +2814,7 @@ int http_api_devices_handle(int client_fd, const char *method, const char *clean
                                     cJSON *cloned_cmds = cJSON_Duplicate(def_cmds, 1);
                                     cJSON *cmd_it = NULL;
                                     cJSON_ArrayForEach(cmd_it, cloned_cmds) {
+                                        cmd_control_strip_clone(cmd_it);
                                         cJSON *raw = cJSON_GetObjectItemCaseSensitive(cmd_it, "raw");
                                         cJSON *kc = cJSON_GetObjectItemCaseSensitive(cmd_it, "keyCode");
                                         if (!raw && kc && cJSON_IsString(kc)) {
@@ -3030,7 +3139,7 @@ int http_api_devices_handle(int client_fd, const char *method, const char *clean
                     config_store_unlock();
                     cJSON *err = cJSON_CreateObject();
                     cJSON_AddBoolToObject(err, "ok", 0);
-                    cJSON_AddStringToObject(err, "error", "Device is in use: remove it from these activities, devices and remote keys first");
+                    cJSON_AddStringToObject(err, "error", "Device is in use: remove it from these activities, sequences, devices and remote keys first");
                     cJSON_AddStringToObject(err, "deviceId", dev_id);
                     cJSON_AddItemToObject(err, "users", users);
                     cJSON_Delete(p);

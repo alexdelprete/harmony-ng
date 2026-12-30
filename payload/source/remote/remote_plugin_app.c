@@ -602,6 +602,11 @@ int remote_plugin_app_launch(const char *id, int entry, const char *args, bool f
     int rc = launch_locked(id, entry, args);
     pthread_mutex_unlock(&s_lock);
     if (rc == 0) {
+        /* what is open is under the app now, but would still take the arrows, OK and Back */
+        ui_menu_close();
+        ui_help_close();
+        ui_sleep_close();
+        ui_apps_close();
         report_state(id, RF_APP_STATE_RUNNING);
         reset_idle_timer();
     } else if (!from_hub) {

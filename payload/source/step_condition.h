@@ -17,10 +17,8 @@
 #include "cJSON.h"
 #include "state_rule.h"
 
-#define STEP_IF_LEVELS 3    /* an If in a branch of an If in a branch of an If */
-#define STEP_COND_LEVELS 3  /* {"not": {"all": [leaf]}} */
-#define STEP_COND_LEAVES 8
-#define STEP_COND_WAIT_MAX_MS 30000
+#include "harmony_limits.h"
+/* STEP_IF_LEVELS, STEP_COND_LEVELS, STEP_COND_LEAVES, STEP_COND_WAIT_MAX_MS live in harmony_limits.h. */
 /* the groups above 8 leaves on three levels: one, and one over each leaf */
 #define STEP_COND_OPS (STEP_COND_LEAVES * 2 + 1)
 

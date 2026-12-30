@@ -10,6 +10,8 @@ python3 "$SCRIPT_DIR/test_activity_repeat_request.py"
 python3 "$SCRIPT_DIR/test_ws_events.py"
 python3 "$SCRIPT_DIR/test_reentrant_libc.py"
 python3 "$SCRIPT_DIR/test_status.py"
+# SIGTERM: a clean end, and the next start with what was saved
+python3 "$SCRIPT_DIR/test_hub_clean_stop.py"
 python3 "$SCRIPT_DIR/test_pro_ports.py"
 python3 "$SCRIPT_DIR/test_auth_lifecycle_metadata.py"
 python3 "$SCRIPT_DIR/test_http_worker_timeouts.py"

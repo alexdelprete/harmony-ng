@@ -24,6 +24,7 @@ SITES = [
     ("remote/remote_link.c", r"if \(pipe\(p\)"),
     ("remote/remote_input.c", r"open\(candidates\[i\],"),
     ("remote/remote_input.c", r"open\(TOUCH_EVENT_DEV,"),
+    ("remote/remote_input.c", r"open\(path, O_RDONLY"),
     ("ir_i2s.c", r"open\(I2S_LOCK_FILE,"),
     ("ir_i2s.c", r"open\(I2S_DEVICE,"),
     ("mqtt_client.c", r"socket\(AF_INET, SOCK_STREAM"),

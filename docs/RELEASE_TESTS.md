@@ -69,7 +69,7 @@ this version is not a `fail`; note its name, so that you see a new one later.
 | C2 | Tap Volume Up five times, quickly | Five steps (four if the first tap only opens the volume bar) | Doubled taps, or a volume that runs away (#304, #429) |
 | C3 | Hold Volume Up for 3 s, then let go | It climbs without a pause and stops at once | Holds that stop part way (#512) or run on (#429) |
 | C4 | Learn a code of a real remote (the device, Add a command, Infrared, Learn), save it and press Test once | The device reacts to one press; the Hub does not restart | A learn that crashes the Hub (#388); codes sent once to a device that needs repeats (#268, #869) |
-| C5 | In the remote's button map, give a free key a short, a long and a double press; Push to remote; try all three | Each does its own action, only once | New in 4.0, tested in simulation only (#497) |
+| C5 | In the remote's button map, give a free key a short, a long and a double press; Send to remote; try all three | Each does its own action, only once | New in 4.0, tested in simulation only (#497) |
 | C6 | On the remote, open the TV under Devices and hold an on-screen volume button | The volume climbs and stops when you let go | Holds from the screen (#823) |
 | C7 | Switch to the second activity | The shared TV stays on and changes input; what is no longer used turns off | Wrong steps at a switch |
 | C8 | Turn the activity off | Every device turns off, and the remote and the web app both show it | Power steps lost |

@@ -297,7 +297,7 @@ export async function fakeHub(
     ws.send(
       JSON.stringify({
         type: 'snapshot',
-        hub: { hub_name: 'Test Hub', version: '4.0.0.24', auth_enabled: false },
+        hub: { hub_name: 'Test Hub', version: '4.0.0.24', capabilities: [], auth_enabled: false },
         activity_state: null,
         bt_status: null,
         rf_status: { type: 'rf_status', ...status },

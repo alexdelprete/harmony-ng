@@ -8,21 +8,13 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "rf_proto.h"
+#include "harmony_limits.h"
 
 #define RPKG_API                1          /* "api" of the manifests this code reads */
-#define RPKG_MAX_FILES          160        /* files and folders in one package */
-#define RPKG_MAX_UNPACKED       (8u * 1024u * 1024u) /* bytes of all files, unpacked */
-#define RPKG_MAX_JSON           (64 * 1024) /* one JSON file */
-#define RPKG_MAX_LOCALE         (8 * 1024)  /* one locale/<lang>.json: what an app's view reads */
-#define RPKG_MAX_FONT           (512 * 1024) /* one .faa font (the remote reads fonts below this) */
-#define RPKG_MAX_PNG_W          240
-#define RPKG_MAX_PNG_H          320
-#define RPKG_MAX_DEPTH          4          /* folder levels below the package root */
+/* RPKG_MAX_*, RPKG_MEMORY_KB_*, RPKG_PERMISSIONS_MAX, RPKG_PLUGINS_MAX live in harmony_limits.h. */
+#define RPKG_MAX_PNG_W          HARMONY_HARD_REMOTE_PNG_W
+#define RPKG_MAX_PNG_H          HARMONY_HARD_REMOTE_PNG_H
 #define RPKG_NAME_MAX           40         /* characters of "name" */
-#define RPKG_MEMORY_KB_MAX      16384      /* the largest memory_kb a manifest may ask (phase 0 sets the real ceiling) */
-#define RPKG_MEMORY_KB_DEFAULT  4096
-#define RPKG_PERMISSIONS_MAX    24
-#define RPKG_PLUGINS_MAX        8       /* Hub plugins an app asks */
 
 /* entries (where an app shows) */
 #define RPKG_ENTRY_APPS         0x01

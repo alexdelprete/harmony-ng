@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "http_api_activities.h"
+#include "media_control.h"
 #include "http_util.h"
 #include "ha_bridge.h"
 #include "config_store.h"
@@ -45,6 +46,11 @@ static int list_check(cJSON *steps, const char *name, void *user) {
 
 /* What a save refuses in a sequence, its If steps and their branches included: 0, or -1 and why */
 static int sequence_check(cJSON *steps, const char *seq, char why[STEP_WHY_SIZE]) {
+    /* only a save: one stored longer still loads, starts and restores with its first steps */
+    if (cJSON_GetArraySize(steps) > MAX_ACTIVITY_STEPS) {
+        snprintf(why, STEP_WHY_SIZE, "%s: more than %d steps", seq, MAX_ACTIVITY_STEPS);
+        return -1;
+    }
     if (config_sequence_problem(steps, seq, why, STEP_WHY_SIZE) != 0 ||
         step_lists_each(steps, seq, list_check, why) != 0) return -1;
     return orch_sequence_check(steps, seq, why, STEP_WHY_SIZE);
@@ -1247,6 +1253,50 @@ int http_api_activities_handle(int client_fd, const char *method, const char *cl
             close(client_fd);
             return 1;
         }
+#if HARMONY_NOW_PLAYING_V2
+        const cJSON *p_media_dev = cJSON_GetObjectItemCaseSensitive(params, "mediaDevice");
+        int media_dev_present = (p_media_dev != NULL);
+        char media_dev_val[64] = {0};
+        if (media_dev_present && !cJSON_IsNull(p_media_dev)) {
+            if (!cJSON_IsString(p_media_dev) || !p_media_dev->valuestring) {
+                cJSON_Delete(params);
+                send_json_error(client_fd, 400, "mediaDevice must be a device ID, 'none', empty string, or null");
+                close(client_fd);
+                return 1;
+            }
+            const char *mv = p_media_dev->valuestring;
+            if (mv[0]) {
+                if (strlen(mv) >= sizeof(media_dev_val)) {
+                    cJSON_Delete(params);
+                    send_json_error(client_fd, 400, "mediaDevice id too long");
+                    close(client_fd);
+                    return 1;
+                }
+                if (strcmp(mv, "none") != 0) {
+                    cfg_snap_t *dsnap = NULL;
+                    const cJSON *droot = config_store_devices_acquire(&dsnap);
+                    const cJSON *dlist = droot ? cJSON_GetObjectItemCaseSensitive(droot, "devices") : NULL;
+                    int found = 0;
+                    const cJSON *di = NULL;
+                    cJSON_ArrayForEach(di, dlist) {
+                        const cJSON *jid = cJSON_GetObjectItemCaseSensitive(di, "id");
+                        char did[64] = {0};
+                        if (cJSON_IsString(jid) && jid->valuestring) snprintf(did, sizeof(did), "%s", jid->valuestring);
+                        else if (cJSON_IsNumber(jid)) snprintf(did, sizeof(did), "%ld", (long)jid->valuedouble);
+                        if (strcmp(did, mv) == 0) { found = 1; break; }
+                    }
+                    config_store_release(&dsnap);
+                    if (!found) {
+                        cJSON_Delete(params);
+                        send_json_error(client_fd, 400, "mediaDevice does not match an existing device");
+                        close(client_fd);
+                        return 1;
+                    }
+                }
+                snprintf(media_dev_val, sizeof(media_dev_val), "%s", mv);
+            }
+        }
+#endif
         int success = 0;
         int save_failed = 0; /* valid request, activities.json could not be written: 500, not 400 */
         if (params) {
@@ -1479,6 +1529,12 @@ int http_api_activities_handle(int client_fd, const char *method, const char *cl
                         cJSON_DeleteItemFromObjectCaseSensitive(matched, "inputTargets");
                         if (targets->child) cJSON_AddItemToObject(matched, "inputTargets", cJSON_Duplicate(targets, 1));
                     }
+#if HARMONY_NOW_PLAYING_V2
+                    if (media_dev_present) {
+                        cJSON_DeleteItemFromObjectCaseSensitive(matched, "mediaDevice");
+                        if (media_dev_val[0]) cJSON_AddStringToObject(matched, "mediaDevice", media_dev_val);
+                    }
+#endif
                     cJSON *map = cJSON_GetObjectItemCaseSensitive(matched, "inputTargets");
                     for (cJSON *t = map ? map->child : NULL, *next; t; t = next) {
                         next = t->next;

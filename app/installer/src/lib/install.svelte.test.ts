@@ -736,7 +736,7 @@ describe('Install', () => {
       const install = await recovery(backend);
       expect(backend.start).toHaveBeenCalledWith(
         READY.script,
-        { device: 'recovery' },
+        { device: 'recovery', address: null },
         expect.any(Function),
       );
       expect(install.steps.map((s) => s.id)).toEqual(['detect', 'kernel6', 'verify']);
@@ -772,7 +772,7 @@ describe('Install', () => {
       await install.retry();
       expect(backend.start).toHaveBeenLastCalledWith(
         READY.script,
-        { device: 'recovery' },
+        { device: 'recovery', address: null },
         expect.any(Function),
       );
       backend.emit({ kind: 'stopped' });

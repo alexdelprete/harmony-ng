@@ -139,6 +139,51 @@ static const glyph_aa_t *text_glyph(uint32_t cp, const font_aa_t **font) {
 #endif
 }
 
+/* An accented Latin letter as the font's own letter and accent. The font asset has these letters
+ * too, but only in its own face: next to the letters of a theme they look like another font, at
+ * another height. */
+#define TEXT_DOTS_GAP 1 /* columns between the dots of a diaeresis */
+typedef struct {
+    const glyph_aa_t *letter, *mark;
+    int skip;    /* rows of the letter left out: the dot of the i */
+    int marks;   /* 2: the dots of a diaeresis */
+    bool mirror; /* acute: the grave accent the other way round */
+} text_accented_t;
+
+static int text_row_ink(const font_aa_t *font, const glyph_aa_t *g, int row) {
+    int ink = 0;
+    for (int i = 0; i < g->w; i++) ink += font->alpha_data[g->offset + row * g->w + i];
+    return ink;
+}
+
+static bool text_accented(uint32_t cp, const font_aa_t *font, text_accented_t *a) {
+    /* U+00C0 to U+00FF: the letter, and its accent (' acute, : diaeresis, space: not made here) */
+    static const char letters[] = "AAAAAA CEEEEIIII NOOOOO  UUUUY  aaaaaa ceeeeiiii nooooo  uuuuy y";
+    static const char accents[] = "`'^~:   `'^:`'^: ~`'^~:  `'^:'  `'^~:   `'^:`'^: ~`'^~:  `'^:' :";
+    if (cp < 0xC0 || cp > 0xFF || accents[cp - 0xC0] == ' ') return false;
+    char letter = letters[cp - 0xC0], accent = accents[cp - 0xC0];
+    a->letter = &font->glyphs[letter - 32];
+    a->mirror = accent == '\'';
+    a->marks = accent == ':' ? 2 : 1;
+    a->mark = &font->glyphs[(a->mirror ? '`' : accent == ':' ? '.' : accent) - 32];
+    a->skip = 0;
+    if (!a->letter->h || !a->mark->h) return false;
+    /* the ^ of some fonts is wider than the letter, and so are two dots over an i: no accent */
+    if (accent == '^' && a->mark->w > a->letter->w) return false;
+    if (a->marks == 2 && 2 * a->mark->w + TEXT_DOTS_GAP > a->letter->w + 2) return false;
+    if (letter == 'i') {
+        if (a->letter->h < 3) return false; /* no room for a dot, a gap and a stem */
+        /* the emptiest row of the upper half is the gap below the dot */
+        int gap = 1, least = text_row_ink(font, a->letter, 1);
+        for (int r = 2; r < a->letter->h / 2; r++) {
+            int ink = text_row_ink(font, a->letter, r);
+            if (ink <= least) { least = ink; gap = r; }
+        }
+        a->skip = gap + 1;
+    }
+    return true;
+}
+
 bool fb_text_support_available(void) {
 #ifdef HARMONY_EXTERNAL_TEXT
     return text_fonts_ready() && text_worker_ready();

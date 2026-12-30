@@ -83,9 +83,10 @@ of `docs/UI_DESIGN.md` section 16:
 - **first load, 250 KiB**: `index.html`, the scripts, preloads and stylesheets it loads, and the
   largest language (the chunk Vite names after `src/lib/i18n/locales/<code>.ts`), the most a
   browser fetches before the Remote tab works;
-- **whole app, 850 KiB**: every file in `dist/`, every translation included, what the Hub's update
-  package carries. The Hub keeps the app gzipped on its flash (`/cache/www/app`), so this is the
-  room it takes there. Memory is bounded apart: while the Hub serves the app, by `hub_daemon`'s
+- **whole app, 1,024 KiB (1 MiB)**: every file in `dist/`, every translation included, what the Hub's
+  update package carries. The Hub keeps the app gzipped on its flash (`/cache/www/app`), so this is
+  the room it takes there (raised from 850 KiB after retiring the legacy web UI and trimming unused
+  stock icons in #1121). Memory is bounded apart: while the Hub serves the app, by `hub_daemon`'s
   static cache (at most 256 KB on a 32 MB Hub, the rest streamed from flash); during an online
   update, `update.sh` holds the package in `/tmp`, where each file takes whole 4 KB pages (about
   1 MB for the 186 files of main), so there the number of files counts more than this sum.
@@ -152,9 +153,7 @@ shell starts the Hub connection.
 ## On the Hub
 
 The Hub serves this app at `/app/`, its default web UI: `/` is redirected there (`302`, which
-the browser does not keep) when the Hub has the app, and opens the legacy web UI otherwise. The
-legacy web UI stays at `/index.html`; Settings > App > About links to it, and its header links
-back to the app. `build/build_webui.py`, `build/deploy_hub.py`, the release and the development builds
+the browser does not keep), and so is `/index.html`, the address of the old web UI. `build/build_webui.py`, `build/deploy_hub.py`, the release and the development builds
 build it into `payload/www/app` (gzipped), and the Hub installs it in `/cache/www/app`, whole: a
 web UI without it removes the Hub's. `/app`, and an address with a folder below `/app/`, are
 redirected to `/app/` because every asset URL is relative (`base: './'`); an address under

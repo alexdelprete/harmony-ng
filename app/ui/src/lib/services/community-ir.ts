@@ -4,7 +4,7 @@ import { Mirror } from './mirror';
 
 /**
  * The community infrared databases, read on the Internet only when asked, as the legacy client
- * reads them (android-app/src/irdb.js): each one's list of files, searched here, and a file's
+ * reads them: each one's list of files, searched here, and a file's
  * commands. Untrusted: read with guards.
  */
 export type CommunitySource = IrFileFormat;

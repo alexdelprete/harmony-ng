@@ -71,36 +71,6 @@ jobs:
           kernel=$(sh .github/scripts/kernel_changed.sh < "$RUNNER_TEMP/changed.txt")
           echo "kernel=$kernel" >> "$GITHUB_OUTPUT"
 
-  ui-inventory:
-    # A pull request that changes the legacy UI changes its row of docs/UI_INVENTORY.md, the
-    # parity list of roadmap phase 5; one that changes no function carries no-inventory-change.
-    name: UI Inventory
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 2
-      - name: Legacy UI changed without the inventory?
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-        run: |
-          # the checkout is the merge of the pull request into main: its first parent is main
-          files=$(git diff --name-only HEAD^1 HEAD)
-          grep -qE '^android-app/(src/|index\.html$)' <<< "$files" || exit 0
-          grep -qx 'docs/UI_INVENTORY.md' <<< "$files" && exit 0
-          # the labels as they are now, not as the event had them: a label set later counts on a re-run
-          labels=$(gh pr view "$PR" --repo "$REPO" --json labels --jq '.labels[].name')
-          grep -qx 'no-inventory-change' <<< "$labels" && exit 0
-          echo "::error::This pull request changes android-app/src or android-app/index.html but not docs/UI_INVENTORY.md. Change the row of the function (or add one); if no function changed, say so in the pull request: a maintainer sets the label no-inventory-change and re-runs this job."
-          exit 1
-
   check-version-sync:
     name: Check Version Consistency
     runs-on: ubuntu-latest
@@ -143,7 +113,7 @@ jobs:
           tr -s ' ' '\n' <<< "${DOCS_TESTS:-tests/test_release_bundle_docs.py}" | bash tests/run_docs_tests.sh
 
   build-webui:
-    name: Build WebUI & Validate Assets
+    name: Build Remote Renderer (WebAssembly)
     needs: changes
     # a failed or missing check runs the job anyway; only "false" skips it
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
@@ -151,31 +121,17 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: '26'
-          cache: 'npm'
-          cache-dependency-path: 'android-app/package-lock.json'
       - name: Set up Emscripten
         uses: mymindstorm/setup-emsdk@v15
         with:
           version: 6.0.13
       - name: Build remote screen renderer (WebAssembly)
-        run: tools/remote_render/build.sh --wasm android-app/public/assets
-      - name: Install dependencies
-        working-directory: android-app
-        run: npm ci
-      - name: Compile web UI bundle
-        working-directory: android-app
-        run: npm run build
-      - name: Check the packed translations in a real build
-        run: node tests/test_webui_packed_locales.mjs
-      - name: Verify WebUI build output
+        run: tools/remote_render/build.sh --wasm payload/www/assets
+      - name: Verify remote renderer output
         run: |
-          test -f android-app/dist/index.html
-          test -d android-app/dist/assets
-          test -f android-app/dist/assets/remote_render.wasm
+          test -f payload/www/assets/remote_preview.js
+          test -f payload/www/assets/remote_render.js
+          test -f payload/www/assets/remote_render.wasm
 
   build-kernels:
     # the Hub and remote kernels with their out-of-tree drivers (build/kernel6/drivers is shared), and
@@ -323,11 +279,15 @@ jobs:
           test -s build/tmp/activities.png
 
   build-hub:
+    # After the build, a few of the firmware tests run on these programs under QEMU (tests/mips.sh);
+    # the "Firmware Tests" jobs test builds for the CI machine. In this job, so without a second
+    # build or another runner.
     name: Compile Hub MIPS Binaries
     needs: changes
     # a failed or missing check runs the job anyway; only "false" skips it
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: ubuntu-latest
+    # a pinned image, as for the firmware tests: it keeps QEMU from changing under these tests
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -351,6 +311,14 @@ jobs:
           ./build/compile_all.sh hub
           file payload/bin/hub_daemon payload/bin/hub_rf
           ls -lh payload/bin/hub_*
+      - name: Install QEMU
+        run: |
+          # as in build-kernels: a failing source of the runner image does not stop the step
+          sudo apt-get -o Acquire::Retries=3 update || echo "::warning::apt-get update: a source failed; installing from the lists it read"
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends qemu-user-static
+      - name: Run tests on the Hub's MIPS programs (QEMU)
+        timeout-minutes: 5
+        run: SUITE_MIPS=1 bash tests/run_mock_suite.sh
 
   test-mock-system:
     # Firmware code (Hub daemons, remote UI, device scripts, web UI) built and run on the host

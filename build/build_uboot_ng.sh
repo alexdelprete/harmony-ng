@@ -2,8 +2,8 @@
 # U-Boot-NG for the Harmony Hub: U-Boot v2026.10 with build/uboot_ng/patches, as the LZMA uImage
 # that the stock U-Boot 1.1.4 boots from 0x9f010000 (its bootcmd, "bootm 0x9f010000"). The stock
 # U-Boot in the first 64 KB is never written; U-Boot-NG takes the 320 KB after it (the first part
-# of the stock "kernel" partition) and starts Linux from 0x70000, or fastboot over USB for
-# recovery (Pair held at power on, no bootable kernel, seven boots without a healthy one,
+# of the stock "kernel" partition) and starts Linux from 0x70000, or fastboot over USB (or over a
+# USB Ethernet adapter plugged in at start) for recovery (Pair held at power on, no bootable kernel, seven boots without a healthy one,
 # "reboot fastboot"). Layout and boot state: build/kernel6/ar9330_logitech_harmony-hub.dts,
 # build/kernel6/drivers/harmony_bootstate.c; installed by hub_util ubootng-install. The way back to
 # stock keeps it (hub_util restore): a stock kernel at 0x70000 boots as the stock U-Boot starts

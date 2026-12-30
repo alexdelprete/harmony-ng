@@ -1,8 +1,8 @@
 #ifndef RF_LABEL_H
 #define RF_LABEL_H
+#include "harmony_limits.h"
 #include <stddef.h>
 #include <string.h>
-#define RF_BUTTON_LABEL_SIZE 65 /* 64 UTF-8 bytes, up to 32 Hebrew letters */
 /* Copy complete UTF-8 sequences only. Inputs originate from JSON UTF-8 strings. */
 static inline void rf_label_copy(char *dst, size_t size, const char *src) {
     if (!size) return;

@@ -77,6 +77,14 @@ describe('checkBackup', () => {
     expect(icons(['bulb_on.png']).ok).toBe(false);
   });
 
+  it('lists the Bluetooth options and compares them after a restore', () => {
+    const file = { ...bundleFixture(), bt_settings: { disable_sniff: true } };
+    const check = checkBackup('bundle', JSON.stringify(file));
+    expect(check.ok && check.sections.map(({ key }) => key)).toContain('bt_settings');
+    const after = { ...file, bt_settings: { disable_sniff: false } };
+    expect(compareRestored('bundle', file, after, false).differing).toEqual(['bt_settings']);
+  });
+
   it('knows what a file was downloaded without, and that an older one holds everything', () => {
     const leftOut = (target: 'bundle' | 'mqtt', value: unknown) => {
       const check = checkBackup(target, JSON.stringify(value));

@@ -3,9 +3,9 @@
 
 /*
  * SSDP responder for the Logitech protocol shim (spec 6.6): answers M-SEARCH for ssdp:all,
- * upnp:rootdevice and urn:myharmony-com:device:harmony:1 with the location of /description on
- * the shim port, sends NOTIFY alive on enable, on an address change and every 900 s, byebye on
- * disable and shutdown.
+ * upnp:rootdevice, uuid:<uuid> and urn:myharmony-com:device:harmony:1 with the location of
+ * /description on the shim port, sends NOTIFY alive on enable, on an address change and every
+ * 900 s, byebye on disable and shutdown.
  * Main loop, one UDP socket, active only while legacy_enabled.
  */
 

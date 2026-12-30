@@ -15,7 +15,7 @@
   import { appHubHttp } from '../../../lib/services/app-hub';
   import { getHub, type HubStore } from '../../../lib/services/hub.svelte';
   import type { HubHttpClient } from '../../../lib/services/http';
-  import { otaView } from '../../../lib/services/rf-status';
+  import { newerThanHub, otaView } from '../../../lib/services/rf-status';
   import { isValidToken } from '../../../lib/services/update';
   import { appHubUpdate, type HubUpdate } from '../../update/hub-update.svelte';
   import { rolledBackLostSettings, rolledBackMessage, rolledBackReason } from '../../update/offer';
@@ -62,6 +62,14 @@
   const groups = $derived(updates.groups);
   const run = $derived(updates.run);
   const ota = $derived(otaView(updates.rf));
+  const newerRemotes = $derived(
+    (updates.rf?.slots ?? []).filter(
+      (slot) =>
+        newerThanHub(slot, hub.snapshot?.hub.version) &&
+        // Not a second line for a remote whose update just ended.
+        !groups.remote.some((item) => item.key === `remote:${slot.slot}`),
+    ),
+  );
   const hubName = $derived(hub.snapshot?.hub.hub_name ?? t('settings.hub'));
   const busy = $derived(run !== null || update.following);
   const tokenOk = $derived(isValidToken(token.trim()));
@@ -89,18 +97,40 @@
 
   async function check(): Promise<void> {
     checking = true;
-    try {
-      const [result] = await Promise.all([update.check(token.trim()), updates.load(true)]);
-      appSnackbar().show(
-        result.update_available
-          ? t('update.found', { version: result.remote_version.replace(/^v/, '') })
-          : t('update.none_found'),
-      );
-    } catch (error) {
-      appSnackbar().show(t('update.check_failed', { error: hubMessage(error) }));
-    } finally {
-      checking = false;
+    const [hubCheck] = await Promise.allSettled([update.check(token.trim()), updates.load(true)]);
+    checking = false;
+    const failures = [
+      hubCheck.status === 'rejected' &&
+        t('update.check_failed', { error: hubMessage(hubCheck.reason) }),
+      updates.catalogError && t('plugins.market_failed', { error: updates.catalogError }),
+    ].filter((part): part is string => Boolean(part));
+    // What the Settings row counts: not the items that cannot be updated from here.
+    const open = (items: readonly UpdateItem[] | null) =>
+      (items ?? []).filter((item) => item.state.kind !== 'skipped').length;
+    const hubVersion =
+      hubCheck.status === 'fulfilled' &&
+      hubCheck.value.update_available &&
+      updates.hubEntry?.state.kind !== 'skipped'
+        ? hubCheck.value.remote_version.replace(/^v/, '')
+        : '';
+    const remoteCount = open(updates.remotes);
+    // After a failed read the catalog is an older one, not this check's.
+    const pluginCount = updates.catalogError ? 0 : open(updates.plugins);
+    const total = (hubVersion ? 1 : 0) + remoteCount + pluginCount;
+    let found = '';
+    if (total === 0) {
+      if (failures.length === 0) found = t('update.none_found');
+    } else if (hubVersion && total === 1) {
+      found = t('update.found', { version: hubVersion });
+    } else {
+      const parts = [
+        hubVersion && t('updates.part_hub_version', { version: hubVersion }),
+        remoteCount > 0 && t('updates.part_remotes', { count: remoteCount }),
+        pluginCount > 0 && t('updates.part_plugins', { count: pluginCount }),
+      ].filter((part): part is string => Boolean(part));
+      found = t('updates.found_summary', { count: total, list: formatList(parts) });
     }
+    appSnackbar().show([found, failures.join(' · ')].filter(Boolean).join(' '));
   }
 
   function updateOne(item: UpdateItem): void {
@@ -175,7 +205,11 @@
             ? stopped.result.kind === 'failed' && stopped.result.message
             : updates.steps.length
               ? summary
-              : t(update.rolledBack ? 'updates.nothing_new' : 'updates.nothing')}
+              : t(
+                  update.rolledBack || newerRemotes.length
+                    ? 'updates.nothing_new'
+                    : 'updates.nothing',
+                )}
         </p>
         <div class="actions">
           <Button
@@ -218,9 +252,16 @@
     <ListGroup labelledby="updates-remotes">
       {#if groups.remote.length}
         {@render rows(groups.remote)}
-      {:else}
+      {:else if newerRemotes.length === 0}
         <ListRow title={t('updates.remotes_current')} />
       {/if}
+      {#each newerRemotes as slot (slot.slot)}
+        <ListRow
+          title={t('updates.remote_name', { name: remoteName(slot), slot: slot.slot })}
+          subtitle={t('rf.newer_than_hub_hint', { version: slot.sw_version ?? '' })}
+          value={slot.sw_version ?? ''}
+        />
+      {/each}
     </ListGroup>
 
     <SectionLabel label={t('updates.group_plugins')} id="updates-plugins" />

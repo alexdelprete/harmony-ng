@@ -4,7 +4,7 @@ const it: InstallerCatalog = {
   start: {
     repair: 'Un Hub che non si avvia più',
     repair_hint:
-      'Un Hub con il ripristino via USB (U-Boot-NG): riscrivi il suo sistema, via USB o, per un Hub Pro 2400, via rete.',
+      'Un Hub con il ripristino via USB (U-Boot-NG): riscrivi il suo sistema, via USB, o via rete per un Hub Pro 2400 o un Hub con un adattatore Ethernet USB.',
     title: 'Cosa vuoi installare?',
     intro:
       'Harmony-NG sostituisce il software del Logitech Harmony Hub e dei suoi telecomandi con schermo. I file originali vengono salvati e verificati prima di installare Harmony-NG.',
@@ -28,7 +28,7 @@ const it: InstallerCatalog = {
       'Lascia fuori da Harmony-NG la configurazione Logitech del proprietario precedente. Sceglilo prima della prima installazione: da questa app non si può annullare.',
     uboot_ng: 'Installa anche il ripristino via USB (U-Boot-NG)',
     uboot_ng_hint:
-      'Aggiunge un bootloader che permette di riparare via USB un Hub che non si avvia più, senza cavo seriale. Solo Harmony Hub, non il Pro 2400. Facoltativo: l’Hub funziona allo stesso modo anche senza. Con esso, tenere premuto Pair all’accensione avvia il ripristino via USB invece del ripristino di fabbrica.',
+      'Aggiunge un bootloader che permette di riparare via USB, o via rete per un Hub Pro 2400, un Hub che non si avvia più, senza cavo seriale. Facoltativo: l’Hub funziona allo stesso modo anche senza. Con esso, tenere premuto Pair all’accensione avvia il ripristino via USB invece del ripristino di fabbrica.',
     stopped: 'L’installazione è stata interrotta.',
     network: 'Hub sulla tua rete',
     searching: 'Ricerca degli Hub sulla tua rete…',
@@ -195,7 +195,10 @@ const it: InstallerCatalog = {
     enter:
       'Scollega l’Hub. Tieni premuto Pair mentre lo colleghi a questo computer con un cavo USB dati, finché la sua luce diventa ambra.',
     auto: 'Un Hub che continua a riavviarsi da solo entra da sé in ripristino USB dopo sette tentativi: la sua luce è ambra. Un Hub bloccato o scollegato no: usa Pair.',
-    pro: 'Un Hub Pro 2400 si ripara via rete: collegalo a questa rete via Ethernet.',
+    pro: "Un Hub Pro 2400, o un Hub con un adattatore Ethernet USB collegato prima dell'avvio, si ripara via rete: collegalo a questa rete via Ethernet. Con Pair: tienilo premuto mentre l’Hub riceve corrente, finché la sua luce diventa ambra.",
+    address: 'Indirizzo IP dell’Hub in ripristino (facoltativo)',
+    address_hint:
+      'Lascialo vuoto per cercare via USB e su questa rete. Il router mostra l’indirizzo: un Hub Pro 2400 mantiene quello abituale, a meno che sull’Hub sia stato impostato un indirizzo fisso.',
     remote:
       'Un telecomando con schermo con ripristino via USB si ripara via USB: collegalo a questo computer e tieni premuti OK e Muto mentre si avvia, finché lo schermo mostra la banda fastboot. Un telecomando il cui sistema non si avvia la mostra da solo.',
     steps: 'Passaggi',
@@ -320,7 +323,7 @@ const it: InstallerCatalog = {
     detect: {
       recovery_searching: 'Ricerca di un Hub in ripristino USB, via USB e in rete',
       recovery_usb: 'Trovato un Hub in ripristino USB via USB ({version})',
-      recovery_udp: 'Trovato un Hub Pro 2400 in ripristino a {address} ({version})',
+      recovery_udp: 'Trovato un Hub in ripristino sulla rete a {address} ({version})',
       recovery_remote: 'Trovato un telecomando in ripristino via USB ({version})',
       looking: 'Ricerca dell’Hub',
       ssh_system: 'L’Hub a {ip} risponde via SSH (sistema Linux 6.18)',
@@ -440,6 +443,8 @@ const it: InstallerCatalog = {
       fallback_wifi_ssid:
         'Nome della rete Wi-Fi di riserva (lascialo vuoto per saltare, solo Ethernet)',
       fallback_wifi_password: 'Password della rete Wi-Fi di riserva (vuota per una rete aperta)',
+      fastboot_password: 'La password di ripristino di questo Hub',
+      fastboot_password_again: 'Questa password è errata. La password di ripristino di questo Hub',
       method_update: 'Aggiorna {name} a {address} via rete (Harmony-NG)',
       method_install: 'Installa su {name} a {address} (firmware originale)',
       remote_driver:
@@ -524,7 +529,7 @@ const it: InstallerCatalog = {
     },
     hint: {
       recovery_not_found:
-        'Tieni premuto Pair mentre colleghi l’Hub, finché la sua luce diventa ambra, poi ricomincia. Un Hub Pro 2400 deve essere su questa rete via Ethernet.',
+        'Tieni premuto Pair mentre colleghi l’Hub, finché la sua luce diventa ambra, poi ricomincia. Un Hub Pro 2400, o un Hub con un adattatore Ethernet USB, deve essere su questa rete via Ethernet.',
       recovery_several: 'Collega solo l’Hub da riparare, poi ricomincia.',
       recovery_images: 'Usa il programma di installazione di una release completa di Harmony-NG.',
       recovery_usb_access:
@@ -537,6 +542,8 @@ const it: InstallerCatalog = {
         'Lascia l’Hub collegato e ricomincia: resta in ripristino USB finché non viene scritto un sistema.',
       recovery_no_start:
         'Se la sua luce è ambra, è di nuovo in ripristino USB: ricomincia e invia il log esportato se succede di nuovo.',
+      recovery_no_start_net:
+        "Il sistema è stato scritto. Un Hub con indirizzo fisso risponde a quell'indirizzo, non a quello che aveva in ripristino, e un Hub con Ethernet disattivata non risponde in rete: cercalo lì. Se la sua luce è ambra, è di nuovo in ripristino: ricomincia.",
       recovery_remote_no_start:
         'Se mostra il logo con la banda fastboot, è di nuovo in ripristino via USB: ricomincia e invia il log esportato se succede di nuovo.',
       host_key_changed:

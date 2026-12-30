@@ -886,20 +886,24 @@ static void handle_hub_frame_body(const rf_frame_t *f) {
             if (ui_opts) {
                 g_numpad_enabled = (f->payload[24] & RF_SET_NUMPAD_DISABLED) == 0;
                 g_key_ack_enabled = (f->payload[24] & RF_SET_KEY_ACK_ENABLED) != 0;
+                int new_kbl = (f->payload[24] & RF_SET_KEY_BL_MASK) >> RF_SET_KEY_BL_SHIFT;
+                if (new_kbl >= 1 && new_kbl <= 5) g_btn_backlight_level = new_kbl;
             }
 
             if (g_no_screen_mode) {
                 set_backlight_level(0);
+                update_btn_backlight(false);
                 g_screen_on = false;
             } else if (g_screen_on) {
                 /* Keep screen state during silent background syncs; new brightness applies on wake. */
                 set_backlight_level(g_brightness_val);
+                update_btn_backlight(true);
             }
             save_settings_conf();
-            printf("[*] Settings push: bright=%d touch=%d cap=%d gyro=%d timeout=%d confirm=%d sens=%d bl=%d night=%02d-%02d no_screen=%d pwrdbg=%d lang=%d\n",
+            printf("[*] Settings push: bright=%d touch=%d cap=%d gyro=%d timeout=%d confirm=%d sens=%d bl=%d kbl=%d night=%02d-%02d no_screen=%d pwrdbg=%d lang=%d\n",
                    g_brightness_val, g_touch_enabled, g_cap_buttons_enabled, g_gyro_enabled, g_timeout_seconds,
                    g_confirm_activity, g_touch_sensitivity,
-                   g_btn_backlight_mode, g_night_start_hour, g_night_end_hour, g_no_screen_mode, g_power_debug, (int)g_language);
+                   g_btn_backlight_mode, g_btn_backlight_level, g_night_start_hour, g_night_end_hour, g_no_screen_mode, g_power_debug, (int)g_language);
             rf_frame_t ack;
             rf_build_ack(&ack, g_remote_slot, f->seq, 0x00);
             rf_send_frame(&ack);
@@ -1030,6 +1034,11 @@ static void handle_hub_frame_body(const rf_frame_t *f) {
         }
 
         case RF_MSG_UNPAIR_NOTIFY: {
+            if (!rf_unpair_is_from_our_hub(f->payload)) {
+                printf("[*] Remote: unpair notice of another Hub (%02X%02X%02X%02X) ignored\n",
+                       f->payload[0], f->payload[1], f->payload[2], f->payload[3]);
+                break;
+            }
             printf("[*] Remote: received UNPAIR_NOTIFY from Hub! Unpairing...\n");
             rf_perform_unpair_cleanup(false);
             show_notice(tr(STR_NOTICE_HUB_UNPAIRED), 4000);
@@ -1106,6 +1115,7 @@ static void handle_hub_frame_body(const rf_frame_t *f) {
 
         case RF_MSG_ACK:
             remote_rf_note_key_ack(f->payload[0]);
+            rf_unpair_note_ack(f->payload[0], f->payload[1]);
             remote_blob_note_ack(f); /* a blob to the Hub (a learned code) */
             remote_ha_note_ack(f->payload[0], f->payload[1]);
             break;
@@ -1168,6 +1178,7 @@ static void handle_hub_frame_body(const rf_frame_t *f) {
 static void rf_pairing_succeeded(void) {
     g_pairing_state = 2;
     rf_forget_unpaired_hub();
+    rf_forget_bonded_hub(); /* the next answer of the radio names the new one */
     s_hub_sends_start = false; /* a new Hub: learnt again from its first start notice */
     if (g_current_view == VIEW_PAIRING || g_current_view == VIEW_NOT_PAIRED) g_current_view = VIEW_ACTIVITIES;
     rf_send_full_sync_request();
@@ -1282,6 +1293,7 @@ void *rf_rx_worker(void *arg) {
                            pkt[12], pkt[13], pkt[14], pkt[15], pipe);
                 } else if (pkt[12] != 0 || pkt[13] != 0 || pkt[14] != 0 || pkt[15] != 0) {
                     memcpy(g_paired_hub_addr, &pkt[12], 4);
+                    if (pipe == 0x20) rf_note_bonded_hub(&pkt[12]);
                     printf("[+] Remote Paired Hub Address (pipe 0x%02X): %02X%02X%02X%02X\n",
                            pipe, g_paired_hub_addr[0], g_paired_hub_addr[1], g_paired_hub_addr[2], g_paired_hub_addr[3]);
                 }

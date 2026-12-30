@@ -148,6 +148,5 @@ exist. It prints how many machine translations each language still has.
    `locales/<code>.ts` typed as `Catalog`, and add the code to `LOCALES` in
    `scripts/i18n-check.mjs`.
 
-Reuse the legacy wording (`android-app/src/i18n/*.js`) when the same term exists, so the wording
-stays consistent between the two interfaces. The shared term list is Activity, Device, Command,
+Keep terminology consistent across all screens and locales. The shared term list is Activity, Device, Command,
 Input, Remote, Hub, Turn off and Fix it.

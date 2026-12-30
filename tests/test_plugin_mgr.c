@@ -667,6 +667,9 @@ int main(void) {
         { "{\"id\": \"ok\", \"version\": \"1\", \"entrypoint\": \"bin/drv\", \"device_definition\": {\"default_commands\": [{\"name\": \"H\"}], \"optional_commands\": [{\"name\": \"O\"}, {\"name\": \"M\", \"transport\": \"macro\", \"macroSteps\": [{\"command\": \"O\"}]}]}}", "not in default_commands" },
         { "{\"id\": \"ok\", \"version\": \"1\", \"entrypoint\": \"bin/drv\", \"device_definition\": {\"default_commands\": [{\"name\": \"H\"}, {\"name\": \"M\", \"transport\": \"macro\", \"macroSteps\": [{\"command\": \"H\", \"stopOnError\": \"yes\"}]}]}}", "true or false" },
         { "{\"id\": \"ok\", \"version\": \"1\", \"entrypoint\": \"bin/drv\", \"device_definition\": {\"default_commands\": [{\"name\": \"H\"}, {\"name\": \"M\", \"macroSteps\": [{\"command\": \"H\"}]}]}}", "needs \"transport\"" },
+        /* sliders and selects (every rule: test_cmd_control.c) */
+        { "{\"id\": \"ok\", \"version\": \"1\", \"entrypoint\": \"bin/drv\", \"device_definition\": {\"default_commands\": [{\"name\": \"T\", \"kind\": \"slider\", \"range\": [16.5, 30]}]}}", "Command 'T' in default_commands: a slider needs range" },
+        { "{\"id\": \"ok\", \"version\": \"1\", \"entrypoint\": \"bin/drv\", \"device_definition\": {\"default_commands\": [{\"name\": \"S\", \"kind\": \"select\", \"options\": [\"a\"], \"keyCode\": \"X\"}], \"optional_commands\": [{\"name\": \"B\", \"keyCode\": \"X\"}]}}", "used twice" },
         { "{\"id\": \"ok\", \"version\": \"1\", \"entrypoint\": \"bin/drv\", \"requires_libs\": \"libbearssl.so.0\"}", "must be an array" },
         { "{\"id\": \"ok\", \"version\": \"1\", \"entrypoint\": \"bin/drv\", \"requires_libs\": [\"../lib/x.so\"]}", "bad library name" },
         { "{\"id\": \"ok\", \"version\": \"1\", \"entrypoint\": \"bin/drv\", \"requires_libs\": [\"libnope.so.0\"]}", "does not have" },
@@ -774,6 +777,39 @@ int main(void) {
     plugin_mgr_uninstall("iralt");
     unlink("/tmp/test_iralt.tar.gz");
     printf("[+] default_commands with irKeyCode and irWhen: installed.\n");
+
+    /* A slider in its own unit, with fractions, and a select are accepted */
+    make_src("aircon", "1", "exec sleep 300");
+    write_file(SRC "/manifest.json",
+               "{\"id\": \"aircon\", \"version\": \"1\", \"entrypoint\": \"bin/drv\", \"device_definition\": {\"default_commands\": ["
+               "{\"name\": \"Temperature\", \"kind\": \"slider\", \"range\": [16.5, 30], \"step\": 0.5, \"unit\": \"C\"},"
+               " {\"name\": \"Mode\", \"kind\": \"select\", \"stateField\": \"mode\", \"options\": [\"Auto\", \"Cool\"]}]}}", 0);
+    pack("/tmp/test_aircon.tar.gz");
+    rc = plugin_mgr_install_archive("/tmp/test_aircon.tar.gz", NULL, err, sizeof(err));
+    if (rc != 0) fprintf(stderr, "slider and select install: rc=%d err=%s\n", rc, err);
+    assert(rc == 0);
+    cmd_control_value_t taken;
+    cJSON *cool = cJSON_CreateString("Cool"), *dry = cJSON_CreateString("Dry");
+    assert(plugin_mgr_control_value("aircon", "PLUGIN:aircon:Mode", cool, 0, &taken) == CMD_VALUE_OK);
+    assert(plugin_mgr_control_value("aircon", "PLUGIN:aircon:Mode", dry, 0, &taken) == CMD_VALUE_REFUSED);
+    assert(plugin_mgr_control_value("aircon", "PLUGIN:aircon:Other", dry, 0, &taken) == CMD_VALUE_PLAIN);
+    /* an update changes the options */
+    make_src("aircon", "2", "exec sleep 300");
+    write_file(SRC "/manifest.json",
+               "{\"id\": \"aircon\", \"version\": \"2\", \"entrypoint\": \"bin/drv\", \"device_definition\": {\"default_commands\": ["
+               "{\"name\": \"Mode\", \"kind\": \"select\", \"stateField\": \"mode\", \"options\": [\"Auto\", \"Dry\"]}]}}", 0);
+    pack("/tmp/test_aircon.tar.gz");
+    rc = plugin_mgr_install_archive("/tmp/test_aircon.tar.gz", NULL, err, sizeof(err));
+    if (rc != 0) fprintf(stderr, "slider and select update: rc=%d err=%s\n", rc, err);
+    assert(rc == 0);
+    assert(plugin_mgr_control_value("aircon", "PLUGIN:aircon:Mode", cool, 0, &taken) == CMD_VALUE_REFUSED);
+    assert(plugin_mgr_control_value("aircon", "PLUGIN:aircon:Mode", dry, 0, &taken) == CMD_VALUE_OK);
+    plugin_mgr_uninstall("aircon");
+    assert(plugin_mgr_control_value("aircon", "PLUGIN:aircon:Mode", dry, 0, &taken) == CMD_VALUE_NOT_INSTALLED);
+    cJSON_Delete(cool);
+    cJSON_Delete(dry);
+    unlink("/tmp/test_aircon.tar.gz");
+    printf("[+] default_commands with a slider and a select: installed, updated, removed.\n");
 
     /* The sequence of docs/PLUGINS.md is accepted, its step names in any case; 33 steps are not */
     for (int nsteps = 32; nsteps <= 33; nsteps++) {

@@ -51,9 +51,10 @@ typedef void (*hub_event_sink_fn)(const hub_event_t *ev, void *user);
  * before the payload becomes the message, so no client ever sees it. */
 #define HUB_EVENT_NOTE "_hub"
 
-#define HUB_EVENTS_MAX_SINKS 8
+#include "harmony_limits.h"
+/* HUB_EVENTS_MAX_SINKS lives in harmony_limits.h. */
 /* the main loop empties it between two steps of an activity, which can take a second */
-#define HUB_EVENTS_RING 64
+/* HUB_EVENTS_RING lives in harmony_limits.h. */
 
 int  hub_events_init(void);
 /* Up to HUB_EVENTS_MAX_SINKS sinks, called in subscription order. Returns 0 or -1 when full. */

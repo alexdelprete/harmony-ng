@@ -2,8 +2,7 @@
 # Builds the screen renderer from the firmware's drawing code.
 #   build.sh [OUT]          host CLI (default build/tmp/remote-render/remote_render)
 #   build.sh --wasm [DIR]   WebAssembly module and its loader (default build/tmp/remote-render/web,
-#                           which also gets the development page); the legacy web UI uses
-#                           android-app/public/assets
+#                           which also gets the development page); the Hub serves payload/www/assets
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="$HERE/../../payload/source"

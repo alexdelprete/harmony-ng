@@ -57,7 +57,8 @@ def build_client():
     src = os.path.join(REPO_ROOT, "payload", "source")
     os.makedirs(BUILD_DIR, exist_ok=True)
     subprocess.run(["gcc", "-Wall", "-O2", "-I" + src, os.path.join(REPO_ROOT, "tests", "rf_key_client.c"),
-                    os.path.join(src, "rf_keymap.c"), os.path.join(src, "rf_state.c"), os.path.join(src, "cJSON.c"),
+                    os.path.join(src, "rf_keymap.c"), os.path.join(src, "rf_plugin_controls.c"),
+                    os.path.join(src, "rf_state.c"), os.path.join(src, "cJSON.c"),
                     "-Wl,--wrap=http_post_local", "-lpthread", "-lm", "-o", out], check=True)
     return out
 

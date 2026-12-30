@@ -10,6 +10,7 @@ import {
   isRemote,
   lastSeenAgo,
   mayRunHubBuild,
+  newerThanHub,
   otaView,
   pendingPushTarget,
   rfActionsLocked,
@@ -137,6 +138,22 @@ describe('rf-status', () => {
     // The Hub knows what it sent itself.
     expect(mayRunHubBuild({ ...elite, ota_sent: '4.0.0.24' }, '4.0.0.24')).toBe(false);
     expect(mayRunHubBuild(elite, undefined)).toBe(false);
+  });
+
+  it('flags a remote with newer software than the Hub', () => {
+    const elite = { ...ultimate, sw_version: '4.10.0' };
+    expect(newerThanHub(elite, '4.9.3')).toBe(true);
+    expect(newerThanHub(elite, 'v4.9.3.57')).toBe(true);
+    expect(newerThanHub(elite, '4.10.0')).toBe(false);
+    expect(newerThanHub(elite, '4.10.0.57')).toBe(false);
+    expect(newerThanHub(elite, '4.11.0')).toBe(false);
+    // A development build on either side: the Hub offers its own image.
+    expect(newerThanHub({ ...elite, ota_available: true }, '4.9.3.57')).toBe(false);
+    expect(newerThanHub({ ...elite, needs_kernel6: true }, '4.9.3')).toBe(false);
+    expect(newerThanHub(elite, undefined)).toBe(false);
+    expect(newerThanHub({ ...elite, sw_version: 'unknown' }, '4.9.3')).toBe(false);
+    expect(newerThanHub({ ...elite, active: false }, '4.9.3')).toBe(false);
+    expect(newerThanHub({ ...companion, sw_version: '4.10.0' }, '4.9.3')).toBe(false);
   });
 
   it('names the remotes waiting for a push', () => {

@@ -17,8 +17,7 @@ Roadmap task 6.14. The HTTP side is in [API.md, section 2.4](API.md#24-developme
    reads differently.
 3. Make sure SSH to the Hub works and keep the release bundle at hand: a build that breaks the
    updater itself can only be replaced with `build/deploy_hub.py`.
-4. Web app: **Settings**, **Hub**, **Software update**, **Channel** (legacy web UI: **System**,
-   **Software Update**, **Update channel**):
+4. Web app: **Settings**, **Hub**, **Software update**, **Channel**:
    - **Nightly**: the newest build of `main`;
    - **Development build**: a list of the published builds of pull requests and branches; pick one
      and **Follow this build**.

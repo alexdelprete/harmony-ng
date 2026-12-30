@@ -18,6 +18,7 @@ export const remoteConfigFixture: RfRemoteConfig = {
   remoteMode: 0,
   gyroEnabled: true,
   btnBacklight: 1,
+  btnBacklightLevel: 3,
   nightStart: 16,
   nightEnd: 12,
   capButtonsEnabled: true,

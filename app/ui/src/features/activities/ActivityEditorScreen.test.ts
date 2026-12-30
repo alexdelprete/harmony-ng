@@ -232,7 +232,7 @@ describe('ActivityEditorScreen, a new activity', () => {
     await userEvent.selectOptions(within(added).getByRole('combobox', { name: 'Device' }), '5');
     await userEvent.selectOptions(within(added).getByRole('combobox', { name: 'Command' }), 'Home');
     await userEvent.selectOptions(within(added).getByRole('combobox', { name: 'Press' }), 'hold');
-    await userEvent.click(screen.getByRole('button', { name: 'Add a delay' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add a wait' }));
     await userEvent.click(screen.getByRole('button', { name: 'Review' }));
     expect(screen.getByText('Steps: 4 on, 0 off')).toBeInTheDocument();
     await next('Save activity');
@@ -309,7 +309,7 @@ describe('ActivityEditorScreen, a new activity', () => {
     await next();
     await next('Next: Buttons');
     await next('Next: Steps');
-    await userEvent.click(screen.getByRole('button', { name: 'Add a delay' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add a wait' }));
     await next('Next: Review');
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await next('Save activity');
@@ -557,7 +557,7 @@ describe('ActivityEditorScreen, an existing activity', () => {
       within(kinds)
         .getAllByRole('option')
         .map((option) => option.textContent),
-    ).toEqual(['Command', 'Delay', 'Switched']);
+    ).toEqual(['Command', 'Wait', 'Switched']);
     expect(screen.getByRole('button', { name: 'Test live' })).toBeDisabled();
 
     await userEvent.click(screen.getByRole('button', { name: 'Move step 2 up' }));
@@ -845,7 +845,7 @@ describe('ActivityEditorScreen, an existing activity', () => {
   it('tests each Power Off sequence live', async () => {
     const { http } = open({ id: '-1' });
     await screen.findByText('Step 1 of 2');
-    await userEvent.click(screen.getByRole('button', { name: 'Add a delay' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add a wait' }));
     await userEvent.click(screen.getByRole('button', { name: 'Test live' }));
 
     expect(http.post).toHaveBeenCalledExactlyOnceWith(
@@ -856,8 +856,8 @@ describe('ActivityEditorScreen, an existing activity', () => {
 
     await userEvent.click(screen.getByRole('tab', { name: 'When leaving Power Off' }));
     expect(screen.getByRole('button', { name: 'Test live' })).toBeDisabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Add a delay' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Add a delay' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add a wait' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add a wait' }));
     await userEvent.click(screen.getByRole('button', { name: 'Test live' }));
 
     expect(http.post).toHaveBeenLastCalledWith(
@@ -982,7 +982,7 @@ describe('ActivityEditorScreen, an existing activity', () => {
       'true',
     );
     expect(screen.getByText(/each time everything turns off, after the Hub/)).toBeVisible();
-    await userEvent.click(screen.getByRole('button', { name: 'Add a delay' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add a wait' }));
 
     await userEvent.click(screen.getByRole('tab', { name: 'When leaving Power Off' }));
     expect(screen.getByText(/once when you start any activity from Power Off/)).toBeVisible();
@@ -1450,7 +1450,7 @@ describe('ActivityEditorScreen, Save on every step of an existing activity', () 
   it('says that a Power Off entry has no name, which no step can give', async () => {
     const { saves } = open({ id: '-1' }, fakeHub([{ ...music, id: '-1', name: '' }]));
     await screen.findByText('Step 1 of 2');
-    await userEvent.click(screen.getByRole('button', { name: 'Add a delay' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add a wait' }));
     await userEvent.click(save());
 
     expect(await screen.findByText('The activity has no name.')).toBeInTheDocument();
@@ -1477,7 +1477,7 @@ describe('ActivityEditorScreen, Save on every step of an existing activity', () 
   it('drops an old refusal when Save opens a problem, which is then solved', async () => {
     open({ id: '2' }, fakeHub([music], { refuse: true }));
     await openStep('Steps');
-    await userEvent.click(screen.getByRole('button', { name: 'Add a delay' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add a wait' }));
     await userEvent.click(save());
     await waitFor(() => expect(alert()).toBeInTheDocument());
 
@@ -1540,7 +1540,7 @@ describe('ActivityEditorScreen, Save on every step of an existing activity', () 
     const { saves } = open({ id: '-1' });
     await screen.findByText('Step 1 of 2');
     expect(save()).toBeDisabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Add a delay' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add a wait' }));
     await userEvent.click(save());
 
     expect(saves[0]).toMatchObject({ id: '-1', startSequence: [{ type: 'Delay', delay: 1000 }] });

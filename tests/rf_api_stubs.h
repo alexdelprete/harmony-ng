@@ -43,13 +43,14 @@ void rf_send_settings_push_slot_ex(uint8_t slot, int bright, int timeout, int to
                                   int remote_mode, int btn_backlight,
                                   int night_start, int night_end, int usbeth, int no_screen,
                                   int cap_buttons, int power_debug, int language, int theme, int layout,
-                                  int physical_nav, int font_size, int numpad_enabled) {
+                                  int physical_nav, int font_size, int numpad_enabled,
+                                  int btn_backlight_level) {
     (void)slot; (void)bright; (void)timeout; (void)touch; (void)gyro;
     (void)nav_key; (void)nav_mode; (void)confirm_act; (void)touch_sens;
     (void)remote_mode; (void)btn_backlight;
     (void)night_start; (void)night_end; (void)usbeth; (void)no_screen;
     (void)cap_buttons; (void)power_debug; (void)language; (void)theme; (void)layout;
-    (void)physical_nav; (void)font_size; (void)numpad_enabled;
+    (void)physical_nav; (void)font_size; (void)numpad_enabled; (void)btn_backlight_level;
 }
 void rf_notify_update_available(int slot) { (void)slot; }
 void rf_push_custom_icon(const char *id, const char *type) { (void)id; (void)type; }

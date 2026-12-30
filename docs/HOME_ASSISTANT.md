@@ -42,8 +42,7 @@ Home Assistant must reach port 8089 of the Hub directly.
 
 **Configure.**
 1. Hub: nothing. If sign-in is on (web app: Settings, Users and access, "Require sign-in"), make an
-   access token there with role Admin ("Make an access token") and keep it for the next step (legacy
-   web UI at `/index.html`: System page, card "User Accounts & Access Control"). A User token covers only
+   access token there with role Admin ("Make an access token") and keep it for the next step. A User token covers only
    activities, device commands, raw IR and Bluetooth keys. An operator account can also create its
    own token (role User) with `POST /api/auth/tokens` (API.md 11.1).
    Each time authentication is turned on, the web UI lists every other account and every token
@@ -61,10 +60,8 @@ activity (API.md 4.12, 4.13). Checking for and installing a firmware update, the
 Help flow, `Sync`, remote wake and sleep and the IR capture mode need a token of role Admin; with a
 User token the Hub answers them with `403`. Where to find the settings: in the web app (the
 default) the "Require sign-in" switch and the access tokens are both under Settings, Users and
-access; in the legacy web UI (`/index.html`) they are on the System page, in the card "User
-Accounts & Access Control". mDNS discovery is on by default and can be switched off in the web app
-under Settings, Network ("Find the Hub on the network (mDNS)"), or on the legacy System page
-("mDNS discovery"); the names and TXT keys the Hub announces are
+access. mDNS discovery is on by default and can be switched off in the web app
+under Settings, Network ("Find the Hub on the network (mDNS)"); the names and TXT keys the Hub announces are
 in API.md, section 1.11.
 
 **The MQTT transport is gone.** Up to its release 0.1.12 the integration could also reach the Hub
@@ -226,9 +223,8 @@ admin rights, so whoever may publish to the broker controls the Hub. Protect the
 broker: a command to it (from an activity sequence, the remote or Home Assistant) publishes `1` and,
 after the pulse time, `0` on the device's topic. The topic is built from the device's `mqttTopic`
 template (default `{root}/button/{device}/{command}`: base topic, device name, command name) and
-the pulse time is its `mqttPulseMs` (default 1000 ms). Neither web UI shows a field for the two:
-the legacy UI writes `{base_topic}/button/<device name in lower case>/{command}` and 1000 ms when
-it creates a device of type MQTT, and `POST /api/device-save` changes them (see
+the pulse time is its `mqttPulseMs` (default 1000 ms). The web app shows no field for the
+two; `POST /api/device-save` changes them (see
 [API.md 8.1](API.md#81-mqtt-v2)). That
 is how a plug, a relay or a Node-RED flow becomes a device in an activity. With the Harmony-NG
 integration (layer 1) each MQTT-type device also has a Commands event entity that fires for every
@@ -256,8 +252,7 @@ port 8088 has no authentication (the stock protocol has none), so keep it off on
 not trust; the stock protocol polls where layer 1 pushes.
 
 **Configure.**
-1. Hub: web app, Settings, Integrations, turn on "Answer as a Logitech Hub" (legacy web UI: System
-   page, "Logitech protocol compatibility (port 8088)", Save). The Hub announces itself by SSDP at once.
+1. Hub: web app, Settings, Integrations, turn on "Answer as a Logitech Hub". The Hub announces itself by SSDP at once.
 2. Home Assistant: the core Harmony integration discovers the Hub within a minute (Settings,
    Devices and services, discovered); confirm it. If the Hub was named like your old one, the
    previous entities come back. Turn the setting off to close the port; the entities go unavailable.
@@ -267,7 +262,7 @@ not trust; the stock protocol polls where layer 1 pushes.
 - You run Home Assistant and want everything the Hub can do: layer 1. Home Assistant must reach
   the Hub's port 8089.
 - You want nothing custom in Home Assistant and a broker is already there: layer 2. Turn
-  "Home Assistant entities" off (legacy web UI: "Create Home Assistant entities automatically") if
+  "Home Assistant entities" off if
   you run layer 1 next to it, or both sets of entities appear.
 - You want nothing custom and no broker, or you have automations built on the stock Harmony
   integration: layer 3.

@@ -279,9 +279,12 @@ int config_store_init(void) {
     snap_unpublish(&g_devices_snap);
     snap_unpublish(&g_activities_snap);
 
+    struct harmony_effective_limits lim;
+    harmony_limits_compute(&lim, 0, 0, 0, 0);
+
     const char *dev_path = HARMONY_DEVICES_FILE;
     cJSON *devices = NULL;
-    char *dev_raw = read_file_text(dev_path, 4 * 1024 * 1024);
+    char *dev_raw = read_file_text(dev_path, lim.config_devices_read_max);
     g_devices_bytes = dev_raw ? strlen(dev_raw) : 0;
     if (dev_raw) {
         devices = cJSON_Parse(dev_raw);
@@ -311,7 +314,7 @@ int config_store_init(void) {
 
     const char *act_path = HARMONY_ACTIVITIES_FILE;
     cJSON *activities = NULL;
-    char *act_raw = read_file_text(act_path, 2 * 1024 * 1024);
+    char *act_raw = read_file_text(act_path, lim.config_activities_read_max);
     int reordered = 0;
     if (act_raw) {
         activities = cJSON_Parse(act_raw);
@@ -467,18 +470,19 @@ static int config_store_save(struct cfg_snap_slot *slot, cJSON *tree, void (*san
         return -1;
     }
     size_t len = strlen(out);
+    size_t max_bytes = harmony_effective_config_max();
     size_t old_len = 0;
-    if (len >= CONFIG_FILE_MAX_BYTES && slot->current) {
+    if (len >= max_bytes && slot->current) {
         /* the tree it replaces, printed the same way: a file restored or written by hand in
          * another layout may still shrink one change at a time */
         char *old = cJSON_Print(slot->current->tree);
         if (old) old_len = strlen(old);
         free(old);
     }
-    if (len >= CONFIG_FILE_MAX_BYTES && old_len < len) {
+    if (len >= max_bytes && old_len < len) {
         /* a file the readers cannot load: the Hub would start with no devices */
-        fprintf(stderr, "[-] Not saved: %s would be %zu bytes (the limit is %d)\n", path, len,
-                CONFIG_FILE_MAX_BYTES);
+        fprintf(stderr, "[-] Not saved: %s would be %zu bytes (the limit is %zu)\n", path, len,
+                max_bytes);
         free(out);
         config_store_unlock();
         return -2;
@@ -521,7 +525,8 @@ int config_store_save_devices_ha_gated(cJSON *tree) {
     char *out = cJSON_Print(tree);
     if (!out) return -1;
     size_t len = strlen(out);
-    if (len >= CONFIG_FILE_MAX_BYTES) {
+    size_t max_bytes = harmony_effective_config_max();
+    if (len >= max_bytes) {
         /* as config_store_save(): a file that only shrinks may stay over the limit */
         size_t old_len = 0;
         cfg_snap_t *snap = NULL;
@@ -531,8 +536,8 @@ int config_store_save_devices_ha_gated(cJSON *tree) {
         if (old) old_len = strlen(old);
         free(old);
         if (old_len < len) {
-            fprintf(stderr, "[-] Not saved: %s would be %zu bytes (the limit is %d)\n", HARMONY_DEVICES_FILE, len,
-                    CONFIG_FILE_MAX_BYTES);
+            fprintf(stderr, "[-] Not saved: %s would be %zu bytes (the limit is %zu)\n", HARMONY_DEVICES_FILE, len,
+                    max_bytes);
             free(out);
             return -2;
         }
@@ -1059,8 +1064,33 @@ static void load_sequence(struct activity_inventory *inv, const char *activity, 
     cJSON_Delete(known);
 }
 
+/* 0, or -1 without memory: the load then fails, an activity must not start without its steps */
+static int load_sequence_alloc(struct activity_inventory *inv, const char *activity, const cJSON *arr,
+                               const char *seq, struct activity_step *scratch, struct activity_step **out,
+                               int *count) {
+    int n = 0;
+    load_sequence(inv, activity, arr, seq, scratch, &n);
+    if (n <= 0) return 0;
+    *out = (struct activity_step *)malloc((size_t)n * sizeof(**out));
+    if (!*out) return -1;
+    memcpy(*out, scratch, (size_t)n * sizeof(**out));
+    *count = n;
+    return 0;
+}
+
 void free_activity_inventory(struct activity_inventory *inv) {
     if (!inv) return;
+    if (inv->items) {
+        for (int i = 0; i < inv->count; i++) {
+            free(inv->items[i].device_ids);
+            free(inv->items[i].input_targets);
+            free(inv->items[i].start_steps);
+            free(inv->items[i].stop_steps);
+        }
+        free(inv->items);
+        inv->items = NULL;
+    }
+    inv->count = 0;
     free(inv->conds);
     inv->conds = NULL;
     inv->cond_count = 0;
@@ -1083,14 +1113,24 @@ int load_activity_inventory(struct activity_inventory *inv) {
     const cJSON *root = config_store_activities_acquire(&snap);
     if (!root) return -1;
 
+    struct activity_step *scratch = NULL;
+    char (*dev_scratch)[32] = NULL;
     cJSON *arr = cJSON_GetObjectItemCaseSensitive(root, "activities");
     if (arr && cJSON_IsArray(arr)) {
+        int arr_sz = cJSON_GetArraySize(arr);
+        int cap = arr_sz > MAX_ACTIVITIES ? MAX_ACTIVITIES : arr_sz;
+        if (arr_sz > MAX_ACTIVITIES) {
+            fprintf(stderr, "[!] Config: more than %d activities, the rest start with no steps\n", MAX_ACTIVITIES);
+        }
+        if (cap > 0) {
+            inv->items = (struct activity_item *)calloc((size_t)cap, sizeof(*inv->items));
+            scratch = (struct activity_step *)calloc((size_t)MAX_ACTIVITY_STEPS, sizeof(*scratch));
+            dev_scratch = (char (*)[32])calloc((size_t)MAX_IR_DEVICES, sizeof(*dev_scratch));
+            if (!inv->items || !scratch || !dev_scratch) goto no_memory;
+        }
         const cJSON *a = NULL;
         cJSON_ArrayForEach(a, arr) {
-            if (inv->count >= MAX_ACTIVITIES) {
-                fprintf(stderr, "[!] Config: more than %d activities, the rest start with no steps\n", MAX_ACTIVITIES);
-                break;
-            }
+            if (inv->count >= cap) break;
 
             /* the id as stored, like activity_known() and the requests see it ("movie", "007") */
             const cJSON *jid = cJSON_GetObjectItemCaseSensitive(a, "id");
@@ -1100,7 +1140,8 @@ int load_activity_inventory(struct activity_inventory *inv) {
             if (!id_str[0] || strcmp(id_str, "0") == 0) continue; /* "0" means no device / activity */
             long id = atol(id_str);
 
-            struct activity_item *act = &inv->items[inv->count];
+            /* counted from here: free_activity_inventory() then frees what it got before no_memory */
+            struct activity_item *act = &inv->items[inv->count++];
             snprintf(act->id, sizeof(act->id), "%s", id_str);
             if (id > 0 && id > inv->max_id) inv->max_id = id;
 
@@ -1117,55 +1158,85 @@ int load_activity_inventory(struct activity_inventory *inv) {
 
             const cJSON *targets = cJSON_GetObjectItemCaseSensitive(a, "inputTargets");
             if (input_targets_valid(targets)) {
-                const cJSON *t;
-                cJSON_ArrayForEach(t, targets) {
-                    int j = act->input_count++;
-                    snprintf(act->input_targets[j].id, sizeof(act->input_targets[j].id), "%s", t->string);
-                    snprintf(act->input_targets[j].name, sizeof(act->input_targets[j].name), "%s", t->valuestring);
+                int tcnt = cJSON_GetArraySize(targets);
+                if (tcnt > MAX_INPUT_TARGETS) tcnt = MAX_INPUT_TARGETS;
+                if (tcnt > 0) {
+                    act->input_targets = calloc((size_t)tcnt, sizeof(*act->input_targets));
+                    if (!act->input_targets) goto no_memory;
+                    const cJSON *t;
+                    cJSON_ArrayForEach(t, targets) {
+                        if (act->input_count >= tcnt) break;
+                        int j = act->input_count++;
+                        snprintf(act->input_targets[j].id, sizeof(act->input_targets[j].id), "%s", t->string);
+                        snprintf(act->input_targets[j].name, sizeof(act->input_targets[j].name), "%s", t->valuestring);
+                    }
                 }
             }
+
+            int dcnt = 0;
             const cJSON *devs = cJSON_GetObjectItemCaseSensitive(a, "deviceIds");
             if (devs && cJSON_IsArray(devs)) {
                 const cJSON *d = NULL;
                 cJSON_ArrayForEach(d, devs) {
-                    if (act->device_count >= MAX_IR_DEVICES) {
+                    if (dcnt >= MAX_IR_DEVICES) {
                         fprintf(stderr, "[!] Config: activity %s lists more than %d devices, the rest are not powered\n", id_str, MAX_IR_DEVICES);
                         break;
                     }
                     if (cJSON_IsString(d) && d->valuestring) {
-                        strncpy(act->device_ids[act->device_count++], d->valuestring, 31);
-                    } else if (cJSON_IsNumber(d) && json_number_text(d, act->device_ids[act->device_count], 31)) {
-                        act->device_count++;
+                        strncpy(dev_scratch[dcnt++], d->valuestring, 31);
+                        dev_scratch[dcnt - 1][31] = '\0';
+                    } else if (cJSON_IsNumber(d) && json_number_text(d, dev_scratch[dcnt], 31)) {
+                        dcnt++;
                     }
                 }
             }
 
             const cJSON *start_arr = cJSON_GetObjectItemCaseSensitive(a, "startSequence");
-            load_sequence(inv, id_str, start_arr, "startSequence", act->start_steps, &act->start_count);
+            if (load_sequence_alloc(inv, id_str, start_arr, "startSequence", scratch, &act->start_steps,
+                                    &act->start_count) != 0) goto no_memory;
 
             const cJSON *stop_arr = cJSON_GetObjectItemCaseSensitive(a, "stopSequence");
-            load_sequence(inv, id_str, stop_arr, "stopSequence", act->stop_steps, &act->stop_count);
+            if (load_sequence_alloc(inv, id_str, stop_arr, "stopSequence", scratch, &act->stop_steps,
+                                    &act->stop_count) != 0) goto no_memory;
 
             /* Extract any devices present in actions if not yet recorded */
-            for (int s = 0; s < act->start_count && act->device_count < MAX_IR_DEVICES; s++) {
+            for (int s = 0; s < act->start_count && dcnt < MAX_IR_DEVICES; s++) {
                 if (act->start_steps[s].device_id[0] && strcmp(act->start_steps[s].device_id, "0") != 0) {
                     int dup = 0;
-                    for (int di = 0; di < act->device_count; di++) {
-                        if (strcmp(act->device_ids[di], act->start_steps[s].device_id) == 0) { dup = 1; break; }
+                    for (int di = 0; di < dcnt; di++) {
+                        if (strcmp(dev_scratch[di], act->start_steps[s].device_id) == 0) { dup = 1; break; }
                     }
-                    if (!dup) strncpy(act->device_ids[act->device_count++], act->start_steps[s].device_id, 31);
+                    if (!dup) {
+                        strncpy(dev_scratch[dcnt], act->start_steps[s].device_id, 31);
+                        dev_scratch[dcnt][31] = '\0';
+                        dcnt++;
+                    }
                 }
+            }
+            if (dcnt > 0) {
+                act->device_ids = (char (*)[32])malloc((size_t)dcnt * sizeof(*act->device_ids));
+                if (!act->device_ids) goto no_memory;
+                memcpy(act->device_ids, dev_scratch, (size_t)dcnt * sizeof(*act->device_ids));
+                act->device_count = dcnt;
             }
 
             if (strcmp(act->id, inv->current_id) == 0 && act->name[0]) {
                 strncpy(inv->current_name, act->name, sizeof(inv->current_name) - 1);
             }
-
-            inv->count++;
         }
+        free(scratch);
+        free(dev_scratch);
     }
     config_store_release(&snap);
     return 0;
+
+no_memory:
+    fprintf(stderr, "[-] Config: no memory for the activities\n");
+    free(scratch);
+    free(dev_scratch);
+    free_activity_inventory(inv);
+    config_store_release(&snap);
+    return -1;
 }
 
 int run_bt_saved_script(const char *type, const char *bdaddr, const char *script,
@@ -1234,7 +1305,7 @@ int config_store_get_settings(struct hub_settings *settings) {
     settings->custom_icon_max_total_bytes = 0;
 
     const char *settings_path = HARMONY_SETTINGS_FILE;
-    char *raw = read_file_text(settings_path, 64 * 1024);
+    char *raw = read_file_text(settings_path, CONFIG_SETTINGS_READ_MAX_BYTES);
     if (!raw) return 0;
     cJSON *root = cJSON_Parse(raw);
     free(raw);
@@ -1363,7 +1434,7 @@ int config_store_save_settings(const struct hub_settings *settings) {
 }
 
 cJSON *config_store_get_mqtt_json(void) {
-    char *raw = read_file_text(HARMONY_MQTT_FILE, 64 * 1024);
+    char *raw = read_file_text(HARMONY_MQTT_FILE, CONFIG_MQTT_READ_MAX_BYTES);
     if (!raw) return NULL;
     cJSON *root = cJSON_Parse(raw);
     free(raw);

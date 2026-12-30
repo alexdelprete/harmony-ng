@@ -37,9 +37,8 @@
 /* Free space kept on /data after an install, for a remote firmware update (remote_ui.new and
  * its backup, the package scripts). Phase 0 of the plan measures the real need; until then a
  * generous value. */
-#define RPLUGIN_DATA_RESERVE  (4u * 1024u * 1024u)
-/* Free RAM kept in /tmp besides the blob and its unpacked files */
-#define RPLUGIN_TMP_RESERVE   (2u * 1024u * 1024u)
+#include "harmony_limits.h"
+/* RPLUGIN_DATA_RESERVE and RPLUGIN_TMP_RESERVE live in harmony_limits.h. */
 /* The theme step of a remote firmware update over RF (remote_rf_ota.c), as a shell command: each
  * theme of the update replaces /data/themes/<name>, except one the user removed
  * (/data/themes/.<name>.removed) or replaced with a package (a manifest.json without "bundled").

@@ -8,12 +8,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "atomic_file.h"
 #include "cJSON.h"
 #include "rf_api.h"
+#include "plugin_mgr.h"
 #include "rf_config_push.h"
+#include "rf_ha.h"
 #include "rf_keymap.h"
 #include "rf_pending.h"
 #include "rf_spi.h"
@@ -129,6 +132,82 @@ static void settings(int slot, const char *text) {
     save(path, text, slot);
 }
 
+/* The manifest of the plugin "ac", put in place as an install does, with one command */
+static void install(const char *command) {
+    char text[400];
+    snprintf(text, sizeof(text), "{\"id\":\"ac\",\"device_definition\":{\"default_commands\":[%s]}}", command);
+    mkdir(HARMONY_PLUGIN_ROOT, 0755);
+    mkdir(HARMONY_PLUGINS_DIR, 0755);
+    mkdir(HARMONY_PLUGINS_DIR "/ac", 0755);
+    atomic_file_write_str(HARMONY_PLUGINS_DIR "/ac/manifest.json", text);
+}
+
+/* An update of a plugin changes its sliders and selects, and devices.json stays the same */
+static void test_plugin_update(void) {
+    save(DEVICES, DEVS(TV("TV", "") ",{\"id\":\"5\",\"name\":\"Air con\",\"type\":\"plugin:ac\",\"commands\":[{\"name\":\"Mode\"}]}"), 0);
+    install("{\"name\":\"Mode\"}");
+    g_remote_versions[0].caps = RF_CAP_HA_DEVICES;
+    g_config_version++;
+    config_push_worker(NULL);
+    rf_ha_tick();
+    CHECK(IS("") && !s_pending, "a plugin with plain commands, pushed");
+
+    install("{\"name\":\"Mode\",\"kind\":\"select\",\"options\":[\"Auto\",\"Cool\"]}");
+    rf_ha_tick();
+    notice(0, "");
+    CHECK(IS(""), "a new select is no change for a remote that shows a plain button");
+    rf_pending_settle();
+    g_remote_versions[0].caps |= RF_CAP_PLUGIN_CONTROLS;
+    CHECK(IS("") && !s_pending, "no push is due");
+    notice(0, "");
+    CHECK(IS("device changed 5 Air con"), "it is one for a remote that draws it");
+    g_config_version++;
+    config_push_worker(NULL);
+    CHECK(IS("") && !s_pending, "pushed");
+
+    install("{\"name\":\"Mode\",\"kind\":\"select\",\"options\":[\"Auto\",\"Cool\",\"Dry\"]}");
+    rf_ha_tick();
+    CHECK(IS("device changed 5 Air con") && s_pending && s_slot == 0, "another option: the push is due by itself");
+    install("{\"name\":\"Mode\",\"kind\":\"select\",\"options\":[\"Auto\",\"Cool\"]}");
+    CHECK(IS(""), "the old version again: no change left");
+    rf_ha_tick();
+    CHECK(IS("") && !s_pending, "... and the push is not due any more");
+    unlink(HARMONY_PLUGINS_DIR "/ac/manifest.json");
+    rf_ha_tick();
+    CHECK(IS("device changed 5 Air con") && s_pending, "the plugin is gone for a moment");
+    install("{\"name\":\"Mode\",\"kind\":\"select\",\"options\":[\"Auto\",\"Cool\"]}");
+    rf_ha_tick();
+    CHECK(IS("") && !s_pending, "installed again: no push is due");
+
+    /* a notice another writer put there on purpose (/api/sync) stays, before and after the manifest's */
+    notice(0, "");
+    install("{\"name\":\"Mode\",\"kind\":\"select\",\"options\":[\"Auto\"]}");
+    rf_ha_tick();
+    install("{\"name\":\"Mode\",\"kind\":\"select\",\"options\":[\"Auto\",\"Cool\"]}");
+    rf_ha_tick();
+    CHECK(IS("") && s_pending, "a notice that was there before the manifest changed stays");
+    rf_pending_settle();
+    install("{\"name\":\"Mode\",\"kind\":\"select\",\"options\":[\"Auto\"]}");
+    rf_ha_tick();
+    notice(0, "");
+    install("{\"name\":\"Mode\",\"kind\":\"select\",\"options\":[\"Auto\",\"Cool\"]}");
+    rf_ha_tick();
+    CHECK(IS("") && s_pending, "so does one that was written since");
+    rf_pending_settle();
+
+    install("{\"name\":\"Mode\"}");
+    rf_ha_tick();
+    CHECK(IS("device changed 5 Air con") && s_pending, "the select is gone");
+    g_config_version++;
+    config_push_worker(NULL);
+    CHECK(IS("") && !s_pending, "pushed again");
+    notice(0, "");
+    install("{\"name\":\"Mode\" }");
+    rf_ha_tick();
+    CHECK(IS("") && s_pending, "after the push a new notice is not the manifest's");
+    rf_pending_settle();
+}
+
 /* hub_rf starts again: only the files are left */
 static int after_restart(void) {
     remote(1, false, 0);
@@ -222,6 +301,8 @@ int main(int argc, char **argv) {
     CHECK(IS("remote_settings changed @1 brightness"), "settings the remote did not ACK");
     settings(1, "{\"brightness\":5,\"theme\":\"dark\",\"remoteMode\":1}");
     CHECK(IS("remote_settings changed @1 brightness"), "remoteMode is no change: every push sends 0");
+    settings(1, "{\"brightness\":5,\"theme\":\"dark\",\"btnBacklightLevel\":2}");
+    CHECK(IS("remote_settings changed @1 brightness btnBacklightLevel"), "the key backlight level is a change");
     rf_pending_settings_sent(1);
     rf_pending_settle();
     CHECK(IS("") && !s_pending, "settings the remote has: nothing left");
@@ -257,6 +338,10 @@ int main(int argc, char **argv) {
     CHECK(IS("") && !s_pending, "a Home Assistant device no remote takes");
     g_remote_versions[0].caps = RF_CAP_HA_DEVICES;
     CHECK(IS("ha_device added 90 Lamp") && s_pending, "a Home Assistant device for the remote that takes them");
+    config_push_worker(NULL);
+
+    test_plugin_update();
+    save(DEVICES, DEVS(TV("TV", "") "," LAMP("Lamp")), 0);
     config_push_worker(NULL);
 
     /* The last notice is for a remote without a screen, or for one that is unpaired */

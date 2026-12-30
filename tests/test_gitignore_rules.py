@@ -3,7 +3,7 @@
 .gitignore ignores the local work folders at the top of the checkout only.
 
 Rules such as `data/` or `release/` without a leading slash match a folder of that name at any
-depth, so a new source folder like android-app/src/data/ or tests/fixtures/data/ would be left
+depth, so a new source folder like app/ui/src/data/ or tests/fixtures/data/ would be left
 out of every commit while it keeps working in the author's checkout. Uses
 `git check-ignore --no-index`, so the paths need not exist. Skipped outside a git checkout.
 """
@@ -17,11 +17,11 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # (path, ignored?)
 CASES = [
-    ("android-app/src/data/x.json", False),
+    ("app/ui/src/data/x.json", False),
     ("tests/fixtures/data/x", False),
     ("docs/release/x.md", False),
     ("payload/firmware/x", False),
-    ("android-app/src/background/x.js", False),
+    ("app/ui/src/background/x.js", False),
     ("tools/backups/x.py", False),
     (".agents/rules/x.md", False),
     ("data/x", True),
@@ -30,7 +30,7 @@ CASES = [
     ("firmware/x.bin", True),
     ("artifacts/x", True),
     ("background/x", True),
-    ("android-app/dist/index.html", True),
+    ("app/ui/dist/index.html", True),
     (".agents/notes.md", True),
     ("build/toolchains", True),
 ]

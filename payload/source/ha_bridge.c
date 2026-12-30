@@ -617,7 +617,7 @@ static cJSON *apply_catalog(const cJSON *req, int fd, unsigned int gen) {
             if (state_changed) state_undo(&old);
             cJSON_Delete(old.retired);
             ack = refusal(req, src == -2 ? 413 : 500, NULL,
-                          src == -2 ? "devices.json would reach 1000000 bytes"
+                          src == -2 ? "devices.json would be larger than the Hub can read back"
                                     : "devices.json could not be written (flash full?)");
             goto done;
         }
@@ -906,7 +906,7 @@ int ha_bridge_forget(cJSON **reply) {
         } else {
             state_undo(&old);
             code = src == -2 ? 413 : 500;
-            why = src == -2 ? "devices.json would reach 1000000 bytes" : "devices.json could not be written (flash full?)";
+            why = src == -2 ? "devices.json would be larger than the Hub can read back" : "devices.json could not be written (flash full?)";
         }
     }
     cJSON_Delete(old.retired);

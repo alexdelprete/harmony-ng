@@ -1,4 +1,5 @@
 #include "bt_le_pair_window.h"
+#include "../harmony_limits.h"
 #include "bt_pairing.h"
 #include "bt_remote.h"
 #include "bt_listen.h"
@@ -583,7 +584,7 @@ static void device_name_for_id(const char *dev_id, char *out, size_t out_len) {
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
-    char *buf = (sz > 0 && sz < 1000000) ? (char *)malloc((size_t)sz + 1) : NULL;
+    char *buf = (sz > 0 && (size_t)sz < harmony_effective_config_max()) ? (char *)malloc((size_t)sz + 1) : NULL;
     if (buf) {
         size_t r = fread(buf, 1, (size_t)sz, f);
         buf[r] = 0;
@@ -1204,8 +1205,8 @@ static bool activity_find_host(const char *act_id, const char *device_id, const 
                                bd_addr_t out) {
     if (!act_id || !act_id[0]) return false;
     bool found = false;
-    cJSON *acts = load_json_file(ACTIVITIES_FILE, 1000000);
-    cJSON *devs = load_json_file(DEVICES_FILE, 1000000);
+    cJSON *acts = load_json_file(ACTIVITIES_FILE, harmony_effective_config_max());
+    cJSON *devs = load_json_file(DEVICES_FILE, harmony_effective_config_max());
     cJSON *alist = acts ? cJSON_GetObjectItemCaseSensitive(acts, "activities") : NULL;
     cJSON *dlist = devs ? cJSON_GetObjectItemCaseSensitive(devs, "devices") : NULL;
     cJSON *act = NULL;
@@ -1309,7 +1310,7 @@ void init_known_hosts(void) {
         fseek(df, 0, SEEK_END);
         long sz = ftell(df);
         fseek(df, 0, SEEK_SET);
-        if (sz > 0 && sz < 1000000) {
+        if (sz > 0 && (size_t)sz < harmony_effective_config_max()) {
             char *buf = (char *)malloc(sz + 1);
             if (buf) {
                 size_t r = fread(buf, 1, sz, df);

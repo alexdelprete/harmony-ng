@@ -13,12 +13,13 @@
 
 #include "atomic_file.h"
 #include "cJSON.h"
+#include "harmony_limits.h"
 #include "icon_pack.h"
 
 /* The folders whose .json files name icons: the configuration (devices, activities, favourites,
  * Home Assistant levels) and the remotes' maps and button lists beside it */
 static const char *const k_config_dirs[] = { "/data/harmony/config", "/data/harmony", NULL };
-#define CONFIG_FILE_MAX (2 * 1024 * 1024)
+#define CONFIG_FILE_MAX (harmony_effective_config_max() * 2)
 
 void icon_trim_stem(const char *name, char *out, size_t len) {
     if (!out || len == 0) return;

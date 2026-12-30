@@ -423,6 +423,7 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
             uint8_t caps9 = f->payload[9]; /* [9]: RF_CAP9_*, 0 from older remotes */
             uint8_t plugin_api = f->payload[10];
             uint8_t theme_api = f->payload[11];
+            uint8_t max_acts = f->payload[12]; /* [12]: MAX_RF_ACTIVITIES, 0 from older remotes */
             int idx = slot - 1;
             char new_ver[sizeof(g_remote_versions[idx].sw_version)];
             snprintf(new_ver, sizeof(new_ver), "%u.%u.%u", maj, min, pat);
@@ -433,12 +434,16 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
                                g_remote_versions[idx].caps != caps ||
                                g_remote_versions[idx].caps9 != caps9 ||
                                g_remote_versions[idx].plugin_api != plugin_api ||
-                               g_remote_versions[idx].theme_api != theme_api;
+                               g_remote_versions[idx].theme_api != theme_api ||
+                               g_remote_versions[idx].max_activities != max_acts;
             /* The push depends on the caps (Warmup steps, Help keys) and on some bits of the second byte: a remote whose caps changed
                (an update, or init.sh falling back to remote_ui.bak) keeps a list built for the old
                ones. A new config version makes it ask for the push. Not for a remote not heard
                before: its pairing pushes anyway. */
+            /* The number of activities it keeps counts too: 0 is an older remote, with 24. */
             bool caps_changed = (g_remote_versions[idx].caps != caps ||
+                                 (g_remote_versions[idx].max_activities ? g_remote_versions[idx].max_activities : 24) !=
+                                     (max_acts ? max_acts : 24) ||
                                  ((g_remote_versions[idx].caps9 ^ caps9) &
                                   (RF_CAP9_DEVICE_ICONS | RF_CAP9_HA_LIGHT_COLOR | RF_CAP9_HA_OWN_ORDER |
                                    RF_CAP9_HA_CLIMATE | RF_CAP9_ACT_PAGES | RF_CAP9_ACT_APPS))) &&
@@ -458,6 +463,7 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
              * (the frame is zero-filled) */
             g_remote_versions[idx].plugin_api = f->payload[10];
             g_remote_versions[idx].theme_api = f->payload[11];
+            g_remote_versions[idx].max_activities = max_acts;
             g_remote_versions[idx].last_report_ms = get_monotonic_ms();
 
             char vpath[64];
@@ -608,6 +614,10 @@ static void sig_handler(int sig) {
     g_running = false;
 }
 
+static void open_app_on_key(uint8_t slot, const char *app) {
+    rf_plugin_open_app(slot, app);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
@@ -704,6 +714,7 @@ int main(int argc, char **argv) {
     }
 
     rf_keymap_on_long_press(rf_send_long_press_feedback);
+    rf_keymap_on_open_app(open_app_on_key);
     pthread_t disp_th;
     if (rf_create_thread(&disp_th, 64 * 1024, dispatch_worker, NULL) != 0) {
         perror("pthread_create dispatch_worker");

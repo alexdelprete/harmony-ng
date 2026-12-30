@@ -5,6 +5,7 @@
  * Kept through device saves and reloads; hw_action refuses a value outside it. */
 
 #include "cJSON.h"
+#include "cmd_control.h"
 #include <string.h>
 
 /* 1 for an array of two integers with min <= max */
@@ -21,17 +22,19 @@ static inline int cmd_range_is_clear(const cJSON *r) {
     return cJSON_IsNull(r) || (cJSON_IsArray(r) && cJSON_GetArraySize(r) == 0);
 }
 
-/* 1 when src has no "range", a valid one, or a clear one (requests: anything else is a 400) */
+/* 1 when src has no "range", a valid one, or a clear one (requests: anything else is a 400). The
+ * range of a slider can have fractions: a client got it from GET /api/devices, it is not stored */
 static inline int cmd_range_request_ok(const cJSON *src) {
     const cJSON *r = cJSON_GetObjectItemCaseSensitive(src, "range");
-    return !r || cmd_range_valid(r) || cmd_range_is_clear(r);
+    return !r || cmd_control_has_kind(src) || cmd_range_valid(r) || cmd_range_is_clear(r);
 }
 
 /* Copies a valid "range" of src to dst (replacing dst's); null or [] removes dst's; a missing
- * one keeps it, an invalid one is left out */
+ * one keeps it, an invalid one is left out. A slider or select ("kind") never gets one: its range
+ * stays in the manifest (cmd_control.h) */
 static inline void cmd_range_copy(cJSON *dst, const cJSON *src) {
     const cJSON *r = cJSON_GetObjectItemCaseSensitive(src, "range");
-    if (cmd_range_is_clear(r)) {
+    if (cmd_control_has_kind(src) || cmd_range_is_clear(r)) {
         cJSON_DeleteItemFromObjectCaseSensitive(dst, "range");
         return;
     }
@@ -44,7 +47,8 @@ static inline void cmd_range_copy(cJSON *dst, const cJSON *src) {
 }
 
 /* A command without "range" takes the one of the manifest's default_commands or optional_commands
- * entry of the same name (dev_def: the plugin's device_definition); nothing when the command has one */
+ * entry of the same name (dev_def: the plugin's device_definition); nothing when the command has one,
+ * or when the entry is a slider or select, whose range stays in the manifest */
 static inline void cmd_range_fill_from_manifest(cJSON *cmd, const cJSON *dev_def) {
     static const char *const keys[2] = { "default_commands", "optional_commands" };
     const cJSON *cn = cJSON_GetObjectItemCaseSensitive(cmd, "name");

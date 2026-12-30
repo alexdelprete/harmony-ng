@@ -19,6 +19,7 @@
 #include "ble_adv_payload.h"
 #include "ir_encoder.h"
 #include "utf8_cut.h"
+#include "media_control.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1009,7 +1010,11 @@ static cJSON *sanitize_ha_device(const cJSON *src, const char *id, int *changed,
         "powerOnSequence", "powerOffSequence", "linkedDevices", NULL
     };
     static const char *const cmd_keys[] = {
-        "name", "label", "transport", "kind", "options", "class", "stateField", "range", "step", "unit", "by", "ha", NULL
+        "name", "label", "transport", "kind", "options", "class", "stateField", "range", "step", "unit", "by",
+#if HARMONY_NOW_PLAYING_V2
+        "control",
+#endif
+        "ha", NULL
     };
     cJSON *d = cJSON_CreateObject();
     cJSON_AddStringToObject(d, "id", id);

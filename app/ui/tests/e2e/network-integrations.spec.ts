@@ -53,6 +53,7 @@ async function fakeHub(page: Page) {
     port: hub.mqtt.port,
     baseTopic: hub.mqtt.baseTopic,
     v2: true,
+    tls: hub.mqtt.tls === true,
   });
   // The snapshot's `mqtt_status` carries the two switches (docs/API.md 10.13a)...
   const mqttStatus = () => ({
@@ -338,6 +339,43 @@ test.describe('Integrations page', () => {
     }
     await expect(page.getByText('Not connected', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Publish' })).toBeDisabled();
+  });
+
+  test('turns TLS on with a pasted certificate, and says why the Hub cannot connect', async ({
+    page,
+  }) => {
+    const hub = await fakeHub(page);
+    await page.goto('/#/settings/integrations');
+    await page.getByRole('switch', { name: /Use TLS/ }).click();
+    await expect(page.getByRole('spinbutton', { name: 'Port' })).toHaveValue('8883');
+    await page.getByRole('combobox', { name: 'Certificate check' }).selectOption('ca');
+    const pem = '-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIU\n-----END CERTIFICATE-----';
+    await page.getByRole('textbox', { name: 'Certificate (PEM)' }).fill(pem);
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText('MQTT settings saved: the Hub connects again.')).toBeVisible();
+    expect(hub.posts).toEqual([
+      { path: '/api/mqtt-save', body: { port: 8883, tls: true, tlsVerify: 'ca', tlsCa: pem } },
+    ]);
+
+    for (const socket of hub.sockets) {
+      socket.send(
+        JSON.stringify({
+          type: 'mqtt_status',
+          seq: 2,
+          ts: 2,
+          enabled: true,
+          connected: false,
+          broker: '192.0.2.50',
+          port: 8883,
+          baseTopic: 'harmony/hub',
+          haDiscovery: true,
+          tls: true,
+          error: 'cert_name',
+          errorMessage: 'TLS: certificate does not match the host name',
+        }),
+      );
+    }
+    await expect(page.getByText(/certificate is for another address/).first()).toBeVisible();
   });
 
   test('builds a Home Assistant action, tests it on the Hub, and asks for rediscovery', async ({

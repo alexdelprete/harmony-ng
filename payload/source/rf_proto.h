@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include "harmony_limits.h"
 
 #define RF_REPORT_ID 0x20
 #define RF_FRAME_SIZE 32
@@ -21,12 +22,9 @@
 #define RF_MSG_ACTIVITY_LIST_CHUNK 0x0B  /* One activity entry (ACK'd) */
 #define RF_MSG_DEVICE_LIST_CHUNK   0x0C  /* One device entry (ACK'd) */
 #define RF_MSG_BUTTON_LIST_CHUNK   0x0D  /* One button entry (ACK'd) */
-#define RF_BUTTON_LIST_MAX         255   /* button entries per push: the entry index is one byte */
-#define RF_MAX_ACTIVITIES          24    /* max activities synced to RF remotes (matches Hub MAX_ACTIVITIES) */
+/* RF_BUTTON_LIST_MAX, RF_MAX_ACTIVITIES, RF_MAX_DEVICES, RF_LEGACY_MAX_DEVICES and
+ * RF_CONFIRM_KEYS_MAX live in harmony_limits.h (override via -D or HARMONY_LIMITS_OVERRIDE). */
 #define RF_SLEEP_TRIGGERS_MAX      RF_MAX_ACTIVITIES /* Sleep Timer hard-key entries a push carries after the start/stop and Help keys: a key of the fallback layout takes one per activity */
-#define RF_MAX_DEVICES             32    /* max devices synced to RF remotes (RF_CAP_ACT_UI_OPTS) */
-#define RF_LEGACY_MAX_DEVICES      16    /* to a remote without RF_CAP_ACT_UI_OPTS */
-#define RF_CONFIRM_KEYS_MAX        64    /* RF_MSG_CONFIRM_KEY entries a remote keeps (MAX_CONFIRM_KEYS): the Hub sends no more */
 #define RF_MSG_SETTINGS_PUSH       0x0E  /* Remote display settings (ACK'd) */
 #define RF_MSG_CONFIG_END          0x0F  /* Start/end config push (ACK'd) */
 #define RF_MSG_TIME_SYNC           0x10  /* Time & Timezone sync (epoch + tz) */
@@ -217,11 +215,12 @@
 #define RF_MSG_HA_TEXT             0x3B  /* Hub -> Remote: its group, area, a long label or a select option (push, ACK'd) */
 #define RF_MSG_HA_BRIDGE           0x3C  /* Hub -> Remote: payload[0] 1 the bridge is connected, 0 not (ACK'd) */
 #define RF_MSG_HA_VALUE            0x3D  /* Remote -> Hub: a slider or select value from a device page (ACK'd) */
-#define RF_MSG_HA_STATE            0x3E  /* Hub -> Remote: a HomeAssistant device's state (ACK'd) */
+#define RF_MSG_HA_STATE            0x3E  /* Hub -> Remote: a HomeAssistant or plugin device's state (ACK'd) */
 #define RF_HA_LEVEL_NONE           0xFFFF /* RF_MSG_HA_STATE payload[6..7] level, [8..9] volume, [12..13] white, [14..15] hue: none known */
 #define RF_HA_STATE_UNKNOWN        2      /* RF_MSG_HA_STATE payload[5] power, [10] muted: not known (0 no, 1 yes) */
 #define RF_HA_INPUT_NONE           0xFF   /* RF_MSG_HA_STATE payload[11] input, [20] mode, [21] fan mode: no option of its select */
 #define RF_HA_TEMP_NONE            0x7FFF /* RF_MSG_HA_STATE payload[22..23], the room in tenths of a degree, signed: none known */
+#define RF_HA_STATE_ASSUMED        0x01   /* RF_MSG_HA_STATE payload[24]: a plugin's values its device never confirmed */
 
 /* The icons the user chose on the Hub for the Home Assistant levels (docs/API.md 12.6,
  * `/api/ha-bridge/icons`), one RF_MSG_HA_BRIDGE icon id each, in this order: the "Home Assistant"
@@ -243,6 +242,7 @@ static inline int rf_ha_icon_index(const char *group) {
 }
 /* RF_MSG_HA_DEVICE payload[1] */
 #define RF_HA_DEV_OWN_ORDER        0x01  /* the page has screen_buttons: drawn in that order */
+#define RF_HA_DEV_PLUGIN           0x02  /* a plugin device: listed among the other devices, no bridge */
 #define RF_HA_KIND_BUTTON          0
 #define RF_HA_KIND_SWITCH          1
 #define RF_HA_KIND_SLIDER          2
@@ -327,7 +327,6 @@ static inline int rf_ha_icon_index(const char *group) {
 #define RF_FIXF_INPUT              0x01  /* an input fix, else a power fix */
 #define RF_FIXF_NEEDED             0x02  /* the device's state says it is needed */
 #define RF_FIXF_NOT_NEEDED         0x04  /* the device's state says it is not; neither bit: not known */
-#define RF_FIX_MAX                 32    /* entries of a list */
 
 /* Remote plugins and themes (docs/REMOTE_PLUGINS.md, docs/HARMONY_RF_PROTOCOL.md 5.1). Types
  * 0x37-0x3F are taken or reserved by others (the table in HARMONY_RF_PROTOCOL.md 5.1); 0x43 is
@@ -551,8 +550,7 @@ static inline int rf_plugin_id_valid(const char *id) {
  * (ACK'd, counted as a config chunk). payload[0] = page, payload[1] = pages, payload[2..5] = its
  * activities, LE, bit n for activity n of RF_MSG_ACTIVITY_LIST_CHUNK, payload[6..24] = its name in UTF-8. */
 #define RF_MSG_ACT_PAGE                0x4D
-#define RF_ACT_PAGES_MAX               4
-#define RF_ACT_PAGE_NAME_SIZE          20    /* with its end */
+/* RF_ACT_PAGES_MAX and RF_ACT_PAGE_NAME_SIZE live in harmony_limits.h. */
 
 /* Hub -> Remote: the app that opens when the remote started an activity ("startApp" of the activity in
  * the remote map), one frame per activity that names one, only to a remote that reports RF_CAP9_ACT_APPS
@@ -608,6 +606,8 @@ static inline const char *rf_nav_legacy_key_name(int role) {
 #define RF_SET_FONT_MASK           0x03
 #define RF_SET_NUMPAD_DISABLED     0x04  /* bit 2: 0 = enabled (default), 1 = disabled */
 #define RF_SET_KEY_ACK_ENABLED     0x08  /* bit 3: 1 = remote sets RF_FLAG_ACK_REQ on press/release */
+#define RF_SET_KEY_BL_SHIFT        4     /* bits 4..6: key backlight level 1..5 (0 = unspecified/keep) */
+#define RF_SET_KEY_BL_MASK         0x70
 #define RF_SET_UI_OPTS_VALID       0x80  /* SETTINGS_PUSH payload[24] only: a Hub that knows the byte sets
                                             it; from an older Hub (0) the remote keeps its own values */
 
@@ -679,6 +679,8 @@ static inline const char *rf_nav_legacy_key_name(int role) {
                                                 SETTINGS_PUSH payload[23] = RF_NAV_KEYS_PER_ACTIVITY */
 #define RF_CAP_KEY_FEEDBACK        0x200000  /* gives a pulse on RF_MSG_KEY_FEEDBACK */
 #define RF_CAP_IR_RX               0x400000  /* learns IR (the ALSA capture): sends RF_BLOB_KIND_IR_LEARNED */
+#define RF_CAP_PLUGIN_CONTROLS     0x800000  /* draws the sliders and selects of plugin devices (5.3); reports
+                                                RF_CAP_HA_DEVICES and RF_CAP9_HA_CLIMATE too */
 /* VERSION_REPORT payload[6]: the shared C library in the remote's root file system (/lib,
  * build/build_rootfs6_remote.sh), as RF_LIBC_ID: uClibc-ng 1.0.N is N (1..254); 0 (RF_LIBC_NONE)
  * when there is none, the kernel is not the Linux 6.18 one, or the library is another one. A Hub
@@ -712,18 +714,14 @@ static inline const char *rf_nav_legacy_key_name(int role) {
 #define RF_KEY_SWIPE_LEFT          0x0FF8
 #define RF_KEY_SWIPE_RIGHT         0x0FF9
 #define RF_KEY_TAP                 0x0FFA
-#define RF_WARMUP_STEPS_MAX        4     /* Warmup steps per start sequence (one per device, longest first) */
 
 /* Screen timeout of the remote settings, in seconds: 0 kept the screen on (and the remote awake)
- * until the battery was empty. The remote's own Settings screen offers 10 to 120 s. */
-#define RF_SCREEN_TIMEOUT_MIN      5
-#define RF_SCREEN_TIMEOUT_MAX      600
+ * until the battery was empty. The remote's own Settings screen offers 10 to 120 s. (RF_SCREEN_TIMEOUT_MIN, RF_SCREEN_TIMEOUT_MAX, harmony_limits.h) */
 static inline int rf_clamp_screen_timeout(int s) {
     return s < RF_SCREEN_TIMEOUT_MIN ? RF_SCREEN_TIMEOUT_MIN : (s > RF_SCREEN_TIMEOUT_MAX ? RF_SCREEN_TIMEOUT_MAX : s);
 }
 
-/* Activity and device names, including the NUL, on remotes that report RF_CAP_LONG_NAMES */
-#define RF_NAME_SIZE               40
+/* Activity and device names, including the NUL, on remotes that report RF_CAP_LONG_NAMES (RF_NAME_SIZE, harmony_limits.h) */
 
 /* Flags */
 #define RF_FLAG_ACK_REQ  0x01

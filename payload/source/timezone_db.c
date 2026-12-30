@@ -343,6 +343,13 @@ int timezone_is_known(const char *in) {
     return tz_resolve(in, out, sizeof(out));
 }
 
+const char *timezone_iana_name(const char *in) {
+    for (size_t i = 0; i < sizeof(s_iana_mappings) / sizeof(s_iana_mappings[0]); i++) {
+        if (strcasecmp(in, s_iana_mappings[i].name) == 0) return s_iana_mappings[i].name;
+    }
+    return NULL;
+}
+
 void timezone_get_rf_prefix(const char *posix, char *out_prefix, size_t out_sz) {
     if (!out_prefix || out_sz == 0) return;
     out_prefix[0] = '\0';

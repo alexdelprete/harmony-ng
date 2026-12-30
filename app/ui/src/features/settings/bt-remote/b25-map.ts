@@ -9,7 +9,13 @@ export const DEFAULT_CONTEXT = '-1';
 /** Whose keys a context names: an activity's, or a key layer's (docs/API.md 6.7). */
 export type MapSection = 'activities' | 'layers';
 
-const EDITED_KINDS = ['device_cmd', 'activity_start', 'activity_stop', 'layer_toggle'] as const;
+const EDITED_KINDS = [
+  'device_cmd',
+  'activity_start',
+  'activity_stop',
+  'layer_toggle',
+  'sequence',
+] as const;
 
 /**
  * What a key does: `none` is a key bound to nothing, which takes no other entry's binding either;
@@ -46,7 +52,7 @@ export function resolvedActivities(map: BtRemoteMap) {
 /** The action `hub_btstack` reads: `action`, else the older `type`. */
 export function bindingKind(binding: BtKeyBinding | undefined): BindingKind {
   if (!binding) return 'unmapped';
-  const action = binding.action ?? binding.type ?? 'none';
+  const action = binding.action ?? binding.type ?? (binding.sequenceId ? 'sequence' : 'none');
   if (action === 'none') return 'none';
   return EDITED_KINDS.find((kind) => kind === action) ?? 'other';
 }

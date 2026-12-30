@@ -32,6 +32,8 @@ export interface CombineResult {
   /** How many activities and other devices change. */
   activities: number;
   devices: number;
+  /** How many global sequences change; not from an older Hub. */
+  sequences?: number;
   /** The remote maps and layouts that change. */
   maps: Array<{ file: string; changes: number }>;
 }

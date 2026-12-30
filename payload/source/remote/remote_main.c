@@ -207,7 +207,7 @@ static bool key_swallowed(int code) {
 
 /* An external trigger file in /tmp (deploy and test tools over SSH, as root). /tmp is open to
  * every uid, and the apps of remote plugins run under their own: only a plain file root made
- * counts. Any other is removed and ignored (trigger_rf_unpair wipes the pairing). */
+ * counts. Any other is removed and ignored (trigger_rf_unpair ends the pairing). */
 static bool root_trigger(const char *path) {
     struct stat st;
     if (lstat(path, &st) != 0) return false;
@@ -582,12 +582,11 @@ int main(int argc, char **argv) {
     if (g_no_screen_mode) {
         printf("[+] NO-SCREEN MODE ACTIVE: Headless physical button remote, screen & touch disabled\n");
         g_screen_on = false;
-        g_touch_enabled = false;
-        g_gyro_enabled = false;
+        g_touch_enabled = false; /* the gyro setting stays as stored: its device is not opened */
         int bfd = open("/sys/class/backlight/ap3156_backlight/brightness", O_WRONLY);
         if (bfd >= 0) { write(bfd, "0\n", 2); close(bfd); }
     } else if (!g_touch_enabled) {
-        show_notice(tr(STR_NOTICE_NAV_MOVED), 3000);
+        show_notice(tr(remote_keys_activities_devices() ? STR_NOTICE_NAV_MOVED : STR_NOTICE_NAV_DPAD), 3000);
     }
 
     init_act_triggers();
@@ -834,7 +833,6 @@ int main(int argc, char **argv) {
 
 
         if (g_current_view == VIEW_PAIRING) rf_retry_device_info(now_ms);
-        pair_combo_check(now_ms);
         remote_ha_tick(now_ms);
 
         if (g_act_key_down_ms > 0 && !g_act_key_long_fired && now_ms - g_act_key_down_ms >= ACT_KEY_LONG_MS) {
@@ -1125,8 +1123,8 @@ int main(int argc, char **argv) {
             reset_idle_timer();
         }
         if (root_trigger("/tmp/trigger_rf_unpair")) {
-            printf("[*] External trigger: unpairing Remote & wiping bonding...\n");
-            rf_unpair();
+            printf("[*] External trigger: asking the Hub to unpair...\n");
+            rf_unpair_ask_hub();
             g_screen_dirty = true;
         }
 
@@ -1231,8 +1229,8 @@ int main(int argc, char **argv) {
 
                     /* A key with a navigation role here drives the screen and never reaches the Hub: the
                      * running activity's navigation keys (none running: the no-activity keys), and
-                     * without touch, and in Settings and Pairing, the old keys for the roles left
-                     * without one (nav_role_of_key()). With an app in front, a key it does not take
+                     * without touch, and in Settings and Pairing, the old keys or the D-pad for the
+                     * roles left without one (nav_role_of_key()). With an app in front, a key it does not take
                      * goes to the Hub as always, role or not; only the Back role leaves the app
                      * (docs/REMOTE_PLUGINS.md, Keys). Behind a picture no page moves unseen: the Hub gets
                      * those keys too, for the activity or the picture's source (PS5 Remote Play) */
@@ -1250,6 +1248,15 @@ int main(int argc, char **argv) {
                     }
                 }
             }
+        }
+
+        /* After the key events, so a release that waited is not lost to its key state query */
+        if (pair_combo_check(get_monotonic_ms())) {
+            /* The rest of the hold is for nobody: not the selection, not the Hub */
+            s_nav_hold_code = 0;
+            key_set_swallowed(174, true);
+            key_set_swallowed(139, true);
+            key_set_swallowed(127, true);
         }
 
         /* 2. Touchscreen & Capacitive Buttons (event2) */
@@ -1395,8 +1402,9 @@ int main(int argc, char **argv) {
         if (g_gyro_fd >= 0 && FD_ISSET(g_gyro_fd, &rfds)) {
             struct input_event ev[16];
             ssize_t n = read(g_gyro_fd, ev, sizeof(ev));
-            bool allow_gyro_wake = remote_gyro_wake_allowed();
-            if (n > 0 && !g_screen_on && g_gyro_enabled && allow_gyro_wake) {
+            /* An event of the first moments after the blank is read and dropped, so it cannot
+             * wake the screen later either */
+            if (n > 0 && remote_motion_wakes_screen(get_boot_ms())) {
                 log_power_debug("[*] Accelerometer INT1 motion interrupt, waking display\n");
                 reset_idle_timer(); /* wakes and redraws; no second fb_set_blank(false) */
             }

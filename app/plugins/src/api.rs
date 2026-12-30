@@ -168,7 +168,7 @@ pub fn on_hub() -> Call {
 }
 
 /// What the Hub's repositories list. Read with [`read_marketplace`]; it is optional: an app
-/// shows the built-in catalog when this fails.
+/// still shows installed plugins when this fails.
 pub fn marketplace() -> Call {
     get("/api/plugins/marketplace")
 }
@@ -331,10 +331,6 @@ pub fn read_token(status: u16, body: &[u8]) -> Result<String, Problem> {
     }
 }
 
-/// Catalog served by the fork. The Hub supplies the URL it actually fetched.
-pub const PREVIEW_CATALOG: &str =
-    "https://raw.githubusercontent.com/avias8/harmony-ng-plugins/preview/repository.json";
-
 /// The official catalog. The Hub marks its entries `verified` once it has checked the signature.
 pub const OFFICIAL_CATALOG: &str =
     "https://raw.githubusercontent.com/Harmony-NG/harmony-ng-plugins/main/repository.json";
@@ -354,17 +350,13 @@ pub fn read_marketplace(status: u16, body: &[u8]) -> Result<Vec<Offer>, Problem>
         .filter_map(|v| {
             let source = if v["repository"] == OFFICIAL_CATALOG && v["verified"] == true {
                 Source::Official
-            } else if v["repository"] == PREVIEW_CATALOG
-                && v["platform"] == "v4"
-                && v["compatible"] == true
-            {
-                Source::Fork
             } else {
                 Source::Hub
             };
             let mut offer = serde_json::from_value::<Offer>(v).ok()?;
-            // The bridge's pairing flow comes exclusively from its built-in pin.
-            offer.pairing = None;
+            // Only the verified official catalog triggers the bridge's Matter pairing flow.
+            offer.pairing = (offer.id == crate::matter::MATTER_ID && source == Source::Official)
+                .then_some(crate::Pairing::Matter);
             Some(Offer { source, ..offer })
         })
         .filter(|o| !o.download_url.trim().is_empty())
@@ -437,7 +429,6 @@ mod tests {
         )
         .is_err());
     }
-    use crate::built_in;
 
     #[test]
     fn sign_in_sends_the_login() {
@@ -482,8 +473,11 @@ mod tests {
 
     #[test]
     fn an_install_sends_the_url_and_checksum_and_waits_long() {
-        let offer = &built_in()[0];
-        let call = install(offer);
+        let mut offer = crate::tests::offer(crate::matter::MATTER_ID, "0.4.0");
+        offer.download_url =
+            "https://github.com/Harmony-NG/harmony-ng-plugins/releases/download/harmony-matter-v0.4.0/harmony-matter-plugin.tar.gz"
+                .into();
+        let call = install(&offer);
         assert_eq!(call.path, "/api/plugins/install");
         assert_eq!(call.timeout, INSTALL_TIMEOUT);
         let body = call.body.unwrap();

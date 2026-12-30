@@ -20,9 +20,11 @@
   interface Props {
     http: HubHttpClient;
     canInstall: boolean;
+    /** The Hub's copy of the catalog does not know about the change. */
+    onchanged: () => void;
   }
 
-  let { http, canInstall }: Props = $props();
+  let { http, canInstall, onchanged }: Props = $props();
 
   let repositories = $state.raw<string[] | null>(null);
   let loadFailed = $state(false);
@@ -44,6 +46,7 @@
     busy = true;
     try {
       repositories = await changeRepository(http, action, target);
+      onchanged();
       appSnackbar().show(t(action === 'add' ? 'plugins.repo_added' : 'plugins.repo_removed'));
       return true;
     } catch (error) {

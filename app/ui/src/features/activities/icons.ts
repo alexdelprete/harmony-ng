@@ -3,7 +3,7 @@ import { t, type MessageKey } from '../../lib/i18n/index.svelte';
 import { activityIconPaths, ICON_KEYWORDS, type IconKeyword } from '../../lib/icons/item-icons';
 
 /**
- * The icons of the legacy activity editor (`#actEditIcon` in android-app/index.html), stored as
+ * The icons of the legacy activity editor, stored as
  * `<keyword>.png`: one per remote keyword, and Custom, which the remotes draw from the name.
  */
 export const ICON_CHOICES: readonly string[] = [

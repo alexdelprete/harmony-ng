@@ -214,6 +214,93 @@ describe('the value field', () => {
   });
 });
 
+describe('a plugin’s slider and select (docs/PLUGINS.md)', () => {
+  const aircon: Device = {
+    id: '40',
+    name: 'Aircon',
+    type: 'plugin:aircon',
+    plugin: 'aircon',
+    commands: [
+      { name: 'Temperature', kind: 'slider', range: [16, 30], step: 0.5, unit: '°C' },
+      { name: 'Fan', kind: 'slider' },
+      { name: 'Volume', kind: 'slider', stateField: 'volume', range: [0, 100] } as DeviceCommand,
+      { name: 'Mode', kind: 'select', options: ['Auto', 'Cool'] },
+      { name: 'Level', range: [0, 10] },
+    ],
+  };
+  const [temperature, fan, volume, mode, level] = aircon.commands.map((command) =>
+    haValueSpec(aircon, commandOf(command), []),
+  );
+
+  it('takes a slider in its own unit, a percentage without one, and a select’s options', () => {
+    const range = { low: 16, high: 30, step: 0.5, unit: '°C' };
+    const percentage = { low: 0, high: 100, step: 1, unit: '%' };
+    expect(temperature).toEqual({ kind: 'slider', range, ownUnit: true });
+    expect(fan).toEqual({ kind: 'slider', range: percentage, ownUnit: true });
+    expect(volume).toEqual(fan);
+    expect(mode).toEqual({ kind: 'select', options: ['Auto', 'Cool'] });
+    // A plain command with a range is a button.
+    expect(level).toBeNull();
+  });
+
+  it('knows them on a Combined device by the transport of the command', () => {
+    const combinedAircon: Device = {
+      id: '41',
+      name: 'Bedroom',
+      type: 'Combined',
+      transports: ['ir', 'plugin'],
+      commands: [
+        { name: 'Mode', transport: 'plugin', kind: 'select', options: ['Auto'] },
+        { name: 'Mode', transport: 'ir', kind: 'select', options: ['Auto'] },
+      ],
+    };
+    const [overPlugin, overIr] = combinedAircon.commands.map(commandOf);
+    expect(haValueSpec(combinedAircon, overPlugin, [])).toEqual({
+      kind: 'select',
+      options: ['Auto'],
+    });
+    expect(haValueSpec(combinedAircon, overIr, [])).toBeNull();
+  });
+
+  it('shows and stores the number itself, on the nearest step', () => {
+    expect(valueText(temperature, 21.5)).toBe('21.5');
+    expect(valueText(fan, 1)).toBe('1');
+    expect(valueFromText(temperature, '21.5')).toBe(21.5);
+    expect(valueFromText(temperature, '21.3')).toBe(21.5);
+    expect(valueFromText(temperature, '16')).toBe(16);
+    expect(valueFromText(temperature, '30')).toBe(30);
+    expect(valueFromText(fan, '35.4')).toBe(35);
+    expect(valueFromText(temperature, '30.5')).toBeUndefined();
+    expect(valueProblem(temperature, '15')).toBe('range');
+    expect(valueProblem(temperature, '')).toBe('missing');
+    expect(valueProblem(mode, 'Dry')).toBe('option');
+  });
+
+  it('allows the end of a range that is no whole step away, as the Hub does', () => {
+    const wide: HaValueSpec = {
+      kind: 'slider',
+      range: { low: 16, high: 30, step: 4, unit: '°C' },
+      ownUnit: true,
+    };
+    expect(['28', '28.9', '29', '30'].map((text) => valueFromText(wide, text))).toEqual([
+      28, 28, 30, 30,
+    ]);
+    const tenths: HaValueSpec = {
+      kind: 'slider',
+      range: { low: 16, high: 30, step: 0.1, unit: '°C' },
+      ownUnit: true,
+    };
+    expect(valueFromText(tenths, '21.3')).toBe(21.3);
+  });
+
+  it('keeps a stored value it still shows, and takes no step yet', () => {
+    expect(formValue(temperature, 99, '99')).toEqual({ value: 99 });
+    expect(stepUnit(temperature)).toBe('°C');
+    expect(boundText(temperature, { by: 1 })).toBe('');
+    expect(boundValue(temperature, { value: 20 }, '22')).toEqual({ value: 22 });
+  });
+});
+
 describe('a slider changed by a step (docs/API.md 12.4 `by`)', () => {
   const lamp: Device = {
     id: '40',

@@ -7,7 +7,8 @@
 #include "cJSON.h"
 #include "step_condition.h"
 
-#define ORCH_MAX_STEPS 128
+#include "harmony_limits.h"
+/* ORCH_MAX_STEPS lives in harmony_limits.h. */
 #define ORCH_POWEROFF_ID "-1"
 
 typedef enum {

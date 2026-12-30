@@ -140,7 +140,7 @@ describe('macroBlocked', () => {
 
   it('says why, with the host’s name', () => {
     expect(macroBlockedMessage('no_keyboard', 'Shield')).toBe(
-      "Shield has no keyboard page: the Hub would type none of the macro's text.",
+      "Shield gets no keyboard from the Hub: none of the macro's text would be typed.",
     );
     expect(macroBlockedMessage('no_host', 'Shield')).toBe(
       'No paired host: pair one in Settings, Bluetooth, to type on it.',

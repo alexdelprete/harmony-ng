@@ -5,10 +5,18 @@ import { noWayBackBase } from '../../../lib/services/update';
 import { errorMessage } from '../../../lib/util/errors';
 import { isRecord } from '../../../lib/util/guards';
 
-/** A refusal of an update call in the user's words: development builds need sign-in. */
+/**
+ * A refusal of an update call in the user's words: development builds need sign-in, or the Hub
+ * could not read its update source (`502`, `source_unread`). On a development channel that keeps
+ * the Hub's reason: it names the build that is gone and what to do.
+ */
 export function hubMessage(error: unknown): string {
-  if (error instanceof HubError && isRecord(error.data) && error.data.status === 'auth_required') {
-    return t('update.error_auth');
+  if (error instanceof HubError && isRecord(error.data)) {
+    if (error.data.status === 'auth_required') return t('update.error_auth');
+    const { status, channel } = error.data;
+    if (status === 'source_unread' && (channel === 'stable' || channel === 'beta')) {
+      return t('update.source_unread');
+    }
   }
   return errorMessage(error);
 }

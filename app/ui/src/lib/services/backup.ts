@@ -70,6 +70,7 @@ export function backupTarget(id: BackupTarget): BackupTargetInfo {
 const bundleSections: Readonly<Record<string, SectionKind>> = {
   devices: 'list',
   activities: 'list',
+  sequences: 'object',
   settings: 'object',
   mqtt: 'object',
   network: 'text',
@@ -88,6 +89,7 @@ const bundleSections: Readonly<Record<string, SectionKind>> = {
   users: 'object',
   hub_id: 'text',
   bt_host_profiles: 'text',
+  bt_settings: 'object',
   ha_icons: 'object',
   btstack_keys: 'keys',
 };

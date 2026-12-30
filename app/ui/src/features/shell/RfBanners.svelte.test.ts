@@ -68,10 +68,10 @@ describe('RfBanners', () => {
     const { http, snackbar } = setup({ rfStatus: pendingSlot2 });
 
     expect(
-      await screen.findByText('Remote settings changed for slot 2: push them to the remote.'),
+      await screen.findByText('Remote settings changed for slot 2: send them to the remote.'),
     ).toBeTruthy();
     expect(screen.getByText('Brightness: 2 -> 3')).toBeTruthy();
-    await userEvent.click(screen.getByRole('button', { name: 'Push to remote' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Send to remote' }));
     expect(http.post).toHaveBeenCalledWith('/api/rf/push-config');
     expect(snackbar.show).toHaveBeenCalledWith('Settings sent to the remotes.');
   });
@@ -108,19 +108,19 @@ describe('RfBanners', () => {
     setup({ rfStatus: { ...pendingSlot2, sync_pending_slot: 0 }, canPush: false });
 
     expect(
-      await screen.findByText('Remote settings changed: push them to the remotes.'),
+      await screen.findByText('Remote settings changed: send them to the remotes.'),
     ).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Push to remote' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send to remote' })).toBeNull();
   });
 
   it('keeps Push from a page with unsaved changes, which the push would leave out', async () => {
     const { rerender } = setup({ rfStatus: pendingSlot2, unsaved: true });
 
     expect(await screen.findByText('Save the changes on this page first.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Push to remote' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send to remote' })).toBeNull();
 
     await rerender({ unsaved: false });
-    expect(await screen.findByRole('button', { name: 'Push to remote' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Send to remote' })).toBeTruthy();
     expect(screen.queryByText('Save the changes on this page first.')).toBeNull();
   });
 
@@ -128,7 +128,7 @@ describe('RfBanners', () => {
     setup({ rfStatus: pendingSlot2, canPush: false, unsaved: true });
 
     expect(
-      await screen.findByText('Remote settings changed for slot 2: push them to the remote.'),
+      await screen.findByText('Remote settings changed for slot 2: send them to the remote.'),
     ).toBeTruthy();
     expect(screen.queryByText('Save the changes on this page first.')).toBeNull();
   });
@@ -137,7 +137,7 @@ describe('RfBanners', () => {
     const refuse = new HubError('http', 'RF OTA in progress', { status: 409 });
     const { snackbar } = setup({ rfStatus: pendingSlot2, refuse });
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Push to remote' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Send to remote' }));
     await waitFor(() =>
       expect(snackbar.show).toHaveBeenCalledWith('The action failed: RF OTA in progress', {
         duration: 8000,
@@ -167,7 +167,7 @@ describe('RfBanners', () => {
     const { hub } = setup({ rfStatus: { ...sending(10), sync_pending: true } });
 
     await screen.findByRole('progressbar');
-    expect(screen.queryByRole('button', { name: 'Push to remote' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send to remote' })).toBeNull();
 
     hub.connection = 'unreachable';
     await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull());

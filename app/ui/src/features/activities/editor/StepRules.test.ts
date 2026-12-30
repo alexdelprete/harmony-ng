@@ -306,7 +306,7 @@ describe('StepRules', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Delete step 1' }));
     expect(open()).toEqual([true, false]);
     await userEvent.click(screen.getByRole('button', { name: 'Delete step 1' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Add a delay' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add a wait' }));
     expect(open()).toEqual([false]);
   });
 

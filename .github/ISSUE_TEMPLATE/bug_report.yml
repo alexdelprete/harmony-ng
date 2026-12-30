@@ -47,9 +47,7 @@ body:
       label: Where did you see it?
       multiple: true
       options:
-        - Legacy web UI
-        - The new app (`/app/`)
-        - Android app
+        - The web app (`/app/`)
         - Home Assistant
         - On the remote itself
         - The API or a script

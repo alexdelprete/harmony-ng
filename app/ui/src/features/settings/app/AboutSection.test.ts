@@ -1,7 +1,6 @@
 import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { appHubHttp } from '../../../lib/services/app-hub';
 import AboutSection from './AboutSection.svelte';
 
 const LICENCES = 'svelte\nMIT License\nCopyright (c) Svelte contributors';
@@ -23,25 +22,6 @@ describe('AboutSection', () => {
     expect(credit).toHaveTextContent('github.com/schlambos/harmony-hub-control');
     expect(credit).toHaveAttribute('href', 'https://github.com/schlambos/harmony-hub-control');
     expect(credit).toHaveAttribute('target', '_blank');
-  });
-
-  it('links to the legacy web UI of the active Hub, the page’s own by default', () => {
-    const { unmount } = render(AboutSection, { readLicences: vi.fn(async () => LICENCES) });
-    const legacy = screen.getByRole('link', { name: /^Legacy web UI/ });
-    expect(legacy).toHaveAttribute('href', '/index.html');
-    expect(legacy).toHaveAttribute('target', '_blank');
-    unmount();
-
-    appHubHttp.setBaseUrl('http://hub.local:8089/');
-    try {
-      render(AboutSection, { readLicences: vi.fn(async () => LICENCES) });
-      expect(screen.getByRole('link', { name: /^Legacy web UI/ })).toHaveAttribute(
-        'href',
-        'http://hub.local:8089/index.html',
-      );
-    } finally {
-      appHubHttp.setBaseUrl('');
-    }
   });
 
   it('shows the licences of what the app bundles in the app, read once', async () => {

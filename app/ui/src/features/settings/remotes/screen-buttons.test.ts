@@ -580,4 +580,32 @@ describe('a map as the Hub answers it', () => {
     };
     expect(screenButtonForm({ type: 'command' }, [lamp], '30').commandIndex).toBe('1');
   });
+
+  it('round-trips a global sequence screen button', () => {
+    const seqBtn: ScreenButton = {
+      label: 'Lights',
+      type: 'sequence',
+      action: 'sequence',
+      sequenceId: 'seq_lights',
+    };
+    const form = screenButtonForm(seqBtn, devices, '');
+    expect(form.action).toBe('sequence');
+    expect(form.sequenceId).toBe('seq_lights');
+    expect(
+      screenButtonFromForm(
+        { ...form, label: '' },
+        seqBtn,
+        devices,
+        'Sleep',
+        undefined,
+        false,
+        'Movie Lights',
+      ),
+    ).toEqual({
+      label: 'Movie Lights',
+      type: 'sequence',
+      action: 'sequence',
+      sequenceId: 'seq_lights',
+    });
+  });
 });

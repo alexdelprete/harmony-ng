@@ -28,7 +28,8 @@ extern "C" {
 #endif
 
 #define SLEEP_TIMER_MIN_MINUTES 1
-#define SLEEP_TIMER_MAX_MINUTES 240
+#include "harmony_limits.h"
+/* SLEEP_TIMER_MAX_MINUTES lives in harmony_limits.h. */
 #define SLEEP_TIMER_WARN_S 60
 
 /* Starts the timer, or replaces the deadline of the one that runs. Returns 200 (*resp: the state),

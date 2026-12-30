@@ -4,7 +4,7 @@ const nn: InstallerCatalog = {
   start: {
     repair: 'Ein Hub som ikkje startar lenger',
     repair_hint:
-      'Ein Hub med USB-gjenoppretting (U-Boot-NG): skriv systemet på nytt, over USB eller, for ein Hub Pro 2400, over nettverket.',
+      'Ein Hub med USB-gjenoppretting (U-Boot-NG): skriv systemet på nytt, over USB, eller over nettverket for ein Hub Pro 2400 eller ein Hub med ein USB-Ethernet-adapter.',
     title: 'Kva vil du installere?',
     intro:
       'Harmony-NG erstattar programvara i Logitech Harmony Hub og i fjernkontrollane med skjerm. Dei opphavlege filene blir tekne vare på og kontrollerte før Harmony-NG blir installert.',
@@ -28,7 +28,7 @@ const nn: InstallerCatalog = {
       'Held den førre eigaren sitt Logitech-oppsett utanfor Harmony-NG. Vel dette før den første installasjonen: det kan ikkje angrast frå denne appen.',
     uboot_ng: 'Installer òg USB-gjenoppretting (U-Boot-NG)',
     uboot_ng_hint:
-      'Legg til ein oppstartslastar som lèt ein Hub som ikkje lenger startar, verte reparert over USB, utan seriekabel. Berre Harmony Hub, ikkje Pro 2400. Valfritt: Huben verkar likt utan. Med den startar Pair halden inne ved oppstart USB-gjenoppretting i staden for tilbakestilling til fabrikkinnstillingar.',
+      'Legg til ein oppstartslastar som lèt ein Hub som ikkje lenger startar, verte reparert over USB, eller over nettverket for ein Hub Pro 2400, utan seriekabel. Valfritt: Huben verkar likt utan. Med den startar Pair halden inne ved oppstart USB-gjenoppretting i staden for tilbakestilling til fabrikkinnstillingar.',
     stopped: 'Installasjonen vart stoppa.',
     network: 'Huber på nettverket ditt',
     searching: 'Ser etter huber på nettverket ditt…',
@@ -195,7 +195,10 @@ const nn: InstallerCatalog = {
     enter:
       'Kopla frå Huben. Hald inne Pair medan du koplar han til denne datamaskina med ein USB-datakabel, til lampa vert gul.',
     auto: 'Ein Hub som stadig startar på nytt av seg sjølv, går i USB-gjenoppretting etter sju forsøk: lampa er gul. Ein Hub som heng eller vart kopla frå, gjer ikkje det: bruk Pair.',
-    pro: 'Ein Hub Pro 2400 vert reparert over nettverket: kopla han til dette nettverket med Ethernet.',
+    pro: 'Ein Hub Pro 2400, eller ein Hub med ein USB-Ethernet-adapter sett i før han startar, vert reparert over nettverket: kopla han til dette nettverket med Ethernet. Med Pair: hald han inne medan Huben får straum, til lampa vert gul.',
+    address: 'IP-adressa til Huben i gjenoppretting (valfritt)',
+    address_hint:
+      'Lat feltet stå tomt for å leita på USB og på dette nettverket. Ruteren viser adressa: ein Hub Pro 2400 held på den vanlege, med mindre ei fast adresse var sett på Huben.',
     remote:
       'Ein fjernkontroll med skjerm og USB-gjenoppretting vert reparert over USB: kopla han til denne datamaskina og hald OK og Demp medan han startar, til skjermen viser fastboot-bandet. Ein fjernkontroll der systemet ikkje startar, viser det av seg sjølv.',
     steps: 'Steg',
@@ -319,7 +322,7 @@ const nn: InstallerCatalog = {
     detect: {
       recovery_searching: 'Ser etter ein Hub i USB-gjenoppretting, over USB og på nettverket',
       recovery_usb: 'Fann ein Hub i USB-gjenoppretting over USB ({version})',
-      recovery_udp: 'Fann ein Hub Pro 2400 i gjenoppretting på {address} ({version})',
+      recovery_udp: 'Fann ein Hub i gjenoppretting på nettverket på {address} ({version})',
       recovery_remote: 'Fann ein fjernkontroll i USB-gjenoppretting på USB ({version})',
       looking: 'Leitar etter Huben',
       ssh_system: 'Huben på {ip} svarar over SSH (Linux 6.18-systemet)',
@@ -439,6 +442,8 @@ const nn: InstallerCatalog = {
       fallback_wifi_ssid:
         'Namnet på reserve-Wi-Fi-nettverket (la det stå tomt for å hoppe over, berre Ethernet)',
       fallback_wifi_password: 'Passordet til reserve-Wi-Fi-nettverket (tomt for eit ope nettverk)',
+      fastboot_password: 'Gjenopprettingspassordet til denne Huben',
+      fastboot_password_again: 'Passordet er feil. Gjenopprettingspassordet til denne Huben',
       method_update: 'Oppdater {name} på {address} over nettverket (Harmony-NG)',
       method_install: 'Installer på {name} på {address} (opphavleg fastvare)',
       remote_driver:
@@ -524,7 +529,7 @@ const nn: InstallerCatalog = {
     },
     hint: {
       recovery_not_found:
-        'Hald inne Pair medan du koplar til Huben, til lampa vert gul, og start på nytt. Ein Hub Pro 2400 må vera på dette nettverket via Ethernet.',
+        'Hald inne Pair medan du koplar til Huben, til lampa vert gul, og start på nytt. Ein Hub Pro 2400, eller ein Hub med ein USB Ethernet-adapter, må vera på dette nettverket via Ethernet.',
       recovery_several: 'Kopla til berre Huben som skal reparerast, og start på nytt.',
       recovery_images: 'Bruk installasjonsprogrammet frå ei komplett Harmony-NG-utgåve.',
       recovery_usb_access:
@@ -537,6 +542,8 @@ const nn: InstallerCatalog = {
         'La Huben vera tilkopla og start på nytt: han vert verande i USB-gjenoppretting til eit system er skrive.',
       recovery_no_start:
         'Er lampa gul, er han i USB-gjenoppretting att: start på nytt, og send den eksporterte loggen om det skjer att.',
+      recovery_no_start_net:
+        'Systemet er skrive. Ein Hub med fast adresse svarar på den adressa, ikkje på den han hadde i gjenoppretting, og ein Hub med Ethernet slått av svarar ikkje på nettverket: sjå etter han der. Er lampa gul, er han i gjenoppretting att: start på nytt.',
       recovery_remote_no_start:
         'Viser han logoen med fastboot-bandet, er han i USB-gjenoppretting igjen: start på nytt, og send den eksporterte loggen viss det skjer igjen.',
       host_key_changed:

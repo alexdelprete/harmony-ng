@@ -33,6 +33,7 @@
  * -Wl,--wrap=write,--wrap=ioctl,--wrap=render_screen (the record).
  */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -53,7 +54,7 @@
 #define RENDER_MS         40
 
 /* ---- the record ---- */
-#define MAX_EVENTS 512
+#define MAX_EVENTS 4096
 static pthread_mutex_t s_ev_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct { char what[12]; uint64_t us; } s_ev[MAX_EVENTS];
 static int s_ev_count;
@@ -201,19 +202,58 @@ ssize_t __wrap_write(int fd, const void *buf, size_t n) {
 }
 
 int __real_ioctl(int fd, unsigned long request, void *arg);
-/* The key the test holds down for the kernel's key state (EVIOCGKEY on the buttons), 0 none:
- * then the ioctl fails on the pipe as before */
-static volatile int s_held_key = 0;
+/* The keys the test holds down for the kernel's key state (EVIOCGKEY), on the buttons and on the
+ * touch device, 0 none: then the ioctl fails on the pipe as before */
+static volatile int s_held_key = 0, s_held_touch = 0;
+
+static bool same_device(int fd, int dev) {
+    struct stat a, b;
+    return fd >= 0 && dev >= 0 && fstat(fd, &a) == 0 && fstat(dev, &b) == 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev;
+}
+
+/* Whether both are one open of the device (dup()): they share the queue and the status flags */
+static bool same_open(int a, int b) {
+    int fa = fcntl(a, F_GETFL), fb = fcntl(b, F_GETFL);
+    if (a < 0 || b < 0 || fa < 0 || fa != fb) return false;
+    fcntl(b, F_SETFL, fb ^ O_APPEND);
+    bool same = fcntl(a, F_GETFL) != fa;
+    fcntl(b, F_SETFL, fb);
+    return same;
+}
+
+static int open_fds(void) {
+    int n = 0;
+    DIR *d = opendir("/proc/self/fd");
+    while (d && readdir(d)) n++;
+    if (d) closedir(d);
+    return n;
+}
+/* Exit and Menu down on the buttons */
+static volatile bool s_held_exit_menu = false;
 
 int __wrap_ioctl(int fd, unsigned long request, ...) {
     va_list ap;
     va_start(ap, request);
     void *arg = va_arg(ap, void *);
     va_end(ap);
-    if (fd >= 0 && fd == g_btn_fd && _IOC_TYPE(request) == 'E' && _IOC_NR(request) == 0x18 && s_held_key > 0) {
+    bool key_state = _IOC_TYPE(request) == 'E' && _IOC_NR(request) == 0x18;
+    int held = !key_state ? 0 : same_device(fd, g_btn_fd) ? s_held_key : same_device(fd, g_touch_fd) ? s_held_touch : 0;
+    if (key_state && (same_open(fd, g_btn_fd) || same_open(fd, g_touch_fd))) {
+        /* the kernel drops the key events this open of the device has not read (evdev_handle_get_val()) */
+        struct input_event unread;
+        while (read(fd, &unread, sizeof(unread)) == (ssize_t)sizeof(unread)) {}
+    }
+    if (held > 0) {
         size_t len = _IOC_SIZE(request);
         memset(arg, 0, len);
-        if ((size_t)s_held_key / 8 < len) ((unsigned char *)arg)[s_held_key / 8] |= (unsigned char)(1 << (s_held_key % 8));
+        if ((size_t)held / 8 < len) ((unsigned char *)arg)[held / 8] |= (unsigned char)(1 << (held % 8));
+        return 0;
+    }
+    if (key_state && same_device(fd, g_btn_fd) && s_held_exit_menu) {
+        size_t len = _IOC_SIZE(request);
+        memset(arg, 0, len);
+        ((unsigned char *)arg)[174 / 8] |= (unsigned char)(1 << (174 % 8));
+        ((unsigned char *)arg)[139 / 8] |= (unsigned char)(1 << (139 % 8));
         return 0;
     }
     if (request == FBIOBLANK) {
@@ -491,6 +531,10 @@ int main(void) {
     unlink(path);
     if (mkfifo(path, 0666) != 0) { perror("mkfifo touch_pipe"); return 1; }
     s_touch_w = __real_open(path, O_RDWR | O_NONBLOCK);
+    snprintf(path, sizeof(path), "%s/gyro_pipe", md);
+    unlink(path);
+    if (mkfifo(path, 0666) != 0) { perror("mkfifo gyro_pipe"); return 1; }
+    int gyro_w = __real_open(path, O_RDWR | O_NONBLOCK);
 
     /* the radio: /dev/rfspi is this socket for a process in the remote role */
     struct sockaddr_un sun;
@@ -725,6 +769,50 @@ int main(void) {
           "one press frame, then one release frame");
     CHECK(count("unblank", m) == 0 && count("resync", m) == 0, "no wake of the display or the radio");
 
+    /* 5b. Another thread asks whether a key is down (as the one that sends an app's data does) while
+     *     the release waits behind a frame being drawn: the question must not take the release away */
+    printf("[-] the key state is asked while a release waits to be read\n");
+    usleep(250000);
+    m = mark();
+    key_event(1);
+    wait_for("hold", m, 1500);
+    int drawn = mark();
+    CHECK(wait_for("render", drawn, 1500), "a frame is being drawn");
+    key_event(0);
+    remote_key_held();
+    usleep(700000);
+    order(m, seq, sizeof(seq));
+    printf("      order: %s\n", seq);
+    release = first("release", m);
+    CHECK(count("release", m) == 1 && count("hold", release < 0 ? m : release) == 0,
+          "the release goes out and no hold frame comes after it (%d release frame(s))", count("release", m));
+    CHECK(!remote_held_key_info(NULL, NULL, NULL), "and no key counts as held");
+    if (remote_held_key_info(NULL, NULL, NULL)) key_event(0);
+    s_held_key = KEY_VOLUMEUP_CODE;
+    CHECK(remote_key_held() && remote_hard_key_down(KEY_VOLUMEUP_CODE) && !remote_hard_key_down(KEY_VOLUMEUP_CODE + 1),
+          "a key that is down is still seen");
+    s_held_key = 0;
+    CHECK(g_touch_fd >= 0, "the touch device is open");
+    s_held_touch = 364;
+    CHECK(remote_key_held() && !remote_hard_key_down(364), "so is a capacitive key of the touch device, which is no hard key");
+    s_held_touch = 330;
+    CHECK(!remote_key_held(), "a finger on the screen is no key");
+    s_held_touch = 0;
+    int fds = open_fds();
+    for (int i = 0; i < 50; i++) remote_key_held();
+    CHECK(open_fds() <= fds + 5, "50 questions leave no descriptors open (%d before, %d after)", fds, open_fds());
+    usleep(100000);
+    drawn = mark();
+    g_screen_dirty = true;
+    CHECK(wait_for("render", drawn, 1500), "a frame is being drawn");
+    touch_event(EV_SYN, 0, 0);
+    int waiting = 0, left = 0;
+    ioctl(g_touch_fd, FIONREAD, &waiting);
+    remote_key_held();
+    ioctl(g_touch_fd, FIONREAD, &left);
+    CHECK(waiting > 0 && left == waiting, "a touch event that waits is still there after the question (%d of %d bytes)", left, waiting);
+    usleep(250000);
+
     /* 6. Clean Wake off (the default, the blanks and wakes above): every blank powers the panel
      *    down and every wake powers it up again */
     printf("[-] the panel's power with Clean Wake off\n");
@@ -850,6 +938,22 @@ int main(void) {
     close_button_page();
     g_current_view = view_was;
     snprintf(g_active_activity_id, sizeof(g_active_activity_id), "%s", act_was);
+
+    /* 7b. Motion right after the blank is the remote being put down; later it is picked up */
+    printf("[-] motion after the blank\n");
+    g_suspended_ms += 5000; /* the time a suspend took is in both times */
+    for (int late = 0; late < 2; late++) {
+        struct input_event mv[2];
+        fill_event(&mv[0], EV_ABS, ABS_X, 100 + late);
+        fill_event(&mv[1], EV_SYN, 0, 0);
+        reset_idle_timer();
+        screen_off();
+        snprintf(g_battery_info.powersource, sizeof(g_battery_info.powersource), "battery");
+        if (late) usleep(REMOTE_MOTION_SETTLE_MS * 1000);
+        if (__real_write(gyro_w, mv, sizeof(mv)) != (ssize_t)sizeof(mv)) perror("write motion");
+        CHECK(wait_screen(true, 500) == (late == 1), "motion %s the screen",
+              late ? "2 s after the blank lights" : "at the blank does not light");
+    }
 
     /* 8. The gesture screen, through the touch device and the real main loop: a swipe up goes out
      *    while the finger is still on the screen, hold frames follow while it stays, and the
@@ -1372,6 +1476,50 @@ int main(void) {
         }
         CHECK(count("fix", m) == 0 && s_presses == presses + 1 && !ui_help_active(),
               "the screen was off: OK goes to the activity, no fix (%d fixes, %d presses)", count("fix", m), s_presses - presses);
+    }
+
+    printf("[-] Exit + Menu on a paired remote\n");
+    ui_help_close();
+    usleep(300000);
+    if (!g_screen_on) { key_event(1); key_event(0); wait_screen(true, 2000); usleep(300000); }
+    {
+        int view = g_current_view, pairing = g_pairing_state;
+        g_pairing_state = 2;
+        g_current_view = VIEW_ACTIVITIES;
+        g_nav_keys_per_activity = true;
+        memset(g_rf_activities[0].nav_keys, 0, sizeof(g_rf_activities[0].nav_keys));
+        s_held_exit_menu = true;
+        send_key(174, 1);
+        send_key(139, 1);
+        usleep(700000);
+        m = mark();
+        send_key(139, 0);
+        send_key(174, 0);
+        usleep(200000);
+        int rel = count("other-key", m);
+        m = mark();
+        usleep(600000);
+        CHECK(rel == 2 && count("other-key", m) == 0 && g_current_view == VIEW_ACTIVITIES,
+              "a short hold: both releases go to the Hub (%d), no holds after (%d)", rel, count("other-key", m));
+
+        /* The rescue, with Exit as the Up key of the activity: from then on both keys do nothing */
+        g_rf_activities[0].nav_keys[RF_NAV_ROLE_UP] = linux_to_harmony_rf_key(174);
+        send_key(174, 1);
+        send_key(139, 1);
+        for (int i = 0; i < 120 && g_current_view != VIEW_SETTINGS; i++) usleep(100000);
+        CHECK(g_current_view == VIEW_SETTINGS, "the hold opens Settings");
+        usleep(200000);
+        m = mark();
+        usleep(600000);
+        send_key(139, 0);
+        send_key(174, 0);
+        CHECK(count("other-key", m) == 0 && count("nav-up-rep", m) + count("nav-up", m) + count("nav-release", m) == 0,
+              "after the rescue the held keys neither move the selection nor reach the Hub");
+        s_held_exit_menu = false;
+        memset(g_rf_activities[0].nav_keys, 0, sizeof(g_rf_activities[0].nav_keys));
+        g_nav_keys_per_activity = false;
+        g_pairing_state = pairing;
+        g_current_view = view;
     }
 
     printf("[-] a picture from the Hub in front\n");

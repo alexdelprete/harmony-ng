@@ -1,5 +1,6 @@
 /* The reported state of commands on the remotes' screens (RF_MSG_UI_STATE): rf_cmdstate.h. */
 #define _GNU_SOURCE
+#include "harmony_limits.h"
 #include "rf_cmdstate.h"
 #include "rf_spi.h"
 #include "atomic_file.h"
@@ -14,8 +15,7 @@
 #include <unistd.h>
 
 /* The state file is read by its size, up to this: 96 devices of 24 commands at under 100 bytes a
- * line are about 220 KB */
-#define CMDSTATE_FILE_MAX (256 * 1024)
+ * line are about 220 KB (CMDSTATE_FILE_MAX, harmony_limits.h) */
 #define CMDSTATE_TARGETS_DIR "/data/harmony"  /* rf_ui_targets_<slot>.txt */
 
 /* ── target lists ── */

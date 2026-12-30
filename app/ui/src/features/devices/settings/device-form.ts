@@ -13,6 +13,8 @@ import type {
   StoredSequence,
 } from '../../../lib/services/types';
 import { commandStep, readSequence, stepKind } from '../../activities/sequence';
+import { isRoleCommand } from '../../remote/keys';
+import { infrared } from '../equipment-panel';
 import {
   filledInputs,
   hasInputMenu,
@@ -355,6 +357,31 @@ export function deviceForm(device: Device): DeviceForm {
     linkedDevices: linkedIds(device),
     inputs: readInputs(device),
   };
+}
+
+/**
+ * Whether to suggest {@link setSteadyVolume}: the volume goes by infrared with the Hub's defaults,
+ * where the frames of quick presses run together and a receiver can take them for a held key
+ * (issue #1301).
+ */
+export function suggestsSteadyVolume(device: Device, form: DeviceForm): boolean {
+  return (
+    form.pressMinRepeats === PRESS_REPEATS.hubDefault &&
+    !form.repeatPerHold &&
+    device.commands
+      .map(commandOf)
+      .some(
+        (command) =>
+          infrared(device, command) &&
+          (isRoleCommand('volumeUp', command.name) || isRoleCommand('volumeDown', command.name)),
+      )
+  );
+}
+
+/** One frame per press, one step per hold: each press is one step of the volume. */
+export function setSteadyVolume(form: DeviceForm): void {
+  form.pressMinRepeats = PRESS_REPEATS.min;
+  form.repeatPerHold = true;
 }
 
 /** The steps a save stores for the form's power mode. */

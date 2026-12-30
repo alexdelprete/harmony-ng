@@ -138,10 +138,14 @@ static void off_step(struct ir_device *d, const char *type, const char *cmd, int
 }
 
 static void activity(const char *id, const char *const *devices) {
+    int n = 0;
+    while (devices[n]) n++;
+    s_acts.items = realloc(s_acts.items, (size_t)(s_acts.count + 1) * sizeof(*s_acts.items));
     struct activity_item *a = &s_acts.items[s_acts.count++];
     memset(a, 0, sizeof(*a));
     snprintf(a->id, sizeof(a->id), "%s", id);
-    for (int i = 0; devices[i]; i++) snprintf(a->device_ids[a->device_count++], sizeof(a->device_ids[0]), "%s", devices[i]);
+    if (n > 0) a->device_ids = calloc((size_t)n, sizeof(*a->device_ids));
+    for (int i = 0; i < n; i++) snprintf(a->device_ids[a->device_count++], sizeof(a->device_ids[0]), "%s", devices[i]);
 }
 
 /* ---- checks ------------------------------------------------------------------------------------ */

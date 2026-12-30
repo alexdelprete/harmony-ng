@@ -47,9 +47,9 @@ with tempfile.TemporaryDirectory(prefix="hng-text-usb-") as tmp:
                    pristine_fonts[:12] + struct.pack("<I", 0xffffffff) + pristine_fonts[16:],
                    pristine_fonts + b"trailing", bytes(malformed_glyph)):
         fonts.write_bytes(broken)
-        run(str(d / "text_external"), "missing")
+        run(str(d / "text_external"), "no-font")
     fonts.unlink()
-    run(str(d / "text_external"), "missing")
+    run(str(d / "text_external"), "no-font")
     fonts.write_bytes(pristine_fonts)
     helper.unlink()
     run(str(d / "text_external"), "missing")

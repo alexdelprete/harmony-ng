@@ -5,7 +5,8 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#define HTTP_MAX_CLIENTS 32
+#include "harmony_limits.h"
+/* HTTP_MAX_CLIENTS lives in harmony_limits.h. */
 #define HTTP_SERVER_PORT 8080
 
 #ifdef __cplusplus

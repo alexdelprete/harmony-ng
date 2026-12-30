@@ -17,8 +17,8 @@
  * list of the files itself (GIST_CONF): the gist's own listing carries every file's content. */
 
 #define GIST_CONF "/data/harmony/backup_gist.json"
-#define GIST_AUTO_KEEP 10
-#define GIST_MANUAL_MAX 10
+#include "harmony_limits.h"
+/* GIST_AUTO_KEEP, GIST_MANUAL_MAX live in harmony_limits.h. */
 #define GIST_FILES_MAX (GIST_AUTO_KEEP + GIST_MANUAL_MAX)
 #define GIST_NAME_MAX 96
 #define GIST_LABEL_MAX 64

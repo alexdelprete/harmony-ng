@@ -105,9 +105,9 @@ const catalogues: {
   {
     name: 'the icon catalogue',
     screen: '/settings/icons',
-    ask: 'Refresh catalog',
+    ask: 'Refresh catalogue',
     from: github('Harmony-NG/icon-catalog', 'main'),
-    failure: /^Could not load icon catalog/,
+    failure: /^Could not load icon catalogue/,
   },
   {
     name: 'the icon catalogue of the picker',
@@ -116,7 +116,7 @@ const catalogues: {
     ask: 'Online',
     role: 'tab',
     from: github('Harmony-NG/icon-catalog', 'main'),
-    failure: /^Could not load icon catalog/,
+    failure: /^Could not load icon catalogue/,
   },
 ];
 

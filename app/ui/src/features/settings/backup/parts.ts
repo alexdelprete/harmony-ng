@@ -5,6 +5,7 @@ const partKeys: Readonly<Record<string, MessageKey>> = {
   bundle: 'backup_part.bundle',
   devices: 'backup_part.devices',
   activities: 'backup_part.activities',
+  sequences: 'backup_part.sequences',
   settings: 'backup_part.settings',
   mqtt: 'backup_part.mqtt',
   network: 'backup_part.network',
@@ -17,6 +18,7 @@ const partKeys: Readonly<Record<string, MessageKey>> = {
   users: 'backup_part.users',
   hub_id: 'backup_part.hub_id',
   bt_host_profiles: 'backup_part.bt_host_profiles',
+  bt_settings: 'backup_part.bt_settings',
   ha_icons: 'backup_part.ha_icons',
   btstack_keys: 'backup_part.btstack_keys',
 };

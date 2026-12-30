@@ -41,11 +41,15 @@ static size_t s_held_len[MAX_PAIRED_REMOTES + 1];
 static uint8_t s_play[5];
 static int s_play_slot;
 static void (*s_during_send)(void);
+static rf_blob_result_t s_proto_result = RF_BLOB_SENT;
+static int s_cfg_sends;
 
 rf_blob_result_t __wrap_rf_blob_send_buf(const uint8_t *data, size_t len, uint8_t slot, uint8_t kind, uint8_t format,
                                          const char *label, uint8_t *status, char *err, size_t err_sz) {
     (void)format; (void)label; (void)status; (void)err; (void)err_sz;
+    if (kind == RF_BLOB_KIND_IR_PROTOCOLS) return s_proto_result;
     if (kind != RF_BLOB_KIND_IR_CONFIG) return RF_BLOB_SENT;
+    s_cfg_sends++;
     if (s_during_send) s_during_send();
     free(s_held[slot]);
     s_held[slot] = malloc(len);
@@ -295,6 +299,23 @@ static void device_page_with_other_device(void) {
     rf_keymap_invalidate_map(1);
 }
 
+static void protocols_refused(void) {
+    printf("[-] IR_PROTOCOLS refused: IR_CONFIG is not pushed and slot is not ready\n");
+    set_devices(OLD_LIST);
+    s_proto_result = RF_BLOB_SENT;
+    CHECK(rf_ir_push_after_config(1, 17) == 0, "baseline push succeeds");
+    CHECK(play(1, "PowerOff", RF_IR_ACT_TAP) == RF_IR_PLAY_OK, "baseline slot 1 is ready");
+
+    s_proto_result = RF_BLOB_REFUSED;
+    s_cfg_sends = 0;
+    int rc = rf_ir_push_after_config(1, 18);
+    s_proto_result = RF_BLOB_SENT;
+    CHECK(rc == -1, "push returns -1 when IR_PROTOCOLS is refused (got %d)", rc);
+    CHECK(s_cfg_sends == 0, "IR_CONFIG is not sent after IR_PROTOCOLS refusal (%d)", s_cfg_sends);
+    CHECK(play(1, "PowerOff", RF_IR_ACT_TAP) == RF_IR_PLAY_NO_REMOTE,
+          "slot 1 is not left marked ready after IR_PROTOCOLS refusal");
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     two_remotes();
@@ -302,6 +323,7 @@ int main(void) {
     activities_dropped();
     combined_device_with_plugin();
     device_page_with_other_device();
+    protocols_refused();
     if (s_failures) {
         printf("[!] test_rf_ir_push: %d failure(s)\n", s_failures);
         return 1;

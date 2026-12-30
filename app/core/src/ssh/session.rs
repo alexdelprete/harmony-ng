@@ -9,7 +9,7 @@
 
 use std::fmt;
 use std::future::Future;
-use std::io;
+use std::io::{self, Write};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -322,6 +322,94 @@ impl Session {
             command,
             &Budget::new(format!("a command on {}", self.address), limits),
         )
+    }
+
+    /// Runs `command` with `input` streamed to its standard input in chunks and
+    /// returns its status and collected output, respecting `limits`.
+    pub fn exec_with_input(
+        &self,
+        command: &str,
+        input: &[u8],
+        limits: &Limits,
+    ) -> Result<CommandOutput, Error> {
+        let budget = Budget::new(format!("a command on {}", self.address), limits);
+        self.call(command, &budget, async |read, write| {
+            let sending = async {
+                let mut sent = Ok(());
+                for chunk in input.chunks(64 * 1024) {
+                    if let Err(error) = write.data_bytes(chunk.to_vec()).await {
+                        sent = Err(connection_error(&self.address, &error));
+                        break;
+                    }
+                }
+                let ended = write
+                    .eof()
+                    .await
+                    .map_err(|error| connection_error(&self.address, &error));
+                sent.and(ended)
+            };
+            let reading = collect(read);
+            tokio::pin!(sending, reading);
+            tokio::select! {
+                output = &mut reading => output,
+                sent = &mut sending => {
+                    sent?;
+                    reading.await
+                }
+            }
+        })
+    }
+
+    /// Runs `command` and streams its standard output directly to `out`,
+    /// calling `progress` after each chunk with the cumulative byte count.
+    ///
+    /// `idle` bounds the gap between consecutive channel messages; `limits`
+    /// bounds the overall wall-clock duration and cancellation.
+    pub fn exec_stream(
+        &self,
+        command: &str,
+        out: &mut dyn Write,
+        idle: Duration,
+        limits: &Limits,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<(Exit, Vec<u8>), Error> {
+        let budget = Budget::new(format!("a command on {}", self.address), limits);
+        let operation = budget.operation.clone();
+        self.call(command, &budget, async |read, write| {
+            write
+                .eof()
+                .await
+                .map_err(|error| connection_error(&self.address, &error))?;
+            let mut status = None;
+            let mut stderr = Vec::new();
+            let mut done = 0u64;
+            loop {
+                let message =
+                    tokio::time::timeout(idle, read.wait())
+                        .await
+                        .map_err(|_| Error::Timeout {
+                            operation: operation.clone(),
+                            limit: idle,
+                        })?;
+                match message {
+                    Some(ChannelMsg::Data { data }) => {
+                        out.write_all(&data)
+                            .map_err(|e| Error::io("writing command output", e))?;
+                        done += data.len() as u64;
+                        progress(done);
+                    }
+                    Some(ChannelMsg::ExtendedData { data, ext: 1 }) => {
+                        stderr.extend_from_slice(&data)
+                    }
+                    Some(ChannelMsg::ExitStatus { exit_status }) => status = Some(exit_status),
+                    Some(ChannelMsg::Close) => {
+                        return Ok((status.map_or(Exit::NoStatus, Exit::Status), stderr))
+                    }
+                    None => return Ok((status.map_or(Exit::ConnectionLost, Exit::Status), stderr)),
+                    Some(_) => {}
+                }
+            }
+        })
     }
 
     /// Closes the connection.

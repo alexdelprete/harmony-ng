@@ -127,6 +127,19 @@ cJSON *ha_find_command(const cJSON *dev, const char *key) {
     return NULL;
 }
 
+#if HARMONY_NOW_PLAYING_V2
+cJSON *ha_find_command_by_control(const cJSON *dev, const char *control) {
+    cJSON *c;
+    if (!dev || !control || !control[0]) return NULL;
+    cJSON_ArrayForEach(c, cJSON_GetObjectItemCaseSensitive(dev, "commands")) {
+        if (!ha_is_exported(c)) continue;
+        const char *ctl = str_of(c, "control");
+        if (ctl && strcmp(ctl, control) == 0) return c;
+    }
+    return NULL;
+}
+#endif
+
 void ha_counts(const cJSON *devices_root, int *devices, int *not_exported) {
     int n = 0, ne = 0;
     const cJSON *d;
@@ -504,6 +517,12 @@ static int check_cmd_fields(const char *who, const cJSON *c, char *err, size_t e
     if (sf && (strcmp(sf->valuestring, "mode") == 0 || strcmp(sf->valuestring, "fan_mode") == 0) &&
         strcmp(kind, "select") != 0)
         FAIL("%s: stateField: %s only for kind select", who, sf->valuestring);
+#if HARMONY_NOW_PLAYING_V2
+    /* Optional "control" (docs/NOW_PLAYING_DESIGN.md 3): unknown control names are ignored. */
+    const cJSON *ctl = cJSON_GetObjectItemCaseSensitive(c, "control");
+    if (ctl && !cJSON_IsNull(ctl) && !cJSON_IsString(ctl))
+        FAIL("%s: control: must be a string or null", who);
+#endif
     int rc = check_range(who, c, kind, sf ? sf->valuestring : NULL, err, err_len);
     return rc ? rc : check_by(who, c, kind, sf ? sf->valuestring : NULL, err, err_len);
 }
@@ -651,6 +670,11 @@ static cJSON *merged_command(const cJSON *c, const cJSON *sc) {
     const cJSON *unit = cJSON_GetObjectItemCaseSensitive(c, "unit");
     set_item(m, "unit", cJSON_IsString(unit) ? cJSON_CreateString(unit->valuestring) : NULL);
     set_item(m, "by", cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(c, "by")) ? cJSON_CreateTrue() : NULL);
+#if HARMONY_NOW_PLAYING_V2
+    const cJSON *ctl = cJSON_GetObjectItemCaseSensitive(c, "control");
+    const char *ctl_s = cJSON_IsString(ctl) ? ctl->valuestring : NULL;
+    set_item(m, "control", (ctl_s && media_control_from_name(ctl_s) >= 0) ? cJSON_CreateString(ctl_s) : NULL);
+#endif
     /* fields of a command of another kind of device do not belong here */
     cJSON_DeleteItemFromObjectCaseSensitive(m, "keyCode");
     cJSON_DeleteItemFromObjectCaseSensitive(m, "raw");
@@ -1340,7 +1364,11 @@ static int import_take(cJSON *devs, cJSON *ha_in, long *taken_max, char *err, si
             const char *ck = ha_key_of(c);
             if (ck) {
                 set_str(c, "transport", "ha");
+#if HARMONY_NOW_PLAYING_V2
+                static const char *const optional[] = {"options", "range", "step", "unit", "by", "control"};
+#else
                 static const char *const optional[] = {"options", "range", "step", "unit", "by"};
+#endif
                 for (size_t k = 0; k < sizeof(optional) / sizeof(optional[0]); k++)
                     if (cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(c, optional[k])))
                         cJSON_DeleteItemFromObjectCaseSensitive(c, optional[k]);

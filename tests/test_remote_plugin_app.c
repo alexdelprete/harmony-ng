@@ -10,10 +10,13 @@
  *   - keys: the classes the manifest takes are sent (press, repeat, release), others go to the
  *     Hub; Back the app does not take leaves it; a key held from before the start is not sent
  *   - touch only with the "touch" key class
+ *   - its frames wait for the refresh, like a scroll's
  *   - the screen off pauses the app (SIGSTOP after HNG_UI_PAUSE), on resumes it
  *   - stop: HNG_UI_STOP, the app exits, "stopped" reported; an app that exits on its own with an
  *     error is "crashed"; an app that says exit is stopped
  *   - one app at a time, and an unknown id is refused
+ *   - an app the Hub opens over the menu, Help, the Sleep Timer screen or the Apps picker closes
+ *     them, so Back leaves the app; one that does not start leaves them open
  *   - a child of the app that left its process group (setsid()) ends with the app
  *   - the app page: the setting offers an app whose manifest says so, a swipe opens it between the
  *     activities and the running activity, it starts and stops with the page, the app hands over to
@@ -343,6 +346,16 @@ static const char *events(void) {
     fclose(f);
     s_log[n] = '\0';
     return s_log;
+}
+
+/* Frames go nowhere here: only whether they wait for the refresh */
+static int s_presents;
+static bool s_waited;
+bool __wrap_fb_present(const uint16_t *frame, bool wait_vsync) {
+    (void)frame;
+    s_presents++;
+    s_waited = wait_vsync;
+    return false;
 }
 
 static void clear_events(void) { unlink(RPLUGIN_DATA_DIR "/game/events.log"); }
@@ -814,6 +827,34 @@ static void test_open_with(void) {
     s_nsent = 0;
 }
 
+/* ---------------------------------------------------------------- an app over an open menu */
+
+static bool menu_active(void) { return g_menu_open; }
+
+static void test_over_menus(void) {
+    static const struct { const char *name; void (*open)(void); bool (*active)(void); } over[] = {
+        { "the menu", ui_menu_open, menu_active }, { "Help", ui_help_start, ui_help_active },
+        { "the Sleep Timer screen", ui_sleep_open, ui_sleep_active }, { "the Apps picker", ui_apps_open, ui_apps_active } };
+    char what[96];
+    push_activities(false);
+    start_here("6");
+    for (size_t i = 0; i < sizeof(over) / sizeof(over[0]); i++) {
+        g_current_view = VIEW_DEVICES;
+        over[i].open();
+        snprintf(what, sizeof(what), "%s stays open when the app does not start", over[i].name);
+        CHECK(over[i].active() && remote_plugin_app_launch("nothing", 0, NULL, true) != 0 && over[i].active(), what);
+        snprintf(what, sizeof(what), "%s closes under an app", over[i].name);
+        CHECK(remote_plugin_app_launch("game", 0, NULL, true) == 0 && !over[i].active() && remote_plugin_app_foreground(), what);
+        app_gone();
+        snprintf(what, sizeof(what), "%s: the activity's page shows after the app", over[i].name);
+        CHECK(g_current_view == VIEW_DEVICES && !over[i].active(), what);
+    }
+    start_here("-1");
+    g_active_activity_id[0] = '\0';
+    clear_events();
+    s_nsent = 0;
+}
+
 int main(void) {
     if (getenv("HNG_APP_ID")) return app_main();
 
@@ -847,6 +888,12 @@ int main(void) {
     CHECK(last_state("game") == RF_APP_STATE_RUNNING, "running is reported to the Hub");
     CHECK(remote_plugin_app_launch("other", 0, NULL, true) == RF_PLUGIN_ERR_BUSY, "another app does not start meanwhile");
     CHECK(remote_plugin_app_launch("game", 0, NULL, true) == 0, "starting it again brings it to the front");
+    static uint16_t fb[FB_WIDTH * FB_HEIGHT];
+    g_fb_mem = fb;
+    s_presents = 0;
+    render_screen();
+    CHECK(s_presents == 1 && s_waited, "a frame of the app waits for the refresh");
+    g_fb_mem = NULL;
     RUN_UNTIL(has("msg 81"), 3000);
     CHECK(has("env id=game lang=") && has("entry=apps fd=3 canvas=4 cwd=" RPLUGIN_DATA_DIR "/game"),
           "the environment, and its data folder as the working directory");
@@ -941,6 +988,7 @@ int main(void) {
     test_frames();
     test_page();
     test_open_with();
+    test_over_menus();
 
     /* a child that left the app's process group ends with the app */
     unlink(TEST_ROOT "/escaped.pid");

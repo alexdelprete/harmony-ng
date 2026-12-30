@@ -32,6 +32,7 @@
 
 #include "bt_cmd.h"
 #include "bt_instance.h"
+#include "bt_link_policy.h"
 
 /* bt_cmd_forward of the default instance (bt_cmd.h): bt_page to the instance with the page role,
  * adv and adv_listen to the one with adv. Only the default one forwards, and only to another:
@@ -254,8 +255,9 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
     UNUSED(size);
     if (packet_type != HCI_EVENT_PACKET) return;
 
-    /* the IAC write waits for a free command slot; any event may bring one */
+    /* the IAC write and per-host link policy writes wait for a free command slot */
     iac_send_if_pending();
+    bt_link_policy_send_if_pending();
 
     uint8_t event = hci_event_packet_get_type(packet);
     switch (event) {
@@ -279,7 +281,7 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
                 gap_identity(s_sdp_profile == BT_PROFILE_PS3 ? PS3_REMOTE_NAME
                                                              : (s_sdp_name[0] ? s_sdp_name : g_host_name),
                              s_sdp_profile == BT_PROFILE_PS3 ? PS3_REMOTE_COD : bt_pages_cod(s_sdp_pages ? s_sdp_pages : BT_PAGES_ALL));
-                gap_set_default_link_policy_settings(LM_LINK_POLICY_ENABLE_ROLE_SWITCH | LM_LINK_POLICY_ENABLE_SNIFF_MODE);
+                bt_link_policy_controller_started();
                 gap_set_allow_role_switch(true);
                 gap_ssp_set_enable(1);
                 gap_ssp_set_io_capability(SSP_IO_CAPABILITY_NO_INPUT_NO_OUTPUT);
@@ -510,6 +512,41 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
             break;
         }
 
+        case HCI_EVENT_MODE_CHANGE: {
+            if (size < 8 || hci_event_mode_change_get_status(packet) != ERROR_CODE_SUCCESS) break;
+            bt_link_policy_mode_changed(hci_event_mode_change_get_handle(packet),
+                                        hci_event_mode_change_get_mode(packet) == ACL_CONNECTION_MODE_SNIFF);
+            break;
+        }
+
+        case HCI_EVENT_COMMAND_COMPLETE: {
+            uint16_t opcode = hci_event_command_complete_get_command_opcode(packet);
+            if (opcode == HCI_OPCODE_HCI_WRITE_LINK_POLICY_SETTINGS) {
+                const uint8_t *ret = hci_event_command_complete_get_return_parameters(packet);
+                if (ret && ret[0] != ERROR_CODE_SUCCESS) {
+                    char msg[140];
+                    snprintf(msg, sizeof(msg),
+                             "Classic GAP: controller rejected link policy update (status=0x%02x); applies on next reconnect",
+                             ret[0]);
+                    log_msg(msg);
+                }
+            }
+            break;
+        }
+
+        case HCI_EVENT_COMMAND_STATUS: {
+            uint16_t opcode = hci_event_command_status_get_command_opcode(packet);
+            uint8_t status = hci_event_command_status_get_status(packet);
+            if (opcode == HCI_OPCODE_HCI_EXIT_SNIFF_MODE && status != ERROR_CODE_SUCCESS) {
+                char msg[140];
+                snprintf(msg, sizeof(msg),
+                         "Classic GAP: controller rejected exit sniff mode (status=0x%02x)",
+                         status);
+                log_msg(msg);
+            }
+            break;
+        }
+
         case HCI_EVENT_DISCONNECTION_COMPLETE: {
             hci_con_handle_t disconn_handle = hci_event_disconnection_complete_get_connection_handle(packet);
             uint8_t disconn_reason = hci_event_disconnection_complete_get_reason(packet);
@@ -529,6 +566,7 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
                 bool host_cleared = false;
                 for (int i = 0; i < MAX_HOST_CONNS; i++) {
                     if (disconn_handle != HCI_CON_HANDLE_INVALID && g_hosts[i].acl_handle == disconn_handle) {
+                        bt_link_policy_host_closed(i);
                         bt_pin_link_dropped(g_hosts[i].addr, disconn_reason);
                         host_link_acl_dropped(&g_hosts[i], disconn_reason);
                         g_hosts[i].connected = false;
@@ -650,7 +688,11 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
                     bd_addr_t conn_addr;
                     hid_subevent_connection_opened_get_bd_addr(packet, conn_addr);
                     /* the Classic HID input (bt_classic_input.c) is not a host */
-                    if (bt_classic_input_on_opened(status, cid, conn_addr)) break;
+                    if (bt_classic_input_on_opened(status, cid, conn_addr)) {
+                        if (status == ERROR_CODE_SUCCESS)
+                            bt_link_policy_input_opened(hid_subevent_connection_opened_get_con_handle(packet));
+                        break;
+                    }
 
                     /* this host's attempt is over: outside pairing mode every host sees the
                      * keyboard with every page again, when this host's own were served for it */
@@ -716,6 +758,7 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
                         h->manual_disconnect = false;
                         host_link_up(h);
                         h->acl_handle = hid_subevent_connection_opened_get_con_handle(packet);
+                        bt_link_policy_host_opened((int)(h - g_hosts));
                     }
                     /* Keep the active link on the chosen target, as everywhere else: a second host
                      * connecting must not take over keys meant for the activity's host */
@@ -793,6 +836,7 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
                     bool matched = false;
                     for (int i = 0; i < MAX_HOST_CONNS; i++) {
                         if (cid != 0 && g_hosts[i].hid_cid == cid) {
+                            bt_link_policy_host_closed(i);
                             host_link_hid_closed(&g_hosts[i]);
                             g_hosts[i].connected = false;
                             g_hosts[i].hid_cid = 0;
@@ -1066,6 +1110,8 @@ int main(int argc, const char *argv[]) {
     log_msg("dev build: BTstack info logs on (crash addresses: hub_btstack_dev.debug)");
 #endif
     bt_hosts_load_before_restart(); /* before the status writes below update the file */
+    bt_link_policy_load("startup");
+    bt_cmd_reload_settings = bt_link_policy_reload;
     update_status("starting");
     update_bthid_status();
 

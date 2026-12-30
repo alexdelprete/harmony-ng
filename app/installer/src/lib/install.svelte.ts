@@ -146,6 +146,8 @@ export class Install {
   startFresh = $state(false);
   /** Opt-in: the Linux 6.18 step also installs U-Boot-NG, USB recovery (--uboot-ng). */
   ubootNg = $state(false);
+  /** The address of the Hub to repair, as typed; empty: the repair looks on USB and the network. */
+  recoveryAddress = $state('');
   /** The next run takes no backup (--no-backup): chosen for one device, never kept for another. */
   skipBackup = $state(false);
   /** A skip of the running backup was asked: the installer has not said yet what comes of it. */
@@ -295,7 +297,7 @@ export class Install {
 
   /** Repairs the Hub in USB recovery with the Linux 6.18 system of this release. */
   async startRecovery(): Promise<void> {
-    await this.#run({ device: 'recovery' });
+    await this.#run({ device: 'recovery', address: this.recoveryAddress.trim() || null });
   }
 
   /** Runs the last device's installer again, after a failure. */

@@ -359,7 +359,8 @@ void rf_perform_unpair_cleanup(bool notify_hub) {
     g_active_activity_id[0] = '\0';
     g_active_activity_name[0] = '\0';
     g_config_version = 0;
-    g_unpair_confirm_active = false;
+    rf_forget_bonded_hub();
+    g_unpair_step = UNPAIR_OFF;
     /* A progress bar still running would put its target screen over "Not paired" when it ends */
     g_is_switching_activity = false;
     g_current_view = VIEW_NOT_PAIRED;
@@ -370,6 +371,133 @@ void rf_perform_unpair_cleanup(bool notify_hub) {
 
 void rf_unpair(void) {
     rf_perform_unpair_cleanup(true);
+}
+
+static uint8_t s_bonded_hub_addr[4];
+
+void rf_note_bonded_hub(const uint8_t addr[4]) {
+    memcpy(s_bonded_hub_addr, addr, sizeof(s_bonded_hub_addr));
+}
+
+void rf_forget_bonded_hub(void) {
+    memset(s_bonded_hub_addr, 0, sizeof(s_bonded_hub_addr));
+}
+
+bool rf_unpair_is_from_our_hub(const uint8_t addr[4]) {
+    static const uint8_t none[4];
+    bool bonded_known = memcmp(s_bonded_hub_addr, none, 4) != 0;
+    bool told_known = memcmp(g_paired_hub_addr, none, 4) != 0;
+    if (memcmp(addr, none, 4) == 0 || (!bonded_known && !told_known)) return true;
+    /* either will do: g_paired_hub_addr can come from a time sync, and an old Hub that did not know
+     * its own address put another one there */
+    return memcmp(addr, s_bonded_hub_addr, 4) == 0 || memcmp(addr, g_paired_hub_addr, 4) == 0;
+}
+
+/* The Hub ACKs the notice and takes this remote out about 30 ms later. In normal operation the
+ * radio gets a frame of the Hub only in the acknowledgement of one it sends (RF_PM_ACTIVE,
+ * docs/HARMONY_RF_PROTOCOL.md 4.2), so the first repeats follow within those 30 ms: they fetch
+ * the ACK. The later ones are for a lost notice. */
+#define UNPAIR_ASK_MS       5000
+#define UNPAIR_REPEAT_MS    300
+#define UNPAIR_FETCH_MS     10
+#define UNPAIR_FETCH_FRAMES 3
+
+static pthread_mutex_t s_unpair_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t s_unpair_cv;
+static bool s_unpair_cv_ready;
+static bool s_unpair_waiting;
+static bool s_unpair_acked;
+static uint8_t s_unpair_seq;
+
+void rf_unpair_note_ack(uint8_t seq, uint8_t status) {
+    pthread_mutex_lock(&s_unpair_lock);
+    if (s_unpair_waiting && status == 0 && ((seq ^ s_unpair_seq) & 0x0F) == 0) { /* a frame carries 4 bits of it */
+        s_unpair_acked = true;
+        pthread_cond_signal(&s_unpair_cv);
+    }
+    pthread_mutex_unlock(&s_unpair_lock);
+}
+
+static void unpair_not_confirmed(void) {
+    printf("[-] Unpair: the Hub did not confirm, the pairing stays\n");
+    if (g_current_view == VIEW_PAIRING) {
+        g_selected_pair_opt = 1; /* Try again */
+        g_unpair_step = UNPAIR_NO_ANSWER;
+        g_screen_dirty = true;
+    } else {
+        g_unpair_step = UNPAIR_OFF;
+        show_notice(tr(STR_UNPAIR_NO_ANSWER), 4000);
+    }
+}
+
+static void *unpair_ask_worker(void *arg) {
+    (void)arg;
+    rf_frame_t f;
+    rf_build_frame(&f, g_remote_slot, RF_MSG_UNPAIR_NOTIFY, ++g_tx_seq, 0, NULL, 0);
+    pthread_mutex_lock(&s_unpair_lock);
+    if (!s_unpair_cv_ready) {
+        mono_cond_init(&s_unpair_cv);
+        s_unpair_cv_ready = true;
+    }
+    s_unpair_seq = f.seq;
+    s_unpair_acked = false;
+    s_unpair_waiting = true;
+    pthread_mutex_unlock(&s_unpair_lock);
+
+    bool acked = false;
+    uint64_t end_ms = get_monotonic_ms() + UNPAIR_ASK_MS;
+    /* the step changes meanwhile when the Hub unpairs this remote by itself */
+    for (int n = 1; !acked && g_running && g_unpair_step == UNPAIR_ASKING && get_monotonic_ms() < end_ms; n++) {
+        rf_send_frame(&f);
+        struct timespec dl = mono_deadline(n < UNPAIR_FETCH_FRAMES ? UNPAIR_FETCH_MS : UNPAIR_REPEAT_MS);
+        pthread_mutex_lock(&s_unpair_lock);
+        while (!s_unpair_acked) {
+            if (pthread_cond_timedwait(&s_unpair_cv, &s_unpair_lock, &dl) == ETIMEDOUT) break;
+        }
+        acked = s_unpair_acked;
+        pthread_mutex_unlock(&s_unpair_lock);
+    }
+    pthread_mutex_lock(&s_unpair_lock);
+    s_unpair_waiting = false;
+    pthread_mutex_unlock(&s_unpair_lock);
+
+    if (g_unpair_step != UNPAIR_ASKING || !g_running) return NULL;
+    if (acked) {
+        printf("[+] Unpair: confirmed by the Hub\n");
+        rf_perform_unpair_cleanup(false);
+    } else {
+        unpair_not_confirmed();
+    }
+    return NULL;
+}
+
+bool rf_unpair_allowed(void) {
+    if (g_rf_fd < 0) {
+        show_notice(tr(STR_NOTICE_RF_UNAVAILABLE), 2500);
+        return false;
+    }
+    if (g_is_ota_updating || g_is_syncing_config) {
+        show_notice(tr(g_is_ota_updating ? STR_UPDATE_IN_PROGRESS : STR_NOTICE_SYNCING), 2500);
+        return false;
+    }
+    return true;
+}
+
+void rf_unpair_ask_hub(void) {
+    if (g_unpair_step == UNPAIR_ASKING || !rf_unpair_allowed()) return;
+    printf("[*] Unpair: asking the Hub to confirm...\n");
+    g_unpair_step = UNPAIR_ASKING;
+    g_screen_dirty = true;
+    pthread_t th;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, 128 * 1024); /* the cleanup draws the screen, as the pairing worker does */
+    if (pthread_create(&th, &attr, unpair_ask_worker, NULL) != 0) {
+        printf("[-] Unpair could not start: no thread\n");
+        unpair_not_confirmed();
+    }
+    pthread_attr_destroy(&attr);
 }
 
 static pthread_mutex_t s_key_ack_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -728,8 +856,10 @@ void send_remote_config_backup_rf(void) {
     payload[21] = (uint8_t)(g_home_layout + 1); /* rf_layout_name() order */
     payload[22] = (uint8_t)(g_physical_nav_enabled ? RF_NAV_KEYS_LEGACY
                             : g_nav_keys_per_activity ? RF_NAV_KEYS_PER_ACTIVITY : RF_NAV_KEYS_NONE);
+    int key_bl = (g_btn_backlight_level >= 1 && g_btn_backlight_level <= 5) ? g_btn_backlight_level : 5;
     payload[23] = (uint8_t)((g_font_size & RF_SET_FONT_MASK) | (g_numpad_enabled ? 0 : RF_SET_NUMPAD_DISABLED) |
-                            (g_key_ack_enabled ? RF_SET_KEY_ACK_ENABLED : 0));
+                            (g_key_ack_enabled ? RF_SET_KEY_ACK_ENABLED : 0) |
+                            ((key_bl << RF_SET_KEY_BL_SHIFT) & RF_SET_KEY_BL_MASK));
     rf_build_frame(&f, g_remote_slot, RF_MSG_REMOTE_CONFIG_BACKUP, ++g_tx_seq, 0, payload, 24);
     rf_send_frame(&f);
     printf("[*] Sent remote config backup over RF to Hub (slot %d): bright=%d touch=%d cap=%d gyro=%d timeout=%d lang=%d\n",
@@ -737,7 +867,6 @@ void send_remote_config_backup_rf(void) {
 }
 
 char g_remote_unit_id[32] = "";
-uint8_t g_remote_skin_id = 0;
 
 void send_unit_id_rf(void) {
     if (g_rf_fd < 0 || (!g_remote_unit_id[0] && !g_remote_skin_id)) return;
@@ -818,20 +947,22 @@ void send_version_report_rf(void) {
         payload[6] = rf_rootfs_libc_id();
     }
     /* payload[7]: bits 16 to 23 of the capabilities: navigation keys, the reported state of
-     * commands, Home Assistant devices, the
+     * commands, Home Assistant devices, the sliders and selects of plugin devices, the
      * long-press pulse, and IR sending and learning (remote_ir.h, set at run time); payload[9]:
      * RF_CAP9_*; payload[10]: the remote plugin (app) API, payload[11]: the theme package API (0 on
      * the stock kernel).
      * payload[8] belongs to another capability (HARMONY_RF_PROTOCOL.md 5.1) and stays 0. */
-    payload[7] = (uint8_t)((RF_CAP_NAV_KEYS | RF_CAP_UI_STATE | RF_CAP_HA_DEVICES | RF_CAP_KEY_FEEDBACK | remote_ir_caps()) >> 16);
+    payload[7] = (uint8_t)((RF_CAP_NAV_KEYS | RF_CAP_UI_STATE | RF_CAP_HA_DEVICES | RF_CAP_PLUGIN_CONTROLS |
+                            RF_CAP_KEY_FEEDBACK | remote_ir_caps()) >> 16);
     payload[9] = RF_CAP9_DEVICE_ICONS | RF_CAP9_STEP_STATE | RF_CAP9_RECEIVER | RF_CAP9_HA_LIGHT_COLOR |
                  RF_CAP9_HA_OWN_ORDER | RF_CAP9_HA_CLIMATE | RF_CAP9_ACT_PAGES | RF_CAP9_ACT_APPS;
     payload[10] = remote_plugin_api_version();
     payload[11] = remote_theme_api_version();
-    rf_build_frame(&f, g_remote_slot, RF_MSG_VERSION_REPORT, ++g_tx_seq, 0, payload, 12);
+    payload[12] = (uint8_t)(MAX_RF_ACTIVITIES <= 255 ? MAX_RF_ACTIVITIES : 255);
+    rf_build_frame(&f, g_remote_slot, RF_MSG_VERSION_REPORT, ++g_tx_seq, 0, payload, 13);
     rf_send_frame(&f);
-    printf("[*] Sent 24h version report over RF: v%u.%u.%u (cfg=%u, libc %u, caps9=0x%02X)\n", maj, min, pat,
-           g_config_version, payload[6], payload[9]);
+    printf("[*] Sent 24h version report over RF: v%u.%u.%u (cfg=%u, libc %u, caps9=0x%02X, max_acts=%u)\n", maj, min, pat,
+           g_config_version, payload[6], payload[9], payload[12]);
     /* A Hub without RF_MSG_UNIT_ID drops the frame like any unknown type: no cost */
     send_unit_id_rf();
     /* and the battery right after: a Hub that restarted asks for the version first */

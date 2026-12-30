@@ -15,7 +15,7 @@ import {
 
 /**
  * The commands of a community infrared file (Flipper-IRDB `.ir`, probonopd/irdb CSV, LIRC
- * `lircd.conf`, SmartIR JSON), as the legacy client reads them (android-app/src/irdb.js), each
+ * `lircd.conf`, SmartIR JSON), as the legacy client reads them, each
  * with the code the Hub sends (docs/API.md 5.1). Untrusted text: what cannot be read is left out,
  * what the Hub cannot send has no code.
  */

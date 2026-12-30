@@ -16,7 +16,7 @@ For the screen remotes, see [section 8](#8-screen-remotes).
 
 | What you see | What to do |
 |---|---|
-| The Hub has USB recovery (U-Boot-NG, installed with `--uboot-ng`) and does not start, or a kernel write was cut | Hold Pair while you plug the Hub into a computer over USB (the light turns amber), then the installer app's **Repair**. A Hub that keeps restarting by itself gets there on its own after seven tries. No serial console, and no factory reset: Pair starts USB recovery instead. A Hub Pro 2400 is repaired over the network. |
+| The Hub has USB recovery (U-Boot-NG, installed with `--uboot-ng`) and does not start, or a kernel write was cut | Hold Pair while you plug the Hub into a computer over USB (the light turns amber), then the installer app's **Repair**. A Hub that keeps restarting by itself gets there on its own after seven tries. No serial console, and no factory reset: Pair starts USB recovery instead. A Hub Pro 2400 is repaired over the network, and so is a Hub with a USB Ethernet adapter ([below](#repair-over-a-usb-ethernet-adapter)). |
 | The Hub runs, but is not on your network (new router, changed password) | Set the Wi-Fi over USB: [ETHERNET_AND_NETWORK_SETUP.md](ETHERNET_AND_NETWORK_SETUP.md), section 5. Nothing is erased. |
 | The web UI is gone | Log in over SSH and deploy again ([section 2, step 4](#2-emergency-boot-ssh-without-harmony-ng)) |
 | No SSH either, or the Hub keeps restarting | Wait for the emergency boot and log in over SSH: [section 2](#2-emergency-boot-ssh-without-harmony-ng) |
@@ -43,6 +43,71 @@ differ, the text says so. `tools/uboot_catch.py` is not in the bundle: run it fr
 v4.0.0; with an older bundle, download them from `main` into the bundle's `tools/` folder.
 
 ---
+
+### Repair over a USB Ethernet adapter
+
+A Hub with USB recovery can also be repaired over the network, without a computer on its USB port:
+plug a USB Ethernet adapter into the Hub before it starts, on an OTG Y cable or a powered USB hub that
+also powers the Hub ([USB_BOOT.md](USB_BOOT.md#what-you-need)), and connect the adapter to your
+network. In recovery (amber), U-Boot-NG asks DHCP for an address on the adapter and waits for the
+installer app there, as on a Pro 2400. Without a DHCP answer after five tries (about 3 minutes) it
+falls back to USB recovery and no longer uses the adapter: a cable or a router that comes later
+does not help then, while the light stays amber. Unplug the Hub and start it again.
+
+A Hub that uses such an adapter as its normal network gets there by itself: after seven failed
+starts, or when its kernel does not start, it opens recovery on your network with nobody at it, and
+stays there until it is restarted.
+
+- Adapters U-Boot-NG drives: Realtek RTL8152 and RTL8153, ASIX AX88772/A/B and AX88179. It has no
+  driver for generic CDC (ECM/NCM) adapters, ASIX AX88178, SMSC/Microchip LAN95xx, DM9601, RTL8150
+  or RTL8156 (2.5 Gbit): these work under Linux only.
+- An adapter plugged in after the start counts from the next power on.
+- U-Boot-NG sets the adapter up at a normal start too, whenever it looks for a USB stick (the first
+  start after a power cut or a healthy boot), so such a start can take a little longer.
+- Without a password, or when Pair started recovery, anyone on the network can write the Hub's
+  flash while it is amber:
+  [set one](#a-password-for-recovery-on-the-network).
+- In recovery the Hub does not answer `ping`. Look for it with the installer app or `hng fastboot`.
+- Tried on a Hub with an ASIX AX88772B adapter and a USB stick on one USB hub. The other adapters
+  are not tried yet.
+
+### When the installer app does not find a Hub on the network
+
+The app looks with a broadcast, which does not reach another network or VLAN, and can leave a
+computer with a VPN or several network cards on the wrong one. Read the Hub's address from your
+router (DHCP name `harmony-fastboot`), and type it in the **Repair** screen of the app. On the command
+line: `hng fastboot --udp <address> getvar version-bootloader`.
+
+### A password for recovery on the network
+
+Set it over SSH while the Hub runs (8 to 55 letters, digits and signs, no spaces). It needs the
+U-Boot-NG of this release or newer; an older one ignores it, and an update keeps it:
+
+```bash
+ssh root@<HUB_IP> "hub_util fastboot-password set"      # type the password, then Enter
+ssh root@<HUB_IP> "hub_util fastboot-password status"   # set, or not set
+ssh root@<HUB_IP> "hub_util fastboot-password clear"
+```
+
+The Hub asks for it only when recovery started by itself: after failed starts, without a kernel that
+starts, or by `reboot fastboot`. When you hold Pair at power on, recovery is open until the Hub
+restarts, because you are at the Hub.
+
+When it asks, the Hub answers only questions (`getvar`) until it gets the password.
+The installer app asks for it. By hand:
+
+```bash
+fastboot -s udp:<HUB_IP> oem auth <password>            # or: hng fastboot --udp <HUB_IP> auth
+fastboot -s udp:<HUB_IP> flash kernel harmony-hub-flash.uImage
+```
+
+After that the Hub takes commands from that computer only, until it leaves recovery.
+
+- Fastboot over USB never asks. Forgot the password? Hold Pair at power on, or repair over USB; clear
+  the password over SSH once the Hub runs.
+- The password goes over the network in plain text, so someone who can listen on your network while you
+  repair can read it. Use one you use nowhere else.
+- Without a password, or when its place in the flash is erased or damaged, recovery is open.
 
 ## 2. Emergency boot: SSH without Harmony-NG
 
@@ -76,7 +141,7 @@ Wi-Fi over USB; that works in an emergency boot too, unless you turned the USB s
 > (`/data/harmony/safe_reboot.sh`); the next boot empties the data partition as described below.
 > Or use the installer app's repair.
 
-If the web UI still opens, download a backup from it first (web app: **Settings**, **Backup**; legacy web UI: **Backup & Restore**): the reset erases
+If the web UI still opens, download a backup from it first (web app: **Settings**, **Backup**): the reset erases
 everything.
 
 This erases the whole `data` partition: Harmony-NG, devices, activities, accounts, plugins, Wi-Fi and
@@ -315,6 +380,9 @@ echo 'ssh-ed25519 AAAA...' > /home/root/.ssh/authorized_keys && chmod 600 /home/
 The Pro 2400's micro-USB port is for power only, so the USB network (192.168.7.1), `set_wifi_usb.py`
 and step 3 of section 6 do not work on it.
 
+- **With U-Boot-NG installed** (`--uboot-ng`), a Pro whose system does not start is repaired over Ethernet: hold
+  Pair while it gets power, until its light turns amber, then use the installer app's **Repair**. This needs a
+  DHCP server on that network.
 - **Try SSH over Ethernet first.** An emergency boot (section 2) and the 6.18 base system (before
   `deploy_hub.py`, or after a hardware factory reset) ask for an address on Ethernet as well as Wi-Fi.
   Kernels built before the fix for [#758](https://github.com/Harmony-NG/harmony-ng/issues/758) asked on Wi-Fi only,

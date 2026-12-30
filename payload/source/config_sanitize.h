@@ -3,21 +3,15 @@
 
 #include <stddef.h>
 #include "cJSON.h"
+#include "harmony_limits.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* The per-device send delays (interDeviceDelay, interKeyDelay, holdInterKeyDelay) are waited out
- * by the sender, which blocks the caller: a save outside 0..DEVICE_DELAY_MAX_MS is refused and a
- * loaded value above it is lowered to it. */
-#define DEVICE_DELAY_MAX_MS 10000
-
-/* Waits of an activity: a device's warm-up (powerOnDelay) and a Delay step of a sequence. A start
- * runs them in order and every request queues behind it, so a value with a few zeros too many
- * kept the Hub in "starting" for hours: a loaded or saved value above the limit is lowered. */
-#define POWER_ON_DELAY_MAX_MS 120000
-#define STEP_DELAY_MAX_MS 120000
+/* DEVICE_DELAY_MAX_MS, POWER_ON_DELAY_MAX_MS, STEP_DELAY_MAX_MS, PRESS_MIN_REPEATS_MAX,
+ * MACRO_STEPS_MAX, DEVICE_LINKS_MAX, DEVICE_INPUTS_MAX, DEVICE_INPUT_NAME_MAX live in
+ * harmony_limits.h. */
 
 /* Ordered source menu, or a list of discrete input command names. */
 int input_profile_valid(const cJSON *profile);
@@ -28,13 +22,10 @@ int input_targets_valid(const cJSON *targets);
  * Logitech account's PressMinRepeats): 0..PRESS_MIN_REPEATS_MAX, a larger number is lowered.
  * Returns 1 with the value in *out for a number or a numeric text, 0 for "not set" (null, "",
  * a negative number: the Hub's default applies) and -1 for anything else. */
-#define PRESS_MIN_REPEATS_MAX 20
 int press_min_repeats_value(const cJSON *j, int *out);
 
 #include "cmd_class.h"
 
-/* Device command macros: max steps per macro command */
-#define MACRO_STEPS_MAX 32
 int sanitize_macro_steps(const cJSON *cmds, const cJSON *raw_steps, cJSON *out_steps,
                          const char *self_id, char *err, size_t err_sz);
 
@@ -103,7 +94,6 @@ int device_state_source(const cJSON *dev, state_probe_t *target, char *why, size
 
 /* Linked devices (docs/API.md 3.12): "linkedDevices" holds the ids of the devices that work together
  * with this one, on both of them. They only decide whose events a plugin gets (plugin_events.h). */
-#define DEVICE_LINKS_MAX 16
 /* A device's list becomes this one (NULL, null or []: none), and the other devices of devs follow.
  * -1 with the reason in err and nothing changed: an id of its own, unknown, twice, one too many. */
 int device_links_set(cJSON *devs, cJSON *dev, const cJSON *list, char *err, size_t err_sz);
@@ -131,8 +121,6 @@ int utf8_text_ok(const char *t);
  * command of the device as the sender matches it (command_names_same) and is stored as that
  * command's name. At most DEVICE_INPUTS_MAX entries. The list lives only in the configuration
  * tree; a HomeAssistant device stores none: its list is the options of its input select (12.2). */
-#define DEVICE_INPUTS_MAX 32
-#define DEVICE_INPUT_NAME_MAX 63
 /* A list as a save or an import sends it, checked against the device as it will be saved: 0 with
  * the list as it is stored in *canon (the caller owns it; an empty array for [], NULL for null),
  * or -1 with the reason, naming the entry ("inputs[2] \"HDMI 9\": ..."), in err. */

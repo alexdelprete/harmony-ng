@@ -1,6 +1,7 @@
 #ifndef HARMONY_RF_KEYMAP_H
 #define HARMONY_RF_KEYMAP_H
 
+#include "harmony_limits.h"
 #include "rf_state.h"
 #include "cJSON.h"
 
@@ -21,8 +22,7 @@ void enqueue_remote_device_cmd(const char *dev_id, const char *cmd);
 void enqueue_remote_device_cmd_id(const char *dev_id, const char *cmd, const char *cmd_id);
 /* RF_VALUE_MAX: the JSON text of a binding's fixed value (docs/API.md 12.4): a number, or a
  * select option of at most HA_OPTION_MAX (31) bytes, quoted, each byte escaped at worst to 2
- * ("\\" or "\""), plus the end: 2 * 31 + 2 + 1 = 65 bytes. A larger option limit needs more. */
-#define RF_VALUE_MAX 72
+ * ("\\" or "\""), plus the end: 2 * 31 + 2 + 1 = 65 bytes. A larger option limit needs more. (RF_VALUE_MAX, harmony_limits.h) */
 #include "ha_catalog.h"
 _Static_assert(RF_VALUE_MAX >= 2 * HA_OPTION_MAX + 3, "RF_VALUE_MAX must hold an escaped select option");
 /* A binding's fixed value as that JSON text, or its "by" (12.4) as the object {"by": -1}; "" when it
@@ -106,6 +106,9 @@ int get_activity_target(char *out, size_t outlen);
 void get_activity_name_by_id(const char *act_id, char *out_name, size_t out_len);
 
 cJSON *rf_get_devices_cache(void);
+/* Counts the changes of the plugins' manifests the device list was read again for: another count, and
+ * a plugin's sliders and selects may be others. Takes rf_devices_cache_lock(). */
+unsigned rf_devices_manifest_changes(void);
 void rf_devices_cache_lock(void);
 void rf_devices_cache_unlock(void);
 cJSON *rf_get_activities_cache(void);
@@ -156,7 +159,8 @@ typedef enum {
     RF_KEY_ACTIVITY_STOP,  /* stop the running activity */
     RF_KEY_HELP,           /* Help for the running activity */
     RF_KEY_SLEEP_TIMER,    /* set the sleep timer to sleep_minutes, 0 cancels it */
-    RF_KEY_LAYER           /* a layer_toggle turned the slot's layer over and had nothing to send */
+    RF_KEY_LAYER,          /* a layer_toggle turned the slot's layer over and had nothing to send */
+    RF_KEY_SEQUENCE        /* run global sequence sequence_id from /data/harmony/sequences.json */
 } rf_key_kind_t;
 /* hub_rf runs none of them but the layer: the caller (hub_daemon, which asked over its API port
  * and may be waiting on its main loop) runs what the binding asks for, so its answer is the
@@ -167,6 +171,7 @@ typedef struct {
     char dev[64], cmd[64], cmd_id[32], tr[16], plug[64];
     char value[RF_VALUE_MAX]; /* the binding's fixed value (JSON text), "" for none */
     char activity[64];
+    char sequence_id[64];
     int sleep_minutes;
     int switching; /* RF_KEY_NONE from a bound layer key: an activity switch is under way, so
                       the layer did not turn (RF_API_OK, not RF_API_UNBOUND) */
@@ -188,9 +193,14 @@ typedef enum {
 typedef void (*rf_long_press_cb_t)(uint8_t slot, const char *button);
 void rf_keymap_on_long_press(rf_long_press_cb_t cb);
 
+/* Called when a key of slot bound to {"action": "open_app", "app": id} is pressed on the remote (from
+ * the dispatch thread: it must not wait for the remote's answer). app: a valid app id. Set as above. */
+typedef void (*rf_open_app_cb_t)(uint8_t slot, const char *app);
+void rf_keymap_on_open_app(rf_open_app_cb_t cb);
+
 /* "ok", "invalid_slot", "bad_request", "no_map", "no_activity", "unbound", "unknown_favorite" */
 const char *rf_api_reason_str(rf_api_reason_t r);
-/* "command", "activity_start", "activity_stop", "help", "sleep_timer", "layer", "none" */
+/* "command", "activity_start", "activity_stop", "help", "sleep_timer", "layer", "sequence", "none" */
 const char *rf_key_kind_str(rf_key_kind_t k);
 /* A key of slot: button a key name (letters, digits, '_' and '-', under 64 bytes), action "tap",
  * "press", "hold" or "release". Shares the slot's held-key state with its remote: a hold or a

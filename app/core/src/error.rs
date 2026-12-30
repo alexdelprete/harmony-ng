@@ -413,6 +413,25 @@ impl From<crate::net::NetError> for Error {
     }
 }
 
+impl From<crate::hub::root::RootError> for Error {
+    fn from(error: crate::hub::root::RootError) -> Self {
+        use crate::hub::root::RootError;
+        match error {
+            RootError::HarmonyNg
+            | RootError::Unknown
+            | RootError::WrongModel { .. }
+            | RootError::NoWifi
+            | RootError::Refused { .. } => Self::NotReady {
+                message: error.to_string(),
+            },
+            RootError::RestartRefused { .. } => Self::CheckFailed {
+                message: error.to_string(),
+            },
+            RootError::Usb(usb) => usb.into(),
+        }
+    }
+}
+
 impl From<crate::hub::ssh_key::KeyError> for Error {
     fn from(error: crate::hub::ssh_key::KeyError) -> Self {
         use crate::hub::ssh_key::KeyError;

@@ -133,14 +133,14 @@ test('pushes pending remote settings from the banner', async ({ page }) => {
     }),
   );
   await expect(
-    page.getByText('Remote settings changed for slot 1: push them to the remote.'),
+    page.getByText('Remote settings changed for slot 1: send them to the remote.'),
   ).toBeVisible();
   await page.getByText('Pending changes').click();
   // One change per line, as the Hub wrote them.
   const diff = page.getByText(/^Theme: classic -> dark/);
   await expect(diff).toBeVisible();
   expect(await diff.innerText()).toBe('Theme: classic -> dark\nLanguage: en -> fr');
-  await page.getByRole('button', { name: 'Push to remote' }).click();
+  await page.getByRole('button', { name: 'Send to remote' }).click();
 
   await expect(page.getByText('Settings sent to the remotes.')).toBeVisible();
   expect(hub.posts.map((post) => post.path)).toEqual(['/api/rf/push-config']);
@@ -169,7 +169,7 @@ test('lists what a push will send, on a phone too', async ({ page }) => {
     page.getByText('Brightness, Screen timeout, Theme, Language (Slot 1)'),
   ).toBeVisible();
 
-  await page.getByRole('button', { name: 'Push to remote' }).click();
+  await page.getByRole('button', { name: 'Send to remote' }).click();
   hub.push(rfStatus({ sync_pending_changes: [] }));
   await expect(page.getByText('To send:')).toHaveCount(0);
 });
@@ -195,7 +195,7 @@ test('keeps Push from a remote page with unsaved changes until they are saved', 
   const hub = await fakeHub(page);
   await page.goto('/#/settings/remotes/1');
   hub.push(rfStatus({ sync_pending: true, sync_pending_slot: 1 }));
-  const push = page.getByRole('button', { name: 'Push to remote' });
+  const push = page.getByRole('button', { name: 'Send to remote' });
   const hint = page.getByText('Save the changes on this page first.');
   // The banner's and the page's own.
   await expect(push).toHaveCount(2);

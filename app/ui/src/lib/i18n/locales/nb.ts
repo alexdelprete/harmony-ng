@@ -515,7 +515,7 @@ const nb: Catalog = {
     sso_label: 'Knappetekst',
     sso_role_claim: 'Rolle-claim',
     sso_admin_values: 'Verdier for admin (kommaseparert)',
-    sso_user_values: 'Verdier for operatør (kommaseparert)',
+    sso_user_values: 'Verdier for bruker (kommaseparert)',
     sso_username_claim: 'Brukernavn-claim',
     sso_scopes: 'Ekstra scopes',
     sso_saved: 'Innstillinger for enkel pålogging lagret',
@@ -1125,6 +1125,7 @@ const nb: Catalog = {
       'Åpnes over den siden når aktiviteten startes på denne fjernkontrollen, og lukkes sammen med aktiviteten.',
     start_app_none: 'Ingen',
     start_app_missing: '{app} (ikke på denne fjernkontrollen)',
+    action_open_app: 'Åpne en app',
     numpad_device: 'Talltastene går til',
     numpad_device_hint:
       'En tast som er tilordnet her, vinner; de andre sender enhetens kommando med samme navn.',
@@ -1615,6 +1616,7 @@ const nb: Catalog = {
     refused: 'Huben avviste gjenopprettingen: ingenting ble endret.',
     failed:
       'Gjenopprettingen mislyktes og kan ha endret deler av konfigurasjonen. Nedenfor ser du hva huben har nå.',
+    restored_over_limits: 'Alt ble gjenopprettet. Det er mer enn denne huben bruker:',
     restored_checked: 'Gjenopprettet: huben lagrer det filen inneholder.',
     restored_differs: 'Gjenopprettet, men huben lagrer noen deler annerledes enn filen.',
     restored_unchecked:
@@ -1627,10 +1629,42 @@ const nb: Catalog = {
     check_again: 'Sjekk igjen',
     details: 'Detaljer',
   },
+  stock_import: {
+    title: 'Importer original Logitech-sikkerhetskopi',
+    hint: 'Last opp DeviceList.json sammen med valgfrie ActivityList.json, MapList.json og Context.json. Huben konverterer dem på enheten.',
+    mode_label: 'Importmodus',
+    mode_replace: 'Erstatt',
+    mode_merge: 'Slå sammen',
+    mode_replace_hint:
+      'Erstatter enhetene, aktivitetene og fjernkontrolloppsettene på huben med den originale sikkerhetskopien. Home Assistant-enheter blir værende.',
+    mode_merge_hint:
+      'Beholder eksisterende enheter og aktiviteter og legger bare til nye fra den originale sikkerhetskopien.',
+    choose_files: 'Velg originale JSON-filer',
+    selected_files: 'Valgte originale JSON-filer',
+    duplicate_files: 'Bare én fil av hver type brukes. Ikke brukt: {files}',
+    ignored_files: 'Ukjente filer hoppet over: {files}',
+    need_devices: 'DeviceList.json kreves for import.',
+    kind_devices: 'Enheter',
+    kind_activities: 'Aktiviteter',
+    kind_maps: 'Fjernkontrolloppsett',
+    kind_context: 'Kontekst',
+    no_timezone: 'Ingen tidssone',
+    import_button: 'Importer original sikkerhetskopi',
+    confirm_title: 'Importere original sikkerhetskopi?',
+    confirm_replace:
+      'Dette erstatter enhetene, aktivitetene og fjernkontrolloppsettene på huben, også for Bluetooth-fjernkontroller og nettfjernkontrollen, og sletter de globale sekvensene. Home Assistant-enheter blir værende. Det kan ikke angres: last ned en sikkerhetskopi av huben først.',
+    confirm_merge:
+      'Dette beholder eksisterende oppføringer og legger til nye enheter og aktiviteter fra de originale filene.',
+    done: 'Importerte {added_devices} enheter, {added_activities} aktiviteter og {remote_maps} fjernkontrolloppsett.',
+    skipped: 'Beholdt eksisterende oppføringer: {devices} enheter, {activities} aktiviteter.',
+    timezone_applied: 'Tidssone satt til {timezone}.',
+    warnings_title: '{count} advarsel(er)',
+  },
   backup_part: {
     bundle: 'Full sikkerhetskopi',
     devices: 'Enheter',
     activities: 'Aktiviteter',
+    sequences: 'Globale sekvenser',
     settings: 'Hub-innstillinger',
     mqtt: 'MQTT',
     network: 'Ethernet',
@@ -1644,6 +1678,7 @@ const nb: Catalog = {
     users: 'Brukere',
     hub_id: 'Hub-ID',
     bt_host_profiles: 'Bluetooth-vertsprofiler',
+    bt_settings: 'Bluetooth-alternativer',
     ha_icons: 'Home Assistant-ikoner',
     btstack_keys: 'Bluetooth-koblingsnøkler',
   },
@@ -1715,7 +1750,7 @@ const nb: Catalog = {
     pairing_open: 'Åpen i 30 sekunder',
     pairing_open_slot: 'Åpen i 30 sekunder: neste fjernkontroll kommer på plass {slot}',
     pairing_help:
-      'På en fjernkontroll med berøringsskjerm åpner du Innstillinger og deretter Par fjernkontroll. På en Companion holder du inne paringsknappene.',
+      'På en fjernkontroll med berøringsskjerm trykker du på «Pair with Hub», eller åpner Settings, System, Hub pairing og trykker på «Start pairing». På en Companion holder du inne paringsknappene.',
     cancel_pairing: 'Avbryt paring',
     unknown: 'Ukjent',
     none: 'Ingen',
@@ -1776,6 +1811,9 @@ const nb: Catalog = {
       'Denne fjernkontrollen trenger først det nye Linux 6.18-systemet: koble den til en datamaskin med USB og bytt med install_remote_kernel6.py. Hvis den allerede kjører Linux 6.18, installer én gang med deploy_remote.py. Deretter kommer oppdateringene over RF.',
     update_available_version: 'Oppdatering tilgjengelig: {version}',
     update_usb: 'Eldre enn 2.4.0: installer én oppdatering over USB, så kommer de neste over RF.',
+    newer_than_hub: 'Nyere enn huben: {version}',
+    newer_than_hub_hint:
+      'Noen funksjoner på denne fjernkontrollen virker kanskje ikke: oppdater huben til {version} eller nyere.',
     update_same_build:
       'Fjernkontrollen rapporterer {version}. RF har tre versjonsfelt, så et utviklingsbygg installert over USB vises også som {version}: denne oppdateringen kan installere det samme bygget på nytt.',
     update_title: 'Oppdatere {name}?',
@@ -1846,6 +1884,9 @@ const nb: Catalog = {
     backlight_off: 'Alltid av',
     backlight_awake: 'På når fjernkontrollen er våken',
     backlight_night: 'Bare om natten',
+    backlight_level: 'Styrke på bakgrunnslys for knapper',
+    backlight_level_less: 'Mørkere knapper',
+    backlight_level_more: 'Lysere knapper',
     night_start: 'Natten starter',
     night_end: 'Natten slutter',
     theme: 'Tema',
@@ -2238,6 +2279,9 @@ const nb: Catalog = {
     name: 'Navn på inngang',
     command: 'Kommando',
     command_choose: 'Velg en kommando',
+    command_macro: '{name} (sekvens)',
+    macro_hint:
+      'En inngang som trenger flere kommandoer (InputTuner, så InputFM) peker på en sekvens for enheten: lag den med {button}.',
     add: 'Legg til inngang',
     remove: 'Fjern inngang {n}',
     too_many: 'Høyst {max} innganger.',
@@ -2320,6 +2364,9 @@ const nb: Catalog = {
     repeat_per_hold: 'Ett steg per hold',
     repeat_per_hold_detail:
       'En tast som holdes inne, sender kommandoen på nytt ved hvert slag fra fjernkontrollen, med en pause imellom, i stedet for et sammenhengende signal. For lydstyrke som stiger for fort når tasten holdes inne.',
+    volume_jumps:
+      'Hopper lydstyrken? Prøv «{frames}» på 0 og «{hold}» på. Et trykk sender da bare én ramme: Går enheten glipp av den, er trykket tapt, også for av/på og innganger.',
+    volume_jumps_take: 'Prøv disse innstillingene',
     state: 'Tilstand',
     state_source: 'Hvor tilstanden kommer fra',
     state_assumed: 'Ingen: huben antar den ut fra det den sendte',
@@ -2457,6 +2504,7 @@ const nb: Catalog = {
     field_power: 'strømtrinn',
     bt_trigger: 'Ny Bluetooth-tilkobling for {name}',
     ha_commands: 'Home Assistant-kommandoer for {name}',
+    sequence: 'Global sekvens {name}',
     slot: 'Fjernkontroll på plass {slot}: {keys}',
     bt_remote: 'Bluetooth-fjernkontroll: {keys}',
     keys: {
@@ -2609,6 +2657,12 @@ const nb: Catalog = {
     no_remotes:
       'Ingen Harmony-fjernkontroll er paret. Når en er det, kan tastene angis her eller i Innstillinger, Fjernkontroller.',
     control_no_remotes: 'Ingen Harmony-fjernkontroll er paret',
+    media_device: 'Medieenhet',
+    media_auto: 'Automatisk',
+    media_off: 'Av',
+    media_bound_hint: 'Reservebindinger beholdes: {keys}',
+    media_bound_offer: 'Bundne taster overstyrer mediekontroll: {keys}',
+    media_clear_keys: 'Fjern taster',
     saved_without_buttons: '{name} er lagret, men ikke alle tastene: {reasons}',
     slot_reason: '{slot}: {reason}',
     remotes_unreadable: 'De parede fjernkontrollene kunne ikke leses: {reason}',
@@ -2846,6 +2900,7 @@ const nb: Catalog = {
     check: 'Se etter',
     found: 'Versjon {version} er tilgjengelig.',
     check_failed: 'Huben kunne ikke se etter oppdateringer: {error}',
+    source_unread: 'Kunne ikke lese oppdateringskilden.',
     auto_check: 'Se etter oppdateringer hver dag',
     auto_check_hint:
       'Én gang om dagen, og noen minutter etter oppstart, leser huben én liten offentlig fil fra oppdateringskilden sin for å se om en ny versjon er ute. Den sender ingenting om seg selv og installerer ingenting på egen hånd.',
@@ -2945,6 +3000,7 @@ const nb: Catalog = {
     remote_lost:
       'Fjernkontrollen har ikke kommet tilbake med den nye versjonen: sjekk den og prøv igjen.',
     part_hub: 'huben',
+    part_hub_version: 'Hub {version}',
     part_remotes: {
       one: '{count} fjernkontroll',
       other: '{count} fjernkontroller',
@@ -2952,6 +3008,10 @@ const nb: Catalog = {
     part_plugins: {
       one: '{count} programtillegg',
       other: '{count} programtillegg',
+    },
+    found_summary: {
+      one: 'Oppdatering tilgjengelig: {list}.',
+      other: 'Oppdateringer tilgjengelig: {list}.',
     },
     summary: 'Skal installeres: {list}, i denne rekkefølgen.',
     running: 'Oppdaterer i rekkefølge',
@@ -3289,6 +3349,35 @@ const nb: Catalog = {
     saved: 'MQTT-innstillingene er lagret: huben kobler til på nytt.',
     save_failed: 'Ikke lagret: {error}',
     load_failed: 'Huben sendte ikke MQTT-innstillingene sine: {error}',
+    tls: 'Bruk TLS',
+    tls_hint: 'Krypterer tilkoblingen. Meglere bruker port 8883 til dette.',
+    tls_check: 'Sertifikatsjekk',
+    check_verify: 'Klarert sertifiseringsinstans',
+    check_ca: 'Mitt eget sertifikat',
+    check_insecure: 'Ingen sjekk (bare kryptering)',
+    check_insecure_hint:
+      'En annen enhet på nettverket kan gi seg ut for å være megleren og lese passordet. Bruk dette bare til en kort test.',
+    ca: 'Sertifikat (PEM)',
+    ca_hint:
+      'Sertifikatet til instansen som signerte meglerens (ofte ca.crt), eller meglerens eget. Meglerens sertifikat må gjelde adressen over.',
+    trust_hint_tls:
+      'Alle som kan publisere til megleren, styrer huben: gi bare konto til personer og enheter du stoler på.',
+    error_ca: 'Lim inn et helt sertifikat, fra BEGIN CERTIFICATE til END CERTIFICATE.',
+    error_ca_key: 'Denne teksten inneholder en privat nøkkel: lim inn bare sertifikatet.',
+    fail_unresolved: 'Huben finner ikke navnet til megleren på nettverket.',
+    fail_refused: 'Ingenting svarer på denne porten hos megleren: sjekk porten.',
+    fail_timeout: 'Megleren svarer ikke: sjekk adressen.',
+    fail_no_mqtt:
+      'Megleren svarer ikke med MQTT på denne porten. En port for TLS trenger «Bruk TLS».',
+    fail_login: 'Megleren avviste brukernavnet eller passordet.',
+    fail_not_tls: 'Megleren bruker ikke TLS på denne porten: sjekk porten, som oftest 8883.',
+    fail_tls_version: 'Megleren godtar ikke TLS 1.2, som huben bruker.',
+    fail_cert_untrusted:
+      'Meglerens sertifikat er ikke klarert. Velg «Mitt eget sertifikat» for din egen megler.',
+    fail_cert_expired: 'Meglerens sertifikat er utløpt eller ikke gyldig ennå.',
+    fail_cert_name: 'Meglerens sertifikat gjelder en annen adresse enn den over.',
+    fail_clock:
+      'Klokken til huben er ikke stilt ennå, så den kan ikke sjekke sertifikatet. Den prøver igjen av seg selv.',
   },
   ha: {
     title: 'Home Assistant',
@@ -3577,6 +3666,13 @@ const nb: Catalog = {
     log_pin_refused: '{name} avviste koden 0000',
     log_remote_connected: 'Bluetooth-fjernkontroll tilkoblet',
     log_remote_disconnected: 'Bluetooth-fjernkontroll koblet fra',
+    options: 'Alternativer',
+    disable_sniff: 'Deaktiver Classic Bluetooth Sniff-modus',
+    disable_sniff_hint:
+      'Reduserer forsinkelse på første tastetrykk på enheter som NVIDIA SHIELD; kan øke strømforbruket i hvilemodus noe på batteridrevne enheter.',
+    disable_sniff_saved: 'Innstilling for Bluetooth Sniff-modus lagret.',
+    disable_sniff_pending:
+      'Lagret, men Bluetooth svarte ikke: innstillingen gjelder når Bluetooth starter på nytt.',
   },
   b25: {
     typing: 'Mål for BLE-tastatur',
@@ -3850,6 +3946,7 @@ const nb: Catalog = {
     preview_title: 'Dette endres',
     new_device: '{commands} kommandoer · {transports}',
     moves: 'Aktiviteter: {activities} · Andre enheter: {devices} · Tastoppsett og oppsett: {maps}',
+    sequences: 'Globale sekvenser: {count}',
     renamed: '«{from}» blir «{to}»',
     confirm_title: { one: 'Kombinere {count} enhet?', other: 'Kombinere {count} enheter?' },
     confirm_message:
@@ -3916,8 +4013,6 @@ const nb: Catalog = {
     support: 'Støtte',
     support_hint: 'Spørsmål og feilrapporter, på GitHub',
     design_credit: 'Design basert på Melodious',
-    legacy_ui: 'Gammelt nettgrensesnitt',
-    legacy_ui_hint: 'Hubens tidligere grensesnitt, beholdt mens denne appen erstatter det',
   },
   hold_ui: {
     section_title: 'Holdeatferd',
@@ -4081,6 +4176,36 @@ const nb: Catalog = {
     generic: 'Noe gikk galt: {error}',
     hub_unreachable: 'Huben kan ikke nås',
     hub_sign_in: 'Innlogging kreves på denne huben',
+  },
+  sequences: {
+    title: 'Globale sekvenser',
+    link_subtitle: 'Gjenbrukbare kommandokjeder på tvers av enheter',
+    intro: 'Lag gjenbrukbare sekvenser som sender kommandoer til valgfri enhet med pauser.',
+    empty: 'Ingen globale sekvenser ennå.',
+    new_title: 'Ny global sekvens',
+    edit_title: 'Rediger global sekvens',
+    name_label: 'Navn på sekvensen',
+    name_placeholder: 'Filmkveld lys',
+    steps_hint:
+      'Opptil 32 kommandoer eller pauser (0 til 60000 ms). En enhets egen sekvens kan ikke være et steg.',
+    step_device_label: 'Enhet',
+    stop_on_error: 'Stopp hvis dette steget feiler',
+    no_commands: 'Ingen enhet har en kommando å sende.',
+    need_name_and_step: 'Skriv inn et navn og legg til minst ett steg.',
+    saved: 'Sekvens lagret.',
+    deleted: 'Sekvens slettet.',
+    delete_title: 'Slette {name}?',
+    delete_message: 'Taster og knapper på fjernkontrollene som kjører den, mister den med en gang.',
+    discard_message: 'Endringene i denne sekvensen er ikke lagret ennå.',
+    run: 'Kjør',
+    run_started: 'Sekvens startet.',
+    action_label: 'Global sekvens',
+    pick_label: 'Sekvens',
+    pick_one: 'Velg en sekvens.',
+    step_count: {
+      one: '{count} steg',
+      other: '{count} steg',
+    },
   },
 };
 

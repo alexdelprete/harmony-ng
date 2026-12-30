@@ -70,6 +70,46 @@ test('a theme that is hard to read waits for a yes', async ({ page }) => {
   expect(await token(page, '--text')).toBe('#0f172a');
 });
 
+test('a theme of the Hub that is hard to read waits for a yes, once', async ({ page }) => {
+  const themes = [
+    { id: 'faint', name: 'Faint', base: 'light', tokens: { '--text': 'hsl(210 20% 70%)' } },
+    { id: 'sand', name: 'Sand', base: 'light', tokens: { '--canvas': '#faf6ee' } },
+  ];
+  await page.route('**/api/plugins/app-themes', (route) =>
+    route.fulfill({ json: { ok: true, themes } }),
+  );
+  await page.reload();
+  const group = page.getByRole('radiogroup', { name: 'Theme' });
+  const faint = group.getByRole('radio', { name: 'Faint' });
+  const dialog = page.getByRole('dialog', { name: 'This theme may be hard to read' });
+
+  await group.getByRole('radio', { name: 'Signature Glass' }).check();
+  await page.keyboard.press('ArrowDown');
+  await expect(dialog.getByRole('listitem')).toHaveText([/^Text: 1\.\d:1/]);
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'signature-glass');
+  await page.keyboard.press('Escape');
+  await expect(group.getByRole('radio', { name: 'Signature Glass' })).toBeChecked();
+  await expect(faint).toBeFocused();
+
+  // A readable one is applied at once, and the arrows still reach it
+  await page.keyboard.press('ArrowDown');
+  await expect(group.getByRole('radio', { name: 'Sand' })).toBeChecked();
+  expect(await token(page, '--canvas')).toBe('#faf6ee');
+
+  await faint.click();
+  await dialog.getByRole('button', { name: 'Use it anyway' }).click();
+  await expect(faint).toBeChecked();
+  expect(await token(page, '--text')).toBe('hsl(210 20% 70%)');
+
+  // Chosen: the next start applies it, with the Hub's new colours, without a question
+  themes[0]!.tokens = { '--text': 'hsl(210 20% 75%)' };
+  await page.reload();
+  await expect(faint).toBeChecked();
+  await expect.poll(() => token(page, '--text')).toBe('hsl(210 20% 75%)');
+  await expect(dialog).toHaveCount(0);
+});
+
 test('a value the browser cannot use refuses the file', async ({ page }) => {
   const requests: string[] = [];
   page.on('request', (request) => requests.push(request.url()));

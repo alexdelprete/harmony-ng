@@ -193,6 +193,9 @@ int main(void) {
 
     printf("[-] an instance taken out of the configuration\n");
     bt_ack_set_instances(NULL, 0);
+    /* sync_due() decides under s_lock and calls send_sync() after releasing it; let any
+     * link_sync decided before bt_ack_set_instances() land before draining cmd_usb1. */
+    usleep(200 * 1000);
     char buf[64];
     while (recv(cmd_usb1, buf, sizeof(buf), MSG_DONTWAIT) > 0) {
     }

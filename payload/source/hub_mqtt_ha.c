@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "hub_mqtt_ha.h"
+#include "harmony_limits.h"
 #include "config_store.h"
 #include "mqtt_client.h"
 #include "harmony_version.h"
@@ -37,7 +38,7 @@ int load_daemon_activities(struct daemon_activity_list *list) {
     memset(list, 0, sizeof(*list));
 
     const char *path = HARMONY_ACTIVITIES_FILE;
-    char *raw = read_file_text(path, 1024 * 1024);
+    char *raw = read_file_text(path, harmony_effective_config_max());
     if (!raw) return -1;
 
     cJSON *root = cJSON_Parse(raw);
@@ -147,7 +148,7 @@ void get_device_and_command_counts(int *dev_count, int *cmd_count) {
     if (cmd_count) *cmd_count = 0;
 
     const char *path = HARMONY_DEVICES_FILE;
-    char *buf = read_file_text(path, 2 * 1024 * 1024);
+    char *buf = read_file_text(path, harmony_effective_config_max() * 2);
     if (!buf) return;
 
     cJSON *root = cJSON_Parse(buf);

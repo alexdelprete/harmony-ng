@@ -8,6 +8,11 @@
  *
  *   hub_fetch [options] -o out|- URL               HTTP(S) request
  *   hub_fetch --tcp [options] -o out|- HOST PORT   TCP (with --tls: TLS) send, then one read
+ *   hub_fetch --tunnel [--ca file|--insecure] HOST   TLS for hub_daemon's MQTT connection: over
+ *                                                  the connected TCP socket on fd 0. Writes "ok"
+ *                                                  or "<code> <message>" (NET_ERR_*, tls_client.h)
+ *                                                  as a line to the stream socket on fd 1, then
+ *                                                  carries its bytes until either side ends
  *   hub_fetch --probe                              exit 0 (update.sh tells it from nothing)
  *   hub_fetch --seal PASSFILE [--iterations N] IN OUT   a backup sealed with the passphrase in
  *                                                  PASSFILE (backup_seal.h)
@@ -29,12 +34,16 @@
 #include "tls_client.h"
 
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #define MAX_FILE_HEADERS 10
+/* the whole TLS handshake of --tunnel, in seconds: SIGALRM ends the program after that */
+#define TUNNEL_HANDSHAKE_S 20
 /* the largest backup --seal and --open take (a bundle: POST /import takes 2 MB) */
 #define SEAL_FILE_MAX (4u * 1024 * 1024)
 /* the largest --data-file of an HTTP request: a sealed backup in base64, inside JSON */
@@ -47,6 +56,7 @@ static int usage(void)
                     "         [--status-file f] [--connect-to addr[,addr...]] -o out|- url\n"
                     "       hub_fetch --tcp [-T sec] [--tls] [--insecure|--pin hex|--pin-any] [--data-file f]\n"
                     "         [--read bytes] [--status-file f] [--connect-to addr[,addr...]] -o out|- host port\n"
+                    "       hub_fetch --tunnel [--ca file|--insecure] host\n"
                     "       hub_fetch --seal passfile [--iterations n] in out\n"
                     "       hub_fetch --open passfile in out\n");
     return 2;
@@ -161,8 +171,34 @@ static int seal_main(int argc, char **argv)
     return 0;
 }
 
+/* --tunnel: 0 when the connection was made and has ended, 1 when it could not be made */
+static int tunnel_main(int argc, char **argv)
+{
+    net_conn_opts opts = { .verify = NET_TLS_VERIFY, .timeout_ms = 10000 };
+    const char *host = NULL, *code = NET_ERR_TLS;
+    for (int i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "--insecure") == 0) opts.verify = NET_TLS_INSECURE;
+        else if (strcmp(argv[i], "--ca") == 0 && i + 1 < argc) opts.ca_bundle = argv[++i];
+        else if (argv[i][0] != '-' && !host) host = argv[i];
+        else return usage();
+    }
+    if (!host) return usage();
+    opts.code = &code;
+    char err[160] = "";
+    signal(SIGALRM, SIG_DFL);
+    alarm(TUNNEL_HANDSHAKE_S);
+    net_conn *c = net_conn_start_tls(0, host, &opts, NULL, err, sizeof(err));
+    alarm(0);
+    char line[256];
+    int n = c ? snprintf(line, sizeof(line), "ok\n") : snprintf(line, sizeof(line), "%s %s\n", code, err);
+    if (send(1, line, (size_t)n, MSG_NOSIGNAL) == n && c) net_conn_relay(c, 1);
+    net_conn_close(c);
+    return c ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc > 1 && strcmp(argv[1], "--tunnel") == 0) return tunnel_main(argc, argv);
     http_req req;
     memset(&req, 0, sizeof(req));
     req.follow_redirects = 1;

@@ -2,6 +2,7 @@
 #define HARMONY_BT_STATE_H
 
 #define _GNU_SOURCE
+#include "harmony_limits.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -129,7 +130,6 @@ typedef enum {
     APP_READY
 } app_state_t;
 
-#define MAX_HOST_CONNS 4
 typedef struct {
     uint16_t hid_cid;
     hci_con_handle_t acl_handle;

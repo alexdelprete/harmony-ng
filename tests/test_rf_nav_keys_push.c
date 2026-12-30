@@ -196,7 +196,8 @@ int main(void) {
                "\"11\": {\"VolumeUp\": {\"type\": \"command\", \"deviceId\": \"1\", \"command\": \"VolumeUp\"}},"
                "\"12\": {\"numpadDisabled\": true}"
                "}}");
-    write_file("/data/harmony/remote_slot1_config.json", "{\"touchEnabled\": true, \"layout\": \"grid\"}");
+    write_file("/data/harmony/remote_slot1_config.json",
+               "{\"touchEnabled\": true, \"layout\": \"grid\", \"btnBacklightLevel\": 4}");
     /* slot 2: the same keys, an older remote without RF_CAP_ACT_UI_OPTS */
     write_file("/data/harmony/remote_slot2_map.json",
                "{\"activities\": {\"-1\": {}, \"10\": {\"navKeys\": {\"select\": \"Select\"}}}}");
@@ -239,6 +240,8 @@ int main(void) {
           "settings push: a map with keys sends RF_NAV_KEYS_PER_ACTIVITY and the list layout");
     CHECK(set2 && set2->p[23] == RF_NAV_KEYS_NONE && set2->p[22] == rf_layout_id("grid"),
           "a remote without RF_CAP_NAV_KEYS gets RF_NAV_KEYS_NONE and its own layout (it would read 2 as the old switch)");
+    CHECK(set1 && (set1->p[24] & 0x70) == 0x40 && set2 && (set2->p[24] & 0x70) == 0,
+          "settings push: the stored key backlight level goes out, 0 when none is stored");
     CHECK(rf_remote_nav_mode(1) == RF_NAV_KEYS_PER_ACTIVITY && rf_remote_nav_mode(2) == RF_NAV_KEYS_NONE &&
           rf_slot_nav_mode(2) == RF_NAV_KEYS_PER_ACTIVITY,
           "rf_remote_nav_mode: the map's mode only for a remote with RF_CAP_NAV_KEYS");
@@ -256,10 +259,46 @@ int main(void) {
     int ok = 1;
     for (int i = 0; i < 5; i++) {
         memset(&f, 0, sizeof(f));
-        rf_build_settings_push_ex(&f, 1, 2, 10, 1, 1, 139, 1, 1, 2, 0, 2, 22, 7, 0, 0, 1, 0, 0, 0, 0, modes[i], 0, 1);
+        rf_build_settings_push_ex(&f, 1, 2, 10, 1, 1, 139, 1, 1, 2, 0, 2, 22, 7, 0, 0, 1, 0, 0, 0, 0, modes[i], 0, 1, 0);
         ok = ok && f.payload[23] == want[i];
     }
     CHECK(ok, "rf_build_settings_push_ex: payload[23] keeps 0..2, anything else is 0");
+
+    /* key backlight level round-trip & backward compatibility in payload[24] bits 4..6 */
+    {
+        int levels[] = {0, 1, 2, 3, 4, 5, 6, -1};
+        int want_kbl[] = {0, 1, 2, 3, 4, 5, 0, 0};
+        int kbl_ok = 1;
+        for (int i = 0; i < 8; i++) {
+            memset(&f, 0, sizeof(f));
+            rf_build_settings_push_ex(&f, 1, 2, 10, 1, 1, 139, 1, 1, 2, 0, 2, 22, 7, 0, 0, 1, 0, 0, 0, 0, 0, RF_FONT_LARGE, 0, levels[i]);
+            int got = (f.payload[24] & RF_SET_KEY_BL_MASK) >> RF_SET_KEY_BL_SHIFT;
+            kbl_ok = kbl_ok && (got == want_kbl[i]) && (f.payload[24] & RF_SET_UI_OPTS_VALID) &&
+                     ((f.payload[24] & RF_SET_FONT_MASK) == RF_FONT_LARGE) &&
+                     ((f.payload[24] & RF_SET_NUMPAD_DISABLED) != 0);
+        }
+        CHECK(kbl_ok, "rf_build_settings_push_ex: payload[24] RF_SET_KEY_BL_MASK keeps 1..5, else 0, without clobbering sibling bits");
+
+        /* the whole byte against a fixed number, so a wrong mask or shift in rf_proto.h fails here */
+        g_slot_key_ack[0] = 1;
+        rf_build_settings_push_ex(&f, 1, 2, 10, 1, 1, 139, 1, 1, 2, 0, 2, 22, 7, 0, 0, 1, 0, 0, 0, 0, 0, RF_FONT_LARGE, 0, 3);
+        CHECK(f.payload[24] == 0xBD, "payload[24]: Large, number pad off, Key ACK on, key level 3 is 0xBD");
+        g_slot_key_ack[0] = 0;
+
+        /* backup from a remote with key backlight level 3, then older remote sending 0 */
+        uint8_t bk_kbl[25] = {0};
+        bk_kbl[0] = 2; bk_kbl[1] = 10; bk_kbl[2] = 1; bk_kbl[7] = 1; bk_kbl[9] = 2; bk_kbl[17] = 1;
+        bk_kbl[23] = (uint8_t)(3 << RF_SET_KEY_BL_SHIFT);
+        save_remote_config_backup(2, bk_kbl);
+        CHECK(file_has("/data/harmony/remote_slot2_config.json", "\"btnBacklightLevel\":3") &&
+              file_has("/data/harmony/remote_slot2_config.json", "\"btn_backlight_level\":3"),
+              "backup with key bl 3 saves btnBacklightLevel and btn_backlight_level");
+        bk_kbl[23] = 0;
+        save_remote_config_backup(2, bk_kbl);
+        CHECK(file_has("/data/harmony/remote_slot2_config.json", "\"btnBacklightLevel\":3") &&
+              file_has("/data/harmony/remote_slot2_config.json", "\"btn_backlight_level\":3"),
+              "backup with key bl 0 (older remote) keeps stored btnBacklightLevel and btn_backlight_level");
+    }
 
     /* the backup of an older remote with the switch on */
     uint8_t bk[25] = {0};
@@ -465,6 +504,41 @@ int main(void) {
                   !file_has("/data/harmony/remote_slot5_config.json", "physicalNav"),
               "and the next start migrates it");
 #undef POST5
+    }
+
+    /* the key backlight level through the API: stored, sent, and kept when a client leaves it out */
+    {
+        int sv[2];
+        if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv) != 0) { perror("socketpair"); return 1; }
+        g_rf_fd = sv[0];
+        s_radio_fd = sv[1];
+        s_stop = 0;
+        pthread_t th;
+        pthread_create(&th, NULL, radio_worker, NULL);
+        const struct { const char *body, *stored; int level; } kl[] = {
+            { "{\"brightness\":3}", "\"btnBacklightLevel\":\t5", 5 }, /* nothing stored */
+            { "{\"brightness\":3,\"btnBacklightLevel\":2}", "\"btnBacklightLevel\":\t2", 2 },
+            { "{\"brightness\":4}", "\"btnBacklightLevel\":\t2", 2 },
+            { "{\"brightness\":4,\"btn_backlight_level\":4}", "\"btnBacklightLevel\":\t4", 4 },
+            { "{\"brightness\":4,\"btnBacklightLevel\":9}", "\"btnBacklightLevel\":\t5", 5 },
+        };
+        write_file("/data/harmony/remote_slot3_config.json", "{\"layout\": \"grid\"}");
+        for (size_t i = 0; i < sizeof(kl) / sizeof(kl[0]); i++) {
+            s_seen_count = 0;
+            snprintf(req, sizeof(req), "POST /api/rf/remote-config?slot=3 HTTP/1.1\r\nHost: x\r\nContent-Length: %zu\r\n\r\n%s",
+                     strlen(kl[i].body), kl[i].body);
+            st = api_body(req, body, sizeof(body));
+            const seen_t *sent = settings_push(3);
+            int got = sent ? (sent->p[24] >> 4) & 7 : -1;
+            if (got != kl[i].level) printf("    sent level %d\n", got);
+            CHECK(st == 200 && file_has("/data/harmony/remote_slot3_config.json", kl[i].stored) && got == kl[i].level, kl[i].body);
+        }
+        s_stop = 1;
+        shutdown(sv[0], SHUT_RDWR);
+        pthread_join(th, NULL);
+        close(sv[0]);
+        close(sv[1]);
+        g_rf_fd = -1;
     }
 
     /* VERSION_REPORT payload[7] (rf_main.c): bits 16..23 of caps, RF_CAP_NAV_KEYS among them; the

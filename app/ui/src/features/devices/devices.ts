@@ -445,20 +445,32 @@ export function haCommand(
   );
 }
 
-/** A Home Assistant command's control, or `unknown` for one this app does not know; none for another command. */
+/**
+ * A command that is a slider or select of its plugin (docs/PLUGINS.md, Sliders and selects), or null.
+ * The Hub adds the control's fields to the command from the plugin's manifest.
+ */
+export function pluginControl(device: Device, command: DeviceCommand): DeviceCommand | null {
+  const isControl = command.kind === 'slider' || command.kind === 'select';
+  return isControl && commandTransport(device, command) === 'plugin' ? command : null;
+}
+
+/**
+ * A command's control, of Home Assistant or of a plugin, or `unknown` for a Home Assistant one this
+ * app does not know; none for another command.
+ */
 export function haKind(
   device: Device,
   command: DeviceCommand,
   devices: readonly Device[],
 ): HaKind | 'unknown' | null {
-  const own = haCommand(device, command, devices);
+  const own = haCommand(device, command, devices) ?? pluginControl(device, command);
   if (!own) return null;
   // A command without a kind is a press, as the Hub sends it.
   if (own.kind === undefined) return 'button';
   return (HA_KINDS as readonly string[]).includes(own.kind) ? (own.kind as HaKind) : 'unknown';
 }
 
-/** Whether the Hub sends a command only with a value: a Home Assistant slider or select (12.4). */
+/** Whether the Hub sends a command only with a value: a slider or select (docs/API.md 12.4, 5.1). */
 export function takesValue(
   device: Device,
   command: DeviceCommand,
@@ -498,7 +510,7 @@ const HA_KIND_LABELS: Readonly<Record<HaKind, MessageKey>> = {
   select: 'devices.ha_kind_select',
 };
 
-/** Under a Home Assistant command: its control when the catalog gives one, and why a tap does not send it. */
+/** Under a command with a control: which one, when the catalog gives it, and why a tap does not send it. */
 export function haDetails(
   device: Device,
   command: DeviceCommand,
@@ -506,7 +518,8 @@ export function haDetails(
 ): string[] {
   const kind = haKind(device, command, devices);
   // A command the catalog gave no kind is a press: nothing to say.
-  if (!kind || haCommand(device, command, devices)?.kind === undefined) return [];
+  const own = haCommand(device, command, devices) ?? command;
+  if (!kind || own.kind === undefined) return [];
   const reason = unsentReason(device, command, devices);
   return [...(kind === 'unknown' ? [] : [t(HA_KIND_LABELS[kind])]), ...(reason ? [t(reason)] : [])];
 }
@@ -597,7 +610,8 @@ export function shownState(
 
 /**
  * How far open a cover is, 0 to 1, or null. A cover has no power state: its source reports
- * `power` unknown and its position in `level` (docs/API.md 13.4).
+ * `power` unknown and its position in `level` (docs/API.md 13.4). An assumed position, which the cover
+ * never confirmed, is not shown as if it were known.
  */
 function coverPosition(
   state: DeviceStateEntry | undefined,
@@ -605,6 +619,7 @@ function coverPosition(
 ): number | null {
   if (device?.group !== 'cover' || state?.available !== true || state.power !== 'unknown')
     return null;
+  if (state.assumed) return null;
   const { level } = state;
   return typeof level === 'number' && level >= 0 && level <= 1 ? level : null;
 }

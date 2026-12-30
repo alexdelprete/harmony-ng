@@ -334,12 +334,35 @@ static void test_save_during_file_check(void) {
           "the next file check sees no change outside the daemon (the save was recorded as its own)");
 }
 
+/* A key change (http_api_ssh_keys.c) reads the switch first and asks for the account after: with
+ * authentication turned off in between, a login of any account must not count as an admin's. */
+static void test_account_while_off(void) {
+    printf("[-] no account login while authentication is off\n");
+    const char *ip = "192.0.2.7"; /* not loopback */
+    const char *admin = "POST /api/ssh-keys HTTP/1.1\r\nAuthorization: Basic YWRtaW46c2VjcmV0MTIz\r\n\r\n"; /* admin:secret123 */
+    const char *guest = "POST /api/ssh-keys HTTP/1.1\r\nAuthorization: Basic Z3Vlc3Q6Z3Vlc3RwYXNz\r\n\r\n"; /* guest:guestpass */
+    char user[MAX_USERNAME_LEN], cred[HTTP_AUTH_CRED_MAX], want[HTTP_AUTH_CRED_MAX];
+
+    make_accounts(1);
+    CHECK(http_auth_request_is_account(admin, ip), "on: an admin's Basic login is an account");
+    CHECK(!http_auth_request_is_account(guest, ip), "on: a user account's is not an admin account");
+    make_accounts(0);
+    CHECK(!http_auth_request_is_account(guest, ip), "off: a user account's Basic login does not count");
+    CHECK(!http_auth_request_is_account(admin, ip), "off: an admin's does not count either");
+    basic_cred(want, sizeof(want), 1);
+    CHECK(http_auth_check_ws_upgrade(guest, ip, user, sizeof(user), cred, sizeof(cred)) == ROLE_ADMIN &&
+              strcmp(cred, want) == 0,
+          "off: a WebSocket still keeps the login it came with");
+    make_accounts(1);
+}
+
 int main(void) {
     printf("[-] http_auth recheck helpers\n");
     test_one_read_per_pass();
     test_generation_hooks();
     test_session_made_off();
     test_save_during_file_check();
+    test_account_while_off();
     printf("\n%s\n", failed ? "http_auth recheck checks FAILED" : "all http_auth recheck checks passed");
     return failed ? 1 : 0;
 }

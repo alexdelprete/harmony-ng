@@ -1,5 +1,5 @@
 //! Repairs a Hub in USB recovery: U-Boot-NG in fastboot, on USB (Hub) or on the network (Hub Pro
-//! 2400). It writes the kernel and the root file system of the release's Linux 6.18 system
+//! 2400, or a Hub with a USB Ethernet adapter). It writes the kernel and the root file system of the release's Linux 6.18 system
 //! (`kernel6/` of the bundle) and starts the Hub. The Hub's settings in its data partition stay.
 //! A screen remote in USB recovery (its U-Boot-NG answers the product `harmony-remote`) gets the
 //! kernel of the remote bundle's `kernel6/` in its UBI volume `linux`: its root file system and
@@ -16,11 +16,13 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use hng_core::fastboot::{udp, usb, Client, FastbootError, Transport};
+use hng_core::fastboot::{resolve, udp, usb, Client, FastbootError, Transport};
+use zeroize::Zeroizing;
 
 use crate::contract::{
-    Event, HubAddress, LogEvent, LogLevel, LogSource, RemoteAddress, Reply, ReplyError,
-    ResultError, ResultEvent, ResultStatus, StepEvent, StepId, StepStatus,
+    AnswerValue, Event, HubAddress, LogEvent, LogLevel, LogSource, PromptEvent, PromptKind,
+    RemoteAddress, Reply, ReplyError, ResultError, ResultEvent, ResultStatus, StepEvent, StepId,
+    StepStatus,
 };
 use crate::recovery_texts::{self as texts, Text};
 use crate::runner::{Installer, Output, Run, Sink};
@@ -33,7 +35,10 @@ pub const ROOT_IMAGE: &str = "harmony-hub-rootfs.sqfs";
 /// U-Boot-NG's partitions (`fastboot_raw_partition_*` of build/uboot_ng).
 const KERNEL_SIZE: usize = 0x1e_0000;
 const ROOT_SIZE: usize = 0x3a_0000;
-/// The Hub's SSH port, which answers once a Hub Pro 2400 on the network runs its system.
+/// The Hub's SSH port, which answers once a Hub on the network (a Pro 2400, or a Hub with a USB
+/// Ethernet adapter) runs its system, at the address recovery found it only while the Hub takes
+/// its address from DHCP: a fixed address (`ETH_MODE=static`) answers elsewhere, and a Hub with
+/// `ETH_ENABLED=0` not at all.
 const SSH_PORT: u16 = 22;
 /// The kernel of a screen remote in the remote bundle's `kernel6/`: its UBI volume `linux`.
 pub const REMOTE_KERNEL_IMAGE: &str = "harmony-remote.uImage";
@@ -44,7 +49,7 @@ pub const REMOTE_PRODUCT: &str = "harmony-remote";
 /// A remote on USB always answers at this address.
 const REMOTE_ADDRESS: &str = "192.168.2.1";
 
-/// What is in USB recovery: a Hub (or Hub Pro 2400), or a screen remote.
+/// What is in USB recovery: a Hub (or Hub Pro 2400, on USB or the network), or a screen remote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Device {
     Hub,
@@ -97,11 +102,21 @@ pub trait Hardware: Send + Sync {
     fn started(&self, found: &Found, device: Device) -> bool;
 }
 
-/// The USB, then a broadcast query on the local network.
-pub struct RealHardware;
+/// The USB, then a broadcast query on the local network; with an `address`, only the Hub there (a
+/// broadcast does not reach another network, and leaves a computer with several on one of them).
+pub struct RealHardware {
+    pub address: Option<String>,
+}
 
 impl Hardware for RealHardware {
     fn look(&self) -> Result<Vec<Found>, FastbootError> {
+        if let Some(address) = &self.address {
+            let peer = resolve(address)?;
+            return Ok(udp::discover(&[peer], Duration::from_secs(1))?
+                .into_iter()
+                .map(|peer| Found::Udp { peer })
+                .collect());
+        }
         let mut found: Vec<Found> = usb::list()?
             .into_iter()
             .map(|device| Found::Usb {
@@ -229,6 +244,8 @@ struct Shared {
     session: Mutex<Session>,
     running: AtomicBool,
     cancel: AtomicBool,
+    /// The password the user gave; None: the question was cancelled.
+    password: Mutex<Option<Option<Zeroizing<String>>>>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -240,6 +257,7 @@ impl Installer for RecoveryInstaller {
             session: Mutex::new(Session::default()),
             running: AtomicBool::new(true),
             cancel: AtomicBool::new(false),
+            password: Mutex::new(None),
             thread: Mutex::new(None),
         });
         let mut repair = Repair {
@@ -269,8 +287,16 @@ impl Installer for RecoveryInstaller {
 
 impl Run for RecoveryRun {
     fn answer(&self, reply: &Reply) -> Result<(), ReplyError> {
-        // the repair asks nothing
-        Err(ReplyError::NoSuchPrompt(reply.id().into()))
+        // the password is the repair's only question
+        lock(&self.0.session).take_reply(reply)?;
+        *lock(&self.0.password) = Some(match reply {
+            Reply::Answer {
+                value: AnswerValue::Text(text),
+                ..
+            } => Some(Zeroizing::new(text.clone())),
+            _ => None,
+        });
+        Ok(())
     }
 
     fn cancel(&self) {
@@ -429,6 +455,25 @@ impl Repair {
             );
             return Ok(self.fail(StepId::Detect, "recovery_not_hub", texts::not_hub(&version)));
         }
+        // a Hub on the network can have a password (hub_util fastboot-password)
+        let mut wrong = false;
+        while fb.needs_password() {
+            let Some(password) = self.ask_password(wrong) else {
+                return Err(Stop);
+            };
+            match fb.auth(&password) {
+                Ok(()) => {}
+                // the Hub refused it, or it is too long to send: ask again
+                Err(FastbootError::Failed { .. } | FastbootError::BadRequest(_)) => wrong = true,
+                Err(error) => {
+                    return Ok(self.fail(
+                        StepId::Detect,
+                        "recovery_device",
+                        texts::device(&error.to_string()),
+                    ))
+                }
+            }
+        }
         let address = match &found {
             Found::Usb { location } => {
                 self.log(
@@ -550,9 +595,11 @@ impl Repair {
             if elapsed >= self.timing.start {
                 let limit = self.timing.start.as_secs();
                 return Ok(match device {
-                    Device::Hub => {
-                        self.fail(StepId::Verify, "recovery_no_start", texts::no_start(limit))
-                    }
+                    Device::Hub => self.fail(
+                        StepId::Verify,
+                        "recovery_no_start",
+                        texts::no_start(limit, matches!(found, Found::Udp { .. })),
+                    ),
                     Device::Remote => self.fail(
                         StepId::Verify,
                         "recovery_remote_no_start",
@@ -589,6 +636,33 @@ impl Repair {
             diagnosed: false,
             error: None,
         })
+    }
+
+    /// Asks for the Hub's password; `wrong`: the last one was refused. None: the user cancelled.
+    fn ask_password(&mut self, wrong: bool) -> Option<Zeroizing<String>> {
+        let text = if wrong {
+            texts::password_again()
+        } else {
+            texts::password()
+        };
+        self.send(Event::Prompt(PromptEvent {
+            id: "fastboot_password".to_owned(),
+            kind: PromptKind::Secret,
+            label: text.message,
+            key: Some(text.key),
+            params: None,
+            choices: Vec::new(),
+            default: None,
+        }));
+        loop {
+            if let Some(answer) = lock(&self.shared.password).take() {
+                return answer;
+            }
+            if self.cancelled() {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
     }
 
     fn cancelled(&self) -> bool {
@@ -685,6 +759,8 @@ mod tests {
         bootloader: &'static str,
         /// What `getvar product` answers; None: the variable is not set.
         product: Option<&'static str>,
+        /// The password it wants, until it is given.
+        password: Option<&'static str>,
     }
 
     impl Transport for FakeTransport {
@@ -698,7 +774,21 @@ mod tests {
                 return Ok(());
             }
             let command = String::from_utf8_lossy(data).into_owned();
-            if let Some(size) = command.strip_prefix("download:") {
+            if command == "getvar:auth" {
+                self.pending.push_back(match self.password {
+                    Some(_) => b"OKAYrequired".to_vec(),
+                    None => b"OKAYdone".to_vec(),
+                });
+            } else if let Some(given) = command.strip_prefix("oem auth ") {
+                self.pending.push_back(if self.password == Some(given) {
+                    self.password = None;
+                    b"OKAY".to_vec()
+                } else {
+                    b"FAILwrong password".to_vec()
+                });
+            } else if self.password.is_some() && !command.starts_with("getvar:") {
+                self.pending.push_back(b"FAILpassword needed".to_vec());
+            } else if let Some(size) = command.strip_prefix("download:") {
                 let size = usize::from_str_radix(size, 16).unwrap();
                 self.download = Some(size);
                 self.received = 0;
@@ -756,6 +846,7 @@ mod tests {
         /// What `version-bootloader` answers.
         bootloader: &'static str,
         product: Option<&'static str>,
+        password: Option<&'static str>,
         /// The device each check of a start was asked for.
         started_as: Mutex<Vec<Device>>,
     }
@@ -770,6 +861,7 @@ mod tests {
                 look_fails: false,
                 bootloader: "U-Boot 2026.10",
                 product: Some("harmony-hub"),
+                password: None,
                 started_as: Mutex::default(),
             }
         }
@@ -797,6 +889,7 @@ mod tests {
                 fail_flash: self.fail_flash,
                 bootloader: self.bootloader,
                 product: self.product,
+                password: self.password,
             }))
         }
 
@@ -953,6 +1046,65 @@ mod tests {
         }
     }
 
+    /// A Hub on the network that wants the password `correct-horse`.
+    fn hardware_with_password() -> Arc<FakeHardware> {
+        let mut hardware = FakeHardware::new(vec![vec![Found::Udp {
+            peer: "192.0.2.7:5554".parse().unwrap(),
+        }]]);
+        hardware.password = Some("correct-horse");
+        Arc::new(hardware)
+    }
+
+    /// The key of the next question.
+    fn next_prompt(rx: &Receiver<Output>) -> String {
+        loop {
+            if let Output::Event {
+                event: Event::Prompt(prompt),
+            } = rx.recv_timeout(Duration::from_secs(10)).unwrap()
+            {
+                assert_eq!(prompt.kind, PromptKind::Secret);
+                return prompt.key.unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn asks_for_the_password_until_it_is_right() {
+        let dir = images();
+        let hardware = hardware_with_password();
+        let (run, rx) = run(Arc::clone(&hardware), dir.path());
+        let answer = |text: &str| {
+            run.answer(&Reply::Answer {
+                id: "fastboot_password".into(),
+                value: AnswerValue::Text(text.into()),
+            })
+            .unwrap();
+        };
+        assert_eq!(next_prompt(&rx), "prompt.fastboot_password");
+        answer("wrong-horse");
+        assert_eq!(next_prompt(&rx), "prompt.fastboot_password_again");
+        assert!(hardware.flashed.lock().unwrap().is_empty());
+        answer("correct-horse");
+        assert_eq!(result(&outputs(rx)).status, ResultStatus::Ok);
+        assert_eq!(hardware.flashed.lock().unwrap().len(), 3);
+        assert!(!run.log().iter().any(|line| line.contains("-horse")));
+    }
+
+    #[test]
+    fn a_cancelled_password_stops_with_nothing_written() {
+        let dir = images();
+        let hardware = hardware_with_password();
+        let (run, rx) = run(Arc::clone(&hardware), dir.path());
+        next_prompt(&rx);
+        run.answer(&Reply::Cancel {
+            id: "fastboot_password".into(),
+            cancel: true,
+        })
+        .unwrap();
+        assert!(matches!(outputs(rx).last(), Some(Output::Stopped)));
+        assert!(hardware.flashed.lock().unwrap().is_empty());
+    }
+
     #[test]
     fn repairs_a_remote_with_its_kernel_only() {
         let dir = images();
@@ -1073,6 +1225,23 @@ mod tests {
     }
 
     #[test]
+    fn looks_only_at_the_address_given() {
+        let hub = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let peer = hub.local_addr().unwrap();
+        thread::spawn(move || {
+            let mut buf = [0u8; 64];
+            while let Ok((_, from)) = hub.recv_from(&mut buf) {
+                // the answer to a query: the next sequence number
+                let _ = hub.send_to(&[1, 0, 0, 0, 0, 1], from);
+            }
+        });
+        let hardware = RealHardware {
+            address: Some(peer.to_string()),
+        };
+        assert_eq!(hardware.look().unwrap(), [Found::Udp { peer }]);
+    }
+
+    #[test]
     fn nothing_found_fails_with_the_hint() {
         let dir = images();
         let (_run, rx) = run(Arc::new(FakeHardware::new(vec![vec![]])), dir.path());
@@ -1179,6 +1348,23 @@ mod tests {
         assert_eq!(
             result(&outputs(rx)).error.as_ref().unwrap().code,
             "recovery_no_start"
+        );
+    }
+
+    #[test]
+    fn a_hub_on_the_network_that_does_not_answer_gets_the_fixed_address_hint() {
+        // a fixed address or Ethernet turned off: written and running, only not where recovery was
+        let dir = images();
+        let peer: SocketAddr = "192.0.2.9:5554".parse().unwrap();
+        let mut hardware = FakeHardware::new(vec![vec![Found::Udp { peer }]]);
+        hardware.starts = false;
+        let (_run, rx) = run(Arc::new(hardware), dir.path());
+        let all = outputs(rx);
+        let error = result(&all).error.as_ref().unwrap();
+        assert_eq!(error.code, "recovery_no_start");
+        assert_eq!(
+            error.hint_key.as_deref(),
+            Some("hint.recovery_no_start_net")
         );
     }
 

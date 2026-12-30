@@ -6,13 +6,13 @@
  * RF_MSG_PLUGIN_DATA between the remote and hub_daemon's gateway. hub_daemon checks a package and
  * stages it in RF_PLUGIN_STAGE_DIR; hub_rf takes no other path. */
 
+#include "harmony_limits.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "rf_proto.h"
 
 #define RF_PLUGIN_STAGE_DIR "/tmp/rplugin_hub"
-#define RF_PLUGIN_LIST_MAX  64
 
 typedef struct {
     char id[RF_PLUGIN_ID_MAX + 1];
@@ -43,6 +43,11 @@ int rf_plugin_status_json(char *buf, size_t len);
 /* One RF_MSG_PLUGIN_CTRL request, waiting for the remote's ACK. Returns 0 and *status (0 or an
  * RF_PLUGIN_ERR_*) when it answered, -1 when it did not. */
 int rf_plugin_ctrl(int slot, uint8_t op, uint8_t arg, const char *id, uint8_t *status);
+/* Opens an app on slot's remote in the background, for a key of that remote; another app that runs
+ * there is closed first, if the remote lists the wanted one. While one is being opened, the app
+ * asked for last comes after it, or in its place while it waits. False when nothing was started:
+ * the remote runs no apps, or a package is on its way to a remote. */
+bool rf_plugin_open_app(uint8_t slot, const char *id);
 /* Asks the remote for its plugins and waits up to timeout_ms for the whole list. Returns the
  * count (0..max) or -1 when no complete list came. */
 int rf_plugin_list(int slot, rf_plugin_entry_t *out, int max, int timeout_ms);

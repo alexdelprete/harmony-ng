@@ -10,7 +10,7 @@ use crate::{
 use rmcp::{model::GetPromptRequestParams, schemars};
 use serde_json::{json, Value};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     io::{BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener},
     sync::{
@@ -361,7 +361,7 @@ impl Api for Fake {
                 json!({"ok":true,"source":"daemon","logs":"line1 ok\nAuthorization: Bearer SECRET123\npassword=SECRET456\ntoken=SECRET789\nline5 ok"})
             }
             "/api/rf/remote-config?slot=1" => {
-                json!({"slot":1,"model":"elite","has_screen":true,"supports_ota":true,"in_sync":true,"brightness":2,"timeout":60,"gyroEnabled":true,"touchEnabled":true,"theme":"dark","layout":"grid","fontSize":"large","numpadEnabled":true,"keyAckEnabled":true,"longPressMs":500,"doublePressMs":280,"navKeysActive":true,"physicalNavEnabled":true})
+                json!({"slot":1,"model":"elite","has_screen":true,"supports_ota":true,"in_sync":true,"brightness":2,"timeout":60,"gyroEnabled":true,"touchEnabled":true,"theme":"dark","layout":"grid","fontSize":"large","numpadEnabled":true,"keyAckEnabled":true,"longPressMs":500,"doublePressMs":280,"btnBacklight":1,"btnBacklightLevel":3,"navKeysActive":true,"physicalNavEnabled":true})
             }
             "/api/rf/remote-direct-buttons?slot=1" => {
                 json!({"page1":["8"],"page2":[],"buttons":{}})
@@ -1067,6 +1067,7 @@ fn a_route_with_a_long_job_is_waited_for() {
     for (path, body) in [
         ("/api/plugins/install", json!({"url":"x","sha256":"0"})),
         ("/api/plugins/pull", json!({"id":"avr"})),
+        ("/api/update-check", json!({})),
         (
             "/api/activity-test-sequence",
             json!({"steps":[{"type":"Delay","delay":900}]}),
@@ -1076,6 +1077,82 @@ fn a_route_with_a_long_job_is_waited_for() {
     }
     let short = lan.post("/api/activity-save", json!({}));
     assert_eq!(short.unwrap_err().code, Code::Uncertain);
+    let secs = |path| api::long_wait(path, &json!({})).map(|d| d.as_secs());
+    assert_eq!(secs("/api/plugins/install"), Some(130));
+    assert_eq!(secs("/api/plugins/pull"), Some(130));
+    assert_eq!(secs("/api/update-check"), Some(60));
+}
+
+#[test]
+fn an_update_check_that_read_no_source_says_so() {
+    let cfg = daily_config(true, true);
+    let hub = cfg.hub("lab").unwrap();
+    let check = |status: u16| {
+        let mut fake = Fake::new();
+        let body = br#"{"ok":false,"status":"source_unread","error":"SECRET"}"#;
+        fake.post = api::status_reply(status, body, true);
+        api::execute(hub, &fake, Operation::UpdateCheck { dry_run: false }).unwrap_err()
+    };
+    let err = check(502);
+    assert_eq!(err.code, Code::HubError);
+    assert!(err.message.contains("update source"), "{}", err.message);
+    assert!(!err.to_json().to_string().contains("SECRET"));
+    assert!(!check(500).message.contains("update source"));
+}
+
+#[test]
+fn an_update_check_of_an_older_hub_goes_by_last_check() {
+    // Those answer ok and "up to date" also when the source was not read.
+    struct Old {
+        last: [Option<Value>; 2],
+        checked: Cell<bool>,
+    }
+    impl Api for Old {
+        fn get(&self, path: &str) -> Reply {
+            if path != "/api/update-status" {
+                return Fake::new().get(path);
+            }
+            let mut status = json!({"ok":true,"current_version":"4.1.3"});
+            if let Some(v) = &self.last[usize::from(self.checked.get())] {
+                status["last_check"] = v.clone();
+            }
+            Ok(status)
+        }
+        fn post(&self, path: &str, _: Value) -> Reply {
+            assert_eq!(path, "/api/update-check");
+            self.checked.set(true);
+            Ok(
+                json!({"ok":true,"current_version":"4.1.3","remote_version":"4.1.3",
+                "update_available":false,"message":"up to date"}),
+            )
+        }
+        fn delete(&self, _: &str) -> Reply {
+            unreachable!()
+        }
+    }
+    let cfg = daily_config(true, true);
+    let hub = cfg.hub("lab").unwrap();
+    let check = |before: Option<Value>, after: Option<Value>| {
+        let old = Old {
+            last: [before, after],
+            checked: Cell::new(false),
+        };
+        api::execute(hub, &old, Operation::UpdateCheck { dry_run: false })
+    };
+    for (before, after) in [(json!(100), json!(100)), (json!(null), json!(null))] {
+        let err = check(Some(before), Some(after)).unwrap_err();
+        assert_eq!(err.code, Code::HubError);
+        assert!(err.message.contains("update source"), "{}", err.message);
+    }
+    // It moved, it is the first one, or the Hub knows no last_check.
+    for (before, after) in [
+        (Some(json!(100)), Some(json!(200))),
+        (Some(json!(null)), Some(json!(200))),
+        (None, None),
+    ] {
+        let good = check(before, after).unwrap();
+        assert_eq!(good["remote_version"], json!("4.1.3"));
+    }
 }
 
 #[test]
@@ -1402,6 +1479,8 @@ fn gap_closure_reads_controls_admin_and_redaction() {
         assert_eq!(merged["brightness"], 3);
         assert_eq!(merged["timeout"], 60);
         assert_eq!(merged["gyroEnabled"], true);
+        assert_eq!(merged["btnBacklight"], 1);
+        assert_eq!(merged["btnBacklightLevel"], 3);
         // Neither the old switch nor the Hub's read-only navKeysActive is sent back
         assert!(merged.get("physicalNavEnabled").is_none());
         assert!(merged.get("navKeysActive").is_none());
@@ -2043,6 +2122,7 @@ fn a_slot_map_read_and_saved_back_keeps_every_field() {
                     "longPress": {"action":"start_activity","targetActivity":"13"},
                     "doublePress": {"action":"sleep_timer","minutes":30}},
                 "Red": {"action":"device_cmd","deviceId":"23","command":"Input","value":"HDMI 2"},
+                "Blue": {"action":"open_app","app":"weather"},
                 "Guide": {"action":"layer_toggle","layer":"amp",
                     "on": {"deviceId":"23","command":"Level","value":40}, "off": {"deviceId":"3","command":"Blue"}},
                 "Dvr": null,

@@ -126,3 +126,28 @@ describe('B25KeySheet: a Home Assistant value (docs/API.md 12.4)', () => {
     });
   });
 });
+
+describe('B25KeySheet: a global sequence (docs/API.md 5.6)', () => {
+  it('binds a key to one, and keeps showing one the Hub no longer has', async () => {
+    const onapply = vi.fn();
+    render(B25KeySheet, {
+      props: {
+        keyName: 'Red',
+        context: 'Watch TV',
+        inLayer: false,
+        layerNames: [],
+        binding: { action: 'sequence', sequenceId: 'seq_9' },
+        devices: [],
+        activities: [],
+        sequences: [{ id: 'seq_1', name: 'Movie night', steps: [] }],
+        onapply,
+        onclose: vi.fn(),
+      },
+    });
+    const pick = screen.getByRole('combobox', { name: 'Sequence' });
+    expect(pick).toHaveDisplayValue('seq_9 (deleted)');
+    await userEvent.selectOptions(pick, 'seq_1');
+    await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(onapply).toHaveBeenCalledWith({ action: 'sequence', sequenceId: 'seq_1' });
+  });
+});

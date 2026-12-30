@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Button from '../../../lib/components/Button.svelte';
+  import Suggestion from '../../../lib/components/Suggestion.svelte';
   import { formatNumber, t } from '../../../lib/i18n/index.svelte';
   import type { ActivityStep, Device, DeviceStateEntry } from '../../../lib/services/types';
   import { conditionLabel, fixedWait, suggestedWait } from '../step-rules';
@@ -24,43 +24,19 @@
   let { step, device, state, later, powerSteps, turnsOff, ontake }: Props = $props();
 
   const suggested = $derived(suggestedWait(step, device, { later, state, powerSteps, turnsOff }));
-  const textId = $props.id();
   const seconds = (ms: number): string => formatNumber(ms / 1000);
 </script>
 
 {#if suggested}
-  <div class="suggestion">
-    <p id={textId}>
-      {t('activity_editor.suggest_wait', {
-        wait: seconds(fixedWait(step, later)),
-        state: conditionLabel(suggested.verify.condition),
-        limit: seconds(suggested.verify.timeout_ms),
-      })}
-    </p>
-    <Button
-      variant="tonal"
-      size="small"
-      aria-describedby={textId}
-      onclick={() => ontake(suggested)}
-    >
-      {t('activity_editor.suggest_wait_take')}
-    </Button>
-  </div>
+  <Suggestion
+    text={t('activity_editor.suggest_wait', {
+      wait: seconds(fixedWait(step, later)),
+      state: conditionLabel(suggested.verify.condition),
+      limit: seconds(suggested.verify.timeout_ms),
+    })}
+    action={{
+      label: t('activity_editor.suggest_wait_take'),
+      onclick: () => ontake(suggested),
+    }}
+  />
 {/if}
-
-<style>
-  /* The padding of the folded line below it. */
-  .suggestion {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--space-2);
-    padding: var(--space-3) var(--space-4) 0;
-  }
-
-  p {
-    margin: 0;
-    font-size: var(--size-subtitle);
-    color: var(--text-variant);
-  }
-</style>

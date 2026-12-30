@@ -280,7 +280,8 @@ export function pluginSteps(pluginId: string, steps: readonly MacroStep[] = []):
 /**
  * The commands a new device of the plugin starts with: its manifest's `default_commands`, each
  * with its code (`PLUGIN:<id>:<name>` when the manifest gives none) and the range and infrared
- * fallback it declares (docs/PLUGINS.md, docs/API.md 3.2).
+ * fallback it declares (docs/PLUGINS.md, docs/API.md 3.2). The range of a slider (`kind`) stays in
+ * the manifest: the Hub reads it there.
  */
 export function pluginDefaultCommands(
   pluginId: string,
@@ -303,7 +304,7 @@ export function pluginDefaultCommands(
         keyCode: code,
         raw: cmd.raw || code,
         ...(cmd.commandClass && { commandClass: cmd.commandClass }),
-        ...(Array.isArray(cmd.range) && { range: cmd.range }),
+        ...(Array.isArray(cmd.range) && !cmd.kind && { range: cmd.range }),
         ...(cmd.irKeyCode && { irKeyCode: cmd.irKeyCode }),
         ...(cmd.irWhen && { irWhen: cmd.irWhen }),
       };

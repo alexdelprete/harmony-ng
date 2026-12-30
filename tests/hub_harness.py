@@ -36,7 +36,10 @@ import time
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(TESTS_DIR, ".."))
 BUILD_DIR = os.path.join(REPO_ROOT, "build", "tmp", "test_host")
-HUB_BIN = os.path.join(BUILD_DIR, "hub_daemon_test")
+# The switch for programs that are built already: a folder with hub_daemon, hub_fetch and hub_util
+# to test instead of the host build (tests/mips.sh: the Hub's own, under QEMU)
+BIN_DIR = os.environ.get("HARMONY_TEST_BIN_DIR", "")
+HUB_BIN = os.path.join(BIN_DIR, "hub_daemon") if BIN_DIR else os.path.join(BUILD_DIR, "hub_daemon_test")
 MOCK_LIB = os.path.join(BUILD_DIR, "libmock_hardware.so")
 # plugin sockets and logs of the harness daemon: short (a socket path has 108 bytes, a long
 # checkout path did not fit) and one per checkout
@@ -56,15 +59,15 @@ HTTP_TIMEOUT_S = float(os.environ.get("HARMONY_TEST_HTTP_TIMEOUT", "10"))
 # tests/run_tests.sh builds through build_hub_daemon_test)
 HUB_DAEMON_SOURCES = [
     "hub_daemon.c", "http_server.c", "http_util.c", "http_auth.c", "http_api_auth.c", "http_oidc.c", "oidc_claims.c",
-    "http_api_activities.c", "http_api_devices.c", "http_api_device_combine.c", "device_combine.c", "http_api_commands.c",
+    "http_api_activities.c", "http_api_sequences.c", "sequence_store.c", "http_api_devices.c", "http_api_device_combine.c", "device_combine.c", "http_api_commands.c",
     "http_api_custom_icons.c", "icon_pack.c", "http_api_network.c", "hub_network_util.c", "wifi_config.c",
-    "http_api_remotes.c", "http_api_ota.c", "http_api_backup.c", "backup_secrets.c", "http_api_system.c", "http_api_ssh_keys.c", "ssh_keys.c",
+    "http_api_remotes.c", "http_api_ota.c", "http_api_backup.c", "stock_migrate.c", "backup_secrets.c", "http_api_system.c", "http_api_ssh_keys.c", "ssh_keys.c",
     "http_api_plugins.c", "plugin_mgr.c", "plugin_events.c", "plugin_ipc.c",
     "http_api_remote_plugins.c", "remote_plugin_pkg.c", "remote_plugin_catalog.c", "remote_plugin_gateway.c",
     "config_store.c", "bt_migrate.c", "remote_map_compact.c", "config_sanitize.c", "orchestrator.c",
     "orchestrator_queue.c", "sleep_timer.c", "activity_step_file.c", "hub_mqtt.c", "hub_mqtt_topics.c", "hub_mqtt_ha.c", "hub_ws.c", "hub_ntp.c",
     "resource_cache.c", "cJSON.c", "ir_encoder.c", "ir_i2s.c", "hw_action.c", "device_command.c", "hub_led_ack.c", "hub_led_night.c", "icon_trim.c", "hw_hold.c", "hw_macro.c", "bt_script.c",
-    "ws_server.c", "state_watch.c", "device_state.c", "bt_ack.c", "bt_route.c", "bt_adapters.c", "hub_events.c", "hub_info.c", "hub_mdns.c", "hub_ssdp.c", "hbus_config.c", "hbus_server.c", "hub_cmd.c", "cmd_worker.c", "mfg_id.c", "mqtt_client.c", "sha256.c", "ota_verify.c", "tweetnacl.c",
+    "ws_server.c", "state_watch.c", "device_state.c", "media_now_playing.c", "http_api_media.c", "bt_ack.c", "bt_route.c", "bt_adapters.c", "hub_events.c", "hub_info.c", "harmony_limits.c", "hub_mdns.c", "hub_ssdp.c", "hbus_config.c", "hbus_server.c", "hub_cmd.c", "cmd_worker.c", "mfg_id.c", "mqtt_client.c", "mqtt_tls.c", "sha256.c", "ota_verify.c", "tweetnacl.c",
     "timezone_db.c", "tls_client.c", "http_client.c", "net_action.c", "key_latency.c", "ha_catalog.c", "ha_bridge.c", "ha_bridge_daemon.c", "ha_command.c", "ha_command_daemon.c",
     "ota_autocheck.c", "ota_autocheck_daemon.c", "backup_gist.c", "backup_gist_daemon.c", "http_api_backup_gist.c",
 ]
@@ -80,25 +83,27 @@ def bearssl_host_lib():
     return res.stdout.strip().splitlines()[-1]
 
 
-HUB_FETCH = os.path.join(BUILD_DIR, "hub_fetch_test")
+HUB_FETCH = os.path.join(BIN_DIR, "hub_fetch") if BIN_DIR else os.path.join(BUILD_DIR, "hub_fetch_test")
 
 
-def build_hub_fetch_test(force=False):
+def build_hub_fetch_test(force=False, extra_cflags=None, out=HUB_FETCH):
     """Host hub_fetch (static host BearSSL): the daemon runs it for TLS (HARMONY_HUB_FETCH)."""
+    if BIN_DIR:
+        return HUB_FETCH
     src = os.path.join(REPO_ROOT, "payload", "source")
     srcs = [os.path.join(src, s) for s in ("hub_fetch.c", "backup_seal.c", "backup_seal.h", "tls_client.c", "http_client.c",
                                            "tls_client.h", "http_client.h")]
-    if (os.path.exists(HUB_FETCH) and not force and
-            all(os.path.getmtime(f) <= os.path.getmtime(HUB_FETCH) for f in srcs)):
-        return HUB_FETCH
+    if (os.path.exists(out) and not force and
+            all(os.path.getmtime(f) <= os.path.getmtime(out) for f in srcs)):
+        return out
     os.makedirs(BUILD_DIR, exist_ok=True)
     cmd = ["gcc", "-Wall", "-O2", "-I" + src, "-I" + os.path.join(REPO_ROOT, "build", "tmp", "bearssl", "inc"),
-           "-o", HUB_FETCH] + [f for f in srcs if f.endswith(".c")] + [bearssl_host_lib()]
+           *(extra_cflags or []), "-o", out] + [f for f in srcs if f.endswith(".c")] + [bearssl_host_lib()]
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode != 0:
         sys.stderr.write(res.stderr)
         raise RuntimeError("hub_fetch_test compilation failed")
-    return HUB_FETCH
+    return out
 
 
 def _sources_newer_than(out):
@@ -128,6 +133,15 @@ def _build_command_changed(out, cmd):
 def build_hub_daemon_test(force=False, extra_cflags=None, out=HUB_BIN):
     """Compile the host daemon with -DTEST_HARNESS=1 (when missing, when a source changed, when
     the compile command changed, or with force)."""
+    if BIN_DIR:
+        # a sanitizer build is the same program with checks added: the built one takes its place
+        if any(flag.startswith("-D") for flag in extra_cflags or []):
+            raise RuntimeError("this test needs its own build of hub_daemon, not the one in %s" % BIN_DIR)
+        if out != HUB_BIN:
+            shutil.copy(HUB_BIN, out)
+            if os.path.exists(out + ".cmd"):
+                os.unlink(out + ".cmd")  # the next host run builds its own again
+        return out
     cmd = ["gcc", "-Wall", "-O2", "-g", "-Werror=implicit-function-declaration", "-DTEST_HARNESS=1",
            "-I" + os.path.join(REPO_ROOT, "payload", "source"),
            # plugin sockets and logs not in the host's /tmp/plugins
@@ -261,6 +275,8 @@ class HubHarness:
         env["HARMONY_MOCK_ROLE"] = "hub"
         env["LD_PRELOAD"] = MOCK_LIB
         env["HARMONY_HUB_FETCH"] = build_hub_fetch_test()
+        # Default mock Hub to 10 MB /data flash so host SSD size doesn't flip >1 GiB limits.
+        env.setdefault("HARMONY_STORAGE_TOTAL_BYTES", "10485760")
         env.update(self.extra_env)
         if self.log_path:
             self.log_file = open(self.log_path, log_mode)
@@ -273,6 +289,10 @@ class HubHarness:
             self.stop()
             raise RuntimeError("port %d is already in use by another process" % self.port)
         cmd = [self.hub_bin]
+        if BIN_DIR:
+            # not a test build, which stays off the real network by itself: no SSDP, and mDNS on a
+            # port where nobody listens
+            cmd += ["--mdns-port", "5354", "--ssdp-port", "0"]
         if self.dry_run:
             cmd.append("--dry-run")
         cmd.extend(["--port", str(self.port)] + self.extra_args)

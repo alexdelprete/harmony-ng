@@ -44,7 +44,6 @@ ARM_SEARCH_PATHS = [
 WWW_SEARCH_PATHS = [
     REPO_ROOT / "artifacts" / "webui-assets",
     REPO_ROOT / "payload" / "www",
-    REPO_ROOT / "android-app" / "dist",
 ]
 VERSION_FILE = REPO_ROOT / "VERSION"
 STAGING_DIR = REPO_ROOT / "build" / "ota_staging"
@@ -286,7 +285,7 @@ def package_ota(output_dir: Path, version: str, ota_installable: bool = True, ch
     # 4. WebUI bundle (tar.gz)
     www_src = None
     for wsp in WWW_SEARCH_PATHS:
-        if (wsp / "index.html").is_file() or (wsp / "index.html.gz").is_file():
+        if (wsp / "app" / "index.html").is_file() or (wsp / "app" / "index.html.gz").is_file():
             www_src = wsp
             break
 
@@ -307,7 +306,10 @@ def package_ota(output_dir: Path, version: str, ota_installable: bool = True, ch
             "sha256": sha
         }
     else:
-        print("[-] Warning: No built WebUI bundle found with index.html")
+        # without it an update brings new programs and keeps the Hub's old web UI
+        print("[-] No built web UI found with app/index.html: this release has no web UI")
+        if "--require-signature" in sys.argv:
+            sys.exit(1)
 
     # 4b. Linux 6.18 system (build/build_kernel6.sh, build/build_rootfs6.sh): kernel and root
     # file system images, for Hubs that run it (update.sh writes the kernel and stages the root

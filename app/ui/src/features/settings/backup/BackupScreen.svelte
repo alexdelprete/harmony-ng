@@ -24,6 +24,7 @@
   import { appRestoreJob, type RestoreJob } from './restore-job.svelte';
   import GistBackupSection from './GistBackupSection.svelte';
   import RestoreSection from './RestoreSection.svelte';
+  import StockImportSection from './StockImportSection.svelte';
   import { saveFile } from './save-file';
   import { errorMessage } from '../../../lib/util/errors';
 
@@ -119,6 +120,8 @@
 <GistBackupSection {http} onopened={(file) => (opened = file)} />
 
 <RestoreSection {http} {job} hubKeepsSecrets={canLeaveOut} {opened} />
+
+<StockImportSection {http} />
 
 <style>
   .secrets {

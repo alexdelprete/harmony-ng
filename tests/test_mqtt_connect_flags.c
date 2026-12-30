@@ -40,7 +40,7 @@ static int connect_flags(const char *user, const char *pass) {
     g_flags = -1;
     pthread_t t;
     pthread_create(&t, NULL, broker, NULL);
-    mqtt_init("127.0.0.1", g_port, "flags-test", user, pass);
+    mqtt_init("127.0.0.1", g_port, "flags-test", user, pass, NULL);
     mqtt_connect();
     pthread_join(t, NULL);
     mqtt_disconnect();

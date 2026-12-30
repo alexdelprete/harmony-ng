@@ -1962,18 +1962,18 @@ int main(void) {
     g_current_view = VIEW_PAIRING;
     g_screen_on = g_touch_enabled = true;
     g_pairing_state = 2;
-    g_unpair_confirm_active = false;
+    g_unpair_step = UNPAIR_OFF;
     g_selected_pair_opt = 0;
     int cy = pair_opt_y(0) + PAIR_ACTION_H / 2;
     tap(120, cy);
-    assert(g_unpair_confirm_active && g_selected_pair_opt == 1);
+    assert(g_unpair_step == UNPAIR_CONFIRM && g_selected_pair_opt == 1);
     assert(pair_opt_y(0) + PAIR_ACTION_H <= cy && pair_opt_y(1) + PAIR_ACTION_H / 2 == cy);
     tap(120, cy);
-    assert(!g_unpair_confirm_active && g_selected_pair_opt == 0 && g_pairing_state == 2);
+    assert(g_unpair_step == UNPAIR_OFF && g_selected_pair_opt == 0 && g_pairing_state == 2);
     handle_navigation_key(148, 1);
-    assert(g_unpair_confirm_active && g_selected_pair_opt == 1);
+    assert(g_unpair_step == UNPAIR_CONFIRM && g_selected_pair_opt == 1);
     handle_navigation_key(148, 1);
-    assert(!g_unpair_confirm_active && g_selected_pair_opt == 0 && g_pairing_state == 2);
+    assert(g_unpair_step == UNPAIR_OFF && g_selected_pair_opt == 0 && g_pairing_state == 2);
     puts("[+] Unpair defaults to Cancel on touch and hardware OK");
 
     free(g_fb_mem);

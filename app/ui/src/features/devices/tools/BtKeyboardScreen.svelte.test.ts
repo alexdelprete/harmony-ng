@@ -231,7 +231,7 @@ describe('BtKeyboardScreen', () => {
     flushSync();
     expect(
       screen.getByText(
-        "Television has no keyboard page: the Hub would type none of the macro's text.",
+        "Television gets no keyboard from the Hub: none of the macro's text would be typed.",
       ),
     ).toBeInTheDocument();
     expect(run).toBeDisabled();

@@ -607,7 +607,10 @@ static int push_locked(uint8_t slot, uint8_t cfg_ver) {
         size_t plen = 0;
         const uint8_t *proto = rf_ir_protocols_blob(&plen);
         if (proto) rc = blob_send(slot, RF_BLOB_KIND_IR_PROTOCOLS, "IR protocol table", proto, plen);
-        if (rc < 0) {
+        if (rc != 0) {
+            s_slot_cfg_ver[slot - 1] = -1;
+            printf("[-] IR protocol table to slot %u %s; skipping IR config\n", (unsigned)slot,
+                   rc > 0 ? "refused" : "not delivered");
             free(cfg);
             return -1;
         }

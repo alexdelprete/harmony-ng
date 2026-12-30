@@ -19,7 +19,8 @@
 #define SEAL_SALT_LEN 16
 #define SEAL_NONCE_LEN 12
 #define SEAL_ITERATIONS 200000        /* about 6 s on a Hub (measured), 7 s with 800 KB */
-#define SEAL_ITERATIONS_MAX 5000000   /* what --open takes: a file cannot make the Hub work for hours */
+#include "harmony_limits.h"
+/* SEAL_ITERATIONS_MAX lives in harmony_limits.h. */
 #define SEAL_PASS_MIN 8
 #define SEAL_PASS_MAX 256
 

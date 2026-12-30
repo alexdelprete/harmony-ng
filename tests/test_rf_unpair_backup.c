@@ -43,6 +43,8 @@ int main(void) {
      * write a failure instead of a hang. */
     g_paired_remotes[0].active = true;
     g_paired_remotes[2].active = true;
+    const uint8_t hub_addr[4] = {0x11, 0x22, 0x33, 0x44};
+    memcpy(g_hub_rf_addr, hub_addr, sizeof(hub_addr));
     unpair_device(0);
     for (uint8_t slot = 1; slot <= 6; slot++) {
         uint8_t out[64];
@@ -51,6 +53,7 @@ int main(void) {
             n = recv(sv[1], out, sizeof(out), MSG_DONTWAIT);
             CHECK(n == 30 && out[0] == 0x12 && out[1] == slot && out[3] == RF_MSG_UNPAIR_NOTIFY,
                   "slot %u unpair notification was not sent (%zd bytes)", slot, n);
+            CHECK(n == 30 && memcmp(&out[5], hub_addr, 4) == 0, "slot %u: the notice does not name this Hub", slot);
         }
         n = recv(sv[1], out, sizeof(out), MSG_DONTWAIT);
         CHECK(n == 7 && out[0] == 0x10 && out[1] == 0xFF && out[2] == 0x80 &&

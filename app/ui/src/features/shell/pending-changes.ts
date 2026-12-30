@@ -15,6 +15,7 @@ const SETTINGS: Partial<Record<string, MessageKey>> = {
   brightness: 'remote_settings.brightness',
   timeout: 'remote_settings.timeout',
   btnBacklight: 'remote_settings.backlight',
+  btnBacklightLevel: 'remote_settings.backlight_level',
   nightStart: 'remote_settings.night_start',
   nightEnd: 'remote_settings.night_end',
   theme: 'remote_settings.theme',

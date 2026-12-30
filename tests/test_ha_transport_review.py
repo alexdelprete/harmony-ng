@@ -67,10 +67,10 @@ def main():
                 "clientId": "hareview", "haDiscovery": False}
     seq = [0]
 
-    def key(slot, action, dev, command, button="VolumeUp"):
+    def key(slot, action, dev, command, button="VolumeUp", **more):
         seq[0] += 1
-        d = {"seq": seq[0], "ts": int(time.monotonic() * 1000), "slot": slot, "button": button,
-             "action": action, "deviceId": dev, "command": command}
+        d = dict({"seq": seq[0], "ts": int(time.monotonic() * 1000), "slot": slot, "button": button,
+                  "action": action, "deviceId": dev, "command": command}, **more)
         k = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         k.sendto(json.dumps(d).encode(), sock)
         k.close()
@@ -149,6 +149,28 @@ def main():
               "macro from a remote key: its ha step carries origin remote and the slot",
               str([(x.get("commandKey"), x.get("origin"), x.get("slot")) for x in got]))
         time.sleep(0.3)
+        m = br.mark()
+        # the same in a global sequence (5.6): from a held key (run once), and from a screen button or the
+        # Bluetooth remote, which hub_rf and hub_btstack post
+        st, r = T.call("POST", "/api/sequences", {"id": "seq_lamp", "name": "Lamp", "steps": [
+            {"type": "command", "deviceId": lights, "command": "PowerOn"}]}, session)
+        check(st == 200, "a sequence with a Home Assistant step saved", "%s %s" % (st, r))
+        for action in ("press", "hold", "hold", "hold", "release"):
+            key(2, action, "", "", button="Red", sequenceId="seq_lamp")
+            time.sleep(0.15)
+        time.sleep(0.5)
+        got = [(x.get("commandKey"), x.get("origin"), x.get("slot")) for x in br.since(m)]
+        check(got == [("on", "remote", 2)], "a held key runs its sequence once, origin remote with the slot", str(got))
+        # only a Hub process on loopback names the origin: the test's own address is another one
+        for host, more, want in ((T.HOST, {"origin": "remote", "slot": 3}, ("on", "api", None)),
+                                 ("127.0.0.1", {"origin": "remote", "slot": 3, "button": "Movie"}, ("on", "remote", 3)),
+                                 ("127.0.0.1", {"origin": "bt_remote", "button": "red"}, ("on", "bt_remote", None)),
+                                 ("127.0.0.1", {}, ("on", "api", None))):
+            m = br.mark()
+            st, r = T.call("POST", "/api/sequences/run", dict(more, id="seq_lamp"), session, host=host)
+            got = [(x.get("commandKey"), x.get("origin"), x.get("slot")) for x in br.wait_cmds(m, 1)]
+            check(st == 200 and got == [want], "POST /api/sequences/run from %s, origin %s" % (host, more.get("origin")), "%s %s" % (st, got))
+            time.sleep(0.3)
         m = br.mark()
         lt0 = len(T.log_text(log))
         rep = legacy_hold(combo, "LampMacro")

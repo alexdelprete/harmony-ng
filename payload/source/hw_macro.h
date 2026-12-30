@@ -5,16 +5,19 @@
 
 #include <stdint.h>
 
-#define HW_MACRO_MAX_ACTIVE 8
+#include "harmony_limits.h"
+/* HW_MACRO_MAX_ACTIVE lives in harmony_limits.h. */
 #define HW_MACRO_MAX_STEPS  32
 
-/* One step of a device macro (its "macroSteps", docs/API.md 3.2): a wait, or a command of the
- * macro's device */
+/* One step of a device macro (its "macroSteps", docs/API.md 3.2) or global sequence
+ * (/data/harmony/sequences.json): a wait, or a command. For single-device macros device_id is
+ * empty and the macro's device is used; for global sequences device_id names each step's device. */
 typedef struct {
     int is_delay;
     int stop_on_error;
     uint32_t delay_ms;
     uint32_t hold_ms;
+    char device_id[64];
     char command_id[32];
     char command[128];
     char transport[16];
@@ -34,6 +37,15 @@ int hw_macro_parse_steps(const cJSON *macro_cmd, hw_macro_step_t *out, int max);
  * of docs/API.md 12.1 the command itself would get (port 8088, MQTT without a broker login).
  * Returns 0 on success, -1 on invalid arguments or full queue. */
 int hw_macro_start(const char *device_id, const cJSON *macro_cmd);
+
+/* Enqueue a pre-parsed sequence of steps (single-device if fallback_device_id is set, or
+ * multi-device if every command step has device_id set). Returns 0 on success, -1 otherwise. */
+int hw_macro_start_steps(const char *macro_id, const char *fallback_device_id,
+                         const hw_macro_step_t *steps, int step_count);
+
+/* Enqueue a global multi-device sequence (seq_id from /data/harmony/sequences.json).
+ * Every command step must specify device_id and must not be a macro. Returns 0 on success. */
+int hw_macro_start_global(const char *seq_id, const hw_macro_step_t *steps, int step_count);
 
 /* Whether the Hub logs in to the broker now (hub_mqtt_broker_has_login): read at each step of a
  * macro started over MQTT. NULL (the unit tests): the login of the context that started it. */

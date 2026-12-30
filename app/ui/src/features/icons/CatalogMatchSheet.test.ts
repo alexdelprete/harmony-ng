@@ -91,7 +91,7 @@ describe('CatalogMatchSheet', () => {
     render(CatalogMatchSheet, props);
 
     expect(
-      await screen.findByText('The catalog has no picture for the items without their own.'),
+      await screen.findByText('The catalogue has no picture for the items without their own.'),
     ).toBeInTheDocument();
   });
 });

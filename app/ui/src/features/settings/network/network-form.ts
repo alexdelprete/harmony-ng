@@ -143,7 +143,7 @@ export function wifiRequest(form: WifiForm): WifiRequest {
   };
 }
 
-/** The countries the legacy page offers (android-app `#wifiCountrySelect`); `""` is the world. */
+/** The countries the legacy page offers; `""` is the world. */
 export const WIFI_COUNTRIES: readonly string[] =
   'AT AU BE BR CA CH CN CZ DE DK ES FI FR GB IE IT JP NL NO NZ PL PT SE US'.split(' ');
 

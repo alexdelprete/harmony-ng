@@ -47,3 +47,26 @@ tests/run_cppcheck.sh                           # static analysis (apt-get insta
 - **cppcheck.** Any finding fails. When one is wrong, change the code if that also makes it clearer,
   else put `// cppcheck-suppress <id> ; <why it is wrong>` on the line above. Use the version of
   Ubuntu 24.04 (2.13), as CI does: another one can report other things.
+
+## The Hub's MIPS programs
+
+The tests above build the code for the computer they run on. A few of them also run on the
+programs that go on a Hub, under user-mode QEMU: the job "Compile Hub MIPS Binaries" of `ci.yml`
+does it right after it built them. That shows what a build for a PC cannot: big-endian byte order,
+32-bit sizes, alignment (QEMU stops a program that reads a number from an address not aligned for it), the C
+library uClibc-ng with its 64-bit time, and the link of the programs themselves.
+
+`tests/mips.sh` has the list, with the reason of each test, and what cannot run there. To add one,
+write its name in that list: its line in this folder is used as it is. To run them, on x86-64 Linux
+and not as root, with the Hub's toolchain in `build/toolchains`
+([docs/FIRST_INSTALL_HUB.md](../../docs/FIRST_INSTALL_HUB.md)):
+
+```bash
+sudo apt-get install qemu-user-static
+build/compile_all.sh hub
+SUITE_MIPS=1 bash tests/run_mock_suite.sh
+SUITE_MIPS=1 SUITE_MIPS_TESTS="test_icon_pack test_config_unreadable.py" bash tests/run_mock_suite.sh   # only these
+```
+
+The first failure ends the run and says which test failed, and whether it ran on the programs of
+`payload/bin` or is a C test built for MIPS.

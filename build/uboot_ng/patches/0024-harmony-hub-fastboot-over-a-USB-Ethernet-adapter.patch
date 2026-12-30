@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Harmony-NG <harmony-ng@invalid>
+Date: Sun, 27 Dec 2026 12:00:00 +0000
+Subject: [PATCH] harmony-hub: fastboot over a USB Ethernet adapter
+
+A Hub has no Ethernet jack, so its recovery needed a PC on its USB
+port. With a USB Ethernet adapter at start (RTL8152/8153, ASIX AX88772,
+AX88179; on an OTG Y cable or a powered hub), fastboot now runs over UDP
+on the adapter first, as on the Hub Pro 2400, in every fastboot case
+(Pair held, "reboot fastboot", bootlimit, a kernel that does not boot).
+
+hubusbeth sets ethact to the adapter: the Hub's own two MACs are
+registered too, but have no jack. ethrotate=no keeps DHCP on the
+adapter. Five DHCP tries, then USB fastboot as before, so an adapter
+without a network does not block the USB recovery. The Pro keeps its
+endless DHCP loop.
+
+"usb start" now binds and probes the Ethernet drivers too, so the probe
+also runs at a normal start whenever boot_usb looks for a stick (the
+first start after a power cut or a healthy boot), not only in recovery.
+
+Built, not tried on a Hub (no adapter at hand).
+---
+diff --git a/board/logitech/harmony-hub/harmony_hub.c b/board/logitech/harmony-hub/harmony_hub.c
+--- a/board/logitech/harmony-hub/harmony_hub.c
++++ b/board/logitech/harmony-hub/harmony_hub.c
+@@ -16,6 +16,8 @@
+ #include <linux/delay.h>
+ #include <mach/ath79.h>
+ #include <usb.h>
++#include <dm/device.h>
++#include <dm/uclass.h>
+ #include <linux/string.h>
+ #include <net.h>
+ #include <vsprintf.h>
+@@ -339,6 +341,32 @@
+ 	return cap + (readl(cap) & 0xff);	/* CAPLENGTH: 0x40 */
+ }
+ 
++#if CONFIG_IS_ENABLED(USB_HOST_ETHER)
++/*
++ * hubusbeth: set ethact to the first USB Ethernet adapter (an Ethernet device below a USB
++ * hub) and succeed, or fail when there is none. The Hub's own two MACs are registered too, but
++ * have no jack: fastboot_usbnet must not run DHCP on them.
++ */
++static int do_hubusbeth(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	struct udevice *dev;
++	struct uclass *uc;
++
++	if (uclass_get(UCLASS_ETH, &uc))
++		return CMD_RET_FAILURE;
++	uclass_foreach_dev(dev, uc) {
++		if (dev_get_parent(dev) &&
++		    device_get_uclass_id(dev_get_parent(dev)) == UCLASS_USB_HUB) {
++			printf("USB Ethernet: %s\n", dev->name);
++			env_set("ethact", dev->name);
++			return CMD_RET_SUCCESS;
++		}
++	}
++	return CMD_RET_FAILURE;
++}
++U_BOOT_CMD(hubusbeth, 1, 0, do_hubusbeth, "pick the USB Ethernet adapter (ethact)", "");
++#endif
++
+ #if CONFIG_IS_ENABLED(USB_EHCI_HCD)
+ /*
+  * USB host side: the same ChipIdea core as an EHCI with an integrated transaction translator
+diff --git a/configs/harmony_hub_defconfig b/configs/harmony_hub_defconfig
+--- a/configs/harmony_hub_defconfig
++++ b/configs/harmony_hub_defconfig
+@@ -87,5 +87,9 @@
+ CONFIG_CI_UDC=y
+ CONFIG_USB_EHCI_HCD=y
+ CONFIG_USB_STORAGE=y
++CONFIG_USB_HOST_ETHER=y
++CONFIG_USB_ETHER_ASIX=y
++CONFIG_USB_ETHER_ASIX88179=y
++CONFIG_USB_ETHER_RTL8152=y
+ CONFIG_FS_EXT4=y
+ CONFIG_LZMA=y
+diff --git a/include/configs/harmony-hub.h b/include/configs/harmony-hub.h
+--- a/include/configs/harmony-hub.h
++++ b/include/configs/harmony-hub.h
+@@ -18,7 +18,10 @@
+  * 64k stock U-Boot (never written), 320k U-Boot-NG, 64k env, kernel, root, data, state, mfg.
+  * Fastboot runs over USB, on a Hub Pro 2400 (hubnet=1, its USB is power only) over UDP on the
+  * Ethernet with an address from DHCP, asked again until a server answers; "fastboot continue"
+- * restarts the Hub in both (see bootlimit below). autoload=no: DHCP only takes the address, it loads no boot file.
++ * restarts the Hub in both (see bootlimit below). A Hub with a USB Ethernet adapter at start
++ * (RTL8152/8153, ASIX AX88772, AX88179; on a Y cable or a powered hub) runs fastboot over UDP on
++ * it first (fastboot_usbnet): ethact set to the adapter by hubusbeth, ethrotate=no so DHCP stays
++ * on it, five DHCP tries; no adapter or no DHCP answer: USB fastboot as before. autoload=no: DHCP only takes the address, it loads no boot file.
+  * u-boot-ng and u-boot-env stay writable for Linux: hub_util updates U-Boot-NG there. The way back
+  * to stock keeps U-Boot-NG: the stock kernel at 0x70000 boots with the stock bootargs (no
+  * mtdparts, board_late_init) and its root stays at 0x1f0000.
+@@ -61,7 +64,11 @@
+ 			"bootm 0x81000000; fi; " \
+ 		"usb stop; fi\0" \
+ 	"fastboot_mode=hublight amber; echo Fastboot: ${fbreason}; " \
+-		"if test \"${hubnet}\" = 1; then run fastboot_net; else fastboot usb 0; fi\0" \
++		"if test \"${hubnet}\" = 1; then run fastboot_net; else run fastboot_usbnet; " \
++		"if test -z \"${fbnet_done}\"; then fastboot usb 0; fi; fi\0" \
++	"fastboot_usbnet=setenv fbnet_done; if usb start && hubusbeth; then setenv ethrotate no; " \
++		"for t in 1 2 3 4 5; do if test -z \"${fbnet_done}\" && dhcp; then " \
++			"fastboot udp && setenv fbnet_done 1; fi; done; fi; usb stop\0" \
+ 	"autoload=no\0" \
+ 	"hostname=harmony-fastboot\0" \
+ 	"fastboot_net=setenv fbnet_done; while test -z \"${fbnet_done}\"; do " \
+-- 
+2.43.0
+

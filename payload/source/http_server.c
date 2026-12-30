@@ -1,10 +1,14 @@
 #define _GNU_SOURCE
 #include "http_server.h"
 #include "platform.h"
+#include "harmony_limits.h"
+#include "hub_info.h"
 #include "http_util.h"
 #include "http_auth.h"
 #include "http_oidc.h"
 #include "http_api_activities.h"
+#include "http_api_media.h"
+#include "http_api_sequences.h"
 #include "http_api_devices.h"
 #include "http_api_device_combine.h"
 #include "http_api_commands.h"
@@ -46,11 +50,8 @@
 _Static_assert(WS_CRED_MAX >= HTTP_AUTH_CRED_MAX, "WS_CRED_MAX must hold a credential of HTTP_AUTH_CRED_MAX bytes");
 
 #define HTTP_REQ_BUF_SIZE 8192
-/* 64 slots: the new app alone has about 25 files, next to the legacy web UI, icons and plugin pages */
-#define STATIC_CACHE_MAX_ENTRIES 64
-#define STATIC_CACHE_MAX_SIZE (384 * 1024)
-#define STATIC_CACHE_SMALL_FILE (64 * 1024)
-#define STATIC_CACHE_SMALL_TOTAL (256 * 1024)
+/* 64 slots: the web app has about 25+ active files, next to icons and plugin pages
+ * (STATIC_CACHE_*, harmony_limits.h) */
 #ifndef STATIC_CACHE_MEMINFO
 #define STATIC_CACHE_MEMINFO "/proc/meminfo"
 #endif
@@ -81,8 +82,7 @@ static int static_cache_fits(size_t size) {
     return size > 0 && size <= cache_file_limit;
 }
 
-/* The new app (app/ui, roadmap 5.2) is served under /app/ and is the default: / is sent there.
- * The legacy web UI stays at /index.html, and at / on a Hub without the app */
+/* The web app (app/ui) is served under /app/ and is the default: / is sent there. */
 #define APP_PREFIX "/app/"
 #define APP_PAGE "/app/index.html"
 
@@ -286,24 +286,23 @@ static int is_http_keep_alive(const char *req) {
  * into memory and copied again by the handlers: the config import and the icon upload keep the
  * old 2 MB, the saves that carry a whole button map or the web remote layouts get 256 KB,
  * everything else HTTP_BODY_MAX. */
-#define HTTP_BODY_MAX (64 * 1024)
-#define HTTP_BODY_MAX_MAP REMOTE_MAP_FILE_MAX
-#define HTTP_BODY_MAX_LARGE (2 * 1024 * 1024 - 1)
-/* an encrypted backup: a 2 MB bundle grows by a third in base64 */
-#define HTTP_BODY_MAX_SEALED (3 * 1024 * 1024 - 1)
+/* HTTP_BODY_MAX* live in harmony_limits.h; large-storage (>1 GiB) systems scale dynamically. */
 static long http_body_limit(const char *req) {
-    static const struct { const char *route; long max; } limits[] = {
-        { "POST /import", HTTP_BODY_MAX_LARGE },
-        /* an encrypted backup (docs/API.md 9.3) of a bundle up to the 2 MB an import takes */
+    struct harmony_effective_limits lim;
+    harmony_limits_compute(&lim, 0, 0, 0, hub_info_ram_mb());
+    const struct { const char *route; long max; } limits[] = {
+        { "POST /import", (long)lim.http_body_max_large },
+        { "POST /api/backup/import-stock", (long)lim.http_body_max_large },
+        /* an encrypted backup (docs/API.md 9.3) (GIST_FILE_MAX) */
         { "POST /api/backup/decrypt", HTTP_BODY_MAX_SEALED },
-        { "POST /api/custom-icons", HTTP_BODY_MAX_LARGE },
+        { "POST /api/custom-icons", (long)lim.http_body_max_large },
         /* a plugin archive sent as base64 JSON: the android-tv archive alone is over 64 KB */
-        { "POST /api/plugins/install", HTTP_BODY_MAX_LARGE },
-        /* a remote plugin package as base64 JSON (2 MB of body: about 1.5 MB of package) */
-        { "POST /api/remote-plugins/install", HTTP_BODY_MAX_LARGE },
-        { "POST /api/rf-mapping-save", HTTP_BODY_MAX_MAP },
-        { "POST /api/remote-mapping-save", HTTP_BODY_MAX_MAP },
-        { "POST /api/ui-remote-layout", HTTP_BODY_MAX_MAP },
+        { "POST /api/plugins/install", (long)lim.http_body_max_large },
+        /* a remote plugin package as base64 JSON */
+        { "POST /api/remote-plugins/install", (long)lim.http_body_max_large },
+        { "POST /api/rf-mapping-save", REMOTE_MAP_FILE_MAX },
+        { "POST /api/remote-mapping-save", REMOTE_MAP_FILE_MAX },
+        { "POST /api/ui-remote-layout", REMOTE_MAP_FILE_MAX },
     };
     for (size_t i = 0; i < sizeof(limits) / sizeof(limits[0]); i++) {
         size_t n = strlen(limits[i].route);
@@ -338,9 +337,8 @@ static int serve_packed_icon(int client_fd, const char *req, const char *name, i
 /* Sends the browser to the new app's page, always at /app/: the app routes by #hash only, and the
  * browser keeps the #route over a redirect. permanent for /app without its slash or an address
  * with a folder below /app/ (the app's files are relative, "./assets/...", and from there they
- * would resolve to /assets/, the legacy web UI's folder, or to /app/a/b/assets/, which does not
- * exist). Not for /, so that a browser does not keep it: / opens the legacy web UI again once the
- * app is gone (an update to a version without it) or no longer the default. */
+ * would resolve to /assets/ or to /app/a/b/assets/, which does not exist). Not for /, so that a
+ * browser does not keep it if the app is temporarily absent. */
 static int send_app_redirect(int client_fd, int keep_alive, int permanent) {
     char header[320];
     int hlen = snprintf(header, sizeof(header),
@@ -383,13 +381,14 @@ static const char *cache_header(const char *rel_path) {
 
 static int serve_static_file(int client_fd, const char *req, const char *path, int keep_alive) {
     if (strstr(path, "..")) return 0;
-    /* An address with no file name opens a page: the new app's under /app/ (and for /, when the
-     * Hub has it), else the legacy one. The app's page is not replaced by the legacy one when it
-     * is missing (a Hub without it). */
+    /* An address with no file name opens a page: the app's under /app/, and for / and /index.html (the
+     * old web UI's address, in bookmarks) when the Hub has the app. Without the app the root page
+     * is served as it is; it never stands in for the app's own page. */
     int app_page = strncmp(path, APP_PREFIX, strlen(APP_PREFIX)) == 0 && !strchr(path, '.');
     if (strcmp(path, "/app") == 0 || (app_page && strchr(path + strlen(APP_PREFIX), '/')))
         return send_app_redirect(client_fd, keep_alive, 1);
-    if (strcmp(path, "/") == 0 && app_installed()) return send_app_redirect(client_fd, keep_alive, 0);
+    if ((strcmp(path, "/") == 0 || strcmp(path, "/index.html") == 0) && app_installed())
+        return send_app_redirect(client_fd, keep_alive, 0);
 
     char rel_path[256];
     if (app_page) {
@@ -777,6 +776,8 @@ static void http_process_request(int client_fd, const char *req) {
     if (http_oidc_handle(client_fd, method, clean_path, body, req, client_ip, auth_role)) return;
     if (http_api_auth_handle(client_fd, method, clean_path, query, body, req, client_ip, auth_role)) return;
     if (http_api_activities_handle(client_fd, method, clean_path, query, body, req)) return;
+    if (http_api_media_handle(client_fd, method, clean_path, query, body, req)) return;
+    if (http_api_sequences_handle(client_fd, method, clean_path, query, body, req)) return;
     if (http_api_device_combine_handle(client_fd, method, clean_path, body)) return;
     if (http_api_devices_handle(client_fd, method, clean_path, query, body, req)) return;
     if (http_api_commands_handle(client_fd, method, clean_path, query, body, req)) return;

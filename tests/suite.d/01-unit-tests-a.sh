@@ -11,8 +11,7 @@ HARMONY_MOCK_DIR="/tmp/harmony_mock" \
 LD_PRELOAD="$BUILD_DIR/libmock_hardware.so" \
     "$BUILD_DIR/test_mock_hardware"
 
-# 2b. Names never become markup (web UI escaping; the sanitizer at load and save)
-python3 "$SCRIPT_DIR/test_ui_escape_scan.py"
+# 2b. Names never become markup (the sanitizer at load and save)
 python3 "$SCRIPT_DIR/test_name_sanitize.py"
 # 2c. Texts cut to a byte limit (names, request ids) never split a UTF-8 character
 build_test -Wall -Wextra -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_utf8_cut" "$SCRIPT_DIR/test_utf8_cut.c" && "$BUILD_DIR/test_utf8_cut"
@@ -156,7 +155,7 @@ build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/
 RPA="$BUILD_DIR/rplugin_app_root"
 build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/remote" \
     -DTEST_ROOT="\"$RPA\"" -DRPLUGIN_THEME_DIR="\"$RPA/themes\"" -DRPLUGIN_APP_DIR="\"$RPA/plugins\"" -DRPLUGIN_DATA_DIR="\"$RPA/plugin-data\"" -DRPLUGIN_APP_TMP_DIR="\"$RPA/tmp\"" \
-    -Wl,--wrap=get_monotonic_ms,--wrap=get_boot_ms,--wrap=uname,--wrap=rf_send_frame,--wrap=setgroups,--wrap=setgid,--wrap=setuid,--wrap=getuid,--wrap=geteuid,--wrap=fchown,--wrap=chown,--wrap=statvfs,--wrap=setrlimit,--wrap=lstat,--wrap=lchown,--wrap=nftw \
+    -Wl,--wrap=get_monotonic_ms,--wrap=get_boot_ms,--wrap=uname,--wrap=rf_send_frame,--wrap=setgroups,--wrap=setgid,--wrap=setuid,--wrap=getuid,--wrap=geteuid,--wrap=fchown,--wrap=chown,--wrap=statvfs,--wrap=setrlimit,--wrap=lstat,--wrap=lchown,--wrap=nftw,--wrap=fb_present \
     -o "$BUILD_DIR/test_remote_plugin_app" "$SCRIPT_DIR/test_remote_plugin_app.c" \
     "$REPO_ROOT"/payload/source/remote/{remote_config,remote_fb,remote_i18n,remote_input,remote_picture,remote_power,remote_battery,remote_flightlog,remote_present,remote_rf,remote_rf_ota,remote_rf_sync,remote_ha,remote_ir,remote_blob,remote_ir_tx,remote_ir_rx,remote_ir_codec,remote_ui_ir_learn,remote_state,remote_ui,remote_ui_activities,remote_ui_devices,remote_ui_numpad,remote_ui_favorites,remote_ui_gestures,remote_ui_pairing,remote_ui_menu,remote_ui_help,remote_ui_sleep,remote_ui_steps,remote_ui_fixes,remote_ui_activity,remote_link,remote_ui_settings,remote_ui_settings_actions,remote_theme,remote_ui_scroll,remote_transition,remote_nav,remote_plugin,remote_plugin_app,remote_plugin_view,../remote_plugin_pkg}.c \
     "$REPO_ROOT"/payload/source/{remote_stock_icons,cJSON,sha256,timezone_db}.c -lpthread -lm && "$BUILD_DIR/test_remote_plugin_app"
@@ -252,17 +251,17 @@ build_test -Wall -O2 -fsanitize=address -I"$REPO_ROOT/payload/source" -I"$REPO_R
 ASAN_PRELOAD=$(ldd "$BUILD_DIR/test_remote_activity_sync" 2>/dev/null | grep libasan | awk '{print $3}' || true)
 HARMONY_MOCK_DIR="/tmp/harmony_mock" LD_PRELOAD="${ASAN_PRELOAD:+$ASAN_PRELOAD:}$BUILD_DIR/libmock_hardware.so" "$BUILD_DIR/test_remote_activity_sync"
 build_test -Wall -O2 -pthread -I"$REPO_ROOT/payload/source/remote" -o "$BUILD_DIR/test_remote_flightlog" "$SCRIPT_DIR/test_remote_flightlog.c" "$REPO_ROOT/payload/source/remote/remote_flightlog.c" && "$BUILD_DIR/test_remote_flightlog"
-build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_custom_icon_registry" "$SCRIPT_DIR/test_custom_icon_registry.c" "$REPO_ROOT/payload/source/custom_icon_registry.c" "$REPO_ROOT/payload/source/icon_pack.c" "$REPO_ROOT/payload/source/cJSON.c" "$REPO_ROOT/payload/source/sha256.c" -lpthread -lm && LD_PRELOAD="$BUILD_DIR/libmock_hardware.so" "$BUILD_DIR/test_custom_icon_registry"
+build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_custom_icon_registry" "$SCRIPT_DIR/test_custom_icon_registry.c" "$REPO_ROOT/payload/source/custom_icon_registry.c" "$REPO_ROOT/payload/source/harmony_limits.c" "$REPO_ROOT/payload/source/icon_pack.c" "$REPO_ROOT/payload/source/cJSON.c" "$REPO_ROOT/payload/source/sha256.c" -lpthread -lm && LD_PRELOAD="$BUILD_DIR/libmock_hardware.so" "$BUILD_DIR/test_custom_icon_registry"
 # Stock icons read one at a time from the packed icon archive (tools/icon_pack.py), byte for byte
 python3 "$SCRIPT_DIR/test_icon_pack.py"
 python3 "$SCRIPT_DIR/test_icon_pack.py" --fixture "$BUILD_DIR/icon_pack" && \
 build_test -Wall -Wextra -O2 -I"$REPO_ROOT/payload/source" -DICON_PACK_ARCHIVES="{\"$BUILD_DIR/icon_pack/icons.tar.gz\"}" -o "$BUILD_DIR/test_icon_pack" "$SCRIPT_DIR/test_icon_pack.c" "$REPO_ROOT/payload/source/icon_pack.c" -lpthread && "$BUILD_DIR/test_icon_pack" "$BUILD_DIR/icon_pack"
 # hub_rf: a stock icon only in the pack reaches the RF sender through a /tmp file, removed after
-build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -DICON_PACK_ARCHIVES="{\"$BUILD_DIR/icon_pack/icons.tar.gz\"}" -o "$BUILD_DIR/test_custom_icon_registry_pack" "$SCRIPT_DIR/test_custom_icon_registry.c" "$REPO_ROOT/payload/source/custom_icon_registry.c" "$REPO_ROOT/payload/source/icon_pack.c" "$REPO_ROOT/payload/source/cJSON.c" "$REPO_ROOT/payload/source/sha256.c" -lpthread -lm && LD_PRELOAD="$BUILD_DIR/libmock_hardware.so" "$BUILD_DIR/test_custom_icon_registry_pack" "$BUILD_DIR/icon_pack"
+build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -DICON_PACK_ARCHIVES="{\"$BUILD_DIR/icon_pack/icons.tar.gz\"}" -o "$BUILD_DIR/test_custom_icon_registry_pack" "$SCRIPT_DIR/test_custom_icon_registry.c" "$REPO_ROOT/payload/source/custom_icon_registry.c" "$REPO_ROOT/payload/source/harmony_limits.c" "$REPO_ROOT/payload/source/icon_pack.c" "$REPO_ROOT/payload/source/cJSON.c" "$REPO_ROOT/payload/source/sha256.c" -lpthread -lm && LD_PRELOAD="$BUILD_DIR/libmock_hardware.so" "$BUILD_DIR/test_custom_icon_registry_pack" "$BUILD_DIR/icon_pack"
 # Config files replaced through a synced temporary file; a full flash keeps the old file
 build_test -Wall -Wextra -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_atomic_file" "$SCRIPT_DIR/test_atomic_file.c" && "$BUILD_DIR/test_atomic_file"
 build_test -Wall -Wextra -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_flash_image" "$SCRIPT_DIR/test_flash_image.c" "$REPO_ROOT/payload/source/flash_image.c" && "$BUILD_DIR/test_flash_image"
-build_test -Wall -Wextra -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_ubootng" "$SCRIPT_DIR/test_ubootng.c" "$REPO_ROOT/payload/source/ubootng.c" "$REPO_ROOT/payload/source/flash_image.c" && "$BUILD_DIR/test_ubootng"
+build_test -Wall -Wextra -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_ubootng" "$SCRIPT_DIR/test_ubootng.c" "$REPO_ROOT/payload/source/ubootng.c" "$REPO_ROOT/payload/source/flash_image.c" "$REPO_ROOT/payload/source/sha256.c" && "$BUILD_DIR/test_ubootng"
 # Remote: custom icon updates free and reuse their PNG cache slots
 build_test -Wall -O2 -fsanitize=address -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/remote" -o "$BUILD_DIR/test_remote_png_cache" "$SCRIPT_DIR/test_remote_png_cache.c" \
     "$REPO_ROOT"/payload/source/remote/{remote_config,remote_fb,remote_i18n,remote_input,remote_picture,remote_power,remote_battery,remote_flightlog,remote_present,remote_rf,remote_rf_ota,remote_rf_sync,remote_ha,remote_ir,remote_blob,remote_ir_tx,remote_ir_rx,remote_ir_codec,remote_ui_ir_learn,remote_state,remote_ui,remote_ui_activities,remote_ui_devices,remote_ui_numpad,remote_ui_favorites,remote_ui_gestures,remote_ui_pairing,remote_ui_menu,remote_ui_help,remote_ui_sleep,remote_ui_steps,remote_ui_fixes,remote_ui_activity,remote_link,remote_ui_settings,remote_ui_settings_actions,remote_theme,remote_ui_scroll,remote_transition,remote_nav,remote_plugin,remote_plugin_app,remote_plugin_view,../remote_plugin_pkg}.c \
@@ -286,13 +285,23 @@ build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/
     "$REPO_ROOT"/payload/source/{remote_stock_icons,cJSON,sha256,timezone_db}.c -lpthread -lm && \
     HARMONY_MOCK_DIR="/tmp/harmony_mock" LD_PRELOAD="$BUILD_DIR/libmock_hardware.so" "$BUILD_DIR/test_remote_png_pixel_limit"
 build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_button_list" "$SCRIPT_DIR/test_rf_button_list.c" "$REPO_ROOT/payload/source/rf_button_list.c" "$REPO_ROOT/payload/source/cJSON.c" -lm && "$BUILD_DIR/test_rf_button_list"
-build_test -Wall -O2 -fsanitize=address -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_keymap_lock" "$SCRIPT_DIR/test_rf_keymap_lock.c" "$REPO_ROOT/payload/source/rf_keymap.c" "$REPO_ROOT/payload/source/cJSON.c" -lpthread -lm
+build_test -Wall -O2 -fsanitize=address -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_keymap_lock" "$SCRIPT_DIR/test_rf_keymap_lock.c" "$REPO_ROOT/payload/source/rf_keymap.c" "$REPO_ROOT/payload/source/rf_plugin_controls.c" "$REPO_ROOT/payload/source/cJSON.c" -lpthread -lm
 # Remote: a redraw requested while a frame is drawn (fb_present wrapped by the test)
-build_test -Wall -O2 -Wl,--wrap=fb_present -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/remote" -o "$BUILD_DIR/test_remote_redraw_request" "$SCRIPT_DIR/test_remote_redraw_request.c" \
+build_test -Wall -O2 -Wl,--wrap=fb_present,--wrap=remote_blob_register,--wrap=fb_decode_jpeg -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/remote" -o "$BUILD_DIR/test_remote_redraw_request" "$SCRIPT_DIR/test_remote_redraw_request.c" \
     "$REPO_ROOT"/payload/source/remote/{remote_config,remote_fb,remote_i18n,remote_input,remote_picture,remote_power,remote_battery,remote_flightlog,remote_present,remote_rf,remote_rf_ota,remote_rf_sync,remote_ha,remote_ir,remote_blob,remote_ir_tx,remote_ir_rx,remote_ir_codec,remote_ui_ir_learn,remote_state,remote_ui,remote_ui_activities,remote_ui_devices,remote_ui_numpad,remote_ui_favorites,remote_ui_gestures,remote_ui_pairing,remote_ui_menu,remote_ui_help,remote_ui_sleep,remote_ui_steps,remote_ui_fixes,remote_ui_activity,remote_link,remote_ui_settings,remote_ui_settings_actions,remote_theme,remote_ui_scroll,remote_transition,remote_nav,remote_plugin,remote_plugin_app,remote_plugin_view,../remote_plugin_pkg}.c \
     "$REPO_ROOT"/payload/source/{remote_stock_icons,cJSON,sha256,timezone_db}.c -lpthread -lm && \
     HARMONY_MOCK_DIR="/tmp/harmony_mock" LD_PRELOAD="$BUILD_DIR/libmock_hardware.so" "$BUILD_DIR/test_remote_redraw_request"
 ASAN_PRELOAD=$(ldd "$BUILD_DIR/test_rf_keymap_lock" 2>/dev/null | grep libasan | awk '{print $3}' || true)
 HARMONY_MOCK_DIR="/tmp/harmony_mock" LD_PRELOAD="${ASAN_PRELOAD:+$ASAN_PRELOAD:}$BUILD_DIR/libmock_hardware.so" "$BUILD_DIR/test_rf_keymap_lock"
 # The icon archive kept for the icons in use: one stem for every variant of a name (icon_trim.c)
-build_test -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_icon_trim_stem" "$SCRIPT_DIR/test_icon_trim_stem.c" "$REPO_ROOT/payload/source/icon_trim.c" "$REPO_ROOT/payload/source/icon_pack.c" "$REPO_ROOT/payload/source/cJSON.c" -lpthread -lm && "$BUILD_DIR/test_icon_trim_stem"
+build_test -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_icon_trim_stem" "$SCRIPT_DIR/test_icon_trim_stem.c" "$REPO_ROOT/payload/source/icon_trim.c" "$REPO_ROOT/payload/source/harmony_limits.c" "$REPO_ROOT/payload/source/icon_pack.c" "$REPO_ROOT/payload/source/cJSON.c" -lpthread -lm && "$BUILD_DIR/test_icon_trim_stem"
+# Centralized platform limits (harmony_limits.h/.c) and dynamic activity_inventory
+build_test -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -DTEST_HARNESS -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_harmony_limits" "$SCRIPT_DIR/test_harmony_limits.c" "$REPO_ROOT/payload/source/harmony_limits.c" "$REPO_ROOT/payload/source/cJSON.c" -lm && "$BUILD_DIR/test_harmony_limits"
+build_test -Wall -O1 -g -fsanitize=address -Wl,--wrap=malloc,--wrap=calloc -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_activity_inventory_mem" "$SCRIPT_DIR/test_activity_inventory_mem.c" "$REPO_ROOT"/payload/source/{config_store,harmony_limits,config_sanitize,bt_migrate,bt_route,bt_adapters,cJSON}.c -lpthread -lm
+ACT_MEM_DIR="$(mktemp -d /tmp/hng_act_mem.XXXXXX)"
+mkdir -p "$ACT_MEM_DIR/data/harmony/config"
+ASAN_PRELOAD=$(ldd "$BUILD_DIR/test_activity_inventory_mem" 2>/dev/null | grep libasan | awk '{print $3}' || true)
+HARMONY_MOCK_DIR="$ACT_MEM_DIR" LD_PRELOAD="${ASAN_PRELOAD:+$ASAN_PRELOAD:}$BUILD_DIR/libmock_hardware.so" "$BUILD_DIR/test_activity_inventory_mem" \
+    || { rm -rf "$ACT_MEM_DIR"; exit 1; }
+rm -rf "$ACT_MEM_DIR"
+python3 "$SCRIPT_DIR/test_migration_limits.py"

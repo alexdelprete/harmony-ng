@@ -4,7 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define WS_MAX_CLIENTS 16
+#include "harmony_limits.h"
+/* WS_MAX_CLIENTS lives in harmony_limits.h. */
 /* Keepalive: a ping after this many seconds without a frame from the client, and the client is
  * dropped when nothing (pong or other) arrives within the timeout. Overridable at compile time
  * (the test harness uses -DWS_PING_INTERVAL_S=2 -DWS_PONG_TIMEOUT_S=1). */

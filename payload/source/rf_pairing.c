@@ -245,6 +245,8 @@ void unpair_device(int slot) {
             unpair_msg.msg_type = RF_MSG_UNPAIR_NOTIFY;
             unpair_msg.hdr_flag = 0x50 | (g_tx_seq & 0x0F);
             unpair_msg.seq = g_tx_seq++;
+            /* which Hub this is: a remote paired with another one by now ignores the notice */
+            memcpy(unpair_msg.payload, g_hub_rf_addr, sizeof(g_hub_rf_addr));
             rf_send_frame(&unpair_msg);
             usleep(30000); /* the frame goes out before the slot is removed */
         }

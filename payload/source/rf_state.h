@@ -1,6 +1,7 @@
 #ifndef HARMONY_RF_STATE_H
 #define HARMONY_RF_STATE_H
 
+#include "harmony_limits.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -100,6 +101,7 @@ typedef struct {
                                * saved: until the first report after a hub_rf start, the static image */
     uint8_t plugin_api;       /* VERSION_REPORT payload[10]: the remote plugin (app) API, 0 = none */
     uint8_t theme_api;        /* VERSION_REPORT payload[11]: the theme package API, 0 = none */
+    uint8_t max_activities;   /* VERSION_REPORT payload[12]: max activities remote stores, 0 = unknown (older) */
     uint8_t shared_refused;   /* it answered "install failed" to the shared-library image: the next
                                * update sends the static one (not saved) */
     uint64_t last_report_ms;
@@ -271,7 +273,6 @@ int rf_migrate_physical_nav(void); /* /data/harmony */
  * pictures come. The other keys, and all of them when nobody reads the socket, act as always. */
 #define RF_PICTURE_KEYS_SOCK "/tmp/rf_picture_keys.sock"
 #define RF_PICTURE_KEYS_MS   5000 /* after the last picture */
-#define RF_PICTURE_KEYS_MAX  400
 extern const char *g_rf_picture_keys_sock; /* tests use their own */
 void rf_picture_keys_set(uint8_t slot, const char *names); /* NULL or "": none */
 int rf_picture_key(uint8_t slot, const char *name, const char *action); /* 1: taken */

@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Harmony-NG <harmony-ng@invalid>
+Date: Mon, 28 Dec 2026 11:20:00 +0000
+Subject: [PATCH] harmony-hub: restore the exception base for the stock kernel
+
+U-Boot moves the exception vectors to the top of the RAM (CP0 EBase). The
+stock kernel (2.6.31) puts its own vectors where EBase points and does not
+reserve that page: the first program or file that got the page overwrote
+them, and the Hub hung. On a Hub Pro 2400 a 550 KB file in /tmp was enough;
+the installer's way from stock to Linux 6.18 starts with one.
+Give the kernel the EBase the stock U-Boot leaves, 0x80000000.
+---
+diff --git a/configs/harmony_hub_defconfig b/configs/harmony_hub_defconfig
+index f1758b01..6194a93b 100644
+--- a/configs/harmony_hub_defconfig
++++ b/configs/harmony_hub_defconfig
+@@ -13,6 +13,7 @@ CONFIG_ARCH_ATH79=y
+ CONFIG_TARGET_HARMONY_HUB=y
+ CONFIG_SYS_MIPS_TIMER_FREQ=200000000
+ CONFIG_MIPS_MACH_EARLY_INIT=y
++CONFIG_RESTORE_EXCEPTION_VECTOR_BASE=y
+ CONFIG_DEBUG_UART=y
+ CONFIG_ENV_VARS_UBOOT_CONFIG=y
+ # CONFIG_ANDROID_BOOT_IMAGE is not set

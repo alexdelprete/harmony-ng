@@ -36,6 +36,12 @@ const inventory: readonly Device[] = [
     btAutoReconnect: 1,
     commands: [{ name: 'PowerToggle', keyCode: 'HID:KEY_POWER' }],
   },
+  {
+    id: '2004',
+    name: 'Receiver',
+    type: 'Receiver',
+    commands: [command('PowerToggle'), command('VolumeUp'), command('VolumeDown')],
+  },
   { id: '2003', name: 'Projector', type: 'Projector', commands: [command('PowerToggle')] },
 ];
 
@@ -154,7 +160,7 @@ for (const layout of layouts) {
       await expect(save).toBeDisabled();
 
       await page.getByRole('textbox', { name: 'Name' }).fill('Living TV');
-      await page.getByRole('radio', { name: /Discrete/ }).check();
+      await page.getByRole('radio', { name: /Separate commands/ }).check();
       await page.getByRole('spinbutton', { name: 'Between commands (ms)' }).fill('150');
       await page.getByRole('spinbutton', { name: 'Between commands (ms)' }).blur();
       await save.click();
@@ -177,7 +183,29 @@ for (const layout of layouts) {
 
       await page.reload();
       await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Living TV');
-      await expect(page.getByRole('radio', { name: /Discrete/ })).toBeChecked();
+      await expect(page.getByRole('radio', { name: /Separate commands/ })).toBeChecked();
+    });
+
+    test('sets a volume that jumps right in one click, stored by Save', async ({ page }) => {
+      const hub = await fakeHub(page);
+      await page.goto('/#/devices/2004/settings');
+      const take = page.getByRole('button', { name: 'Try these settings' });
+      await take.focus();
+      await page.keyboard.press('Enter');
+
+      await expect(take).toHaveCount(0);
+      const perHold = page.getByRole('switch', { name: /Step once per hold/ });
+      await expect(perHold).toBeChecked();
+      await expect(perHold).toBeFocused();
+      const frames = page.getByRole('spinbutton', { name: 'Frames after the first' });
+      await expect(frames).toHaveValue('0');
+      expect(hub.posts).toEqual([]);
+
+      await page.getByRole('button', { name: 'Save' }).click();
+      await expect(page.getByText('Device settings saved.')).toBeVisible();
+      expect(hub.posts).toEqual([
+        ['device-save', { deviceId: '2004', pressMinRepeats: 0, repeatPerHold: true }],
+      ]);
     });
 
     test('adds an input with the command that selects it, and saves the list', async ({ page }) => {

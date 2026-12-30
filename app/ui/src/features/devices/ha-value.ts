@@ -1,17 +1,18 @@
 import { formatNumber } from '../../lib/i18n/index.svelte';
 import { commandIndex, commandOf } from '../../lib/services/devices';
 import type { Device, DeviceCommand } from '../../lib/services/types';
-import { haCommand, haKind } from './devices';
+import { haCommand, haKind, pluginControl } from './devices';
 
 /**
  * The fixed value a binding or a step carries for a Home Assistant slider or select (docs/API.md
  * 12.4): a number from 0 to 1 for a slider, which the editors show as a percentage or, for a
  * thermostat's target, in its degrees, or one of a select's `options`. Pure functions; the editors
  * keep the form's text. A binding can change a slider by a step instead (`by`), which an activity
- * step cannot.
+ * step cannot. A plugin's slider or select (docs/PLUGINS.md) takes a fixed value too: its slider's is
+ * the number in its own unit, 21.5 for 21.5 °C.
  */
 
-/** What 0 and 1 of a thermostat's target stand for, and its step (docs/API.md 12.2). */
+/** The lowest and highest value of a slider with a unit, and its step (docs/API.md 12.2). */
 export interface HaRange {
   low: number;
   high: number;
@@ -38,13 +39,15 @@ export interface Stored {
   by?: unknown;
 }
 
-/** What value a command takes: none for a command that is not a Home Assistant slider or select. */
+/** What value a command takes: none for a command that is not a slider or select. */
 export type HaValueSpec =
   | {
       kind: 'slider';
       range?: HaRange;
       /** Present when the catalog says a key may change the slider by a step. */
       by?: HaStep;
+      /** A plugin's slider: its value is stored in the unit of `range`, not as 0 to 1. */
+      ownUnit?: true;
     }
   | { kind: 'select'; options: string[] };
 
@@ -56,6 +59,9 @@ function rangeOf(command: DeviceCommand | null | undefined): HaRange | undefined
   if (![low, high, step].every(Number.isFinite) || low >= high || !(step! > 0)) return undefined;
   return { low, high, step: step!, unit };
 }
+
+/** A plugin's slider without a range of its own: whole numbers from 0 to 100 (docs/PLUGINS.md). */
+const PLUGIN_PERCENT: HaRange = { low: 0, high: 100, step: 1, unit: '%' };
 
 /** The steps of a slider the catalog marks with `by`; one with a range and no unit is in kelvin. */
 function stepOf(command: DeviceCommand | null | undefined): HaStep | undefined {
@@ -83,6 +89,10 @@ export function haValueSpec(
 ): HaValueSpec | null {
   if (!device || !command) return null;
   const kind = haKind(device, command, devices);
+  const plugin = pluginControl(device, command);
+  if (kind === 'slider' && plugin) {
+    return { kind, range: rangeOf(plugin) ?? PLUGIN_PERCENT, ownUnit: true };
+  }
   if (kind === 'slider') {
     const target = haCommand(device, command, devices);
     const range = rangeOf(target);
@@ -90,7 +100,7 @@ export function haValueSpec(
     return { kind, ...(range && { range }), ...(by && { by }) };
   }
   if (kind !== 'select') return null;
-  const options = haCommand(device, command, devices)?.options;
+  const options = (plugin ?? haCommand(device, command, devices))?.options;
   const valid = Array.isArray(options)
     ? options.filter((option): option is string => typeof option === 'string' && option !== '')
     : [];
@@ -123,6 +133,13 @@ function onStep({ low, high, step }: HaRange, degrees: number): number {
   return (steps * step) / (high - low);
 }
 
+/** The step nearest to `value` as the Hub finds it for a plugin's slider: the end of the range is one too. */
+function onOwnStep({ low, high, step }: HaRange, value: number): number {
+  const nearest = low + Math.round((value - low) / step + 1e-9) * step;
+  const endIsNearer = nearest > high || high - value <= Math.abs(value - nearest);
+  return Number((endIsNearer ? high : nearest).toFixed(6));
+}
+
 /** The degrees a slider's value stands for, on a step: 0.4348 of 15 to 32 by 0.5 is "22.5". */
 const degreesText = (range: HaRange, value: number): string => {
   const at = onStep(range, range.low + value * (range.high - range.low));
@@ -136,7 +153,7 @@ const degreesText = (range: HaRange, value: number): string => {
 export function valueText(spec: HaValueSpec | null, value: unknown): string {
   if (!spec || value === undefined || value === null) return '';
   if (spec.kind === 'slider' && typeof value === 'number' && Number.isFinite(value)) {
-    if (value < 0 || value > 1) return String(value);
+    if (spec.ownUnit || value < 0 || value > 1) return String(value);
     return spec.range ? degreesText(spec.range, value) : percent(value);
   }
   return String(value);
@@ -144,8 +161,8 @@ export function valueText(spec: HaValueSpec | null, value: unknown): string {
 
 /**
  * The value the form's text stands for: a slider's percentage from 0 to 100, or its degrees within
- * its range, as 0 to 1; a select's option. Undefined for an empty field, a number out of range or
- * text that is not a number.
+ * its range, as 0 to 1; a plugin's slider in its own unit; a select's option. Undefined for an
+ * empty field, a number out of range or text that is not a number.
  */
 export function valueFromText(
   spec: HaValueSpec | null,
@@ -158,6 +175,7 @@ export function valueFromText(
   const number = Number(typed);
   const { low, high } = spec.range ?? { low: 0, high: 100 };
   if (!Number.isFinite(number) || number < low || number > high) return undefined;
+  if (spec.range && spec.ownUnit) return onOwnStep(spec.range, number);
   if (spec.range) return Number(onStep(spec.range, number).toFixed(6));
   return Math.round(number * 10) / 1000;
 }
@@ -243,10 +261,13 @@ export function heldWith<Info extends { repeats: boolean }>(
   return { ...info, repeats: info.repeats && changeRepeats(spec) };
 }
 
-/** The form's text for what a binding stores: its step, else its value ({@link valueText}). */
+/**
+ * The form's text for what a binding stores: its step, else its value ({@link valueText}). A plugin's
+ * slider takes no step yet.
+ */
 export function boundText(spec: HaValueSpec | null, stored: Stored | null | undefined): string {
   const { value, by } = stored ?? {};
-  return spec?.kind === 'slider' && typeof by === 'number'
+  return spec?.kind === 'slider' && !spec.ownUnit && typeof by === 'number'
     ? changeText({ sign: by < 0 ? '-' : '+', amount: String(Math.abs(by)) })
     : valueText(spec, value);
 }

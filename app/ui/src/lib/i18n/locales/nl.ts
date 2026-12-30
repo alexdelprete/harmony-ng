@@ -515,7 +515,7 @@ const nl: Catalog = {
     sso_label: 'Knoptekst',
     sso_role_claim: 'Claim met de rollen',
     sso_admin_values: "Waarden voor beheerder (gescheiden door komma's)",
-    sso_user_values: "Waarden voor operator (gescheiden door komma's)",
+    sso_user_values: 'Waarden voor gebruiker (gescheiden door komma’s)',
     sso_username_claim: 'Claim met de gebruikersnaam',
     sso_scopes: 'Extra scopes',
     sso_saved: 'Instellingen voor single sign-on opgeslagen',
@@ -1132,6 +1132,7 @@ const nl: Catalog = {
       'Opent over die pagina als de activiteit op deze afstandsbediening wordt gestart, en sluit met de activiteit.',
     start_app_none: 'Geen',
     start_app_missing: '{app} (niet op deze afstandsbediening)',
+    action_open_app: 'App openen',
     numpad_device: 'Cijfertoetsen gaan naar',
     numpad_device_hint:
       'Een hier toegewezen toets gaat voor; de andere sturen het gelijknamige commando van het apparaat.',
@@ -1628,6 +1629,7 @@ const nl: Catalog = {
     refused: 'De Hub weigerde het herstel: er is niets gewijzigd.',
     failed:
       'Het herstel is mislukt en heeft mogelijk een deel van de configuratie gewijzigd. Hieronder zie je wat de Hub nu heeft.',
+    restored_over_limits: 'Alles is hersteld. Het is meer dan deze Hub gebruikt:',
     restored_checked: 'Hersteld: de Hub slaat op wat het bestand bevat.',
     restored_differs: 'Hersteld, maar de Hub slaat sommige delen anders op dan het bestand.',
     restored_unchecked:
@@ -1640,10 +1642,42 @@ const nl: Catalog = {
     check_again: 'Opnieuw controleren',
     details: 'Details',
   },
+  stock_import: {
+    title: 'Originele Logitech-back-up importeren',
+    hint: 'Upload DeviceList.json samen met optionele ActivityList.json, MapList.json en Context.json. De Hub zet ze op het apparaat zelf om.',
+    mode_label: 'Importmodus',
+    mode_replace: 'Vervangen',
+    mode_merge: 'Samenvoegen',
+    mode_replace_hint:
+      'Vervangt de apparaten, activiteiten en toetsindelingen van de Hub door de originele back-up. Home Assistant-apparaten blijven.',
+    mode_merge_hint:
+      'Behoudt bestaande apparaten en activiteiten en voegt alleen nieuwe uit de originele back-up toe.',
+    choose_files: 'Kies originele JSON-bestanden',
+    selected_files: 'Geselecteerde originele JSON-bestanden',
+    duplicate_files: 'Van elke soort wordt één bestand gebruikt. Niet gebruikt: {files}',
+    ignored_files: 'Niet-herkende bestanden overgeslagen: {files}',
+    need_devices: 'DeviceList.json is vereist om te importeren.',
+    kind_devices: 'Apparaten',
+    kind_activities: 'Activiteiten',
+    kind_maps: 'Afstandsbedieningsindelingen',
+    kind_context: 'Context',
+    no_timezone: 'Geen tijdzone',
+    import_button: 'Originele back-up importeren',
+    confirm_title: 'Originele back-up importeren?',
+    confirm_replace:
+      'Dit vervangt de apparaten, activiteiten en toetsindelingen van de Hub, ook die van Bluetooth-afstandsbedieningen en de webafstandsbediening, en verwijdert de globale reeksen. Home Assistant-apparaten blijven. Dit is niet ongedaan te maken: download eerst een back-up van de Hub.',
+    confirm_merge:
+      'Dit behoudt bestaande items en voegt nieuwe apparaten en activiteiten uit de originele bestanden toe.',
+    done: '{added_devices} apparaten, {added_activities} activiteiten en {remote_maps} afstandsbedieningsindeling(en) geïmporteerd.',
+    skipped: 'Bestaande items behouden: {devices} apparaten, {activities} activiteiten.',
+    timezone_applied: 'Tijdzone ingesteld op {timezone}.',
+    warnings_title: '{count} waarschuwing(en)',
+  },
   backup_part: {
     bundle: 'Volledige back-up',
     devices: 'Apparaten',
     activities: 'Activiteiten',
+    sequences: 'Globale reeksen',
     settings: 'Hub-instellingen',
     mqtt: 'MQTT',
     network: 'Ethernet',
@@ -1657,6 +1691,7 @@ const nl: Catalog = {
     users: 'Gebruikers',
     hub_id: 'Hub-id',
     bt_host_profiles: 'Bluetooth-hostprofielen',
+    bt_settings: 'Bluetooth-opties',
     ha_icons: 'Home Assistant-pictogrammen',
     btstack_keys: 'Bluetooth-koppelingssleutels',
   },
@@ -1730,7 +1765,7 @@ const nl: Catalog = {
     pairing_open: '30 seconden open',
     pairing_open_slot: '30 seconden open: de volgende afstandsbediening komt in slot {slot}',
     pairing_help:
-      'Open op een afstandsbediening met scherm Instellingen en dan Afstandsbediening koppelen. Houd bij een Companion de koppelknoppen ingedrukt.',
+      'Tik op een afstandsbediening met aanraakscherm op ‘Koppelen met Hub’, of open Instellingen, Systeem, Koppelen en tik op ‘Koppelen met Hub’. Houd bij een Companion de koppelknoppen ingedrukt.',
     cancel_pairing: 'Koppelen annuleren',
     unknown: 'Onbekend',
     none: 'Geen',
@@ -1794,6 +1829,9 @@ const nl: Catalog = {
       'Deze afstandsbediening heeft eerst haar nieuwe Linux 6.18-systeem nodig: sluit haar via USB aan op een computer en schakel over met install_remote_kernel6.py. Draait zij al op Linux 6.18, installeer dan eenmaal met deploy_remote.py. Daarna komen de updates via RF.',
     update_available_version: 'Update beschikbaar: {version}',
     update_usb: 'Ouder dan 2.4.0: installeer één update via USB, daarna komen de updates via RF.',
+    newer_than_hub: 'Nieuwer dan de Hub: {version}',
+    newer_than_hub_hint:
+      'Sommige functies van deze afstandsbediening werken misschien niet: werk de Hub bij naar {version} of nieuwer.',
     update_same_build:
       'De afstandsbediening meldt {version}. RF draagt maar drie versievelden, dus ook een ontwikkelversie die via USB is geïnstalleerd, verschijnt als {version}: deze update installeert misschien dezelfde versie opnieuw.',
     update_title: '{name} bijwerken?',
@@ -1866,6 +1904,9 @@ const nl: Catalog = {
     backlight_off: 'Altijd uit',
     backlight_awake: 'Aan zolang de afstandsbediening wakker is',
     backlight_night: 'Alleen ’s nachts',
+    backlight_level: 'Helderheid van de knopverlichting',
+    backlight_level_less: 'Knoppen donkerder',
+    backlight_level_more: 'Knoppen helderder',
     night_start: 'Nacht begint',
     night_end: 'Nacht eindigt',
     theme: 'Thema',
@@ -2265,6 +2306,9 @@ const nl: Catalog = {
     name: 'Naam van de ingang',
     command: 'Commando',
     command_choose: 'Kies een commando',
+    command_macro: '{name} (reeks)',
+    macro_hint:
+      'Een ingang die meerdere opdrachten nodig heeft (InputTuner, dan InputFM) noemt een reeks van het apparaat: maak die met {button}.',
     add: 'Ingang toevoegen',
     remove: 'Ingang {n} verwijderen',
     too_many: 'Hoogstens {max} ingangen.',
@@ -2349,6 +2393,9 @@ const nl: Catalog = {
     repeat_per_hold: 'Eén stap per vasthouden',
     repeat_per_hold_detail:
       'Een vastgehouden toets stuurt het commando bij elke tik van de afstandsbediening opnieuw, met een pauze ertussen, in plaats van een doorlopend signaal. Voor volume dat te snel oploopt bij vasthouden.',
+    volume_jumps:
+      'Springt het volume? Probeer ‘{frames}’ op 0 en ‘{hold}’ aan. Een druk stuurt dan maar één frame: mist het apparaat dat, dan gaat de druk verloren, ook voor aan/uit en ingangen.',
+    volume_jumps_take: 'Deze instellingen proberen',
     state: 'Status',
     state_source: 'Waar de status vandaan komt',
     state_assumed: 'Geen: de Hub leidt die af uit wat hij stuurde',
@@ -2488,6 +2535,7 @@ const nl: Catalog = {
     field_power: 'aan/uit-stappen',
     bt_trigger: 'Bluetooth-herverbinding van {name}',
     ha_commands: 'Home Assistant-opdrachten van {name}',
+    sequence: 'Globale reeks {name}',
     slot: 'Afstandsbediening in slot {slot}: {keys}',
     bt_remote: 'Bluetooth-afstandsbediening: {keys}',
     keys: {
@@ -2643,6 +2691,12 @@ const nl: Catalog = {
     no_remotes:
       'Er is geen Harmony-afstandsbediening gekoppeld. Zodra er een is, stel je de toetsen hier in of bij Instellingen, Afstandsbedieningen.',
     control_no_remotes: 'Geen Harmony-afstandsbediening gekoppeld',
+    media_device: 'Media-apparaat',
+    media_auto: 'Automatisch',
+    media_off: 'Uit',
+    media_bound_hint: 'Terugvalkoppelingen blijven: {keys}',
+    media_bound_offer: 'Toegewezen toetsen overschrijven mediabediening: {keys}',
+    media_clear_keys: 'Toetsen wissen',
     saved_without_buttons: '{name} opgeslagen, maar niet al zijn toetsen: {reasons}',
     slot_reason: '{slot}: {reason}',
     remotes_unreadable: 'De gekoppelde afstandsbedieningen konden niet worden gelezen: {reason}',
@@ -2887,6 +2941,7 @@ const nl: Catalog = {
     check: 'Controleren',
     found: 'Versie {version} is beschikbaar.',
     check_failed: 'De Hub kon niet naar updates zoeken: {error}',
+    source_unread: 'De updatebron kon niet worden gelezen.',
     auto_check: 'Elke dag naar updates zoeken',
     auto_check_hint:
       'Eén keer per dag, en een paar minuten na het opstarten, leest de Hub één klein openbaar bestand van zijn updatebron om te zien of er een nieuwe versie is. Hij stuurt niets over zichzelf en installeert niets uit zichzelf.',
@@ -2985,6 +3040,7 @@ const nl: Catalog = {
     remote_lost:
       'De afstandsbediening is niet teruggekomen met de nieuwe versie: controleer hem en probeer het opnieuw.',
     part_hub: 'de Hub',
+    part_hub_version: 'Hub {version}',
     part_remotes: {
       one: '{count} afstandsbediening',
       other: '{count} afstandsbedieningen',
@@ -2992,6 +3048,10 @@ const nl: Catalog = {
     part_plugins: {
       one: '{count} plugin',
       other: '{count} plugins',
+    },
+    found_summary: {
+      one: 'Update beschikbaar: {list}.',
+      other: 'Updates beschikbaar: {list}.',
     },
     summary: 'Te installeren: {list}, in deze volgorde.',
     running: 'Bijwerken op volgorde',
@@ -3333,6 +3393,35 @@ const nl: Catalog = {
     saved: 'MQTT-instellingen opgeslagen: de Hub maakt opnieuw verbinding.',
     save_failed: 'Niet opgeslagen: {error}',
     load_failed: 'De Hub heeft zijn MQTT-instellingen niet gestuurd: {error}',
+    tls: 'TLS gebruiken',
+    tls_hint: 'Versleutelt de verbinding. Brokers gebruiken daarvoor poort 8883.',
+    tls_check: 'Certificaatcontrole',
+    check_verify: 'Vertrouwde certificeringsinstantie',
+    check_ca: 'Mijn eigen certificaat',
+    check_insecure: 'Geen controle (alleen versleuteling)',
+    check_insecure_hint:
+      'Een ander apparaat op het netwerk kan zich voordoen als de broker en het wachtwoord lezen. Gebruik dit alleen voor een korte test.',
+    ca: 'Certificaat (PEM)',
+    ca_hint:
+      'Het certificaat van de instantie die dat van de broker ondertekende (vaak ca.crt), of dat van de broker zelf. Het certificaat van de broker moet het adres hierboven noemen.',
+    trust_hint_tls:
+      'Wie naar de broker kan publiceren, bestuurt de Hub: geef alleen mensen en apparaten die je vertrouwt een account.',
+    error_ca: 'Plak een heel certificaat, van BEGIN CERTIFICATE tot END CERTIFICATE.',
+    error_ca_key: 'Deze tekst bevat een privésleutel: plak alleen het certificaat.',
+    fail_unresolved: 'De Hub vindt de naam van de broker niet op het netwerk.',
+    fail_refused: 'Niets antwoordt op deze poort van de broker: controleer de poort.',
+    fail_timeout: 'De broker antwoordt niet: controleer het adres.',
+    fail_no_mqtt:
+      'De broker antwoordt niet met MQTT op deze poort. Een poort voor TLS heeft “TLS gebruiken” nodig.',
+    fail_login: 'De broker weigerde de gebruikersnaam of het wachtwoord.',
+    fail_not_tls: 'De broker spreekt geen TLS op deze poort: controleer de poort, meestal 8883.',
+    fail_tls_version: 'De broker accepteert TLS 1.2 niet, dat de Hub gebruikt.',
+    fail_cert_untrusted:
+      'Het certificaat van de broker wordt niet vertrouwd. Kies voor een eigen broker “Mijn eigen certificaat”.',
+    fail_cert_expired: 'Het certificaat van de broker is verlopen of nog niet geldig.',
+    fail_cert_name: 'Het certificaat van de broker is voor een ander adres dan dat hierboven.',
+    fail_clock:
+      'De klok van de Hub staat nog niet goed, dus kan hij het certificaat niet controleren. Hij probeert het vanzelf opnieuw.',
   },
   ha: {
     title: 'Home Assistant',
@@ -3625,6 +3714,13 @@ const nl: Catalog = {
     log_pin_refused: '{name} heeft de code 0000 geweigerd',
     log_remote_connected: 'Bluetooth-afstandsbediening verbonden',
     log_remote_disconnected: 'Bluetooth-afstandsbediening losgekoppeld',
+    options: 'Opties',
+    disable_sniff: 'Classic Bluetooth Sniff-modus uitschakelen',
+    disable_sniff_hint:
+      'Vermindert vertraging bij de eerste toetsaanslag op apparaten zoals NVIDIA SHIELD; kan het stand-byverbruik op apparaten op batterij iets verhogen.',
+    disable_sniff_saved: 'Instelling voor Bluetooth Sniff-modus opgeslagen.',
+    disable_sniff_pending:
+      'Opgeslagen, maar Bluetooth antwoordde niet: de instelling geldt zodra Bluetooth opnieuw start.',
   },
   b25: {
     typing: 'Doel voor BLE-toetsenbord',
@@ -3900,6 +3996,7 @@ const nl: Catalog = {
     new_device: "{commands} commando's · {transports}",
     moves:
       'Activiteiten: {activities} · Andere apparaten: {devices} · Toetsindelingen en indelingen: {maps}',
+    sequences: 'Globale reeksen: {count}',
     renamed: '‘{from}’ wordt ‘{to}’',
     confirm_title: { one: '{count} apparaat combineren?', other: '{count} apparaten combineren?' },
     confirm_message:
@@ -3967,8 +4064,6 @@ const nl: Catalog = {
     support: 'Hulp',
     support_hint: 'Vragen en foutmeldingen, op GitHub',
     design_credit: 'Ontwerp gebaseerd op Melodious',
-    legacy_ui: 'Oude webinterface',
-    legacy_ui_hint: 'De vorige interface van de Hub, bewaard zolang deze app hem vervangt',
   },
   hold_ui: {
     section_title: 'Vasthoudgedrag',
@@ -4136,6 +4231,37 @@ const nl: Catalog = {
     generic: 'Er is iets misgegaan: {error}',
     hub_unreachable: 'Hub onbereikbaar',
     hub_sign_in: 'Aanmelden vereist op deze Hub',
+  },
+  sequences: {
+    title: 'Globale reeksen',
+    link_subtitle: 'Herbruikbare opdrachtenreeksen over meerdere apparaten',
+    intro: 'Maak herbruikbare reeksen die opdrachten naar elk apparaat sturen met pauzes.',
+    empty: 'Nog geen globale reeksen.',
+    new_title: 'Nieuwe globale reeks',
+    edit_title: 'Globale reeks bewerken',
+    name_label: 'Naam van de reeks',
+    name_placeholder: 'Filmavond verlichting',
+    steps_hint:
+      'Maximaal 32 opdrachten of pauzes (0 tot 60000 ms). De eigen reeks van een apparaat kan geen stap zijn.',
+    step_device_label: 'Apparaat',
+    stop_on_error: 'Stoppen als deze stap mislukt',
+    no_commands: 'Geen enkel apparaat heeft een opdracht om te versturen.',
+    need_name_and_step: 'Voer een naam in en voeg minstens één stap toe.',
+    saved: 'Reeks opgeslagen.',
+    deleted: 'Reeks verwijderd.',
+    delete_title: '{name} verwijderen?',
+    delete_message:
+      'Toetsen en knoppen van afstandsbedieningen die de reeks starten, verliezen die meteen.',
+    discard_message: 'De wijzigingen in deze reeks zijn nog niet opgeslagen.',
+    run: 'Uitvoeren',
+    run_started: 'Reeks gestart.',
+    action_label: 'Globale reeks',
+    pick_label: 'Reeks',
+    pick_one: 'Kies een reeks.',
+    step_count: {
+      one: '{count} stap',
+      other: '{count} stappen',
+    },
   },
 };
 

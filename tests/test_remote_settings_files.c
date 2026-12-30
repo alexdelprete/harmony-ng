@@ -130,10 +130,19 @@ int main(void) {
 
     /* 2. Range checks */
     write_mock("remote_settings.conf",
-               "btn_backlight=3\nnight_start=30\nnight_end=-1\nlog_level=9\n");
+               "btn_backlight=3\nbtn_backlight_level=9\nnight_start=30\nnight_end=-1\nlog_level=9\n");
     g_btn_backlight_mode = 1;
+    g_btn_backlight_level = 3;
     load_settings_conf();
     CHECK(g_btn_backlight_mode >= 0 && g_btn_backlight_mode <= 2, "key light mode out of range is not taken");
+    CHECK(g_btn_backlight_level == 5, "key light level out of range defaults to 5");
+    write_mock("remote_settings.conf", "btn_backlight_level=2\n");
+    load_settings_conf();
+    CHECK(g_btn_backlight_level == 2, "key light level in range is loaded");
+    save_settings_conf();
+    char saved_cfg[2048];
+    read_mock("remote_settings.conf", saved_cfg, sizeof(saved_cfg));
+    CHECK(strstr(saved_cfg, "btn_backlight_level=2\n") != NULL, "key light level is saved");
     CHECK(g_night_start_hour >= 0 && g_night_start_hour <= 23 && g_night_end_hour >= 0 && g_night_end_hour <= 23,
           "night hours out of range are not taken");
     CHECK(g_log_level >= LOG_LEVEL_ERR && g_log_level <= LOG_LEVEL_DEBUG, "log level out of range is not taken");

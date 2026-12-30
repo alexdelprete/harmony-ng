@@ -24,7 +24,8 @@ void handle_screen_touch_tap(int x, int y);
    Hub recognised (RF_MSG_KEY_FEEDBACK) */
 void remote_haptic_tap(void);
 uint16_t linux_to_harmony_rf_key(int code);
-#define PAIR_COMBO_HOLD_MS 3000
+#define PAIR_COMBO_HOLD_MS 3000    /* Exit + Menu on a remote that is not paired: starts pairing */
+#define RESCUE_COMBO_HOLD_MS 10000 /* on a paired one: opens Settings with the screen and touch on */
 
 void handle_navigation_key(int code, int value);
 void pair_combo_key_event(int code, int value);

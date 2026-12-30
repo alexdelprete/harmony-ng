@@ -41,7 +41,19 @@ bool rf_hub_addr_is_stale(const uint8_t addr[4]);
  * status alone, which a radio that kept the old pipes can still report. */
 void rf_forget_unpaired_hub(void);
 void rf_perform_unpair_cleanup(bool notify_hub);
+/* Unpairs without waiting for the Hub, which is told once: only after rf_unpair_ask_hub() failed */
 void rf_unpair(void);
+/* Asks the Hub to confirm, in the background, and unpairs once it did (g_unpair_step) */
+void rf_unpair_ask_hub(void);
+/* False, with a notice on the screen, while an unpair cannot start: no radio, a sync or an update */
+bool rf_unpair_allowed(void);
+void rf_unpair_note_ack(uint8_t seq, uint8_t status);
+/* The radio's answer to the query of pipe 0x20: the Hub this remote is bonded with */
+void rf_note_bonded_hub(const uint8_t addr[4]);
+void rf_forget_bonded_hub(void);
+/* Whether an unpair notice with this Hub address is for this remote. All zeros: an older Hub, or
+ * one that does not know its address yet; taken, as is any while this remote knows no Hub address */
+bool rf_unpair_is_from_our_hub(const uint8_t addr[4]);
 void send_battery_status_rf(void);
 void send_version_report_rf(void);
 /* The remote's factory unit id (mfg partition), read once at start; empty when unreadable */

@@ -382,7 +382,7 @@ for (const width of [360, 800, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await rfHub(page);
     await page.goto('/#/settings/remotes/1/buttons/100');
-    const bar = page.getByRole('tablist', { name: 'Mapping scope' });
+    const bar = page.getByRole('tablist', { name: 'Set the keys for' });
     await expect(bar).toBeVisible();
     const track = await box(bar);
     const last = await box(bar.getByRole('tab').last());

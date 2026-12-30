@@ -172,7 +172,9 @@ int main(void) {
         "      \"screen_buttons\": ["
         "        {\"label\": \"Lights\", \"deviceId\": \"1\", \"command\": \"LightsToggle\","
         "         \"longPress\": {\"type\": \"command\", \"deviceId\": \"1\", \"command\": \"LightsDim\"},"
-        "         \"doublePress\": {\"type\": \"command\", \"deviceId\": \"1\", \"command\": \"LightsOff\"}}"
+        "         \"doublePress\": {\"type\": \"command\", \"deviceId\": \"1\", \"command\": \"LightsOff\"}},"
+        "        {\"label\": \"Movie\", \"action\": \"sequence\", \"sequenceId\": \"seq_1\","
+        "         \"longPress\": {\"action\": \"sequence\", \"sequenceId\": \"seq_2\"}}"
         "      ]"
         "    }"
         "  }"
@@ -354,10 +356,25 @@ int main(void) {
     s_now_ms = 8300;
     assert(wait_posts(1) == 1 && strstr(s_posts[0].body, "\"command\":\"LightsToggle\"") != NULL);
 
+    /* a held button bound to a global sequence: one tap named as the button, as no release follows */
+    clear_posts();
+    s_now_ms = 9000;
+    enqueue_remote_screen_button(1, "100", 1, 0, "press");
+    usleep(30 * 1000);
+    s_now_ms = 9600;
+    assert(wait_posts(1) == 1);
+    assert(strstr(s_posts[0].body, "\"sequenceId\":\"seq_2\"") && strstr(s_posts[0].body, "\"button\":\"Movie\"") &&
+           strstr(s_posts[0].body, "\"action\":\"tap\""));
+    enqueue_remote_screen_button(1, "100", 1, 0, "hold");
+    enqueue_remote_screen_button(1, "100", 1, 0, "release");
+    usleep(50 * 1000);
+    drain_key_sock();
+    assert(s_post_count == 1);
+
     g_running = false;
     enqueue_remote_button(1, "", "release", NULL);
     pthread_join(th, NULL);
-    assert(s_long_n == 3 && strcmp(s_long_button, "(screen)") == 0);
+    assert(s_long_n == 4 && strcmp(s_long_button, "(screen)") == 0);
     printf("[+] 4. On-screen button PRESS/HOLD/RELEASE -> longPress verified.\n");
 
     /* 5. Screenless Companion PowerOffActivity & activity key longPress */
@@ -407,6 +424,31 @@ int main(void) {
     s_now_ms = 8100;
     assert(rf_key_note_event_dedup(1, 6, 0x0010, 1, "VolumeMute") == 0);
     printf("[+] 7. Key delivery ACK retry deduplication verified.\n");
+
+    /* 8. A key bound to a global sequence runs it once: not on the hold beats, not on the release. A
+     * tap on a screen button goes with the remote's slot and the button's name */
+    write_file(s_map_path, "{\"activities\":{\"100\":{"
+        "\"Red\":{\"action\":\"sequence\",\"sequenceId\":\"seq_1\"},"
+        "\"screen_buttons\":[{\"label\":\"Movie\",\"action\":\"sequence\",\"sequenceId\":\"seq_1\"}]}}}");
+    rf_keymap_invalidate_map(1);
+    clear_posts();
+    s_now_ms = 20000;
+    dispatch_remote_button(1, "Red", "press", NULL);
+    for (int i = 0; i < 3; i++) dispatch_remote_button(1, "Red", "hold", NULL);
+    dispatch_remote_button(1, "Red", "release", NULL);
+    drain_key_sock();
+    int runs = 0;
+    for (int i = 0; i < s_post_count; i++) {
+        if (!strstr(s_posts[i].body, "\"sequenceId\":\"seq_1\"")) continue;
+        runs++;
+        assert(strstr(s_posts[i].body, "\"action\":\"press\""));
+    }
+    assert(runs == 1);
+    clear_posts();
+    assert(rf_keymap_screen_button_action(1, "100", 0)); /* a tap: posted from its own thread */
+    assert(wait_posts(1) == 1 && strcmp(s_posts[0].path, "/api/sequences/run") == 0);
+    assert(strcmp(s_posts[0].body, "{\"id\":\"seq_1\",\"origin\":\"remote\",\"slot\":1,\"button\":\"Movie\"}") == 0);
+    printf("[+] 8. Global sequence from a key and a screen button verified.\n");
 
     close(s_key_fd);
     unlink(s_sock_path);

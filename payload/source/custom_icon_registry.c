@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "custom_icon_registry.h"
+#include "harmony_limits.h"
 #include "rf_sync.h"
 #include "cJSON.h"
 #include "atomic_file.h"
@@ -55,7 +56,9 @@ static cJSON *load_json_file(const char *path) {
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if (sz <= 0 || sz > 262144) { fclose(f); return NULL; }
+    size_t max_bytes = platform_icon_limits_raisable() ? CUSTOM_ICON_REGISTRY_MAX_BYTES_LARGE
+                                                : CUSTOM_ICON_REGISTRY_MAX_BYTES;
+    if (sz <= 0 || (size_t)sz > max_bytes) { fclose(f); return NULL; }
     char *buf = (char *)malloc(sz + 1);
     if (!buf) { fclose(f); return NULL; }
     size_t n = fread(buf, 1, sz, f);

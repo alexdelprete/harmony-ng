@@ -21,8 +21,8 @@ brand or model needs goes in [harmony-ng-plugins](https://github.com/Harmony-NG/
 When a template or plugin cannot do what a device needs, core gets the smallest generic hook that
 lets it, and Hubs that do not use it work as before. Open an issue first that says what the device
 needs and proposes the hook. The Hub's radios and standard inputs (IR, RF, the Bluetooth stack, HID
-keyboards and remotes) are core. The web app and the legacy web UI have no screen for one brand or
-model either. The rules and an example are in
+keyboards and remotes) are core. The web app has no screen for one brand or model
+either. The rules and an example are in
 [`docs/PLUGINS.md`](docs/PLUGINS.md#where-a-change-belongs-core-template-or-plugin).
 
 ## Pull requests
@@ -88,10 +88,7 @@ Maintainers set these to show who acts next:
 - **Documentation goes with the code**, in the same pull request:
   - a change to the HTTP, WebSocket or MQTT API updates [`docs/API.md`](docs/API.md), and the HTTP part
     also [`docs/openapi.yaml`](docs/openapi.yaml). A new numbered section of `API.md` needs a row in
-    [`docs/TEST_COVERAGE.md`](docs/TEST_COVERAGE.md), which CI checks (`none` is a valid proof);
-  - a change to a function of the legacy web UI (`android-app/`) updates its row in
-    [`docs/UI_INVENTORY.md`](docs/UI_INVENTORY.md), which CI checks. If no function changed, say so and
-    a maintainer sets the label `no-inventory-change`.
+    [`docs/TEST_COVERAGE.md`](docs/TEST_COVERAGE.md), which CI checks (`none` is a valid proof).
 - **Translations:** a new or changed text goes into every language of that UI. Machine translations are
   fine when they are listed as such. [`docs/TRANSLATIONS.md`](docs/TRANSLATIONS.md) explains how.
 - **Tests:** add a test that fails without your change, where that is practical. The firmware tests are

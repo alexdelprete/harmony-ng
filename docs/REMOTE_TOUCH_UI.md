@@ -24,7 +24,7 @@ The three palettes adapt colours from [@taylormadearmy’s Aurora, Dusk and Tide
 - **Active** uses green and a signal mark. With confirmation enabled, the same target turns amber and asks for the second tap or OK. A short list leaves space below the last item.
 - **Devices** has its own title. Tap a device for commands. Tap the heading or swipe right to return to the previous position.
 - **Running activity** shows its configured keys. Without keys, the activity name and icon sit above its equipment. The overview shows up to four devices and a count for any others. Use Devices to reach the full list of equipment.
-- **Settings** uses a symbol and a short description for each group. Values align on the opposite edge from their names. The unpair prompt puts Cancel under the original button and gives it keyboard focus.
+- **Settings** uses a symbol and a short description for each group. Values align on the opposite edge from their names. The unpair prompt puts Cancel under the original button and gives it keyboard focus. `Unpair anyway`, offered when the Hub did not answer, asks again with Cancel in its place.
 
 The Settings lists fit four to six rows below the back heading. Each target is at least 38 px high. Thin dividers separate related groups. In Display, light and timeout controls sit above text size, layout and theme. Power groups the wake controls together. In System, the divider separates pairing and logging from restart and reset. The two actions on a confirmation screen have a 10 px gap.
 

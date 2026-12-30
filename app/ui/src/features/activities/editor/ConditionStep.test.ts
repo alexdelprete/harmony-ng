@@ -179,15 +179,15 @@ describe('ConditionStep', () => {
       within(then)
         .getAllByRole('button')
         .map((each) => each.textContent.trim()),
-    ).toEqual(['Add a command', 'Add a delay']);
-    await userEvent.click(button('Add a delay', then));
+    ).toEqual(['Add a command', 'Add a wait']);
+    await userEvent.click(button('Add a wait', then));
     await userEvent.click(button('Add a command', then));
     await userEvent.click(button('Move step 2.2 up', then));
     expect(state.steps[1]).toEqual({
       ...stored,
       then: [commandStep('9', ''), delayStep()],
     });
-    expect(labels(box_('Step 2.1', then))).toEqual(['Command', 'Delay']);
+    expect(labels(box_('Step 2.1', then))).toEqual(['Command', 'Wait']);
 
     await userEvent.click(button('Delete step 2.1', branch('Step 2: Otherwise')));
     expect(state.steps[1]!.else).toEqual([]);
@@ -226,7 +226,7 @@ describe('ConditionStep', () => {
     const state = list([{ ...stored, when }]);
     expect(screen.getByText('all of (TV: On, not (one of (TV: On)))')).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'State' })).toBeNull();
-    await userEvent.click(button('Add a delay', branch('Step 1: Then')));
+    await userEvent.click(button('Add a wait', branch('Step 1: Then')));
     expect(state.steps[0]).toEqual({ ...stored, when, then: [delayStep()] });
   });
 

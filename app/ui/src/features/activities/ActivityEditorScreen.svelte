@@ -445,7 +445,13 @@
       {:else if step === 'inputs'}
         <InputsStep bind:draft {devices} />
       {:else if step === 'buttons'}
-        <ButtonsStep {buttons} {draft} {devices} rfStatus={hub.rfStatus} />
+        <ButtonsStep
+          {buttons}
+          bind:draft
+          {devices}
+          rfStatus={hub.rfStatus}
+          hasNowPlaying={hub.snapshot?.hub.capabilities.includes('now_playing') ?? false}
+        />
       {:else if step === 'sequences'}
         <SequencesStep
           bind:draft

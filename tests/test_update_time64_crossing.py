@@ -783,6 +783,8 @@ REPO="$OTA_STABLE"; [ "{channel}" = beta ] && REPO="$OTA_BETA"
 UPDATE_CHANNEL={channel}; DEV_CHANNEL={dev}; TIMESTAMP=1; PICKED_REPO=""; PICKED_VER=""
 follow_time64
 echo "repo=$REPO ver=$PICKED_VER"
+[ -z "$PICKED_REPO" ] || [ "$PICKED_REPO" = "$REPO" ] || echo "PICKED_REPO=$PICKED_REPO"
+[ -z "$PICKED_VER" ] || [ -n "$PICKED_REPO" ] || echo "no PICKED_REPO: do_check reads the branch again"
 """
             (r / "h.sh").write_text(harness)
             return subprocess.run(["sh", str(r / "h.sh")], env=dict(os.environ, PATH=f"{r}:/usr/bin:/bin"),
@@ -797,7 +799,7 @@ echo "repo=$REPO ver=$PICKED_VER"
         crosses; also a Hub whose install of the transition release stopped half way (the version
         is not recorded) installs it again instead of a release its hub_util refuses"""
         files = {f"{self.STABLE}/VERSION": "4.0.1", f"{self.STABLE}/VERSION_TIME64": "4.1.0"}
-        self.assertEqual(self.run_follow(files, local="4.0.0"), f"repo={self.STABLE} ver=")
+        self.assertEqual(self.run_follow(files, local="4.0.0"), f"repo={self.STABLE} ver=4.0.1")
         self.assertEqual(self.run_follow(files, local="4.0.1.57"), f"repo={self.T64} ver=4.1.0",
                          "a development build of that release")
 
@@ -810,10 +812,10 @@ echo "repo=$REPO ver=$PICKED_VER"
 
     def test_not_newer_stays(self):
         out = self.run_follow({f"{self.STABLE}/VERSION": "4.1.0", f"{self.STABLE}/VERSION_TIME64": "4.1.0"})
-        self.assertEqual(out, f"repo={self.STABLE} ver=")
+        self.assertEqual(out, f"repo={self.STABLE} ver=4.1.0", "the version read, for the check")
 
     def test_no_pointer_stays(self):
-        self.assertEqual(self.run_follow({f"{self.STABLE}/VERSION": "4.0.1"}), f"repo={self.STABLE} ver=")
+        self.assertEqual(self.run_follow({f"{self.STABLE}/VERSION": "4.0.1"}), f"repo={self.STABLE} ver=4.0.1")
 
     def test_pointer_is_compared_with_the_branch_not_the_hub(self):
         """The branches after v4.0.0 (documents why publish_ota.py without --crossing removes the
@@ -824,7 +826,7 @@ echo "repo=$REPO ver=$PICKED_VER"
         files = {f"{self.STABLE}/VERSION": "3.1.0", f"{self.STABLE}/VERSION_TIME64": "4.0.0"}
         self.assertEqual(self.run_follow(files, local="4.0.0"), f"repo={self.T64} ver=4.0.0")
         del files[f"{self.STABLE}/VERSION_TIME64"]
-        self.assertEqual(self.run_follow(files, local="4.0.0"), f"repo={self.STABLE} ver=")
+        self.assertEqual(self.run_follow(files, local="4.0.0"), f"repo={self.STABLE} ver=3.1.0")
 
     def test_beta_takes_the_newer_pointer(self):
         files = {f"{self.BETA}/VERSION": "4.0.1", f"{self.STABLE}/VERSION_TIME64": "4.1.0",
@@ -836,7 +838,7 @@ echo "repo=$REPO ver=$PICKED_VER"
 
     def test_stable_ignores_the_beta_pointer(self):
         files = {f"{self.STABLE}/VERSION": "4.0.1", f"{self.BETA}/VERSION_TIME64": "4.2.0"}
-        self.assertEqual(self.run_follow(files), f"repo={self.STABLE} ver=")
+        self.assertEqual(self.run_follow(files), f"repo={self.STABLE} ver=4.0.1")
 
     def test_only_a_hub_that_can_cross(self):
         files = {f"{self.STABLE}/VERSION": "4.0.1", f"{self.STABLE}/VERSION_TIME64": "4.1.0"}

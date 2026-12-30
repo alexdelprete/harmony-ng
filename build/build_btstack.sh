@@ -102,6 +102,8 @@ NOPIE="-no-pie -Wl,-z,max-page-size=4096"
 [ "$HOST_BUILD" = 1 ] && NOPIE=""
 CFLAGS="-Os -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -static -DNDEBUG -ffunction-sections -fdata-sections -Wl,--gc-sections $NOPIE"
 CFLAGS=$(echo "$CFLAGS" | sed "s/ -static//")
+[ -n "${LIMITS_OVERRIDE:-}" ] && CFLAGS="$CFLAGS -DHARMONY_LIMITS_OVERRIDE=\"$LIMITS_OVERRIDE\""
+[ "$HOST_BUILD" = 1 ] && [ -n "${EXTRA_CFLAGS:-}" ] && CFLAGS="$CFLAGS $EXTRA_CFLAGS"
 
 BTSTACK_SRCS="
 build/tmp/btstack/src/ad_parser.c
@@ -142,6 +144,7 @@ build/tmp/btstack/platform/posix/hci_dump_posix_stdout.c
 
 HUB_BT_SRCS="
 payload/source/cJSON.c
+payload/source/harmony_limits.c
 payload/source/hub_btstack/hci_transport_linux.c
 payload/source/hub_btstack/bt_state.c
 payload/source/hub_btstack/bt_pairing.c
@@ -165,6 +168,7 @@ payload/source/hub_btstack/bt_classic_input.c
 payload/source/hub_btstack/bt_pages.c
 payload/source/hub_btstack/bt_paths.c
 payload/source/hub_btstack/bt_instance.c
+payload/source/hub_btstack/bt_link_policy.c
 payload/source/bt_adapters.c
 "
 

@@ -11,6 +11,7 @@ export const mqttStatusFixture = {
   port: 1883,
   baseTopic: 'harmony/hub',
   haDiscovery: true,
+  tls: false,
 } satisfies MqttStatusEvent;
 
 export const mqttStatusDisabledFixture = {
@@ -23,6 +24,7 @@ export const mqttStatusDisabledFixture = {
   port: 1883,
   baseTopic: 'harmony/hub',
   haDiscovery: false,
+  tls: false,
 } satisfies MqttStatusEvent;
 
 /** `GET /api/mqtt-status`, docs/API.md 8.1: the stored settings without the password. */
@@ -33,6 +35,7 @@ export const mqttStatusResponseFixture = {
   port: 1883,
   baseTopic: 'harmony/hub',
   v2: true,
+  tls: false,
   defaultClientId: 'harmony_hub_00000000001',
   config: {
     enabled: true,

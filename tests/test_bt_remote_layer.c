@@ -475,8 +475,14 @@ int main(void) {
     sent(ir, sizeof(ir));
     CHECK(strcmp(ir, "tap:3/Back") == 0, "then the layer's short press, though the layer went off: %s", ir);
     set_layer(1, "1", "");
-    key("back");
-    key("back");
+    for (int i = 0; i < 20; i++) {
+        uint32_t t0 = get_time_monotonic_ms();
+        key("back");
+        key("back");
+        if (get_time_monotonic_ms() - t0 < KD_DEFAULT_DOUBLE_MS) break;
+        run_for(400); /* the machine stood still between the two: no double press, once more */
+        sent(ir, sizeof(ir));
+    }
     sent(ir, sizeof(ir));
     CHECK(strcmp(ir, "press:3/Exit release:3/Exit") == 0, "twice: the layer's double press: %s", ir);
     set_layer(0, "", "");

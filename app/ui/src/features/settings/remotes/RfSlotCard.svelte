@@ -27,6 +27,7 @@
     isRemote,
     lastSeenAgo,
     mayRunHubBuild,
+    newerThanHub,
     slotKind,
     updateOffer,
     type OtaOutcome,
@@ -255,6 +256,13 @@
       <ListRow title={t('rf.update_usb')} />
     {:else if offer === 'kernel6'}
       <ListRow title={t('rf.update_kernel6')} />
+    {:else if newerThanHub(slot, hubVersion)}
+      <ListRow
+        title={t('rf.newer_than_hub', { version: slot.sw_version ?? '' })}
+        subtitle={t('rf.newer_than_hub_hint', { version: slot.sw_version ?? '' })}
+        href="#/settings/updates"
+        chevron
+      />
     {/if}
 
     {#if kind === 'screen'}

@@ -78,7 +78,7 @@ class DeployHubRestart(unittest.TestCase):
         # The web UI file by file, as a Hub that cannot take it in one transfer: the one-transfer
         # path has its own tests (test_deploy_hub_webui_archive.py)
         d.send_webui_archive = lambda files: None
-        # Repository layout with the web UI built from android-app/
+        # Repository layout with the web app built from app/ui/
         d.www_dir = d.repo_root / "payload" / "www"
         # The core binaries a deploy needs (payload/bin is empty in a clean checkout)
         bins = tempfile.TemporaryDirectory()
@@ -126,7 +126,7 @@ class DeployHubRestart(unittest.TestCase):
         # the deploy would delete the staged files of the update and start hub_rf during its kernel write
         import build_webui
         for when in ("before the deploy", "during the backup"):
-            with self.subTest(when), mock.patch.object(build_webui, "build_ui", return_value=True), \
+            with self.subTest(when), mock.patch.object(build_webui, "build_remote_render_assets", return_value=True), \
                  mock.patch.object(build_webui, "build_app", return_value=True):
                 d = self.make()
                 updating = when == "before the deploy"
@@ -161,17 +161,16 @@ class DeployHubRestart(unittest.TestCase):
         self.assertFalse(result is True, out)
         self.assertEqual(self.stopped_then_started(), (False, False), "the Hub was touched before the build")
 
-    def test_failed_new_app_build_only_warns(self):
+    def test_failed_new_app_build_stops_deploy(self):
         import build_webui
         d = self.make()
         err = io.StringIO()
-        with mock.patch.object(build_webui, "build_ui", return_value=True) as build_ui, \
+        with mock.patch.object(build_webui, "clean_legacy_www"), \
+             mock.patch.object(build_webui, "build_remote_render_assets", return_value=True), \
              mock.patch.object(build_webui, "build_app", return_value=False), \
              contextlib.redirect_stderr(err):
-            self.assertTrue(d.build_web())
-        self.assertIn("/app/ is removed", err.getvalue())
-        # the web UI comes from android-app/ (the legacy UI), the only one left
-        self.assertEqual(build_ui.call_args[0][0], d.repo_root / "android-app")
+            self.assertFalse(d.build_web())
+        self.assertIn("app/ui", err.getvalue())
 
     def test_removed_ui_option_is_refused(self):
         """--ui is gone: no abbreviation may turn an old call into a --ui-only deploy"""
@@ -193,7 +192,7 @@ class DeployHubRestart(unittest.TestCase):
              mock.patch.object(deploy_hub.subprocess, "run") as run, \
              contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(d.build_web())
-        builder.build_ui.assert_not_called()
+        builder.build_remote_render_assets.assert_not_called()
         builder.build_app.assert_not_called()
         run.assert_not_called()
 
@@ -473,7 +472,12 @@ class DeployHubRestart(unittest.TestCase):
             self.assertTrue(d.deploy_webui_files())
         self.assertEqual(order[:2], ["/cache/www/app/assets/index-app2.js.gz", "/cache/www/assets/index-new.js.gz"])
         self.assertEqual(set(order[2:4]), {"/cache/www/app/index.html.gz", "/cache/www/index.html.gz"}, order)
-        self.assertEqual(order[4:], ["/cache/www/app/assets/index-app1.js.gz"], order)
+        self.assertEqual(order[4], "/cache/www/app/assets/index-app1.js.gz", order)
+        self.assertEqual(
+            set(order[5:]),
+            {"/cache/www/index.html", "/cache/www/favicon.png", "/cache/www/favicon.png.gz"},
+            order,
+        )
 
     def test_web_ui_without_the_new_app_removes_the_hubs(self):
         """An older build, or one whose app failed, must not leave an app of another version at

@@ -174,6 +174,30 @@ describe('savedButtons', () => {
     ).toEqual(['HDMI 2', 40, undefined, undefined]);
   });
 
+  it('keeps the fixed value of a plugin’s slider and select, sent once from a held button', () => {
+    const aircon: Device = {
+      id: '40',
+      name: 'Aircon',
+      type: 'plugin:aircon',
+      plugin: 'aircon',
+      commands: [
+        { name: 'Volume', kind: 'slider' },
+        { name: 'Mode', kind: 'select', options: ['Auto', 'Cool'] },
+        { name: 'Level', range: [0, 10] },
+      ],
+    };
+    const grid = [
+      { deviceId: '40', command: 'Volume', label: 'Vol+', value: 35 },
+      { deviceId: '40', command: 'Mode', label: 'Cool', value: 'Cool' },
+      // A plain command of a plugin takes none from a button, as before.
+      { deviceId: '40', command: 'Level', label: 'Level', value: 3 },
+    ];
+    const keys = buttonKeys(grid, [aircon], bindKeys([aircon]));
+
+    expect(keys.map(({ binding }) => binding?.value)).toEqual([35, 'Cool', undefined]);
+    expect(keys[0].repeats).toBe(false);
+  });
+
   it('gives a Home Assistant button its step, which goes on while the button is held', () => {
     const lamp: Device = {
       id: '23',

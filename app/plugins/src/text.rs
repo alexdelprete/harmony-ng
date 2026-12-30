@@ -112,7 +112,7 @@ pub fn after_setup(device: Device) -> Message {
     )
 }
 
-/// The offer an app makes unasked for a built-in plugin the Hub lacks ([`crate::missing`]).
+/// The offer an app makes unasked for an official plugin the Hub lacks ([`crate::missing`]).
 pub fn missing_offer(offer: &Offer) -> Message {
     match offer.pairing {
         Some(Pairing::Matter) => Message::new(
@@ -1031,7 +1031,6 @@ pub fn no_codes(device: Device) -> Message {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::built_in;
     use crate::tests::{installed, offer};
 
     #[test]
@@ -1199,7 +1198,9 @@ mod tests {
 
     #[test]
     fn matter_is_offered_as_matter_support() {
-        assert_eq!(missing_offer(&built_in()[0]).title, "Add Matter support");
+        let mut matter = offer(crate::matter::MATTER_ID, "0.4.0");
+        matter.pairing = Some(Pairing::Matter);
+        assert_eq!(missing_offer(&matter).title, "Add Matter support");
     }
 
     #[test]

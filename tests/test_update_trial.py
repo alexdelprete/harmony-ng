@@ -601,6 +601,8 @@ class UpdateTrial(unittest.TestCase):
 
     def not_counted(self, broken: str, off: str):
         self.service(broken, "old", "crash")
+        # it does not even start: one that crashes runs for a moment, and hub_btstack only has to run
+        (self.data / "bin" / broken).chmod(0o644)
         for name in ("hub_btstack", "hub_rf"):
             self.service(name, "new", "crash")
         self.start_services()

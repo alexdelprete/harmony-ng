@@ -227,7 +227,7 @@ describe('FavoritesImportSheet', () => {
     const { loadCatalog } = setup();
     let done: (items: OnlineIconItem[]) => void = () => {};
     loadCatalog.mockImplementationOnce(() => new Promise((resolve) => (done = resolve)));
-    const toggle = screen.getByRole('switch', { name: 'Match icons from the online catalog' });
+    const toggle = screen.getByRole('switch', { name: 'Match icons from the online catalogue' });
     await user.click(toggle);
     expect(toggle).not.toBeDisabled();
     expect(toggle).toHaveFocus();
@@ -275,7 +275,7 @@ describe('FavoritesImportSheet', () => {
       '1,One{enter}2,Two{enter}3,Three,own_icon{enter}4,Four',
     );
     expect(loadCatalog).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('switch', { name: 'Match icons from the online catalog' }));
+    await user.click(screen.getByRole('switch', { name: 'Match icons from the online catalogue' }));
     expect(loadCatalog).toHaveBeenCalledTimes(1);
     expect(await screen.findByText('Icons found for 2 of 4 channels.')).toBeInTheDocument();
     expect(screen.getByText('icon: One')).toBeInTheDocument();
@@ -304,7 +304,7 @@ describe('FavoritesImportSheet', () => {
       ['Перший', 'Другий'].map((name) => ({ ...catalog[0]!, id: `ua/${name}`, name })),
     );
     await user.type(screen.getByLabelText('Channel list'), '1,Перший{enter}2,Другий');
-    await user.click(screen.getByRole('switch', { name: 'Match icons from the online catalog' }));
+    await user.click(screen.getByRole('switch', { name: 'Match icons from the online catalogue' }));
     await screen.findByText('Icons found for 2 of 2 channels.');
     await user.click(screen.getByRole('button', { name: 'Import 2 channels' }));
 
@@ -322,7 +322,7 @@ describe('FavoritesImportSheet', () => {
       return { ok: true, commandId: 'new' };
     });
     await user.type(screen.getByLabelText('Channel list'), '1,One{enter}2,Two');
-    await user.click(screen.getByRole('switch', { name: 'Match icons from the online catalog' }));
+    await user.click(screen.getByRole('switch', { name: 'Match icons from the online catalogue' }));
     await screen.findByText('Icons found for 2 of 2 channels.');
     await user.click(screen.getByRole('button', { name: 'Import 2 channels' }));
     expect(iconPng).toHaveBeenCalledTimes(1);
@@ -335,12 +335,12 @@ describe('FavoritesImportSheet', () => {
     const user = userEvent.setup();
     const { loadCatalog } = setup();
     loadCatalog.mockRejectedValueOnce(new Error('offline'));
-    await user.click(screen.getByRole('switch', { name: 'Match icons from the online catalog' }));
+    await user.click(screen.getByRole('switch', { name: 'Match icons from the online catalogue' }));
     expect(
-      await screen.findByText('The icon catalog could not be loaded: offline'),
+      await screen.findByText('The icon catalogue could not be loaded: offline'),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('switch', { name: 'Match icons from the online catalog' }),
+      screen.getByRole('switch', { name: 'Match icons from the online catalogue' }),
     ).not.toBeChecked();
   });
 });

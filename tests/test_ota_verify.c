@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "ota_source.h"
 #include "ota_verify.h"
 #include "tweetnacl.h"
 
@@ -82,8 +83,9 @@ int main(void) {
     char sha[65];
     ota_file_sha256_hex(fpath, sha);
     char manifest[512];
+    /* the platform of this build: "v4" on the host, "v4-time64" with the Hub's C library */
     int mlen = snprintf(manifest, sizeof(manifest),
-                        "{\"version\":\"v2.5.0\",\"files\":{\"hub_ota.tar.gz\":{\"size\":%zu,\"sha256\":\"%s\"}}}",
+                        "{\"version\":\"v2.5.0\",\"platform\":\"" HARMONY_OTA_PLATFORM "\",\"files\":{\"hub_ota.tar.gz\":{\"size\":%zu,\"sha256\":\"%s\"}}}",
                         sizeof(payload) - 1, sha);
 
     printf("[-] Signed manifest\n");
@@ -133,7 +135,7 @@ int main(void) {
     CHECK(text == NULL && strstr(err, "missing"), "missing signature refused");
     free(text);
 
-    const char *bad = "{\"version\":\"2.5.0;reboot\",\"files\":{}}";
+    const char *bad = "{\"version\":\"2.5.0;reboot\",\"platform\":\"" HARMONY_OTA_PLATFORM "\",\"files\":{}}";
     write_file(mpath, bad, strlen(bad));
     sign_to_file(sk, bad, strlen(bad), spath);
     text = ota_load_signed_manifest(mpath, spath, err, sizeof(err));

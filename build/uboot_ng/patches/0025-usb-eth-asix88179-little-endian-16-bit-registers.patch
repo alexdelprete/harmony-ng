@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Harmony-NG <harmony-ng@invalid>
+Date: Sun, 27 Dec 2026 12:00:00 +0000
+Subject: [PATCH] usb: eth: asix88179: little-endian 16-bit registers
+
+The AX88179 takes and returns its 16-bit registers little-endian (Linux's
+ax88179_178a.c converts every 2-byte access). This driver sent and read
+them in the CPU's byte order, so on a big-endian CPU such as the Hub's
+AR9331 every such register was swapped: the PHY power register got
+00 20 instead of 20 00 and asix_wait_link never saw the link. Convert
+2-byte accesses in asix_write_cmd and asix_read_cmd.
+
+Checked in a MIPS emulator against a fake adapter with its link up, not
+on a real adapter.
+---
+--- a/drivers/usb/eth/asix88179.c
++++ b/drivers/usb/eth/asix88179.c
+@@ -223,6 +223,8 @@
+ 	      cmd, value, index, size);
+ 
+ 	memcpy(buf, data, size);
++	if (size == 2)	/* the chip's 16-bit registers are little-endian */
++		cpu_to_le16s((u16 *)buf);
+ 
+ 	len = usb_control_msg(
+ 		dev->pusb_dev,
+@@ -258,6 +260,8 @@
+ 		size,
+ 		USB_CTRL_GET_TIMEOUT);
+ 
++	if (size == 2)
++		le16_to_cpus((u16 *)buf);
+ 	memcpy(data, buf, size);
+ 
+ 	return len == size ? 0 : ECOMM;
+-- 
+2.43.0
+

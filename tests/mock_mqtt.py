@@ -75,7 +75,8 @@ def _read_packet(sock):
 
 
 class MockBroker:
-    def __init__(self, host="127.0.0.1", port=0, takeover=False):
+    def __init__(self, host="127.0.0.1", port=0, takeover=False, tls=None):
+        self.tls = tls              # an ssl.SSLContext: the broker speaks TLS
         # takeover: a CONNECT closes the connection of a client already connected with the same
         # client id, as real brokers do (MQTT 3.1.1 3.1.4-2)
         self.takeover = takeover
@@ -233,6 +234,8 @@ class _Client:
 
     def run(self):
         try:
+            if self.broker.tls:
+                self.sock = self.broker.tls.wrap_socket(self.sock, server_side=True)
             while True:
                 pkt = _read_packet(self.sock)
                 if pkt is None:

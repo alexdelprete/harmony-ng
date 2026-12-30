@@ -72,6 +72,12 @@
   }: Props = $props();
 
   const devices = $derived(names.devices);
+  const sequences = $derived(names.sequences ?? []);
+  $effect(() => {
+    if (form.action === 'sequence' && !form.sequenceId && sequences.length > 0) {
+      form.sequenceId = sequences[0]!.id;
+    }
+  });
 
   // The list mounts the sheet for one button: it starts from that button.
   let form = $state(
@@ -112,6 +118,9 @@
         ]
       : []),
     { value: 'command', label: t('remotes.action_command') },
+    ...(onActivity && (sequences.length > 0 || form.action === 'sequence')
+      ? [{ value: 'sequence', label: t('sequences.action_label') }]
+      : []),
     ...(onActivity ? [{ value: 'sleep_timer', label: t('remotes.action_sleep_timer') }] : []),
   ]);
   const commands = $derived(commandsOf(deviceById(devices, form.deviceId)));
@@ -124,11 +133,13 @@
   const placeholder = $derived(
     form.action === 'sleep_timer'
       ? t('remotes.action_sleep_timer')
-      : form.action === 'kept'
-        ? ''
-        : selectedDevice && selectedCommand
-          ? commandTitle(selectedDevice, selectedCommand, devices)
-          : '',
+      : form.action === 'sequence'
+        ? (sequences.find((s) => s.id === form.sequenceId)?.name ?? form.sequenceId)
+        : form.action === 'kept'
+          ? ''
+          : selectedDevice && selectedCommand
+            ? commandTitle(selectedDevice, selectedCommand, devices)
+            : '',
   );
 
   /** What value the picked command takes (docs/API.md 12.4): none for most commands. */
@@ -151,6 +162,7 @@
       t('remotes.action_sleep_timer'),
       at.scope === 'device' ? at.deviceId : undefined,
       Boolean(selectedCommand?.icon),
+      sequences.find((s) => s.id === form.sequenceId)?.name,
     );
     missing = built === null;
     if (built) onsave(built);
@@ -183,6 +195,15 @@
       min={0}
       max={SLEEP_TIMER_MAX_MINUTES}
       bind:value={form.sleepMinutes}
+    />
+  {:else if form.action === 'sequence'}
+    <SelectField
+      label={t('sequences.pick_label')}
+      bind:value={form.sequenceId}
+      options={sequences.map((seq) => ({
+        value: seq.id,
+        label: seq.name,
+      }))}
     />
   {:else if form.action === 'command'}
     <CommandField

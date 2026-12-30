@@ -64,6 +64,17 @@ describe('RestoreJob', () => {
     expect(http.get).not.toHaveBeenCalled();
   });
 
+  it('keeps what the Hub says it does not use of a restore', async () => {
+    const warnings = ['40 activities: the Hub runs the steps of the first 32'];
+    const http = hub(
+      async () => ({ ok: true, message: 'Restored successfully', warnings }),
+      async () => bundleFixture(),
+    );
+    const job = new RestoreJob();
+    await job.restore(http, 'bundle', bundleFixture(), false);
+    expect(job.phase).toMatchObject({ phase: 'done', overLimits: warnings });
+  });
+
   it('says what the Hub has after a failed write, which may be partial', async () => {
     const stored = { ...bundleFixture(), settings: { hub_name: 'Before' } };
     const http = hub(

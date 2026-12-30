@@ -25,6 +25,7 @@
 #include "config_store.h"
 #include "state_watch.h"
 #include "mqtt_client.h"
+#include "mqtt_tls.h"
 #include "sha256.h"
 #include "hub_mqtt_ha.h"
 #include "hub_info.h"
@@ -59,8 +60,9 @@ static void publish_ha_bridge_state(void);
 #include <pthread.h>
 #include <sys/stat.h>
 
+#include "harmony_limits.h"
 #define MQTT_V2_MARKER "/data/harmony/mqtt_v2_migrated"
-#define MAX_INVENTORY_DEVICES 64
+#define MAX_INVENTORY_DEVICES MAX_IR_DEVICES
 /* A device's topic without its "inputs" is kept under this (split by command names), so it fits
  * the client's 4 KB packet buffer with the topic and headers. "inputs" goes on top, whole, in the
  * device's topic or its part 1: at most 32 entries of a 63-byte name and a 127-byte command name,
@@ -78,6 +80,7 @@ static char g_mqtt_pass[256] = "";
 static char g_mqtt_discovery_prefix[64] = "homeassistant";
 static int  g_mqtt_ha_discovery = 1;
 static int  g_mqtt_enabled = 0;
+static mqtt_secure_fn g_mqtt_secure; /* NULL: plain TCP */
 static char g_status_topic[160] = "harmony/hub/status";
 
 /* Inventory chunks published so far (to clear removed devices) and their content hashes */
@@ -144,8 +147,8 @@ int hub_mqtt_broker_has_login(void) {
     return __atomic_load_n(&g_mqtt_login, __ATOMIC_ACQUIRE);
 }
 
-/* enabled, host, port, username, password, baseTopic, clientId, discoveryPrefix, haDiscovery.
- * Returns 1 when MQTT is enabled and has a host. */
+/* enabled, host, port, username, password, baseTopic, clientId, discoveryPrefix, haDiscovery,
+ * tls, tlsVerify, tlsCa (mqtt_tls.h). Returns 1 when MQTT is enabled and has a host. */
 static int load_mqtt_config(void) {
     /* It holds the broker password: readable by root only (also a file saved by an older
      * firmware, at the next start) */
@@ -173,6 +176,7 @@ static int load_mqtt_config(void) {
     cJSON *ha = cJSON_GetObjectItemCaseSensitive(root, "haDiscovery");
     g_mqtt_ha_discovery = (ha && cJSON_IsBool(ha)) ? (cJSON_IsTrue(ha) ? 1 : 0) : 1;
     snprintf(g_status_topic, sizeof(g_status_topic), "%s/status", g_mqtt_base_topic);
+    g_mqtt_secure = mqtt_tls_from_config(root);
     cJSON_Delete(root);
     return 1;
 }
@@ -209,7 +213,7 @@ static char *read_text(const char *path, size_t *len_out) {
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if (sz < 0 || sz > 1024 * 1024) {
+    if (sz < 0 || (size_t)sz > harmony_effective_config_max()) {
         fclose(f);
         return NULL;
     }
@@ -1078,16 +1082,16 @@ static void handle_command_topic(const char *sub, const char *payload) {
     const char *cmd = slash + 1;
     if (!dev[0] || !cmd[0]) return;
     HUB_LOG_INFO("MQTT command/%s/%s (payload %s)", dev, cmd, payload ? payload : "");
-    /* A payload that is a plain integer is the command's value (a plugin slider, a level) */
+    /* A payload that is a plain integer is the command's value (a plugin command, a level) */
     char *end = NULL;
     long v = (payload && payload[0]) ? strtol(payload, &end, 10) : 0;
     /* a Home Assistant command: origin mqtt, refused without a broker login (12.1), logged. For a
-     * slider or select the payload is its value (12.4): a number for a slider, the option's text
-     * for a select (a number-looking option too, "1080"); another command takes none, so a text
-     * payload such as discovery's "PRESS" is not a value */
+     * slider or select, of Home Assistant (12.4) or a plugin (5.1), the payload is its value: a
+     * number for a slider, the option's text for a select (a number-looking option too, "1080");
+     * another command takes none, so a text payload such as discovery's "PRESS" is not a value */
     char kind[16] = "";
     cJSON *hv = NULL;
-    if (payload && payload[0] && hw_device_command_ha_kind(dev, 0, cmd, kind, sizeof(kind))) {
+    if (payload && payload[0] && hw_device_command_kind(dev, 0, cmd, kind, sizeof(kind))) {
         if (strcmp(kind, "slider") == 0) {
             cJSON *pv = cJSON_ParseWithOpts(payload, NULL, 1); /* whole, no trailing text */
             hv = cJSON_IsNumber(pv) ? pv : cJSON_CreateString(payload); /* text: out of range */
@@ -1676,8 +1680,20 @@ static void mqtt_event_sink(const hub_event_t *ev, void *user) {
     }
 }
 
+void hub_mqtt_add_status(cJSON *o) {
+    char code[MQTT_ERR_CODE_LEN], text[MQTT_ERR_TEXT_LEN];
+    mqtt_last_error(code, sizeof(code), text, sizeof(text));
+    cJSON_AddBoolToObject(o, "tls", g_mqtt_enabled && g_mqtt_secure);
+    if (!g_mqtt_enabled || !code[0]) return;
+    cJSON_AddStringToObject(o, "error", code);
+    cJSON_AddStringToObject(o, "errorMessage", text);
+}
+
+static char g_emitted_error[MQTT_ERR_CODE_LEN]; /* "error" of the last mqtt_status event */
+
 /* mqtt_status on the bus (WebSocket clients, the snapshot): enabled, connected, broker, port,
- * base topic and discovery flag. Emitted at start, on connect, on loss and after a settings save. */
+ * base topic, discovery flag, and what hub_mqtt_add_status() adds. Emitted at start, on connect, on
+ * loss, after a settings save, and when the reason it cannot connect changes. */
 static void emit_mqtt_status(void) {
     cJSON *o = cJSON_CreateObject();
     if (!o) return;
@@ -1687,6 +1703,9 @@ static void emit_mqtt_status(void) {
     cJSON_AddNumberToObject(o, "port", g_mqtt_port);
     cJSON_AddStringToObject(o, "baseTopic", g_mqtt_base_topic);
     cJSON_AddBoolToObject(o, "haDiscovery", g_mqtt_ha_discovery);
+    hub_mqtt_add_status(o);
+    const char *error = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o, "error"));
+    snprintf(g_emitted_error, sizeof(g_emitted_error), "%s", error ? error : "");
     hub_events_emit(HUB_EV_MQTT_STATUS, o);
 }
 
@@ -1699,9 +1718,9 @@ int hub_mqtt_init(void) {
         HUB_LOG_INFO("MQTT disabled or config missing");
         return 0;
     }
-    HUB_LOG_NOTICE("MQTT config loaded: %s:%d (user=%s, client=%s, base=%s)",
-           g_mqtt_host, g_mqtt_port, g_mqtt_user[0] ? g_mqtt_user : "none", g_mqtt_cid, g_mqtt_base_topic);
-    mqtt_init(g_mqtt_host, g_mqtt_port, g_mqtt_cid, g_mqtt_user, g_mqtt_pass);
+    HUB_LOG_NOTICE("MQTT config loaded: %s:%d%s (user=%s, client=%s, base=%s)",
+           g_mqtt_host, g_mqtt_port, g_mqtt_secure ? " with TLS" : "", g_mqtt_user[0] ? g_mqtt_user : "none", g_mqtt_cid, g_mqtt_base_topic);
+    mqtt_init(g_mqtt_host, g_mqtt_port, g_mqtt_cid, g_mqtt_user, g_mqtt_pass, g_mqtt_secure);
     mqtt_set_lwt(g_status_topic, "offline", 1);
     mqtt_set_birth(g_status_topic, "online", 1);
     subscribe_cmd_topics(); /* registered now, subscribed on connect before "online" */
@@ -1731,7 +1750,7 @@ static void sync_mqtt_now(void) {
     g_last_config_payload[0] = '\0';
     emit_mqtt_status();
     if (!g_mqtt_enabled) return;
-    mqtt_init(g_mqtt_host, g_mqtt_port, g_mqtt_cid, g_mqtt_user, g_mqtt_pass);
+    mqtt_init(g_mqtt_host, g_mqtt_port, g_mqtt_cid, g_mqtt_user, g_mqtt_pass, g_mqtt_secure);
     mqtt_set_lwt(g_status_topic, "offline", 1);
     mqtt_set_birth(g_status_topic, "online", 1);
     subscribe_cmd_topics(); /* mqtt_init cleared them; the base topic may have changed */
@@ -1780,6 +1799,9 @@ void hub_mqtt_tick(void) {
                              g_mqtt_short_sessions, short_ms / 1000, g_mqtt_cid);
             emit_mqtt_status();
         }
+        char code[MQTT_ERR_CODE_LEN], text[MQTT_ERR_TEXT_LEN];
+        mqtt_last_error(code, sizeof(code), text, sizeof(text));
+        if (strcmp(code, g_emitted_error) != 0) emit_mqtt_status();
         time_t now = time(NULL);
         if (now - g_last_mqtt_retry >= g_mqtt_retry_interval) {
             g_last_mqtt_retry = now;

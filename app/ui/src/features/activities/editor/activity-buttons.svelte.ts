@@ -213,6 +213,38 @@ export class ActivityButtons {
     );
   }
 
+  /** Clears the named activity-level keys from every paired remote map that defines them. */
+  async clearKeys(activityId: string, keys: readonly string[]): Promise<void> {
+    if (!this.maps || keys.length === 0) return;
+    const nextMaps: SlotMap[] = [];
+    for (const entry of this.maps) {
+      if (!entry.map?.activities?.[activityId]) {
+        nextMaps.push(entry);
+        continue;
+      }
+      const cur = entry.map.activities[activityId];
+      let changed = false;
+      const updated = { ...cur };
+      for (const k of keys) {
+        if (k in updated) {
+          delete updated[k];
+          changed = true;
+        }
+      }
+      if (!changed) {
+        nextMaps.push(entry);
+        continue;
+      }
+      const next: RemoteSlotMap = {
+        ...entry.map,
+        activities: { ...entry.map.activities, [activityId]: updated },
+      };
+      await saveButtonMap(this.http, entry.slot.slot, next);
+      nextMaps.push({ ...entry, map: next });
+    }
+    this.maps = nextMaps;
+  }
+
   /** "Volume: AV Receiver · Playback: Streaming Box", for Review, from the draft's devices. */
   summary(devices: readonly Device[]): string {
     if (this.slots?.length === 0) return t('activity_editor.control_no_remotes');

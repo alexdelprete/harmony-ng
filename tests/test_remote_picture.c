@@ -2,7 +2,7 @@
  * the user refuses the stream's next pictures until it stops, a view without new pictures ends. Every
  * picture of a blob is shown; another size starts over; damaged headers and slices neither hang the
  * decoder nor write outside its memory (built with ASan). */
-#include "remote_picture.h"
+#include "remote_picture.c"
 #include "remote_blob.h"
 #include "remote_fb.h"
 
@@ -18,11 +18,11 @@ volatile sig_atomic_t g_wake_requested;
 time_t g_last_activity_time;
 static uint64_t s_now = 100000;
 static bool s_good = true;
-static const remote_blob_kind_t *s_kind;
+static const remote_blob_kind_t *s_registered;
 
 uint64_t get_monotonic_ms(void) { return s_now; }
 void link_tx_wake(void) {}
-void remote_blob_register(const remote_blob_kind_t *k) { s_kind = k; }
+void remote_blob_register(const remote_blob_kind_t *k) { s_registered = k; }
 bool fb_decode_jpeg(const char *path, uint16_t *out) {
     (void)path;
     for (int i = 0; s_good && i < FB_WIDTH * FB_HEIGHT; i++) out[i] = 0x1234;
@@ -48,13 +48,18 @@ static const uint8_t k_mpeg_rest[] = {
 
 /* decoded on a thread of its own */
 #define WAIT(cond) do { for (int i_ = 0; !(cond) && i_ < 2000; i_++) usleep(1000); assert(cond); } while (0)
+static void decoded(void) {
+    pthread_mutex_lock(&s_lock);
+    while (s_decoding) pthread_cond_wait(&s_changed, &s_lock);
+    pthread_mutex_unlock(&s_lock);
+}
 static uint8_t put_data(const void *data, size_t len) {
     uint8_t detail = 0;
     FILE *f = fopen("/tmp/test_remote_picture.jpg", "w");
     assert(f);
     fwrite(data, 1, len, f);
     fclose(f);
-    return s_kind->install("/tmp/test_remote_picture.jpg", &detail);
+    return s_registered->install("/tmp/test_remote_picture.jpg", &detail);
 }
 static uint8_t put(void) { return put_data("a JPEG", 6); }
 
@@ -140,7 +145,7 @@ static void test_mpeg_more(void) {
     WAIT(RED(shown(x, y)));
 
     /* the stream goes on after the user closed the view and it stopped for a while: it begins again */
-    usleep(50000);
+    decoded();
     assert(remote_picture_close());
     s_now += 6000;
     assert(put_data(k_mpeg_rest, BLUE_AT) == RF_BLOB_OK && put_data(k_mpeg_first, sizeof(k_mpeg_first)) == RF_BLOB_INSTALL_FAILED);
@@ -170,15 +175,15 @@ static void test_mpeg(void) {
 
 int main(void) {
     remote_picture_init();
-    assert(s_kind && s_kind->kind == RF_BLOB_KIND_PICTURE && !remote_picture_active() && !remote_picture_close());
-    assert(s_kind->accept(RF_BLOB_FMT_TAR, 100, 1) == RF_BLOB_BAD_KIND);
-    assert(s_kind->accept(RF_BLOB_FMT_RAW, RF_PICTURE_MAX_BYTES + 1, 1) == RF_BLOB_TOO_LARGE);
-    assert(s_kind->accept(RF_BLOB_FMT_RAW, 9000, 1) == RF_BLOB_OK);
+    assert(s_registered && s_registered->kind == RF_BLOB_KIND_PICTURE && !remote_picture_active() && !remote_picture_close());
+    assert(s_registered->accept(RF_BLOB_FMT_TAR, 100, 1) == RF_BLOB_BAD_KIND);
+    assert(s_registered->accept(RF_BLOB_FMT_RAW, RF_PICTURE_MAX_BYTES + 1, 1) == RF_BLOB_TOO_LARGE);
+    assert(s_registered->accept(RF_BLOB_FMT_RAW, 9000, 1) == RF_BLOB_OK);
     s_good = false;
     assert(put() == RF_BLOB_OK); /* its fault is the next one's answer */
     assert(put() == RF_BLOB_INSTALL_FAILED && !remote_picture_active() && !g_wake_requested);
     assert(put() == RF_BLOB_OK); /* the last one of its stream is damaged */
-    usleep(50000);
+    decoded();
     s_now += 16000;
     s_good = true;
     assert(put() == RF_BLOB_OK); /* the first one of the next stream is not refused for it */
@@ -189,7 +194,7 @@ int main(void) {
     s_now += 14000;
     remote_picture_tick();
     assert(remote_picture_active() && put() == RF_BLOB_OK && put() == RF_BLOB_OK && !g_wake_requested);
-    usleep(50000);
+    decoded();
     s_now += 14000;
     remote_picture_tick();
     assert(remote_picture_active());
@@ -197,22 +202,22 @@ int main(void) {
     assert(remote_picture_close() && !remote_picture_active());
     for (int i = 0; i < 5; i++) {
         s_now += 3000; /* the Hub goes on: refused as long as it does */
-        assert(s_kind->accept(RF_BLOB_FMT_RAW, 9000, 1) == RF_BLOB_CLOSED);
+        assert(s_registered->accept(RF_BLOB_FMT_RAW, 9000, 1) == RF_BLOB_CLOSED);
     }
     s_good = false;
     assert(put() == RF_BLOB_OK); /* one that was on its way does not open the view again, also a damaged one */
-    usleep(50000);
+    decoded();
     s_good = true;
     assert(!remote_picture_active());
     s_now += 6000;
-    assert(s_kind->accept(RF_BLOB_FMT_RAW, 9000, 1) == RF_BLOB_OK);
+    assert(s_registered->accept(RF_BLOB_FMT_RAW, 9000, 1) == RF_BLOB_OK);
 
     assert(put() == RF_BLOB_OK);
     WAIT(remote_picture_active());
     s_now += 16000;
     remote_picture_tick();
     assert(!remote_picture_active());
-    assert(s_kind->accept(RF_BLOB_FMT_RAW, 9000, 1) == RF_BLOB_OK); /* a view that ended by itself refuses nothing */
+    assert(s_registered->accept(RF_BLOB_FMT_RAW, 9000, 1) == RF_BLOB_OK); /* a view that ended by itself refuses nothing */
     test_mpeg();
     test_mpeg_more();
     printf("[+] test_remote_picture: all passed\n");

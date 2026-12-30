@@ -19,6 +19,8 @@
  *   wrapped (-Wl,--wrap) to see what goes to hub_daemon.
  * - A thermostat: its target only to a remote with RF_CAP9_HA_CLIMATE, with its range as text; the
  *   fields of its mode and fan speed, and their indexes and the room's temperature in the state.
+ * - A plugin device with sliders or selects: its page at its own place, only to a remote with
+ *   RF_CAP_PLUGIN_CONTROLS; not one byte differs for the others.
  * - RF_MSG_HA_STATE: which devices, to whom and when; a newer state in place of one not ACKed yet;
  *   nothing before all is read, during a remote update or while a push must follow. */
 #undef main
@@ -82,6 +84,7 @@ static void *radio_worker(void *arg) {
 /* what rf_ha_value() hands to hub_daemon */
 static int s_cmds;
 static char s_dev[64], s_cmd[64], s_cmd_id[64], s_value[RF_VALUE_MAX];
+static char s_tr[16], s_plug[64];
 /* a remote plugin's transfer (rf_plugin.c) */
 static volatile int s_plugin_transfer;
 bool __wrap_rf_plugin_busy(void) { return s_plugin_transfer; }
@@ -91,8 +94,10 @@ bool __wrap_rf_blob_busy(void) { return s_blob_transfer; }
 
 void __wrap_enqueue_remote_device_cmd_slot(uint8_t slot, const char *dev_id, const char *cmd, const char *cmd_id,
                                            const char *tr, const char *plug, const char *value) {
-    (void)slot; (void)tr; (void)plug;
+    (void)slot;
     s_cmds++;
+    snprintf(s_tr, sizeof(s_tr), "%s", tr ? tr : "");
+    snprintf(s_plug, sizeof(s_plug), "%s", plug ? plug : "");
     snprintf(s_dev, sizeof(s_dev), "%s", dev_id ? dev_id : "");
     snprintf(s_cmd, sizeof(s_cmd), "%s", cmd ? cmd : "");
     snprintf(s_cmd_id, sizeof(s_cmd_id), "%s", cmd_id ? cmd_id : "");
@@ -279,6 +284,503 @@ static const char *ha_dev(const char *id, const char *exported) {
              "{\"id\": \"c4\", \"name\": \"Scene\", \"label\": \"" LONG_LABEL "\", \"kind\": \"button\", \"transport\": \"ha\"}]}",
              id, id, id, exported);
     return b;
+}
+
+/* ---- a plugin's sliders and selects ---- */
+
+#define AC_MANIFEST_FILE "/data/harmony/plugins/ac/manifest.json"
+#define AC_RANGE ", \"range\": [16, 30], \"step\": 0.5, \"unit\": \"\\u00b0C\""
+#define AC_MANIFEST(options) AC_MANIFEST_WITH("{\"name\": \"Temperature\", \"kind\": \"slider\"" AC_RANGE "},", options)
+#define AC_MANIFEST_WITH(temperature, options) \
+    "{\"id\": \"ac\", \"version\": \"1\", \"device_definition\": {\"default_commands\": [" \
+    "{\"name\": \"PowerOn\"}," \
+    temperature \
+    "{\"name\": \"Mode\", \"kind\": \"select\", \"stateField\": \"mode\", \"options\": [" options "]}," \
+    "{\"name\": \"Vane\", \"kind\": \"select\", \"options\": [\"Up\", \"Down\"]}," \
+    "{\"name\": \"Fan\", \"kind\": \"slider\", \"stateField\": \"volume\"}]}}"
+
+/* A TV, the plugin device, a Home Assistant lamp, an amplifier, and a Combined device with two
+ * commands of one name. "label", "group", "area" and the class "input" say something for a Home
+ * Assistant device only. */
+static void write_plugin_devices(void) {
+    static char devs[8192];
+    snprintf(devs, sizeof(devs),
+             "{\"devices\": [{\"id\": \"1\", \"name\": \"TV\", \"commands\": [{\"name\": \"Play\"}]},"
+             "{\"id\": \"2\", \"name\": \"AC\", \"type\": \"plugin:ac\", \"group\": \"x\", \"area\": \"y\", \"stateSource\": \"plugin\","
+             " \"commands\": [{\"name\": \"PowerOn\", \"icon\": \"power\"}, {\"name\": \"Temperature\", \"label\": \"no\"},"
+             " {\"id\": \"m\", \"name\": \"Mode\", \"class\": \"input\"}, {\"name\": \"Vane\"}, {\"name\": \"Fan\"},"
+             " {\"name\": \"Odd\", \"kind\": \"switch\"}]},"
+             " %s, {\"id\": \"4\", \"name\": \"Amp\", \"commands\": [\"Mute\"]},"
+             "{\"id\": \"5\", \"name\": \"Both\", \"type\": \"Combined\", \"transports\": [\"ir\", \"plugin\"], \"plugins\": [\"ac\"],"
+             " \"commands\": [{\"name\": \"Mode\", \"transport\": \"ir\"},"
+             " {\"name\": \"Mode\", \"transport\": \"plugin\", \"keyCode\": \"PLUGIN:ac:Mode\"}]}]}",
+             ha_dev("3", "true"));
+    write_file("/data/harmony/config/devices.json", devs);
+}
+
+/* The remote's thousandths for each half degree of the AC's slider: the plugin gets that half degree */
+static int every_half_degree_arrives(void) {
+    for (int i = 0; i <= 28; i++) {
+        char want[16];
+        snprintf(want, sizeof(want), "%g", 16 + i * 0.5);
+        const unsigned thousandths = (unsigned)(i * 1000.0 / 28 + 0.5);
+        if (value_frame("2", 1, RF_HA_KIND_SLIDER, thousandths, "Temperature") == RF_HA_VALUE_SENT && s_cmds == 1 &&
+            strcmp(s_dev, "2") == 0 && strcmp(s_cmd, "Temperature") == 0 && strcmp(s_value, want) == 0) continue;
+        printf("    %u thousandths: \"%s\", not %s\n", thousandths, s_value, want);
+        return 0;
+    }
+    return 1;
+}
+
+static void push_again(void) {
+    g_config_version = 7; /* it is in some frames */
+    run_push();
+}
+
+static frame_t s_kept[3][MAX_FRAMES];
+static int s_kept_count[3];
+
+static void keep_frames(void) {
+    memcpy(s_kept, s_frames, sizeof(s_kept));
+    memcpy(s_kept_count, s_frame_count, sizeof(s_kept_count));
+}
+
+/* 1 when the slot got the same frames as at keep_frames(), byte for byte */
+static int same_frames(int slot) {
+    if (s_frame_count[slot] != s_kept_count[slot]) {
+        printf("    slot %d: %d frames, had %d\n", slot, s_frame_count[slot], s_kept_count[slot]);
+        return 0;
+    }
+    for (int i = 0; i < s_frame_count[slot]; i++) {
+        const frame_t *now = &s_frames[slot][i], *had = &s_kept[slot][i];
+        if (now->type == had->type && memcmp(now->p, had->p, sizeof(now->p)) == 0) continue;
+        printf("    slot %d: frame %d differs, type %02x, had %02x\n", slot, i, now->type, had->type);
+        return 0;
+    }
+    return 1;
+}
+
+/* The page of the device at that place of the remote's list, NULL for none */
+static const frame_t *page_of(int slot, int dev) {
+    const frame_t *h;
+    for (int i = 0; (h = nth_type(slot, RF_MSG_HA_DEVICE, i)) != NULL; i++)
+        if (h->p[0] == dev) return h;
+    return NULL;
+}
+
+/* The label of a command in RF_MSG_DEVICE_CMD_CHUNK is this one */
+static int label_is(int slot, int dev, int cmd, const char *label) {
+    const frame_t *c;
+    for (int i = 0; (c = nth_type(slot, RF_MSG_DEVICE_CMD_CHUNK, i)) != NULL; i++)
+        if (c->p[0] == dev && c->p[1] == cmd) return strncmp((const char *)&c->p[3], label, 22) == 0;
+    return 0;
+}
+
+
+/* The file that says which rows of slot 1's device pages show a reported state has this line */
+static int row_shows_state(const char *line) {
+    char text[4096];
+    FILE *f = fopen("/data/harmony/rf_ui_targets_1.txt", "r");
+    size_t n = f ? fread(text, 1, sizeof(text) - 1, f) : 0;
+    if (f) fclose(f);
+    text[n] = '\0';
+    return strstr(text, line) != NULL;
+}
+
+/* An air conditioner of the plugin, then lamps of Home Assistant with 18 text frames each: group, area and
+ * the 16 options of an effect list. The first lamp's label takes 2 more. */
+static void write_lamps_and_ac(int lamps) {
+    char *devs = malloc(65536);
+    strcpy(devs, "{\"devices\": [{\"id\": \"2\", \"name\": \"AC\", \"type\": \"plugin:ac\", \"commands\": ["
+                 "{\"name\": \"Temperature\"}, {\"name\": \"Mode\"}, {\"name\": \"" LONG_LABEL "\"}]}");
+    for (int i = 0; i < lamps; i++) {
+        sprintf(devs + strlen(devs), ",{\"id\": \"%d\", \"name\": \"Lamp %d\", \"type\": \"HomeAssistant\", \"group\": \"light\","
+                " \"area\": \"Hall\", \"ha\": {\"key\": \"l%d\"}, \"commands\": [{\"name\": \"Effect\", \"label\": \"%s\","
+                " \"kind\": \"select\", \"transport\": \"ha\", \"options\": [", 10 + i, i, i, i ? "Effect" : LONG_LABEL);
+        for (int k = 0; k < 16; k++) sprintf(devs + strlen(devs), "%s\"Effect %d\"", k ? "," : "", k);
+        strcat(devs, "]}]}");
+    }
+    strcat(devs, "]}");
+    write_file("/data/harmony/config/devices.json", devs);
+    free(devs);
+}
+
+/* The texts of slot 1's devices from the second on, the lamps, are the same as at keep_frames() */
+static int same_lamp_texts(void) {
+    int k = 0;
+    for (int i = 0; i < s_frame_count[1]; i++) {
+        const frame_t *now = &s_frames[1][i];
+        if (now->type != RF_MSG_HA_TEXT || now->p[1] == 0) continue;
+        while (k < s_kept_count[1] && s_kept[1][k].type != RF_MSG_HA_TEXT) k++;
+        if (k >= s_kept_count[1] || memcmp(now->p, s_kept[1][k++].p, sizeof(now->p)) != 0) return 0;
+    }
+    while (k < s_kept_count[1] && s_kept[1][k].type != RF_MSG_HA_TEXT) k++;
+    return k == s_kept_count[1];
+}
+
+/* With little room for texts, a plugin's are left out and never a Home Assistant device's */
+static void test_plugin_budget(void) {
+    const uint32_t was_caps = g_remote_versions[0].caps;
+    const uint8_t was_caps9 = g_remote_versions[0].caps9;
+    write_file("/data/harmony/remote_slot1_map.json", "{\"activities\": {}}");
+    write_file("/data/harmony/config/activities.json", "{\"activities\": []}");
+    write_file(AC_MANIFEST_FILE, AC_MANIFEST("\"Auto\", \"Cool\""));
+    g_remote_versions[0].caps9 |= RF_CAP9_HA_CLIMATE;
+    /* 14 lamps leave 1 frame, 15 lamps none and not even their areas, 13 enough for all */
+    static const struct { int lamps, areas, ranges, ac_options, ac_label; } k_cases[] = {
+        { 13, 13, 1, 2, 2 }, { 14, 14, 1, 0, 0 }, { 15, 0, 0, 0, 0 },
+    };
+    char txt[512];
+    for (size_t c = 0; c < sizeof(k_cases) / sizeof(k_cases[0]); c++) {
+        write_lamps_and_ac(k_cases[c].lamps);
+        g_remote_versions[0].caps &= ~(uint32_t)RF_CAP_PLUGIN_CONTROLS;
+        push_again();
+        keep_frames();
+        g_remote_versions[0].caps |= RF_CAP_PLUGIN_CONTROLS;
+        push_again();
+        const frame_t *ac = page_of(1, 0);
+        int texts = count_type(1, RF_MSG_HA_TEXT);
+        int fits = k_cases[c].ac_options > 0;
+        printf("    %d lamps: %d text frames, %d areas\n", k_cases[c].lamps, texts, count_text(1, RF_HA_TEXT_AREA));
+        CHECK(ac && texts <= RF_HA_TEXT_FRAMES_MAX && same_lamp_texts() && count_text(1, RF_HA_TEXT_AREA) == k_cases[c].areas,
+              "plugin budget: the lamps get the texts they have without the plugin's page");
+        CHECK(ac && count_text(1, RF_HA_TEXT_RANGE) == k_cases[c].ranges &&
+              kind_at(ac, 0) == (k_cases[c].ranges ? RF_HA_KIND_SLIDER : RF_HA_KIND_NOT_SENDABLE),
+              "plugin budget: its range goes while there is room, else the slider is 0xF");
+        CHECK(ac && kind_at(ac, 1) == (fits ? RF_HA_KIND_SELECT : RF_HA_KIND_NOT_SENDABLE) &&
+              ha_text(1, RF_HA_TEXT_OPTION, 0, 1, 1, txt, sizeof(txt)) == (fits ? 1 : 0) &&
+              ha_text(1, RF_HA_TEXT_LABEL, 0, 2, 0, txt, sizeof(txt)) == k_cases[c].ac_label,
+              "plugin budget: so do its options and its long label");
+    }
+    unlink(AC_MANIFEST_FILE);
+    g_remote_versions[0].caps = was_caps;
+    g_remote_versions[0].caps9 = was_caps9;
+}
+
+static void test_plugin_pages(void) {
+    const uint32_t was_caps = g_remote_versions[0].caps;
+    const uint8_t was_caps9 = g_remote_versions[0].caps9;
+    char txt[512];
+    g_remote_versions[0].caps9 |= RF_CAP9_HA_CLIMATE;
+    write_plugin_devices();
+    /* the lamp first, then the plugin device, then the TV, the amplifier and the Combined one */
+    write_file("/data/harmony/remote_slot1_map.json", "{\"activities\": {}, \"deviceOrder\": [\"3\", \"2\", \"1\"]}");
+    write_file("/data/harmony/config/activities.json",
+               "{\"activities\": [{\"id\": \"1\", \"name\": \"Cool\", \"deviceIds\": [\"1\", \"2\", \"3\"],"
+               " \"startSequence\": [{\"type\": \"Command\", \"deviceId\": \"1\", \"command\": \"Play\"}]}]}");
+
+    /* remotes without the capability: the manifest changes no byte */
+    unlink(AC_MANIFEST_FILE);
+    push_again();
+    keep_frames();
+    CHECK(count_type(1, RF_MSG_HA_DEVICE) == 1 && page_of(1, 0), "plugin: only the lamp has a page without the capability");
+    write_file(AC_MANIFEST_FILE, AC_MANIFEST("\"Auto\", \"Cool\""));
+    push_again();
+    CHECK(same_frames(1) && same_frames(2), "plugin: sliders in the manifest change no frame for remotes without the capability");
+    g_remote_versions[0].caps9 &= (uint8_t)~RF_CAP9_HA_CLIMATE;
+    push_again();
+    keep_frames();
+    g_remote_versions[0].caps |= RF_CAP_PLUGIN_CONTROLS;
+    push_again();
+    CHECK(same_frames(1), "plugin: nor for one that lacks the ranges");
+    g_remote_versions[0].caps = was_caps;
+    g_remote_versions[0].caps9 |= RF_CAP9_HA_CLIMATE;
+    push_again();
+    keep_frames();
+
+    /* one with it */
+    g_remote_versions[0].caps |= RF_CAP_PLUGIN_CONTROLS;
+    push_again();
+    CHECK(same_frames(2), "plugin: the other remote gets the same as before");
+    static const uint8_t same_types[] = { RF_MSG_DEVICE_LIST_CHUNK, RF_MSG_ACT_DEVICES_CHUNK, RF_MSG_DEVICE_CMD_CHUNK,
+                                          RF_MSG_DEVICE_CMD_ICONS, RF_MSG_STEP_LIST_CHUNK };
+    int same = 1;
+    for (size_t k = 0; k < sizeof(same_types); k++) {
+        int had = 0;
+        for (int i = 0; i < s_kept_count[1]; i++) {
+            if (s_kept[1][i].type != same_types[k]) continue;
+            const frame_t *now = nth_type(1, same_types[k], had++);
+            if (!now || memcmp(now->p, s_kept[1][i].p, sizeof(now->p)) != 0) same = 0;
+        }
+        if (had == 0 || had != count_type(1, same_types[k])) same = 0;
+    }
+    CHECK(same, "plugin: its place in the lists, its labels, icons and Warmup step stay as they were");
+    int warmups = 0;
+    const frame_t *step;
+    for (int i = 0; (step = nth_type(1, RF_MSG_STEP_LIST_CHUNK, i)) != NULL; i++)
+        warmups += strncmp((const char *)&step->p[14], "Warmup", 7) == 0;
+    CHECK(warmups == 2, "plugin: Warmup steps for the TV and the plugin device, none for the lamp");
+
+    const frame_t *lamp = page_of(1, 0), *ac = page_of(1, 1), *both = page_of(1, 4);
+    CHECK(count_type(1, RF_MSG_HA_DEVICE) == 3 && lamp && ac && both, "plugin: pages for the lamp, the plugin device and the Combined one");
+    CHECK(lamp && lamp->p[1] == 0 && ac && ac->p[1] == RF_HA_DEV_PLUGIN && both && both->p[1] == RF_HA_DEV_PLUGIN,
+          "plugin: the flag on its pages only");
+    CHECK(ac && ac->p[2] == 6 && kind_at(ac, 0) == RF_HA_KIND_BUTTON && kind_at(ac, 1) == RF_HA_KIND_SLIDER &&
+          kind_at(ac, 2) == RF_HA_KIND_SELECT && kind_at(ac, 3) == RF_HA_KIND_SELECT && kind_at(ac, 4) == RF_HA_KIND_SLIDER &&
+          kind_at(ac, 5) == RF_HA_KIND_BUTTON, "plugin: the kinds of the manifest, every other command a button");
+    CHECK(ac && fields_of(ac) == (RF_HA_FIELD_LEVEL << 3 | RF_HA_FIELD_MODE << 6 | RF_HA_FIELD_VOLUME << 12),
+          "plugin: the fields level, mode, none and volume");
+    CHECK(both && kind_at(both, 0) == RF_HA_KIND_BUTTON && kind_at(both, 1) == RF_HA_KIND_SELECT,
+          "plugin: of a Combined device's two commands the plugin's is the select");
+    CHECK(label_is(1, 1, 1, "Temperature") && label_is(1, 0, 0, "Toggle"), "plugin: its commands go by their name, the lamp's by their label");
+    CHECK(count_text(1, RF_HA_TEXT_GROUP) == 1 && ha_text(1, RF_HA_TEXT_GROUP, 0, 0, 0, txt, sizeof(txt)) == 1 &&
+          count_text(1, RF_HA_TEXT_AREA) == 1, "plugin: group and area only for the lamp");
+    CHECK(ha_text(1, RF_HA_TEXT_RANGE, 1, 1, 0, txt, sizeof(txt)) == 1 && strcmp(txt, "16 30 0.5 \xc2\xb0""C") == 0 &&
+          count_text(1, RF_HA_TEXT_RANGE) == 1, "plugin: the range of the temperature, none for a percentage");
+    CHECK(ha_text(1, RF_HA_TEXT_OPTION, 1, 2, 1, txt, sizeof(txt)) == 1 && strcmp(txt, "Cool") == 0 &&
+          ha_text(1, RF_HA_TEXT_OPTION, 4, 1, 0, txt, sizeof(txt)) == 1 && strcmp(txt, "Auto") == 0,
+          "plugin: the options of its selects");
+    g_remote_versions[0].caps |= RF_CAP_UI_STATE;
+    push_again();
+    CHECK(row_shows_state("\t2\tPowerOn\n") && row_shows_state("\t2\tOdd\n") && !row_shows_state("\tTemperature\n") &&
+          !row_shows_state("\tMode\n"), "plugin: its plain buttons keep their state mark, its sliders and selects have none");
+    g_remote_versions[0].caps = was_caps | RF_CAP_PLUGIN_CONTROLS;
+    push_again();
+
+    /* the page the remote holds, and a manifest that changes without a change of devices.json */
+    rf_ha_bridge_set(0);
+    CHECK(value_frame("3", 1, RF_HA_KIND_SLIDER, 500, "Brightness") == RF_HA_VALUE_NO_BRIDGE && s_cmds == 0,
+          "plugin: without the bridge the lamp takes no value");
+    CHECK(value_frame("2", 2, RF_HA_KIND_SELECT, 1, "Mode") == RF_HA_VALUE_SENT && strcmp(s_cmd_id, "m") == 0 &&
+          strcmp(s_value, "\"Cool\"") == 0, "plugin: ... a select of a plugin does, by the text of the option");
+    CHECK(every_half_degree_arrives(), "plugin: a slider's thousandths become its own unit, on the nearest step");
+    CHECK(value_frame("2", 1, RF_HA_KIND_SLIDER, 1001, "Temperature") == RF_HA_VALUE_OUT_OF_RANGE && s_cmds == 0,
+          "plugin: more than the whole range is refused");
+    CHECK(value_frame("2", 4, RF_HA_KIND_SLIDER, 256, "Fan") == RF_HA_VALUE_SENT && strcmp(s_value, "26") == 0 &&
+          value_frame("2", 4, RF_HA_KIND_SLIDER, 1000, "Fan") == RF_HA_VALUE_SENT && strcmp(s_value, "100") == 0,
+          "plugin: a percentage goes as 0 to 100");
+    CHECK(s_tr[0] == '\0' && s_plug[0] == '\0', "plugin: its own device names no transport");
+    CHECK(value_frame("5", 1, RF_HA_KIND_SELECT, 0, "Mode") == RF_HA_VALUE_SENT && strcmp(s_value, "\"Auto\"") == 0 &&
+          strcmp(s_tr, "plugin") == 0 && strcmp(s_plug, "ac") == 0,
+          "plugin: a Combined device's select names its plugin, not the infrared command of that name");
+    CHECK(value_frame("5", 0, RF_HA_KIND_SELECT, 0, "Mode") == RF_HA_VALUE_NO_COMMAND && s_cmds == 0,
+          "plugin: ... which takes no value");
+    CHECK(value_frame("1", 0, RF_HA_KIND_SLIDER, 5, "Play") == RF_HA_VALUE_NO_COMMAND && s_cmds == 0,
+          "plugin: a device without a page takes no value");
+    write_file(AC_MANIFEST_FILE, AC_MANIFEST("\"Cool\", \"Auto\", \"Dry\""));
+    CHECK(value_frame("2", 2, RF_HA_KIND_SELECT, 1, "Mode") == RF_HA_VALUE_NO_COMMAND && s_cmds == 0,
+          "plugin: another manifest since the push: refused");
+    push_again();
+    CHECK(value_frame("2", 2, RF_HA_KIND_SELECT, 1, "Mode") == RF_HA_VALUE_SENT && strcmp(s_value, "\"Auto\"") == 0,
+          "plugin: ... until the next push");
+
+    /* screen_buttons: a command of its own, one with a fixed value, another device's, the two of one name */
+    write_file("/data/harmony/remote_slot1_map.json",
+               "{\"activities\": {}, \"devices\": {\"2\": {\"screen_buttons\": ["
+               "{\"label\": \"Warmth\", \"command\": \"Temperature\"},"
+               "{\"label\": \"22\", \"deviceId\": \"2\", \"command\": \"Temperature\", \"value\": 22},"
+               "{\"label\": \"TV\", \"deviceId\": \"1\", \"command\": \"Play\"}]},"
+               "\"5\": {\"screen_buttons\": ["
+               "{\"label\": \"A\", \"deviceId\": \"5\", \"command\": \"Mode\", \"transport\": \"ir\"},"
+               "{\"label\": \"B\", \"deviceId\": \"5\", \"command\": \"Mode\", \"transport\": \"plugin\", \"plugin\": \"ac\"}]}}}");
+    push_again();
+    ac = page_of(1, 1);
+    both = page_of(1, 3);
+    CHECK(ac && ac->p[1] == (RF_HA_DEV_OWN_ORDER | RF_HA_DEV_PLUGIN) && ac->p[2] == 3 && kind_at(ac, 0) == RF_HA_KIND_SLIDER &&
+          kind_at(ac, 1) == RF_HA_KIND_BUTTON && kind_at(ac, 2) == RF_HA_KIND_BUTTON && fields_of(ac) == RF_HA_FIELD_LEVEL,
+          "plugin: screen_buttons: a slider; a fixed value and another device's command are buttons");
+    CHECK(both && kind_at(both, 0) == RF_HA_KIND_BUTTON && kind_at(both, 1) == RF_HA_KIND_SELECT,
+          "plugin: screen_buttons: the transport tells the two commands of one name apart");
+
+    unlink(AC_MANIFEST_FILE);
+    push_again();
+    CHECK(count_type(1, RF_MSG_HA_DEVICE) == 1 && page_of(1, 1) == NULL, "plugin: plain buttons again without the plugin");
+    g_remote_versions[0].caps = was_caps;
+    g_remote_versions[0].caps9 = was_caps9;
+}
+
+/* ---- the states of plugin devices ---- */
+
+static int s_live_sv[2];
+static pthread_t s_live_thread;
+
+/* The remotes' radio outside a push, until radio_stop() */
+static void radio_start(void) {
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, s_live_sv) != 0) { perror("socketpair"); exit(1); }
+    memset(s_frame_count, 0, sizeof(s_frame_count));
+    s_stop = 0;
+    g_rf_fd = s_live_sv[0];
+    s_radio_fd = s_live_sv[1];
+    pthread_create(&s_live_thread, NULL, radio_worker, NULL);
+}
+
+static void radio_stop(void) {
+    s_stop = 1;
+    shutdown(s_live_sv[0], SHUT_RDWR);
+    pthread_join(s_live_thread, NULL);
+    close(s_live_sv[0]);
+    close(s_live_sv[1]);
+    g_rf_fd = -1;
+}
+
+/* The latest state the slot got of a device with a one-digit id, NULL for none */
+static const frame_t *last_state(int slot, char id) {
+    const frame_t *found = NULL, *h;
+    for (int i = 0; (h = nth_type(slot, RF_MSG_HA_STATE, i)) != NULL; i++)
+        if (h->p[0] == id && !h->p[1]) found = h;
+    return found;
+}
+
+/* Waits up to 2 s for one state more than before to slot 1, then a little for one too many */
+static int one_more_state(int before) {
+    wait_frames(RF_MSG_HA_STATE, before + 1);
+    usleep(100000);
+    return count_type(1, RF_MSG_HA_STATE) == before + 1;
+}
+
+#define ST_AC(more) "{\"device\":\"2\",\"source\":\"plugin\",\"available\":true,\"power\":\"unknown\",\"level\":0.393," \
+                    "\"volume\":0.5,\"mode\":\"Cool\"" more "}"
+#define ST_LAMP "{\"device\":\"3\",\"source\":\"ha\",\"available\":true,\"power\":\"on\",\"level\":0.5}"
+#define ST_TV "{\"device\":\"1\",\"source\":\"plugin\",\"available\":true,\"power\":\"on\",\"volume\":0.1}"
+
+static void test_plugin_states(void) {
+    const uint32_t was_caps[2] = { g_remote_versions[0].caps, g_remote_versions[1].caps };
+    const uint8_t was_caps9[2] = { g_remote_versions[0].caps9, g_remote_versions[1].caps9 };
+    /* slot 2: a remote from before the pages of plugins */
+    for (int i = 0; i < 2; i++) {
+        g_remote_versions[i].caps |= RF_CAP_HA_DEVICES;
+        g_remote_versions[i].caps9 |= RF_CAP9_HA_CLIMATE;
+    }
+    g_remote_versions[0].caps |= RF_CAP_PLUGIN_CONTROLS;
+    g_remote_versions[1].caps &= ~(uint32_t)RF_CAP_PLUGIN_CONTROLS;
+    write_plugin_devices();
+    write_file("/data/harmony/remote_slot1_map.json", "{\"activities\": {}}");
+    write_file(AC_MANIFEST_FILE, AC_MANIFEST("\"Auto\", \"Cool\""));
+    s_daemon_bridge = 1;
+    s_daemon_states = NO_STATES;
+    push_again();
+
+    /* hub_rf starts again: hub_daemon's list */
+    radio_start();
+    rf_ha_reset();
+    s_daemon_states = "{\"ok\":true,\"devices\":[" ST_TV "," ST_AC(",\"assumed\":true") "," ST_LAMP "]}";
+    rf_ha_start();
+    wait_frames(RF_MSG_HA_STATE, 2);
+    usleep(200000);
+    const frame_t *ac = last_state(1, '2');
+    CHECK(count_type(1, RF_MSG_HA_STATE) == 2 && ac && last_state(1, '3') && !last_state(1, '1'),
+          "plugin state: the page's device and the lamp, not a plugin device without a page");
+    CHECK(ac && ac->p[4] == 1 && ac->p[5] == RF_HA_STATE_UNKNOWN && u16(&ac->p[6]) == 393 && u16(&ac->p[8]) == 500 &&
+          ac->p[20] == 1 && ac->p[21] == RF_HA_INPUT_NONE && ac->p[24] == RF_HA_STATE_ASSUMED,
+          "plugin state: level, volume, the index of the mode, assumed");
+    CHECK(last_state(1, '3') && last_state(1, '3')->p[24] == 0, "plugin state: the lamp's is not assumed");
+    CHECK(count_type(2, RF_MSG_HA_STATE) == 1 && last_state(2, '3'), "plugin state: an older remote gets the lamp's only");
+
+    int n = count_type(1, RF_MSG_HA_STATE);
+    CHECK(post_states("[" ST_AC("") "]") == 1 && one_more_state(n) && last_state(1, '2')->p[24] == 0 &&
+          u16(&last_state(1, '2')->p[6]) == 393, "plugin state: confirmed now, the same values: it goes");
+    CHECK(post_states("[" ST_AC("") "]") == 0, "plugin state: the same again: nothing changed");
+
+    /* another range and other options in the manifest, devices.json as it was */
+    rf_ha_tick(); /* the first look at the files after the start */
+    usleep(200000);
+    n = count_type(1, RF_MSG_HA_STATE);
+    write_file(AC_MANIFEST_FILE, AC_MANIFEST("\"Cool\", \"Auto\", \"Dry\""));
+    rf_ha_tick();
+    CHECK(one_more_state(n) && u16(&last_state(1, '2')->p[6]) == RF_HA_LEVEL_NONE && last_state(1, '2')->p[20] == RF_HA_INPUT_NONE &&
+          u16(&last_state(1, '2')->p[8]) == 500, "plugin state: another manifest since the push: no target, no mode");
+    write_file(AC_MANIFEST_FILE, AC_MANIFEST("\"Auto\", \"Cool\""));
+    rf_ha_tick();
+    CHECK(one_more_state(n + 1) && u16(&last_state(1, '2')->p[6]) == 393 && last_state(1, '2')->p[20] == 1,
+          "plugin state: ... and back with the page the remote holds");
+
+    /* the remote still reads the level as degrees when the manifest has no range any more */
+    static const char *const k_no_range[] = {
+        AC_MANIFEST_WITH("{\"name\": \"Temperature\", \"kind\": \"slider\"},", "\"Auto\", \"Cool\""),
+        AC_MANIFEST_WITH("", "\"Auto\", \"Cool\""),
+        "{\"id\": \"ac\", \"version\": \"2\", \"device_definition\": {\"default_commands\": []}}",
+    };
+    static const char *const k_no_range_name[] = {
+        "plugin state: the slider is a percentage since the push: no target",
+        "plugin state: the slider is gone since the push: no target",
+        "plugin state: no slider and no select since the push: no target",
+    };
+    for (int i = 0; i < 3; i++) {
+        n = count_type(1, RF_MSG_HA_STATE);
+        write_file(AC_MANIFEST_FILE, k_no_range[i]);
+        rf_ha_tick();
+        CHECK(one_more_state(n) && u16(&last_state(1, '2')->p[6]) == RF_HA_LEVEL_NONE, k_no_range_name[i]);
+        write_file(AC_MANIFEST_FILE, AC_MANIFEST("\"Auto\", \"Cool\""));
+        rf_ha_tick();
+        CHECK(one_more_state(n + 1) && u16(&last_state(1, '2')->p[6]) == 393, "plugin state: ... and back");
+    }
+    /* the same for a device that reports nothing but the level */
+    n = count_type(1, RF_MSG_HA_STATE);
+    post_states("[{\"device\":\"2\",\"source\":\"plugin\",\"available\":true,\"power\":\"unknown\",\"level\":0.393}]");
+    CHECK(one_more_state(n) && u16(&last_state(1, '2')->p[6]) == 393, "plugin state: only a level");
+    write_file(AC_MANIFEST_FILE, k_no_range[0]);
+    rf_ha_tick();
+    CHECK(one_more_state(n + 1) && u16(&last_state(1, '2')->p[6]) == RF_HA_LEVEL_NONE,
+          "plugin state: ... of a slider that is a percentage since the push: no target");
+    write_file(AC_MANIFEST_FILE, AC_MANIFEST("\"Auto\", \"Cool\""));
+    rf_ha_tick();
+    one_more_state(n + 2);
+
+    /* no report for 90 s (hub_daemon) */
+    n = count_type(1, RF_MSG_HA_STATE);
+    post_states("[{\"device\":\"2\",\"source\":\"plugin\",\"available\":false,\"power\":\"unknown\",\"level\":null,\"mode\":null}]");
+    CHECK(one_more_state(n) && last_state(1, '2')->p[4] == 0 && u16(&last_state(1, '2')->p[6]) == RF_HA_LEVEL_NONE &&
+          last_state(1, '2')->p[20] == RF_HA_INPUT_NONE && last_state(1, '2')->p[24] == 0, "plugin state: silent: no values");
+    post_states("[" ST_AC(",\"assumed\":true") "]");
+    one_more_state(n + 1);
+
+    /* its state comes from somewhere else now: hub_daemon gives hub_rf no such state */
+    char devs[8192];
+    FILE *f = fopen("/data/harmony/config/devices.json", "r");
+    size_t len = f ? fread(devs, 1, sizeof(devs) - 1, f) : 0;
+    if (f) fclose(f);
+    devs[len] = '\0';
+    char *source = strstr(devs, "\"stateSource\": \"plugin\"");
+    if (source) memcpy(source, "\"stateSource\": \"probe\" ", 23);
+    strcat(devs, " ");
+    write_file("/data/harmony/config/devices.json", devs);
+    n = count_type(1, RF_MSG_HA_STATE);
+    rf_ha_tick();
+    ac = one_more_state(n) ? last_state(1, '2') : NULL;
+    CHECK(source && ac && ac->p[4] == 0 && ac->p[5] == RF_HA_STATE_UNKNOWN && u16(&ac->p[6]) == RF_HA_LEVEL_NONE &&
+          u16(&ac->p[8]) == RF_HA_LEVEL_NONE && ac->p[20] == RF_HA_INPUT_NONE && ac->p[24] == 0,
+          "plugin state: another state source: its last values go");
+    radio_stop();
+
+    /* 64 Home Assistant and 32 other devices: a place for each */
+    rf_ha_reset();
+    char *many = malloc(32768);
+    strcpy(many, "[");
+    for (int i = 0; i < 96; i++)
+        sprintf(many + strlen(many), "%s{\"device\":\"%d\",\"source\":\"%s\",\"available\":true}", i ? "," : "", 100 + i,
+                i < 64 ? "ha" : "plugin");
+    strcat(many, "]");
+    CHECK(post_states(many) == 96, "plugin state: all 96 devices the Hub can have a state of are kept");
+    free(many);
+    usleep(200000);
+
+    /* a remote with pages of plugin devices only: nothing about the bridge */
+    rf_ha_reset();
+    s_daemon_states = "{\"ok\":true,\"devices\":[" ST_AC("") "]}";
+    write_file("/data/harmony/config/devices.json",
+               "{\"devices\": [{\"id\": \"2\", \"name\": \"AC\", \"type\": \"plugin:ac\", \"stateSource\": \"plugin\","
+               " \"commands\": [{\"name\": \"Temperature\"}, {\"name\": \"Mode\"}]}]}");
+    push_again();
+    CHECK(count_type(1, RF_MSG_HA_DEVICE) == 1 && count_type(1, RF_MSG_HA_BRIDGE) == 0 && last_state(1, '2') &&
+          last_state(1, '2')->p[20] == 1, "plugin only: the push ends with its state, without the bridge");
+    radio_start();
+    s_icon_syncs = 0;
+    write_file("/data/harmony/config/ha_icons.json", "{\"homeassistant\": \"mine.png\"}");
+    rf_ha_icons_changed();
+    rf_ha_bridge_set(0);
+    rf_ha_heard(1);
+    post_states("[" ST_AC(",\"assumed\":true") "]");
+    CHECK(one_more_state(0) && count_type(1, RF_MSG_HA_BRIDGE) == 0 && s_icon_syncs == 0,
+          "plugin only: the bridge leaves, an icon is chosen: only the state goes");
+    radio_stop();
+
+    unlink("/data/harmony/config/ha_icons.json");
+    unlink(AC_MANIFEST_FILE);
+    s_daemon_states = NO_STATES;
+    for (int i = 0; i < 2; i++) {
+        g_remote_versions[i].caps = was_caps[i];
+        g_remote_versions[i].caps9 = was_caps9[i];
+    }
 }
 
 int main(void) {
@@ -1244,6 +1746,10 @@ int main(void) {
               count_text(1, RF_HA_TEXT_GROUP) == 24, "budget: too many ranges: none, and the targets are 0xF");
         g_remote_versions[0].caps9 = was;
     }
+
+    test_plugin_pages();
+    test_plugin_states();
+    test_plugin_budget();
 
     if (s_fail)
         for (int i = 0; i < s_frame_count[1]; i++)

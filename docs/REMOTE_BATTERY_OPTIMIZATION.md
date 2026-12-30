@@ -19,7 +19,7 @@ minutes, or never. On the cradle, on USB or while charging the remote never susp
 | **LCD & Backlight** (`ap3156_backlight`) | ~120 - 180 mA | 0 mA | 0 mA | `FB_BLANK_POWERDOWN` (`val=4`) + PWM backlight to 0, unless the Clean Wake setting is on (section 1). |
 | **Touchscreen** (Synaptics Clearpad) | ~11 mA | in its own doze (not measured) | in its own doze (not measured) | Left to the kernel's `clearpad` driver, which never puts it into sleep mode (section 2). |
 | **Buttons LED** (`tps6507x:white`) | ~35 mA | 0 mA | 0 mA | Off when the screen blanks. With the screen on: OFF never, ON always, NIGHT (the default) only inside the night window. |
-| **Accelerometer / Gyro** (`i2c-1/1-0019`) | ~15 mA | ~4.0 mA (1-5 Hz) | 0 mA (0 Hz) | Interrupt only (INT1) while the screen is off; 0 I2C bus transactions. |
+| **Accelerometer / Gyro** (`i2c-1/1-0019`) | ~15 mA | ~4.0 mA (1-5 Hz) | runs on at 25 Hz with Tilt / Pickup Wake on (not measured), else off | Interrupt only (INT1) while the screen is off; 0 I2C bus transactions. |
 | **CC2544 2.4GHz RF** (`/dev/rfspi`) | ~18 - 24 mA | < 0.5 mA | < 0.5 mA | Radio idle in PM2 sleep; wakes on button event. |
 | **ARM926EJ-S SoC** (TI DaVinci DM365) | ~80 mA | ~12 mA | ~8 mA | `select()` sleeps up to 30s. The standby figures were measured with the processor stepped down to 96 MHz; that step is gone (it could stop the remote dead, see REMOTE.md), so awake with the screen off it now draws more. |
 
@@ -61,14 +61,14 @@ Older builds wrote the controller's registers over raw I2C (`/dev/i2c-1`, addres
 The ST LIS3DH 3-axis accelerometer provides lift-to-wake functionality. In `remote_ui`, motion wake is entirely **event-driven via hardware interrupt**:
 
 1. **Light Standby** (screen off, before the suspend):
-   - Configures LIS3DH INT1 threshold (`int1_threshold=5`, `int1_duration=1`) at start.
+   - Configures LIS3DH INT1 threshold (`int1_threshold=10`, `int1_duration=3`) at start.
    - Motion assertions route directly to Linux GPIO IRQ 108 (`/dev/input/event1`).
-   - Main event thread `select()` multiplexes `/dev/input/event1` with physical buttons whenever the screen is off, Tilt / Pickup Wake is on and the remote is off the cradle.
+   - Main event thread `select()` multiplexes `/dev/input/event1` with physical buttons whenever the screen is off, Tilt / Pickup Wake is on and the remote is neither on the cradle nor on a wall charger.
    - **Zero I2C bus transactions** while stationary (eliminates 18,000 I2C reads/hour, saving ~4.0 mA).
-   - Instantaneous wake on pickup when acceleration exceeds threshold.
+   - Wake on pickup when acceleration exceeds the threshold. Motion in the first 2 s after the blank is ignored: it is the remote being put down.
 2. **Deep Standby** (suspend to RAM, on battery):
-   - The processor sleeps; motion does not wake it.
-   - **Wake Triggers**: any physical keypad button, cradle or USB power, and the hourly MSP430 alarm.
+   - The processor sleeps; motion wakes it when Tilt / Pickup Wake is on, as on the stock firmware.
+   - **Wake Triggers**: any physical keypad button, motion, cradle or USB power, and the hourly MSP430 alarm.
 
 ---
 
@@ -87,9 +87,9 @@ The remote's UI and input dispatch thread runs an event-driven `select()` loop m
 
 | Standby State | Duration | Wake Triggers | Active Sensors |
 | :--- | :--- | :--- | :--- |
-| **Docked / Charging** | Unlimited | • **Dock Connect / Disconnect** (cradle ↔ battery transition)<br>• **Any Physical Button**<br>• **A touch or a capacitive key** (when enabled)<br>• **The Hub** over RF | TPS6507x PMIC (AC powered, no battery drain); motion is not watched while powered |
-| **Light Standby** | From the blank until deep standby starts | • **Motion / Pickup** (LIS3DH INT1 hardware IRQ)<br>• **Any Physical Button**<br>• **A touch or a capacitive key** (when enabled)<br>• **The Hub** over RF | LIS3DH INT1 (Hardware IRQ only, 0 I2C reads) |
-| **Deep Standby** | Suspend to RAM on battery (at once by default) | • **Any Physical Button** (Power, Activities, Devices, OK, Vol, etc.)<br>• **Placing on Dock** (cradle connect)<br>• **The hourly MSP430 alarm** (reports, then suspends again) | None (Hardware IRQ only) |
+| **Docked / Charging** | Unlimited | • **Dock Connect / Disconnect** (cradle ↔ battery transition)<br>• **Any Physical Button**<br>• **A touch or a capacitive key** (when enabled)<br>• **The Hub** over RF | TPS6507x PMIC (AC powered, no battery drain); motion is not watched on the cradle or a wall charger, but is on a computer's USB port |
+| **Light Standby** | From the blank until deep standby starts | • **Motion / Pickup** (LIS3DH INT1 hardware IRQ), after the first 2 s<br>• **Any Physical Button**<br>• **A touch or a capacitive key** (when enabled)<br>• **The Hub** over RF | LIS3DH INT1 (Hardware IRQ only, 0 I2C reads) |
+| **Deep Standby** | Suspend to RAM on battery (at once by default) | • **Any Physical Button** (Power, Activities, Devices, OK, Vol, etc.)<br>• **Motion / Pickup** (when Tilt / Pickup Wake is on)<br>• **Placing on Dock** (cradle connect)<br>• **The hourly MSP430 alarm** (reports, then suspends again) | LIS3DH at 25 Hz with Tilt / Pickup Wake on (hardware IRQ only) |
 
 *Note: In light standby a touch on the glass wakes the screen when touch is enabled in Settings. A suspended remote (deep standby) does not wake on touch.*
 

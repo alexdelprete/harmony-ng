@@ -7,7 +7,6 @@
 #include "remote_present.h"
 
 char g_timezone_str[64] = "UTC0";
-uint8_t g_remote_skin_id = 0;   /* render_load() sets it from --skin */
 time_t g_host_wall_time = 0;
 
 time_t ui_wall_time(void) { return g_host_wall_time ? g_host_wall_time : time(NULL); }
@@ -22,6 +21,7 @@ bool fb_can_animate(void) { return false; }
 bool frame_timing_enabled(void) { return false; }
 void frame_timing_record(const frame_timing_t *t) { (void)t; }
 void set_backlight_level(int level) { (void)level; }
+void update_btn_backlight(bool screen_on) { (void)screen_on; }
 void trigger_manual_suspend_to_ram(void) {}
 void remote_hardware_cleanup(void) {}
 void init_gyro_interrupt(void) {}
@@ -78,5 +78,7 @@ void rf_query_device_info(void) {}
 void rf_start_pairing(void) {}
 void rf_stop_pairing(void) {}
 void rf_unpair(void) {}
+void rf_unpair_ask_hub(void) {}
+bool rf_unpair_allowed(void) { return true; }
 void send_remote_config_backup_rf(void) {}
 void send_version_report_rf(void) {}

@@ -834,7 +834,7 @@ static int run_mfg(int argc, char **argv) {
  * Exit code: 0 installed; 3 refused or failed before anything was written; 4 refused, nothing
  * written: an earlier install was cut (0x10000 is erased or holds U-Boot-NG, the kernel it read
  * is gone: running it again cannot finish it); 1 failed after U-Boot-NG was written (the kernel may
- * be incomplete: the Hub starts fastboot, flash it over USB) or while it was written (serial
+ * be incomplete: the Hub starts fastboot, flash it over USB or, a Pro 2400, the network) or while it was written (serial
  * recovery); 2 usage. Each write step is tried UBOOTNG_TRIES times before it fails.
  * ========================================================================= */
 /* sysfs, or under TEST_HARNESS a stand-in tree (HUB_UTIL_TEST_ROOT/sys/...) */
@@ -984,14 +984,6 @@ static int run_ubootng_install(int argc, char **argv) {
     }
     ulen = ubootng_uimage_len(ung, ulen);
 
-    /* U-Boot-NG is built for the Harmony Hub (AR9330) only: never on a Hub Pro 2400 */
-    uint8_t skin;
-    if (mfg_read_skin(NULL, &skin) == 0 && skin == 115) {
-        fprintf(stderr, "ubootng-install: this is a Hub Pro 2400 (skin 115); U-Boot-NG is for the Harmony Hub "
-                "only (nothing written)\n");
-        goto out;
-    }
-
     /* installed already: a newer U-Boot-NG over the old one, nothing else changes */
     int ngp = mtd_by_name("u-boot-ng");
     if (ngp >= 0) {
@@ -1067,7 +1059,8 @@ static int run_ubootng_install(int argc, char **argv) {
                 hdr[0] == 0xFF ? "The Hub does not start without the serial console: restore it from there "
                                  "(docs/OFFLINE_UNBRICK_AND_ROOT_GUIDE.md)"
                                : "Restart the Hub: U-Boot-NG finds no kernel and starts fastboot (amber); "
-                                 "flash the kernel and root over USB (the installer app's repair)");
+                                 "flash the kernel and root over USB, or a Pro 2400 over the network "
+                                 "(the installer app's repair)");
         rc = 4;
         goto out;
     }
@@ -1179,7 +1172,8 @@ static int run_ubootng_install(int argc, char **argv) {
     } else if (wr == -3) {
         fprintf(stderr, "ubootng-install: U-Boot-NG is written, the kernel is not (%d tries: %s). Do not run "
                         "it again. Restart the Hub: U-Boot-NG finds no kernel and starts fastboot (amber); "
-                        "flash the kernel and root over USB (the installer app's repair)\n", UBOOTNG_TRIES, err);
+                        "flash the kernel and root over USB, or a Pro 2400 over the network (the installer app's "
+                        "repair)\n", UBOOTNG_TRIES, err);
         rc = 1;
     } else {
         printf("ubootng-install: done, %d blocks rewritten and verified. Restart the Hub "
@@ -1237,6 +1231,69 @@ static int run_uimage_name(int argc, char **argv) {
     return 0;
 }
 
+/*
+ * Subcommand: fastboot-password set|clear|status
+ * The password U-Boot-NG asks for in fastboot over the network (never over USB), in "u-boot-env"
+ * (ubootng.h). "set" reads it as one line from stdin, so it is in no process list or shell history.
+ */
+static int run_fastboot_password(int argc, char **argv) {
+    const char *what = argc == 2 ? argv[1] : "";
+    int set = strcmp(what, "set") == 0, clear = strcmp(what, "clear") == 0;
+    if (!set && !clear && strcmp(what, "status") != 0) {
+        fprintf(stderr, "usage: hub_util fastboot-password set|clear|status   (set reads the password from stdin)\n");
+        return 2;
+    }
+    int n = mtd_by_name("u-boot-env"), written, rc;
+    uint8_t rec[UBOOTNG_PASSWORD_REC];
+    uint32_t size;
+    char err[160];
+    if (n < 0) {
+        fprintf(stderr, "fastboot-password: U-Boot-NG is not installed\n");
+        return 1;
+    }
+    if (!set && !clear) {
+        if (mtd_read_at(n, 0, rec, sizeof(rec), &size) != 0) {
+            fprintf(stderr, "fastboot-password: cannot read u-boot-env\n");
+            return 1;
+        }
+        printf("%s\n", ubootng_password_set(rec) ? "set" : "not set");
+        return 0;
+    }
+    memset(rec, 0xFF, sizeof(rec));   /* clear: the block as after an erase */
+    if (set) {
+        char line[UBOOTNG_PASSWORD_MAX + 3];   /* one character too many must show */
+        uint8_t salt[16];
+        FILE *f = fopen("/dev/urandom", "rb");
+        size_t got = f ? fread(salt, 1, sizeof(salt), f) : 0;
+        if (f) fclose(f);
+        if (got != sizeof(salt)) {
+            fprintf(stderr, "fastboot-password: no random numbers\n");
+            return 1;
+        }
+        if (!fgets(line, sizeof(line), stdin)) line[0] = '\0';
+        line[strcspn(line, "\r\n")] = '\0';
+        if (ubootng_password_record(line, salt, rec) != 0) {
+            fprintf(stderr, "fastboot-password: %u to %u visible ASCII characters, no spaces (nothing written)\n",
+                    UBOOTNG_PASSWORD_MIN, UBOOTNG_PASSWORD_MAX);
+            return 2;
+        }
+    }
+    struct flash_part part = { .fd = -1 };
+    if (open_part(n, 0, &part) != 0) {
+        if (part.fd >= 0) close(part.fd);
+        return 1;
+    }
+    rc = flash_write_image(&part, 1, &flash_mtd_ops, rec, sizeof(rec), &written, err, sizeof(err));
+    close(part.fd);
+    if (rc != 0) {
+        fprintf(stderr, "fastboot-password: %s\n", err);
+        return 1;
+    }
+    printf("fastboot-password: %s\n", set ? "set; an older U-Boot-NG ignores it (hub_util ubootng-install updates it)"
+                                          : "cleared");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     const char *name = get_progname(argv[0]);
 
@@ -1261,6 +1318,8 @@ int main(int argc, char **argv) {
             return run_restore(argc - 1, argv + 1);
         if (strcmp(cmd, "ubootng-install") == 0)
             return run_ubootng_install(argc - 1, argv + 1);
+        if (strcmp(cmd, "fastboot-password") == 0)
+            return run_fastboot_password(argc - 1, argv + 1);
 #ifdef TEST_HARNESS
         if (strcmp(cmd, "test-remount-ro") == 0)
             return restore_remount_ro() == 0 ? 0 : 1;
@@ -1286,6 +1345,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "  flash-image   Write a kernel uImage to the kernel partitions\n");
     fprintf(stderr, "  restore       Write the stock system back from a migration backup (Linux 6.18)\n");
     fprintf(stderr, "  ubootng-install  Install U-Boot-NG, the USB recovery bootloader (Linux 6.18)\n");
+    fprintf(stderr, "  fastboot-password  Set or clear the password for U-Boot-NG on the network\n");
     fprintf(stderr, "  mfg skin      Print the factory skin number (115 = Hub Pro 2400)\n");
     fprintf(stderr, "  uimage-name   Print the uImage name at the start of a file or partition\n");
     fprintf(stderr, "  usbhid        Relay the USB HID gadget to hub_util usbwifi (Linux 6.18)\n");

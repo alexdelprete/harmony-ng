@@ -81,11 +81,9 @@ Open the web app at `http://<YOUR_HUB_IP>:8089` and go to **Settings**, **Networ
 - **Ethernet**: the port or USB adapter, whether a cable is in, and its address.
 - **Wi-Fi**: `Connected to <SSID>` with the address, or `Not connected`.
 
-The legacy web UI (`http://<YOUR_HUB_IP>:8089/index.html`) shows the same in its **Network** view.
-
 ### Configuring IP Assignment (DHCP vs. Static IP)
 
-You can configure IP assignment in the web app under **Settings**, **Network**, **Ethernet and IP address** (**Network Configuration** in the legacy web UI)
+You can configure IP assignment in the web app under **Settings**, **Network**, **Ethernet and IP address**
 
 The settings are stored on the Hub in `/data/harmony/ethernet.conf`, one `KEY=value` per line: `ETH_ENABLED` (`1` or `0`; with `0` the USB port stays in device mode), `ETH_FALLBACK_WIFI` (`1` or `0`; with `0` a lost Ethernet link does not move the address to Wi-Fi), `ETH_MODE` (`dhcp` or `static`), `ETH_IP`, `ETH_NETMASK`, `ETH_GATEWAY` and `ETH_DNS` (one or several servers, separated by commas or spaces), and `USB_WIFI_SETUP` (`1` or `0`, Wi-Fi setup over USB, section 5). Without the file the Hub uses Ethernet with DHCP, falls back to Wi-Fi, and offers the USB setup.
 
@@ -160,8 +158,7 @@ failed boots) and after a hardware factory reset on Linux 6.18.
 Like the stock firmware, the Hub answers any computer on its USB port without a login: it can
 read the network name and address and set another network (each failed attempt takes the Hub off
 Wi-Fi for about 12 s). To turn the USB setup off, clear the "Wi-Fi setup over USB" switch in
-the web UI (Network page; in the legacy web UI it sits in the Ethernet & IP settings and is
-saved with them), send `"usb_wifi_setup": false` with `POST /api/ethernet-save` (API.md 8.3),
+the web app (Network page), send `"usb_wifi_setup": false` with `POST /api/ethernet-save` (API.md 8.3),
 or put `USB_WIFI_SETUP=0` in
 `/data/harmony/ethernet.conf`. Requests are then refused at once; from the next start of the Hub
 services or boot `hub_usbwifi` is not started and the boot does not wait for a computer (so

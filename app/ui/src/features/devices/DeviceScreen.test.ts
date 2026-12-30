@@ -431,7 +431,7 @@ describe('DeviceScreen', () => {
     ).toEqual(['PowerOn', 'PowerOff']);
 
     await userEvent.type(screen.getByRole('searchbox'), 'x');
-    expect(screen.getByText('No command matches "powerx".')).toBeTruthy();
+    expect(screen.getByText('No command matches “powerx”.')).toBeTruthy();
   });
 
   it('starts the next device afresh when the screen stays for another id', async () => {
@@ -585,7 +585,7 @@ describe('DeviceScreen', () => {
       expect(rows.map((row) => row.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
         'PowerOn IR',
         'Home Repeatable (repeat while held) Bluetooth',
-        'Movie 2 steps Macro',
+        'Movie 2 steps Sequence',
       ]);
     });
 

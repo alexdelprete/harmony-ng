@@ -46,7 +46,8 @@ static struct {
     ui_view_t return_view; /* the view the screen opened over, shown again when it closes */
 } s_sleep;
 
-/* ui_sleep_on_status runs on the RF thread, everything else on the UI thread */
+/* ui_sleep_on_status runs on the RF thread, and so can ui_sleep_close (an app the Hub opens), everything else on
+ * the UI thread */
 static pthread_mutex_t s_sleep_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* The end of the timer on the Hub in wall-clock seconds, 0 when none runs: the status bar icon.

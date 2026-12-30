@@ -3,9 +3,10 @@
  * (remote_slots.h), the size the Hub's API serves, saves and restores. It loaded up to 500000
  * bytes, so a restored map the API answered as empty still worked on the remote. Its log says
  * "Loaded" only for a map it loaded, and why it did not load one (too large, not JSON), once per file.
+ * And the devices and activities up to the largest size any Hub saves (CONFIG_FILE_MAX_BYTES_LARGE):
+ * it stopped at 2 MB.
  *
- * The map is a private file: fopen() is wrapped (-Wl,--wrap=fopen) and redirected for
- * remote_slot1_map.json.
+ * The files are private: fopen() is wrapped (-Wl,--wrap=fopen) and redirected.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +32,8 @@ static char s_map_path[128];
 FILE *__real_fopen(const char *path, const char *mode);
 FILE *__wrap_fopen(const char *path, const char *mode) {
     if (path && strcmp(path, "/data/harmony/remote_slot1_map.json") == 0) return __real_fopen(s_map_path, mode);
+    if (path && (strcmp(path, "/data/harmony/config/devices.json") == 0 ||
+                 strcmp(path, "/data/harmony/config/activities.json") == 0)) return __real_fopen(s_map_path, mode);
     if (path && strncmp(path, "/data/", 6) == 0) return NULL;
     return __real_fopen(path, mode);
 }
@@ -99,6 +102,12 @@ int main(void) {
     check("a map one byte under the limit is loaded", REMOTE_MAP_FILE_MAX - 1, 1);
     check("a map at the limit is not (the API does not serve it)", REMOTE_MAP_FILE_MAX, 0);
     check("nor one between the limit and the old 500000", 400000, 0);
+
+    write_map(CONFIG_FILE_MAX_BYTES_LARGE);
+    int config_loaded = rf_get_devices_cache() != NULL && rf_get_activities_cache() != NULL;
+    printf("[%s] devices.json and activities.json of %d bytes are loaded\n", config_loaded ? "+" : "-",
+           CONFIG_FILE_MAX_BYTES_LARGE);
+    if (!config_loaded) failures++;
 
     /* a map under the limit that is not JSON: not loaded, said once, and why */
     FILE *bf = __real_fopen(s_map_path, "w");

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "bt_identity.h"
+#include "../harmony_limits.h"
 #include "../bt_identity_fields.h"
 
 #include <ctype.h>
@@ -76,7 +77,7 @@ static void read_devices_file(void) {
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if (sz <= 0 || sz > 1000000) {
+    if (sz <= 0 || (size_t)sz > harmony_effective_config_max()) {
         fclose(f);
         return;
     }

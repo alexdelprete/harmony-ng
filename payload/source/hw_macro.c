@@ -34,10 +34,11 @@ typedef struct {
 
 typedef struct {
     int active;
+    int is_global;
     uint32_t gen;
     macro_caller_t caller;
     char device_id[64];
-    char macro_id[32];
+    char macro_id[64];
     int step_count;
     int step_idx;
     int waiting_delay;
@@ -150,28 +151,19 @@ int hw_macro_parse_steps(const cJSON *macro_cmd, hw_macro_step_t *out, int max) 
     return count;
 }
 
-int hw_macro_start(const char *device_id, const cJSON *macro_cmd) {
-    if (!device_id || !device_id[0] || !macro_cmd || !device_command_is_macro(macro_cmd)) return -1;
-
-    macro_slot_t next;
-    memset(&next, 0, sizeof(next));
-    snprintf(next.device_id, sizeof(next.device_id), "%s", device_id);
-    copy_str_field(macro_cmd, "id", next.macro_id, sizeof(next.macro_id));
-    caller_take(&next.caller);
-    next.step_count = hw_macro_parse_steps(macro_cmd, next.steps, HW_MACRO_MAX_STEPS);
-    if (next.step_count == 0) return -1;
-
+static int hw_macro_enqueue(macro_slot_t *next) {
     hw_hold_t old_hold;
     memset(&old_hold, 0, sizeof(old_hold));
-    macro_caller_t old_caller = next.caller;
+    macro_caller_t old_caller = next->caller;
 
     pthread_mutex_lock(&s_macro_lock);
     int idx = -1;
-    /* Replace an active instance of the same macro, else pick a free slot */
+    /* Replace an active instance of the same macro/global sequence, else pick a free slot */
     for (int i = 0; i < HW_MACRO_MAX_ACTIVE; i++) {
         if (s_slots[i].active &&
-            strcmp(s_slots[i].device_id, next.device_id) == 0 &&
-            next.macro_id[0] && strcmp(s_slots[i].macro_id, next.macro_id) == 0) {
+            s_slots[i].is_global == next->is_global &&
+            strcmp(s_slots[i].device_id, next->device_id) == 0 &&
+            next->macro_id[0] && strcmp(s_slots[i].macro_id, next->macro_id) == 0) {
             idx = i;
             break;
         }
@@ -190,13 +182,69 @@ int hw_macro_start(const char *device_id, const cJSON *macro_cmd) {
         old_caller = s_slots[idx].caller;
     }
     if (s_slots[idx].active) plugin_ipc_forget(s_slots[idx].reply_req_id);
-    next.active = 1;
-    next.gen = s_next_gen++;
-    s_slots[idx] = next;
+    next->active = 1;
+    next->gen = s_next_gen++;
+    s_slots[idx] = *next;
     pthread_mutex_unlock(&s_macro_lock);
 
     if (old_hold.active) hold_release_as(&old_hold, &old_caller);
     return 0;
+}
+
+static int hw_macro_start_steps_ex(const char *macro_id, const char *fallback_device_id,
+                                   const hw_macro_step_t *steps, int step_count, int is_global) {
+    if (!steps || step_count <= 0 || step_count > HW_MACRO_MAX_STEPS) return -1;
+    if (is_global && (!macro_id || !macro_id[0])) return -1;
+
+    macro_slot_t next;
+    memset(&next, 0, sizeof(next));
+    next.is_global = is_global ? 1 : 0;
+    if (fallback_device_id && fallback_device_id[0]) {
+        snprintf(next.device_id, sizeof(next.device_id), "%s", fallback_device_id);
+    }
+    if (macro_id && macro_id[0]) {
+        snprintf(next.macro_id, sizeof(next.macro_id), "%s", macro_id);
+    }
+    caller_take(&next.caller);
+
+    for (int i = 0; i < step_count; i++) {
+        hw_macro_step_t st = steps[i];
+        if (st.is_delay) {
+            if (st.delay_ms > (uint32_t)STEP_DELAY_MAX_MS) st.delay_ms = (uint32_t)STEP_DELAY_MAX_MS;
+        } else {
+            if (!st.device_id[0] && !next.device_id[0]) return -1;
+            if (!st.command_id[0] && !st.command[0]) return -1;
+            if (strcasecmp(st.transport, "macro") == 0) return -1; /* never recurse */
+            st.hold_ms = hw_hold_clamp_ms((int)(st.hold_ms > (uint32_t)HW_HOLD_MAX_MS ? (uint32_t)HW_HOLD_MAX_MS : st.hold_ms));
+            st.stop_on_error = st.stop_on_error ? 1 : 0;
+        }
+        next.steps[i] = st;
+    }
+    next.step_count = step_count;
+    return hw_macro_enqueue(&next);
+}
+
+int hw_macro_start_steps(const char *macro_id, const char *fallback_device_id,
+                         const hw_macro_step_t *steps, int step_count) {
+    return hw_macro_start_steps_ex(macro_id, fallback_device_id, steps, step_count, 0);
+}
+
+int hw_macro_start_global(const char *seq_id, const hw_macro_step_t *steps, int step_count) {
+    return hw_macro_start_steps_ex(seq_id, NULL, steps, step_count, 1);
+}
+
+int hw_macro_start(const char *device_id, const cJSON *macro_cmd) {
+    if (!device_id || !device_id[0] || !macro_cmd || !device_command_is_macro(macro_cmd)) return -1;
+
+    macro_slot_t next;
+    memset(&next, 0, sizeof(next));
+    snprintf(next.device_id, sizeof(next.device_id), "%s", device_id);
+    copy_str_field(macro_cmd, "id", next.macro_id, sizeof(next.macro_id));
+    caller_take(&next.caller);
+    next.step_count = hw_macro_parse_steps(macro_cmd, next.steps, HW_MACRO_MAX_STEPS);
+    if (next.step_count == 0) return -1;
+
+    return hw_macro_enqueue(&next);
 }
 
 /* A command step is out (a held one: released). Under s_macro_lock: the next step, or first the
@@ -213,8 +261,13 @@ static void step_sent(macro_slot_t *sl, uint64_t now) {
 /* Under s_macro_lock: the plugin answered "ok": false to a stopOnError step */
 static void stop_refused(macro_slot_t *sl, const char *reason) {
     sl->active = 0;
-    printf("[!] Macro '%s' of device '%s' stopped at step %d: %s\n", sl->macro_id, sl->device_id,
-           sl->step_idx + 1, reason[0] ? reason : "the plugin refused the command");
+    if (sl->is_global) {
+        printf("[!] Sequence '%s' stopped at step %d: %s\n", sl->macro_id,
+               sl->step_idx + 1, reason[0] ? reason : "the plugin refused the command");
+    } else {
+        printf("[!] Macro '%s' of device '%s' stopped at step %d: %s\n", sl->macro_id, sl->device_id,
+               sl->step_idx + 1, reason[0] ? reason : "the plugin refused the command");
+    }
 }
 
 void hw_macro_tick(void) {
@@ -309,9 +362,14 @@ void hw_macro_tick(void) {
 
             macro_step_t st = sl->steps[sl->step_idx];
             char dev_id[64];
-            snprintf(dev_id, sizeof(dev_id), "%s", sl->device_id);
+            snprintf(dev_id, sizeof(dev_id), "%s", st.device_id[0] ? st.device_id : sl->device_id);
 
             if (st.is_delay) {
+                if (st.delay_ms == 0) {
+                    sl->step_idx++;
+                    pthread_mutex_unlock(&s_macro_lock);
+                    continue;
+                }
                 sl->waiting_delay = 1;
                 sl->wait_until_ms = now + st.delay_ms;
                 pthread_mutex_unlock(&s_macro_lock);
@@ -355,8 +413,13 @@ void hw_macro_tick(void) {
             }
             if (rc != 0 && st.stop_on_error) {
                 sl->active = 0;
-                printf("[!] Macro '%s' of device '%s' stopped at step %d: '%s' not sent (%d)\n", sl->macro_id,
-                       sl->device_id, sl->step_idx + 1, cmd ? cmd : st.command_id, rc);
+                if (sl->is_global) {
+                    printf("[!] Sequence '%s' stopped at step %d: '%s' on '%s' not sent (%d)\n",
+                           sl->macro_id, sl->step_idx + 1, cmd ? cmd : st.command_id, dev_id, rc);
+                } else {
+                    printf("[!] Macro '%s' of device '%s' stopped at step %d: '%s' not sent (%d)\n",
+                           sl->macro_id, sl->device_id, sl->step_idx + 1, cmd ? cmd : st.command_id, rc);
+                }
                 pthread_mutex_unlock(&s_macro_lock);
                 break;
             }
@@ -370,6 +433,17 @@ void hw_macro_tick(void) {
     }
 }
 
+static int slot_uses_device(const macro_slot_t *sl, const char *device_id) {
+    if (!device_id) return 1;
+    if (strcmp(sl->device_id, device_id) == 0) return 1;
+    if (sl->is_global) {
+        for (int j = 0; j < sl->step_count; j++) {
+            if (!sl->steps[j].is_delay && strcmp(sl->steps[j].device_id, device_id) == 0) return 1;
+        }
+    }
+    return 0;
+}
+
 static void hw_macro_cancel_matching(const char *device_id) {
     hw_hold_t holds[HW_MACRO_MAX_ACTIVE];
     macro_caller_t callers[HW_MACRO_MAX_ACTIVE];
@@ -377,8 +451,7 @@ static void hw_macro_cancel_matching(const char *device_id) {
 
     pthread_mutex_lock(&s_macro_lock);
     for (int i = 0; i < HW_MACRO_MAX_ACTIVE; i++) {
-        if (s_slots[i].active &&
-            (!device_id || strcmp(s_slots[i].device_id, device_id) == 0)) {
+        if (s_slots[i].active && slot_uses_device(&s_slots[i], device_id)) {
             if (s_slots[i].hold.active) {
                 callers[nh] = s_slots[i].caller;
                 holds[nh++] = s_slots[i].hold;

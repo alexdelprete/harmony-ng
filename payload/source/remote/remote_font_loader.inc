@@ -68,8 +68,14 @@ static int text_fonts_ready(void) {
     pthread_once(&text_font_once, text_fonts_load);
     return text_font_valid;
 }
+/* Without the font asset an accented letter that text_accented() does not make is drawn as its
+ * plain letter, other characters as '?' */
+static char text_plain_letter(uint32_t cp) {
+    static const char latin1[] = "AAAAAA?CEEEEIIII?NOOOOO?OUUUUY??aaaaaa?ceeeeiiii?nooooo?ouuuuy?y";
+    return cp >= 0xC0 && cp <= 0xFF ? latin1[cp - 0xC0] : '?';
+}
 static const glyph_aa_t *text_external_glyph(uint32_t cp, const font_aa_t **font) {
-    if (!text_fonts_ready()) return &(*font)->glyphs['?' - 32];
+    if (!text_fonts_ready()) return &(*font)->glyphs[text_plain_letter(cp) - 32];
     unsigned h = (*font)->height;
     size_t i = h <= 10 ? 0 : h <= 16 ? 1 : h <= 19 ? 2 : h <= 22 ? 3 : h <= 25 ? 4 : 5;
     *font = &text_fonts[i];

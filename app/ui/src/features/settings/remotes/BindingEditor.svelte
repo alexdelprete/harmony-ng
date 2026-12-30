@@ -12,7 +12,12 @@
   import CommandField from '../../devices/CommandField.svelte';
   import HaValueField from '../../devices/HaValueField.svelte';
   import { firstOffered, haValueSpec, heldWith } from '../../devices/ha-value';
-  import type { Activity, Device, RemoteKeyBinding } from '../../../lib/services/types';
+  import type {
+    Activity,
+    Device,
+    GlobalSequence,
+    RemoteKeyBinding,
+  } from '../../../lib/services/types';
   import {
     buildAction,
     commandsOf,
@@ -35,6 +40,7 @@
   } from './button-map';
   import { hasOwnPress, type NoneAction } from './binding-source';
   import HoldBehaviorCard from './HoldBehaviorCard.svelte';
+  import { appOptions, type RemoteApp } from './remote-apps';
   import { effectiveHoldBehavior } from '../../devices/hold-behavior';
 
   /**
@@ -52,7 +58,10 @@
     screenless: boolean;
     devices: Device[];
     activities: Activity[];
+    sequences?: readonly GlobalSequence[];
     layerNames: string[];
+    /** The apps a key can open, null when the Hub does not say or its keys open none. */
+    apps?: readonly RemoteApp[] | null;
     /**
      * The device whose page the key is on: its keys are given that device's commands only; a
      * binding from elsewhere is shown as it is until it is changed.
@@ -79,7 +88,9 @@
     screenless,
     devices,
     activities,
+    sequences = [],
     layerNames,
+    apps = null,
     fixedDevice,
     anyDevice = false,
     inherited,
@@ -111,7 +122,7 @@
   const noneLabel = $derived.by(() => {
     if (stage === 'short' && pressDefault) return pressDefault;
     if (!overrides || !hasOwnPress(inherited)) return t('remotes.action_none');
-    const binding = summarizeBinding(inherited, { activities, devices });
+    const binding = summarizeBinding(inherited, { activities, devices, sequences, apps });
     return t('remote_map.action_nothing_override', { binding });
   });
   /** A device page's keys are given commands; another action stays in the list while it is set. */
@@ -121,6 +132,9 @@
       { value: 'none', label: noneLabel },
       ...(screenItem ? [] : [{ value: 'event_only', label: t('remotes.action_event_only') }]),
       { value: 'command', label: t('remotes.action_command') },
+      ...(sequences.length > 0 || form.action === 'sequence'
+        ? [{ value: 'sequence', label: t('sequences.action_label') }]
+        : []),
       { value: 'activity_start', label: t('remotes.action_activity_start') },
       { value: 'activity_stop', label: t('remotes.action_activity_stop') },
       ...(screenItem
@@ -130,6 +144,9 @@
             { value: 'sleep_timer', label: t('remotes.action_sleep_timer') },
             { value: 'layer_toggle', label: t('remotes.action_layer_toggle') },
           ]),
+      ...(!screenItem && (apps?.length || form.action === 'open_app')
+        ? [{ value: 'open_app', label: t('remote_map.action_open_app') }]
+        : []),
       ...(form.action === 'script'
         ? [{ value: 'script', label: t('remote_map.action_script') }]
         : []),
@@ -137,7 +154,11 @@
   );
 
   function formAt(of: RemoteKeyBinding, at: StageKey) {
-    const fields = formFor(of, at, devices, activities);
+    const read = formFor(of, at, devices, activities);
+    const fields = {
+      ...read,
+      app: read.action === 'open_app' ? read.app : (apps?.[0]?.id ?? ''),
+    };
     if (fixedDevice === null || stageTarget(of, at)?.command) return fields;
     const first = firstOffered(deviceById(devices, fixedDevice));
     return { ...fields, deviceId: fixedDevice, commandIndex: first < 0 ? '' : String(first) };
@@ -195,6 +216,11 @@
     form[`layer${which}Value`] = '';
   }
   const selectedDevice = $derived(deviceById(devices, form.deviceId) ?? devices[0] ?? null);
+  $effect(() => {
+    if (form.action === 'sequence' && !form.sequenceId && sequences.length > 0) {
+      form.sequenceId = sequences[0]!.id;
+    }
+  });
   const selectedCommand = $derived(
     form.action === 'command' && form.commandIndex !== ''
       ? (commands[Number(form.commandIndex)] ?? null)
@@ -233,7 +259,7 @@
   />
 {/snippet}
 
-<Sheet open title={`${t('remotes.edit_key')}: ${title}`} closeLabel={t('actions.close')} {onclose}>
+<Sheet open title={`${t('remotes.edit_key')} · ${title}`} closeLabel={t('actions.close')} {onclose}>
   <div class="stack">
     <SegmentedTabs
       label={t('remotes.edit_key')}
@@ -279,6 +305,15 @@
           )}
         </p>
       {/if}
+    {:else if form.action === 'sequence'}
+      <SelectField
+        label={t('sequences.pick_label')}
+        bind:value={form.sequenceId}
+        options={sequences.map((seq) => ({
+          value: seq.id,
+          label: seq.name,
+        }))}
+      />
     {:else if form.action === 'activity_start'}
       <SelectField
         label={t('remotes.target_activity')}
@@ -300,6 +335,12 @@
         min={0}
         max={SLEEP_TIMER_MAX_MINUTES}
         bind:value={form.sleepMinutes}
+      />
+    {:else if form.action === 'open_app'}
+      <SelectField
+        label={t('remote_map.start_app')}
+        bind:value={form.app}
+        options={appOptions(apps, form.app)}
       />
     {:else if form.action === 'layer_toggle'}
       <SelectField

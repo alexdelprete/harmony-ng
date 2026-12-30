@@ -11,6 +11,7 @@
  *     reaches its suspend: no suspend.
  *  4. SIGUSR2 only asks for the deep standby; the handler itself suspends nothing.
  *  5. A TIME_SYNC that steps the clock forward does not make the idle timer expire at once.
+ *  7. Motion does not wake the screen in the first 2 s after a blank, and does after that.
  *
  * Run with the mock library and a fresh mock root:
  *   HARMONY_MOCK_DIR=<dir> LD_PRELOAD=libmock_hardware.so ./test_remote_power_paths
@@ -85,6 +86,21 @@ static void put_file(const char *name, const char *text) {
     snprintf(p, sizeof(p), "%s/sysfs/%s", s_mock, name);
     FILE *f = fopen(p, "w");
     if (f) { fputs(text, f); fclose(f); }
+}
+
+/* The number update_btn_backlight() leaves in the LED's brightness file */
+static int led_after_update(bool screen_on) {
+    char p[400];
+    put_file("leds", "7\n");
+    update_btn_backlight(screen_on);
+    snprintf(p, sizeof(p), "%s/sysfs/leds", s_mock);
+    int v = -1;
+    FILE *f = fopen(p, "r");
+    if (f) {
+        if (fscanf(f, "%d", &v) != 1) v = -1;
+        fclose(f);
+    }
+    return v;
 }
 
 static bool suspended(void) {
@@ -284,6 +300,63 @@ int main(void) {
     CHECK(is_usb_hardware_connected(), "unreadable powersource preserves g_usb_connected=true");
     g_usb_connected = false;
     CHECK(!is_usb_hardware_connected(), "unreadable powersource preserves g_usb_connected=false");
+
+    /* 7. Putting the remote down as the screen goes dark does not light it again */
+    bool saved_gyro = g_gyro_enabled;
+    g_gyro_enabled = true;
+    snprintf(g_battery_info.powersource, sizeof(g_battery_info.powersource), "battery");
+    s_last_blank_time_ms = 1;
+    g_screen_on = true;
+    uint64_t before_blank = get_boot_ms();
+    fb_set_blank(true);
+    snprintf(g_battery_info.powersource, sizeof(g_battery_info.powersource), "battery");
+    CHECK(!g_screen_on && s_last_blank_time_ms >= before_blank, "the blank stamps its time");
+    uint64_t blank_ms = s_last_blank_time_ms;
+    CHECK(!remote_motion_wakes_screen(blank_ms), "motion at the blank does not wake the screen");
+    CHECK(!remote_motion_wakes_screen(blank_ms - 1), "nor with a time read just before the blank");
+    CHECK(!remote_motion_wakes_screen(blank_ms + REMOTE_MOTION_SETTLE_MS - 1), "nor just before 2 s");
+    CHECK(remote_motion_wakes_screen(blank_ms + REMOTE_MOTION_SETTLE_MS), "motion 2 s after the blank wakes it");
+    g_gyro_enabled = false;
+    CHECK(!remote_motion_wakes_screen(blank_ms + 60000), "not with Pickup Wake off");
+    g_gyro_enabled = true;
+    snprintf(g_battery_info.powersource, sizeof(g_battery_info.powersource), "cradle");
+    CHECK(!remote_motion_wakes_screen(blank_ms + 60000), "not on the cradle");
+    g_gyro_enabled = saved_gyro;
+
+    /* 8. Key backlight perceptual curve and max_brightness clamping */
+    {
+        char leds_node[400];
+        snprintf(leds_node, sizeof(leds_node), "%s/sysfs/leds_max", s_mock);
+        unlink(leds_node);
+        CHECK(symlink("/nonexistent/max_brightness", leds_node) == 0, "no max_brightness node");
+        CHECK(btn_backlight_raw(-1) == 0 && btn_backlight_raw(0) == 0 &&
+              btn_backlight_raw(1) == 10 && btn_backlight_raw(2) == 22 &&
+              btn_backlight_raw(3) == 40 && btn_backlight_raw(4) == 68 &&
+              btn_backlight_raw(5) == 99 && btn_backlight_raw(9) == 99,
+              "btn_backlight_raw curve matches {0, 10, 22, 40, 68, 99} and clamps out-of-range");
+        unlink(leds_node);
+        put_file("leds_max", "50\n");
+        CHECK(btn_backlight_raw(3) == 40 && btn_backlight_raw(4) == 50 && btn_backlight_raw(5) == 50,
+              "btn_backlight_raw clamps to max_brightness when smaller");
+        put_file("leds_max", "255\n");
+        CHECK(btn_backlight_raw(5) == 99, "btn_backlight_raw caps at curve max 99 when max_brightness is larger");
+        put_file("leds_max", "99\n");
+        CHECK(btn_backlight_raw(1) == 10 && btn_backlight_raw(5) == 99,
+              "btn_backlight_raw preserves full curve when max_brightness is 99");
+        /* what update_btn_backlight() writes to the LED itself */
+        int saved_mode = g_btn_backlight_mode, saved_level = g_btn_backlight_level;
+        g_btn_backlight_mode = 1;
+        g_btn_backlight_level = 2;
+        CHECK(led_after_update(true) == 22, "mode ON, level 2: the LED gets 22");
+        g_btn_backlight_level = 5;
+        CHECK(led_after_update(true) == 99, "mode ON, level 5: the LED gets 99");
+        CHECK(led_after_update(false) == 0, "screen off: the LED goes off");
+        g_btn_backlight_mode = 0;
+        CHECK(led_after_update(true) == 0, "mode OFF: the LED stays off");
+        g_btn_backlight_mode = saved_mode;
+        g_btn_backlight_level = saved_level;
+        unlink(leds_node);
+    }
 
     CHECK(s_system_calls >= 0, "no helper reached the host (system() wrapped)");
     if (s_fail) {

@@ -472,3 +472,8 @@ the apps with the remote's toolchain, packs each plugin, releases it and signs
   activity then opens it once the activity runs, with the same arguments, and closes it as soon as another
   activity or Off starts. It does not open again after the user has closed it or when the remote wakes.
   If the screen is off when the activity is ready, it opens at the next look within 2 minutes.
+- **A key that opens an app.** A key of the remote can open an app (**Open an app** in the button map of
+  the web app, `open_app` in docs/API.md 7.6), also while everything is off. The app starts as from the Apps
+  picker (`HNG_ENTRY=apps`); Back and Home close it as always. Another app that runs is closed
+  first, unless that app takes the key (`keys` in its manifest). A menu, Help, the Sleep Timer screen
+  or the Apps picker that is open closes.

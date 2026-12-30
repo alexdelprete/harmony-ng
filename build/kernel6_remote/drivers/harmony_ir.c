@@ -38,6 +38,7 @@
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/pm.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/uaccess.h>
@@ -418,6 +419,19 @@ static const struct file_operations ir_fops = {
 	.llseek = noop_llseek,
 };
 
+static void harmony_ir_init_hw(struct harmony_ir *ir)
+{
+	/* stock ir_probe: McBSP0 in reset, internal clocks, one 32-bit word per frame, FIFO off */
+	mcbsp_rmw(ir, SPCR_FRST | SPCR_GRST | SPCR_XRST | SPCR_RRST, 0);
+	writel(0xf00, ir->base + PCR);
+	writel(XCR_32BIT, ir->base + XCR);
+	writel(XCR_32BIT, ir->base + RCR);
+	mcbsp_rmw(ir, 0x00300030, 0);	/* RJUST, XINTM 0 */
+	writel(0, ir->base + MCR);
+	writel(1, ir->base + WFIFOCTL);
+	writel(0, ir->base + RFIFOCTL);
+}
+
 static int harmony_ir_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -459,15 +473,7 @@ static int harmony_ir_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_dma;
 
-	/* stock ir_probe: McBSP0 in reset, internal clocks, one 32-bit word per frame, FIFO off */
-	mcbsp_rmw(ir, SPCR_FRST | SPCR_GRST | SPCR_XRST | SPCR_RRST, 0);
-	writel(0xf00, ir->base + PCR);
-	writel(XCR_32BIT, ir->base + XCR);
-	writel(XCR_32BIT, ir->base + RCR);
-	mcbsp_rmw(ir, 0x00300030, 0);	/* RJUST, XINTM 0 */
-	writel(0, ir->base + MCR);
-	writel(1, ir->base + WFIFOCTL);
-	writel(0, ir->base + RFIFOCTL);
+	harmony_ir_init_hw(ir);
 
 	ir->misc.minor = MISC_DYNAMIC_MINOR;
 	ir->misc.name = "ir";
@@ -503,6 +509,45 @@ static void harmony_ir_remove(struct platform_device *pdev)
 	dma_release_channel(ir->chan);
 }
 
+static int harmony_ir_suspend(struct device *dev)
+{
+	struct harmony_ir *ir = dev_get_drvdata(dev);
+	struct ir_buf *b, *n;
+	LIST_HEAD(list);
+
+	cancel_delayed_work_sync(&ir->stall_work);
+	dmaengine_terminate_sync(ir->chan);
+	cancel_delayed_work_sync(&ir->stall_work);	/* a callback before the terminate may have armed it */
+	cancel_work_sync(&ir->stop_work);
+	mutex_lock(&ir->lock);
+	mcbsp_rmw(ir, SPCR_FRST | SPCR_GRST | SPCR_XRST | SPCR_RRST, 0);
+	spin_lock_irq(&ir->qlock);
+	list_splice_init(&ir->sent, &list);
+	list_splice_init(&ir->done, &list);
+	list_splice_init(&ir->queued, &list);
+	ir->repeat = false;
+	ir->busy = false;
+	spin_unlock_irq(&ir->qlock);
+	mutex_unlock(&ir->lock);
+	cancel_work_sync(&ir->free_work);
+	list_for_each_entry_safe(b, n, &list, node)
+		free_buf(ir, b);
+	wake_up_all(&ir->idle);
+	return 0;
+}
+
+static int harmony_ir_resume(struct device *dev)
+{
+	struct harmony_ir *ir = dev_get_drvdata(dev);
+
+	mutex_lock(&ir->lock);
+	harmony_ir_init_hw(ir);
+	mutex_unlock(&ir->lock);
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(harmony_ir_pm, harmony_ir_suspend, harmony_ir_resume);
+
 static const struct of_device_id harmony_ir_of_match[] = {
 	{ .compatible = "logitech,harmony-ir" },
 	{}
@@ -515,6 +560,7 @@ static struct platform_driver harmony_ir_driver = {
 	.driver = {
 		.name = "harmony-ir",
 		.of_match_table = harmony_ir_of_match,
+		.pm = pm_sleep_ptr(&harmony_ir_pm),
 	},
 };
 module_platform_driver(harmony_ir_driver);

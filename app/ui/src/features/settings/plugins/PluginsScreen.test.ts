@@ -2,10 +2,13 @@ import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { marketplaceFixture, pluginsFixture } from '../../../test/fixtures/plugins';
-import { mockHubHttp } from '../../../test/mock-hub-http';
+import { holdNextCall, mockHubHttp } from '../../../test/mock-hub-http';
 import { HubError } from '../../../lib/services/http';
+import { LocalStorageStore } from '../../../lib/services/storage';
 import type { MarketplacePlugin, PluginList } from '../../../lib/services/types';
 import type { SessionStatus } from '../../../lib/services/session.svelte';
+import { HubUpdate } from '../../update/hub-update.svelte';
+import { Updates } from '../../update/updates.svelte';
 import PluginsScreen from './PluginsScreen.svelte';
 
 /** What the Hub answers, or how it fails to. */
@@ -18,16 +21,26 @@ const oneColumnToggle = () => screen.queryByRole('button', { name: 'One column' 
 
 type Post = (path: string, body: Record<string, unknown>) => Promise<unknown>;
 
+function createTestUpdates(
+  http: ReturnType<typeof mockHubHttp>,
+  status: SessionStatus = 'signed-in',
+) {
+  const update = new HubUpdate(http, new LocalStorageStore(null), { show: vi.fn() });
+  return new Updates(http, update, { rfStatus: null }, { status }, new LocalStorageStore(null));
+}
+
 function renderScreen({
   status = 'signed-in',
   post,
   plugins = pluginsFixture,
   marketplace = marketplaceFixture,
+  updates,
 }: {
   status?: SessionStatus;
   post?: Post;
   plugins?: Answer<PluginList>;
   marketplace?: Answer<readonly MarketplacePlugin[]>;
+  updates?: Updates;
 } = {}) {
   const http = mockHubHttp(
     async (path: string) => {
@@ -46,7 +59,12 @@ function renderScreen({
         repositories: ['https://example.com/plugins/repository.json'],
       })),
   );
-  render(PluginsScreen, { http, hub: { resyncCount: 0 }, session: { status } });
+  render(PluginsScreen, {
+    http,
+    hub: { resyncCount: 0 },
+    session: { status },
+    updates: updates ?? createTestUpdates(http, status),
+  });
   return http;
 }
 
@@ -124,7 +142,7 @@ describe('PluginsScreen, installed', () => {
     const wake = screen.getByRole('article', { name: 'Demo Wake' });
     await userEvent.click(within(wake).getByRole('button', { name: 'Start Demo Wake' }));
     await userEvent.click(within(wake).getByRole('switch', { name: 'Enabled' }));
-    await userEvent.click(within(tv).getByRole('button', { name: 'Pull files Demo TV' }));
+    await userEvent.click(within(tv).getByRole('button', { name: 'Reinstall the files Demo TV' }));
 
     await waitFor(() =>
       expect(posts(http)).toEqual([
@@ -164,7 +182,7 @@ describe('PluginsScreen, installed', () => {
   it('pulls nothing and installs nothing while sign-in is off', async () => {
     renderScreen({ status: 'open' });
     const tv = await screen.findByRole('article', { name: 'Demo TV' });
-    expect(within(tv).getByRole('button', { name: 'Pull files Demo TV' })).toBeDisabled();
+    expect(within(tv).getByRole('button', { name: 'Reinstall the files Demo TV' })).toBeDisabled();
     expect(screen.getByRole('button', { name: /Upload an archive/ })).toBeDisabled();
   });
 
@@ -259,8 +277,8 @@ describe('PluginsScreen, marketplace', () => {
   });
 
   it.each([
-    ['loads', () => new Promise<never>(() => {}), 'Downloading the catalog…'],
-    ['could not be read', fails, 'The catalog could not be downloaded: no route'],
+    ['loads', () => new Promise<never>(() => {}), 'Downloading the catalogue…'],
+    ['could not be read', fails, 'The catalogue could not be downloaded: no route'],
     ['is empty', [], 'No plugin in the repositories. Check the Repositories tab.'],
   ])('offers no search while the catalog %s', async (_state, marketplace, text) => {
     renderScreen({ marketplace });
@@ -333,6 +351,89 @@ describe('PluginsScreen, marketplace', () => {
     expect(wake).not.toHaveTextContent('Needs more space');
   });
 
+  it('shows update badges on the Installed tab from the shared catalog, and keeps them true', async () => {
+    let catalog: readonly MarketplacePlugin[] = marketplaceFixture;
+    const http = mockHubHttp(
+      async (path: string) => {
+        if (path === '/api/plugins') return pluginsFixture;
+        if (path.startsWith('/api/plugins/marketplace')) {
+          return { ok: true, marketplace: catalog };
+        }
+        throw new Error(`unexpected GET ${path}`);
+      },
+      async () => ({ ok: true }),
+    );
+    const updates = createTestUpdates(http);
+    await updates.loadCatalog(false);
+    expect(gets(http)).toEqual(['/api/plugins/marketplace']);
+
+    render(PluginsScreen, {
+      http,
+      hub: { resyncCount: 0 },
+      session: { status: 'signed-in' },
+      updates,
+    });
+
+    const tv = await screen.findByRole('article', { name: 'Demo TV' });
+    expect(within(tv).getByText('Update available')).toBeInTheDocument();
+    expect(
+      within(tv).getByRole('link', { name: 'Update to v1.3.0 in Updates Demo TV' }),
+    ).toHaveAttribute('href', '#/settings/updates');
+    expect(
+      within(screen.getByRole('article', { name: 'Demo Wake' })).queryByText('Update available'),
+    ).toBeNull();
+    expect(updates.installed).toEqual(pluginsFixture.plugins);
+
+    // The Marketplace shows the shared catalog and asks the Hub for its current one.
+    await userEvent.click(screen.getByRole('tab', { name: 'Marketplace' }));
+    await screen.findByRole('article', { name: 'Demo Receiver' });
+    expect(gets(http)).toEqual([
+      '/api/plugins/marketplace',
+      '/api/plugins',
+      '/api/plugins/marketplace',
+    ]);
+
+    // A plugin built for another Hub: Refresh finds it, and Installed offers the rebuild.
+    catalog = [
+      ...marketplaceFixture,
+      { ...marketplaceFixture[0]!, id: 'demo-old', name: 'Demo Old', version: '1.0.0' },
+    ];
+    const release = holdNextCall(http.get);
+    const refresh = screen.getByRole('button', { name: 'Refresh' });
+    await userEvent.click(refresh);
+    expect(refresh).toHaveAttribute('aria-busy', 'true');
+    release();
+    await waitFor(() => expect(refresh).not.toHaveAttribute('aria-busy', 'true'));
+    expect(gets(http).at(-1)).toBe('/api/plugins/marketplace?refresh=1');
+    await userEvent.click(screen.getByRole('tab', { name: 'Installed' }));
+    expect(
+      within(screen.getByRole('article', { name: 'Demo TV' })).getByText('Update available'),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('article', { name: 'Demo Old' })).getByText('Rebuild for this Hub'),
+    ).toBeInTheDocument();
+
+    // "Update all" ended elsewhere: the card follows the store.
+    updates.installed = pluginsFixture.plugins.map((plugin) =>
+      plugin.id === 'demo-tv' ? { ...plugin, version: '1.3.0' } : plugin,
+    );
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('article', { name: 'Demo TV' })).queryByText('Update available'),
+      ).toBeNull(),
+    );
+  });
+
+  it('shows update badges on the Installed tab after the Marketplace tab loads the catalog', async () => {
+    await openMarketplace();
+    await userEvent.click(screen.getByRole('tab', { name: 'Installed' }));
+    const tv = await screen.findByRole('article', { name: 'Demo TV' });
+    expect(within(tv).getByText('Update available')).toBeInTheDocument();
+    expect(
+      within(tv).getByRole('link', { name: 'Update to v1.3.0 in Updates Demo TV' }),
+    ).toHaveAttribute('href', '#/settings/updates');
+  });
+
   it('omits storage fit hints when unpacked_bytes, Hub storage, or reserve_bytes is absent', async () => {
     await openMarketplace({
       plugins: { ok: true, plugins: pluginsFixture.plugins },
@@ -383,6 +484,12 @@ describe('PluginsScreen, repositories', () => {
           { action: 'remove', url: 'https://example.com/plugins/repository.json' },
         ],
       ]),
+    );
+    // The Hub's copy of the catalog does not know about either change: it downloads a new one.
+    await waitFor(() =>
+      expect(
+        gets(http).filter((path) => path === '/api/plugins/marketplace?refresh=1'),
+      ).toHaveLength(2),
     );
   });
 });

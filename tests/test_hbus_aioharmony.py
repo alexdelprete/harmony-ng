@@ -110,7 +110,7 @@ async def run(hub):
 
 async def scenarios(hub, client, calls):
     check(client.protocol == "WEBSOCKETS", "protocol WEBSOCKETS", client.protocol)
-    check(client.hub_id == str(REMOTE_ID), "hub_id = activeRemoteId from the stock provisioning file", str(client.hub_id))
+    check(client.hub_id == REMOTE_ID and type(client.hub_id) is int, "hub_id = activeRemoteId int from the stock provisioning file", repr(client.hub_id))
     check(client.name == "Test Hub", "name from discoveryinfo friendlyName", str(client.name))
     _, status = hub.http_get("/api/status")
     check(client.fw_version == status.get("version"), "fw_version = hubSwVersion", str(client.fw_version))

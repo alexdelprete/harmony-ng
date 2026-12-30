@@ -1,3 +1,4 @@
+#include "harmony_limits.h"
 #include "remote_plugin_gateway.h"
 
 /*
@@ -60,7 +61,6 @@
 #ifndef GW_STORAGE_DIR /* the unit test puts it elsewhere */
 #define GW_STORAGE_DIR  "/data/harmony/remote_plugin_storage"
 #endif
-#define GW_STORAGE_MAX  16384
 #define GW_LATER        0       /* a service's code: the answer comes when it is there */
 #define GW_ANSWER_MAX   (RF_PLUGIN_MSG_MAX - RF_PLUGIN_ID_MAX - 1)
 

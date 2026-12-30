@@ -4,7 +4,7 @@ const nl: InstallerCatalog = {
   start: {
     repair: 'Een Hub die niet meer start',
     repair_hint:
-      'Een Hub met USB-herstel (U-Boot-NG): schrijf zijn systeem opnieuw, via USB of, bij een Hub Pro 2400, via het netwerk.',
+      'Een Hub met USB-herstel (U-Boot-NG): schrijf zijn systeem opnieuw, via USB, of via het netwerk bij een Hub Pro 2400 of een Hub met een USB-ethernetadapter.',
     title: 'Wat wilt u installeren?',
     intro:
       'Harmony-NG vervangt de software van de Logitech Harmony Hub en van zijn afstandsbedieningen met scherm. De originele bestanden worden bewaard en gecontroleerd voordat Harmony-NG wordt geïnstalleerd.',
@@ -28,7 +28,7 @@ const nl: InstallerCatalog = {
       'Laat de Logitech-instellingen van de vorige eigenaar buiten Harmony-NG. Kies dit vóór de eerste installatie: in deze app kan het niet ongedaan worden gemaakt.',
     uboot_ng: 'Installeer ook USB-herstel (U-Boot-NG)',
     uboot_ng_hint:
-      'Voegt een bootloader toe waarmee een Hub die niet meer start via USB hersteld kan worden, zonder seriële kabel. Alleen Harmony Hub, niet de Pro 2400. Optioneel: de Hub werkt zonder net zo. Daarmee start Pair ingedrukt bij het aanzetten het USB-herstel in plaats van de fabrieksreset.',
+      'Voegt een bootloader toe waarmee een Hub die niet meer start via USB, of via het netwerk bij een Hub Pro 2400, hersteld kan worden, zonder seriële kabel. Optioneel: de Hub werkt zonder net zo. Daarmee start Pair ingedrukt bij het aanzetten het USB-herstel in plaats van de fabrieksreset.',
     stopped: 'De installatie is gestopt.',
     network: 'Hubs op uw netwerk',
     searching: 'Hubs op uw netwerk zoeken…',
@@ -196,7 +196,10 @@ const nl: InstallerCatalog = {
     enter:
       'Koppel de Hub los. Houd Pair ingedrukt terwijl u hem met een USB-datakabel op deze computer aansluit, tot het lampje oranje wordt.',
     auto: 'Een Hub die steeds vanzelf herstart, gaat na zeven pogingen vanzelf in USB-herstel: het lampje is oranje. Een Hub die vastloopt of werd losgekoppeld niet: gebruik Pair.',
-    pro: 'Een Hub Pro 2400 wordt via het netwerk hersteld: verbind hem via Ethernet met dit netwerk.',
+    pro: 'Een Hub Pro 2400, of een Hub met een USB-ethernetadapter die voor de start is aangesloten, wordt via het netwerk hersteld: verbind hem via Ethernet met dit netwerk. Met Pair: houd de knop ingedrukt terwijl de Hub stroom krijgt, tot het lampje oranje wordt.',
+    address: 'IP-adres van de Hub in herstel (optioneel)',
+    address_hint:
+      'Laat dit leeg om via USB en op dit netwerk te zoeken. Uw router toont het adres: een Hub Pro 2400 houdt zijn gewone adres, tenzij op de Hub een vast adres was ingesteld.',
     remote:
       'Een afstandsbediening met scherm en USB-herstel wordt via USB hersteld: sluit hem aan op deze computer en houd OK en Dempen ingedrukt terwijl hij start, tot het scherm de fastboot-balk toont. Een afstandsbediening waarvan het systeem niet start, toont die vanzelf.',
     steps: 'Stappen',
@@ -322,7 +325,7 @@ const nl: InstallerCatalog = {
     detect: {
       recovery_searching: 'Een Hub in USB-herstel zoeken, via USB en op het netwerk',
       recovery_usb: 'Een Hub in USB-herstel gevonden via USB ({version})',
-      recovery_udp: 'Een Hub Pro 2400 in herstel gevonden op {address} ({version})',
+      recovery_udp: 'Een Hub in herstel gevonden op het netwerk op {address} ({version})',
       recovery_remote: 'Afstandsbediening in USB-herstel gevonden via USB ({version})',
       looking: 'Zoeken naar de Hub',
       ssh_system: 'De Hub op {ip} antwoordt via SSH (Linux 6.18-systeem)',
@@ -443,6 +446,8 @@ const nl: InstallerCatalog = {
       fallback_wifi_ssid:
         'Naam van het reserve-wifinetwerk (leeg laten om over te slaan, alleen Ethernet)',
       fallback_wifi_password: 'Wachtwoord van het reserve-wifinetwerk (leeg voor een open netwerk)',
+      fastboot_password: 'Het herstelwachtwoord van deze Hub',
+      fastboot_password_again: 'Dat wachtwoord is onjuist. Het herstelwachtwoord van deze Hub',
       method_update: '{name} op {address} bijwerken via het netwerk (Harmony-NG)',
       method_install: 'Installeren op {name} op {address} (originele firmware)',
       remote_driver:
@@ -531,7 +536,7 @@ const nl: InstallerCatalog = {
     },
     hint: {
       recovery_not_found:
-        'Houd Pair ingedrukt terwijl u de Hub aansluit, tot het lampje oranje wordt, en begin opnieuw. Een Hub Pro 2400 moet via Ethernet op dit netwerk zitten.',
+        'Houd Pair ingedrukt terwijl u de Hub aansluit, tot het lampje oranje wordt, en begin opnieuw. Een Hub Pro 2400, of een Hub met een USB-ethernetadapter, moet via Ethernet op dit netwerk zitten.',
       recovery_several: 'Sluit alleen de Hub aan die u wilt herstellen en begin opnieuw.',
       recovery_images: 'Gebruik de installer van een volledige Harmony-NG-release.',
       recovery_usb_access:
@@ -544,6 +549,8 @@ const nl: InstallerCatalog = {
         'Laat de Hub aangesloten en begin opnieuw: hij blijft in USB-herstel tot er een systeem is geschreven.',
       recovery_no_start:
         'Is het lampje oranje, dan staat hij weer in USB-herstel: begin opnieuw en stuur het geëxporteerde logboek als het opnieuw gebeurt.',
+      recovery_no_start_net:
+        'Het systeem is geschreven. Een Hub met een vast adres antwoordt op dat adres, niet op het adres dat hij in herstel had, en een Hub met Ethernet uit antwoordt niet op het netwerk: zoek hem daar. Is het lampje oranje, dan staat hij weer in herstel: begin opnieuw.',
       recovery_remote_no_start:
         'Toont hij het logo met de fastboot-balk, dan staat hij weer in USB-herstel: begin opnieuw en stuur het geëxporteerde logboek als het weer gebeurt.',
       host_key_changed:

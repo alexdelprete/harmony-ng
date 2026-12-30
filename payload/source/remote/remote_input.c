@@ -46,60 +46,6 @@ bool remote_held_key_info(uint16_t *code_out, uint64_t *held_ms_out, unsigned *t
     return true;
 }
 
-uint16_t linux_to_harmony_rf_key(int code) {
-    switch (code) {
-        /* Activities & Power */
-        case 116: return 0x01EC; /* KEY_POWER -> PowerOffActivity */
-
-        /* Navigation */
-        case 103: return 0x0052; /* KEY_UP -> DirectionUp */
-        case 108: return 0x0051; /* KEY_DOWN -> DirectionDown */
-        case 105: return 0x0050; /* KEY_LEFT -> DirectionLeft */
-        case 106: return 0x004F; /* KEY_RIGHT -> DirectionRight */
-        case 352:
-        case 28:  return 0x0058; /* KEY_OK / ENTER -> Select */
-        case 174: return 0x0094; /* KEY_EXIT -> Exit */
-        case 158: return 0x0225; /* KEY_BACK -> Back */
-        case 139:
-        case 127: return 0x0065; /* KEY_MENU / COMPOSE -> Menu */
-        case 358: return 0x01FF; /* KEY_INFO -> Info */
-        case 395: return 0x008D; /* KEY_LIST -> Guide */
-        case 389: return 0x009A; /* KEY_ORIGINAL -> Dvr */
-
-        /* Volume & Channel */
-        case 115: return 0x00E9; /* KEY_VOLUMEUP -> VolumeUp */
-        case 114: return 0x00EA; /* KEY_VOLUMEDOWN -> VolumeDown */
-        case 113: return 0x00E2; /* KEY_MUTE -> VolumeMute */
-        case 402: return 0x009C; /* KEY_CHANNELUP -> ChannelUp */
-        case 403: return 0x009D; /* KEY_CHANNELDOWN -> ChannelDown */
-        case 412: return 0x0224; /* KEY_PREVIOUS -> PrevChannel */
-
-        /* Transport / Playback */
-        case 207: return 0x00B0; /* KEY_PLAY -> Play */
-        case 119: return 0x00B1; /* KEY_PAUSE -> Pause */
-        case 167: return 0x00B2; /* KEY_RECORD -> Record */
-        case 159: return 0x00B3; /* KEY_FORWARD -> FastForward */
-        case 168: return 0x00B4; /* KEY_REWIND -> Rewind */
-        case 128: return 0x00B7; /* KEY_STOP -> Stop */
-
-        /* Color Buttons */
-        case 398: return 0x01F7; /* KEY_RED -> Red */
-        case 399: return 0x01F6; /* KEY_GREEN -> Green */
-        case 400: return 0x01F5; /* KEY_YELLOW -> Yellow */
-        case 401: return 0x01F4; /* KEY_BLUE -> Blue */
-
-        /* Home Automation */
-        case 148: return 0x0FF2; /* KEY_PROG1 -> Light On */
-        case 149: return 0x0FF3; /* KEY_PROG2 -> Light Off */
-        case 202: return 0x0FF4; /* KEY_PROG3 -> Plug On */
-        case 203: return 0x0FF5; /* KEY_PROG4 -> Plug Off */
-        case 78:  return 0x0FF0; /* KEY_KPPLUS -> RockerUp */
-        case 74:  return 0x0FF1; /* KEY_KPMINUS -> RockerDown */
-
-        default:  return 0;
-    }
-}
-
 bool remote_release_held_rf_key(int code) {
     uint16_t rf_code = linux_to_harmony_rf_key(code);
     if (rf_code == 0) return false;
@@ -259,7 +205,39 @@ void remote_key_tap(uint16_t rf_code) {
  * must not have the Hub repeat volume up for as long as it stays awake */
 #define KEY_REPEAT_MAX_MS (60 * 1000)
 
+/* EVIOCGKEY throws away the key events still unread on the descriptor it is asked on (evdev, Linux
+ * 3.11 and later). The thread that sends an app's data to the Hub asks every 10 ms while a key is
+ * down. Asked on the descriptor the main loop reads, that swallowed a release the busy loop had not
+ * read yet: the key then counted as held until the next key, with a hold frame every 300 ms for up to
+ * a minute. So the state is asked on a second descriptor of the same device, which no one reads. */
+static int key_state_fd(int fd) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static struct { int of, fd; } s[2] = { { -1, -1 }, { -1, -1 } }; /* the hard keys, the touch device */
+    static bool logged;
+    int state = -1;
+    pthread_mutex_lock(&lock);
+    for (int i = 0; i < 2 && state < 0; i++) {
+        if (s[i].of != fd && s[i].of >= 0) continue;
+        if (s[i].fd < 0) {
+            char path[32];
+            snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+            s[i].fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+            s[i].of = s[i].fd >= 0 ? fd : -1;
+            if (s[i].fd < 0 && !logged) {
+                printf("[-] Key state: no second descriptor of fd %d: %s, its keys count as not pressed\n", fd, strerror(errno));
+                logged = true;
+            }
+        }
+        state = s[i].fd;
+        break;
+    }
+    pthread_mutex_unlock(&lock);
+    return state;
+}
+
 static bool fd_keys_down(int fd, int only_a, int only_b) {
+    if (fd < 0) return false;
+    fd = key_state_fd(fd);
     if (fd < 0) return false;
     unsigned char bits[KEY_MAX / 8 + 1];
     memset(bits, 0, sizeof(bits));
@@ -764,7 +742,7 @@ void handle_navigation_key(int code, int value) {
     if (value != 1 && value != 2) return;
     reset_idle_timer();
 
-    if (g_confirm_pending_idx >= 0 || g_confirm_pending_rf_code != 0 || g_confirm_pending_btn_idx >= 0 || g_unpair_confirm_active) {
+    if (g_confirm_pending_idx >= 0 || g_confirm_pending_rf_code != 0 || g_confirm_pending_btn_idx >= 0 || unpair_prompt_open()) {
         if (code == 158 || code == 202 || code == 149 || code == 203 || (g_cap_buttons_enabled && (code == 364 || code == 102))) {
             printf("[*] Confirm cancelled by back/nav key (code=%d)\n", code);
             g_confirm_pending_idx = -1;
@@ -775,8 +753,10 @@ void handle_navigation_key(int code, int value) {
             g_confirm_pending_btn_ctype = 0;
             g_confirm_pending_btn_idx = -1;
             g_confirm_pending_btn_deadline_ms = 0;
-            if (g_unpair_confirm_active) g_selected_pair_opt = 0;
-            g_unpair_confirm_active = false;
+            if (unpair_prompt_open()) {
+                g_selected_pair_opt = 0;
+                g_unpair_step = UNPAIR_OFF;
+            }
             show_notice(NULL, 0);
             render_screen();
             return;
@@ -819,7 +799,7 @@ void handle_navigation_key(int code, int value) {
 
     if (g_is_switching_activity || g_is_syncing_config || g_is_ota_updating) return;
 
-    if (!nav_keys_active() && g_touch_enabled && g_current_view != VIEW_SETTINGS && g_current_view != VIEW_PAIRING) {
+    if (!nav_keys_active() && g_touch_enabled && !nav_keys_local_view()) {
         return;
     }
 
@@ -1134,7 +1114,10 @@ static void nav_step(int code) {
     }
 }
 
-/* Multi-second hold of Exit (174) + Menu (127) enters pairing mode when unpaired */
+/* Multi-second hold of Exit (174) + Menu (139, KEY_MENU; 127 is KEY_COMPOSE): pairing mode when
+ * unpaired, else the rescue (rescue_open_settings()). Unpaired in no-screen mode the hold pairs and,
+ * held on, is the rescue too: without a Hub nothing else brings the screen back. No setting or
+ * binding changes these keys. */
 static bool s_pair_exit_down = false;
 static bool s_pair_menu_down = false;
 static uint64_t s_pair_combo_down_ms = 0;
@@ -1142,14 +1125,53 @@ static bool s_pair_combo_fired = false;
 
 /* The "Remote not paired" screen names the combo, so there it always works: is_remote_paired() can
  * still say yes (a radio event that looks like a link). Elsewhere only an unpaired remote pairs. */
-static bool pair_combo_allowed(void) {
-    return g_pairing_state != 1 && (g_current_view == VIEW_NOT_PAIRED || !is_remote_paired());
+static bool pair_combo_pairs(void) {
+    return g_current_view == VIEW_NOT_PAIRED || !is_remote_paired();
+}
+
+/* The way back from any configuration, also with the Hub gone: touch, the touch keys and the screen
+ * on, and Settings open, which the D-pad, OK and Back drive (nav_role_of_key()). */
+static void rescue_open_settings(void) {
+    printf("[*] Exit + Menu held %d ms: rescue, opening Settings\n", RESCUE_COMBO_HOLD_MS);
+    /* Both went to the Hub when pressed: end them there, or it repeats their commands */
+    remote_key_up(linux_to_harmony_rf_key(174));
+    remote_key_up(linux_to_harmony_rf_key(139));
+    if (g_pairing_state == 1) rf_stop_pairing(); /* the same hold started it, without a screen */
+    bool restart = g_no_screen_mode && !g_fb_mem;
+    g_touch_enabled = true;
+    g_cap_buttons_enabled = true;
+    g_no_screen_mode = false;
+    save_settings_conf();
+    if (restart) {
+        /* Started without a screen: only a new start opens the display and the touch panel, as
+         * after a settings push that turns the screen on */
+        printf("[*] Screen on again: restarting remote_ui\n");
+        fflush(stdout);
+        _exit(0);
+    }
+    reset_idle_timer();
+    ui_help_close();
+    ui_sleep_close();
+    ui_apps_close();
+    remote_picture_close();
+    remote_plugin_app_leave();
+    ui_menu_close();
+    ui_link_panel_dismiss();
+    ui_clear_activity_confirm();
+    if (unpair_prompt_open()) g_unpair_step = UNPAIR_OFF; /* a request to the Hub goes on */
+    g_is_switching_activity = false; /* its overlay would keep the keys; the Hub goes on with the switch */
+    g_current_view = VIEW_SETTINGS;
+    g_settings_subview = SETTINGS_VIEW_CATEGORIES;
+    g_selected_category = 0;
+    g_selected_sub_item = 0;
+    g_factory_reset_stage = 0;
+    render_screen();
 }
 
 void pair_combo_key_event(int code, int value) {
     if (code == 174) {
         s_pair_exit_down = (value != 0);
-    } else if (code == 127) {
+    } else if (code == 139 || code == 127) {
         s_pair_menu_down = (value != 0);
     } else {
         return;
@@ -1163,31 +1185,42 @@ void pair_combo_key_event(int code, int value) {
         return;
     }
 
-    if (value == 1 && !s_pair_combo_fired && pair_combo_allowed()) {
+    if (value == 1 && !s_pair_combo_fired && g_pairing_state != 1) {
         s_pair_combo_down_ms = get_monotonic_ms();
     }
 }
 
 bool pair_combo_active(void) {
-    return s_pair_combo_down_ms > 0 && !s_pair_combo_fired;
+    return s_pair_combo_down_ms > 0;
 }
 
 bool pair_combo_check(uint64_t now_ms) {
-    if (s_pair_combo_down_ms == 0 || s_pair_combo_fired) return false;
-    if (!pair_combo_allowed()) {
+    if (s_pair_combo_down_ms == 0) return false;
+    if (g_pairing_state == 1 && !s_pair_combo_fired) {
         s_pair_combo_down_ms = 0;
         return false;
     }
-    if (g_btn_fd >= 0 && (!remote_hard_key_down(174) || !remote_hard_key_down(127))) {
+    bool pairs = !s_pair_combo_fired && pair_combo_pairs();
+    if (now_ms - s_pair_combo_down_ms < (pairs ? PAIR_COMBO_HOLD_MS : RESCUE_COMBO_HOLD_MS)) return false;
+    /* The keys as they are now: a release can still wait in the queue */
+    if (g_btn_fd >= 0) {
         s_pair_exit_down = remote_hard_key_down(174);
-        s_pair_menu_down = remote_hard_key_down(127);
-        s_pair_combo_down_ms = 0;
-        return false;
+        s_pair_menu_down = remote_hard_key_down(139) || remote_hard_key_down(127);
+        if (!s_pair_exit_down || !s_pair_menu_down) {
+            s_pair_combo_down_ms = 0;
+            return false;
+        }
     }
-    if (now_ms - s_pair_combo_down_ms < PAIR_COMBO_HOLD_MS) return false;
+    /* never into a running update: it ends by itself, 60 s after its last packet at the latest */
+    if (!pairs && g_is_ota_updating) return false;
 
     s_pair_combo_fired = true;
-    s_pair_combo_down_ms = 0;
+    if (!pairs) {
+        s_pair_combo_down_ms = 0;
+        rescue_open_settings();
+        return true;
+    }
+    if (!g_no_screen_mode) s_pair_combo_down_ms = 0; /* else held on it is the rescue */
     printf("[*] Exit + Menu held %d ms while unpaired: starting RF pairing...\n", PAIR_COMBO_HOLD_MS);
     ui_open_pairing_screen();
     rf_start_pairing();

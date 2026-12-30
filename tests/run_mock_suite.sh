@@ -25,6 +25,8 @@ gcc -Wall -O2 -fPIC -shared \
 
 # SUITE_SANITIZE=1: only the C tests, each under AddressSanitizer and UndefinedBehaviorSanitizer
 [ "${SUITE_SANITIZE:-}" != 1 ] || . "$SCRIPT_DIR/sanitize.sh"
+# SUITE_MIPS=1: a few of the tests, on the Hub's own MIPS programs under QEMU
+[ "${SUITE_MIPS:-}" != 1 ] || . "$SCRIPT_DIR/mips.sh"
 
 # 2. The tests, in group files sourced in name order (tests/suite.d/*.sh). A new group adds a
 # file there instead of a line here, so branches do not touch this script.
@@ -63,6 +65,7 @@ done
 if [ -n "$SUITE_GROUP" ] && [ "$parts_run" -ne "$(printf '%s\n' "$group_files" | wc -l)" ]; then
     echo "[-] group $SUITE_GROUP of $SUITE_GROUPS: $parts_run test files ran, not the ones tests/suite_groups.sh names"; exit 1
 fi
+[ "${SUITE_MIPS:-}" != 1 ] || mips_check_all_ran
 
 echo "==========================================================="
 if [ -n "$SUITE_GROUP" ]; then

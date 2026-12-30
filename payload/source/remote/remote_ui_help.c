@@ -37,7 +37,8 @@ static struct {
     bool failed;
 } s_help;
 
-/* ui_help_on_status and ui_help_on_fix_status run on the RF thread, everything else on the UI thread */
+/* ui_help_on_status and ui_help_on_fix_status run on the RF thread, ui_help_close on either (an app
+ * the Hub opens), everything else on the UI thread */
 static pthread_mutex_t s_help_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void set_state(help_state_t st, uint64_t now) {

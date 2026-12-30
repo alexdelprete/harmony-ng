@@ -12,12 +12,12 @@
   } from './ha-value';
 
   /**
-   * The fixed value of a Home Assistant slider or select in a binding or a step (docs/API.md
-   * 12.4): a percentage for a slider, degrees for a thermostat's target, one of the options for a
-   * select. A key may change a slider by a step instead, where the catalog says so. Nothing for any
-   * other command. A binding without a value, or with an option the catalog
-   * does not offer right now, is saved, and the Hub sends nothing for it: the field says so rather
-   * than refusing the save.
+   * The fixed value of a slider or select, of Home Assistant or a plugin, in a binding or a step
+   * (docs/API.md 12.4): a percentage for a slider, or a number in its unit for one that has a
+   * range, such as a thermostat's target, one of the options for a select. A key may change a
+   * slider by a step instead, where the catalog says so. Nothing for any other command. A binding
+   * without a value, or with an option the catalog does not offer right now, is saved, and the Hub
+   * sends nothing for it: the field says so rather than refusing the save.
    */
   interface Props {
     spec: HaValueSpec | null;
@@ -45,7 +45,7 @@
     max: formatNumber(steps?.max ?? 100),
     unit: steps?.unit ?? '',
   });
-  /** A thermostat's target: its range, else undefined for a percentage. */
+  /** The range of a slider with a unit, else undefined for a percentage. */
   const range = $derived(spec?.kind === 'slider' ? spec.range : undefined);
   const limits = $derived({
     low: formatNumber(range?.low ?? 0),

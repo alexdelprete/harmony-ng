@@ -11,10 +11,15 @@ check (port 9158).
 - a new latest version found by a check pushes an update_state event with update_available and
   remote_version, as an install state does;
 - a channel change forgets last_check (null), keeping the time of the last try;
+- a channel change while a check runs answers at once; the check drops what it found for the old
+  channel and answers for the new one;
+- a check whose source was not read answers 502, ok false, status "source_unread" and update.sh's
+  error, over the WebSocket too; last_check stays, and the next good check answers 200 again;
 - a check while the last install failed (issue #917) leaves it failed: it starts no install,
   writes no updating flag and no apply log.
 
-The test build never runs the updater: the check reads the stored result (latest_version).
+The test build never runs the updater: a script of this test stands in for update.sh check, and the
+check reads the stored result (latest_version).
 The scheduling itself is tests/test_ota_autocheck.c.
 """
 
@@ -23,6 +28,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -67,8 +73,12 @@ def main():
     state = os.path.join(tmp, "hub_update.state")
     flag = os.path.join(tmp, "hub_updating.flag")
     log = os.path.join(tmp, "update_apply.log")
+    check_sh = os.path.join(tmp, "check.sh")
+    write(check_sh, "exit 0\n")
     env = {"HARMONY_TEST_LAST_CHECK": last_check, "HARMONY_TEST_UPDATE_STATE": state,
            "HARMONY_TEST_UPDATING_FLAG": flag, "HARMONY_TEST_UPDATE_LOG": log,
+           "HARMONY_TEST_UPDATE_CHECK_LOG": os.path.join(tmp, "update_check.log"),
+           "HARMONY_TEST_UPDATE_CHECK_CMD": "sh " + check_sh,
            "HARMONY_TEST_UPTIME_FILE": os.path.join(tmp, "uptime"),
            "HARMONY_TEST_UPDATE_CHANNEL": os.path.join(tmp, "update_channel"),
            "HARMONY_TEST_UPDATE_CONF": os.path.join(tmp, "update_state.conf")}
@@ -132,6 +142,41 @@ def main():
             st, u = hub.http_get("/api/update-status")
             check(u.get("update_available") is True and u.get("remote_version") == "99.0.0", "update-status agrees", u)
 
+            print("[4b] A source that was not read is no answer")
+            last = u.get("last_check")
+            why = "Could not fetch remote version from https://example.invalid/ota"
+            write(check_sh, "echo 'hub_fetch: https://example.invalid/ota/VERSION: timeout' >&2\n"
+                            "echo '%s'\nexit 1\n" % json.dumps({"ok": False, "error": why}))
+            time.sleep(1.1)  # last_check counts seconds
+            st, c = hub.http_post("/api/update-check", {})
+            check(st == 502 and c.get("ok") is False and c.get("status") == "source_unread" and c.get("error") == why
+                  and c.get("message") == why, "502 with update.sh's error, never up to date", (st, c))
+            check(c.get("remote_version") == "99.0.0" and c.get("update_available") is True,
+                  "it still carries what the last good check found", c)
+            st, u = hub.http_get("/api/update-status")
+            check(u.get("last_check") == last, "last_check stays", u)
+            ws.send_json({"action": "update_check", "msgId": 7})
+            a = ws_until(ws, lambda m: m.get("type") == "ack" and m.get("msgId") == 7, 5) or {}
+            check(a.get("ok") is False and a.get("code") == 502 and a.get("error") == why
+                  and a.get("status") == "source_unread", "the WebSocket ack says so too", a)
+            write(check_sh, "".join("echo '%s'\n" % json.dumps({"ok": False, "error": e}) for e in ("first", "second"))
+                            + "exit 1\n")
+            st, c = hub.http_post("/api/update-check", {})
+            check(st == 502 and c.get("error") == "second", "two errors: the last one", (st, c))
+            write(check_sh, "echo '%s'\nexit 1\n" % json.dumps({"ok": True, "error": "no error line"}))
+            st, c = hub.http_post("/api/update-check", {})
+            check(st == 502 and c.get("error") == "The update source could not be read", "a line with ok true is no error", (st, c))
+            write(check_sh, "echo 'update.sh: killed'\nexit 137\n")
+            st, c = hub.http_post("/api/update-check", {})
+            check(st == 502 and c.get("ok") is False and c.get("error") == "The update source could not be read",
+                  "a script that ended without a reason: 502 with a general one", (st, c))
+            write(check_sh, "echo 'hub_fetch: https://example.invalid/ota/v2/VERSION: HTTP 404' >&2\n"
+                            "echo '%s'\n" % json.dumps({"ok": True, "remote_version": "99.0.0"}))
+            st, c = hub.http_post("/api/update-check", {})
+            check(st == 200 and c.get("ok") is True and "status" not in c and "error" not in c, "a good check: 200 again", (st, c))
+            st, u = hub.http_get("/api/update-status")
+            check(u.get("last_check", 0) > last, "last_check moves again", u)
+
             print("[5] A channel change forgets the last check")
             st, r = hub.http_post("/api/update-channel", {"channel": "beta"})
             check(st == 200, "channel set to beta", r)
@@ -140,6 +185,46 @@ def main():
                   "update-status: last_check null, nothing offered", u)
             with open(last_check) as f:
                 check("try_up=1000\n" in f.read(), "the hour since the last check still counts")
+
+            print("[5b] A channel change while a check runs")
+            # stands in for update.sh check: reads the channel, takes a while, writes what it found
+            channel_file, conf, runs = env["HARMONY_TEST_UPDATE_CHANNEL"], env["HARMONY_TEST_UPDATE_CONF"], os.path.join(tmp, "runs")
+            latest = os.path.join(hub.data_dir, "latest_version")
+            write(check_sh, 'ch=$(cat "%s" 2>/dev/null || echo stable)\necho $ch >> "%s"\nsleep 1.5\n'
+                            '[ $ch = beta ] && v=99.0.0 || v=98.0.0\necho $v > "%s"\n'
+                            'printf "remote_version=%%s\\nsource=%%s\\n" $v $ch > "%s"\n' % (channel_file, runs, latest, conf))
+            got = {}
+            t = threading.Thread(target=lambda: got.update(zip(("st", "c"), hub.http_post("/api/update-check", {}))))
+            t.start()
+            time.sleep(0.7)
+            t0 = time.time()
+            st, r = hub.http_post("/api/update-channel", {"channel": "stable"})
+            took = time.time() - t0
+            check(st == 200 and took < 0.6, "the change does not wait for the check", (st, took))
+            t.join(20)
+            c = got.get("c", {})
+            check(got.get("st") == 200 and (c.get("remote_version"), c.get("channel")) == ("98.0.0", "stable"),
+                  "the check answers for the new channel", got)
+            with open(runs) as f:
+                check(f.read().split() == ["beta", "stable"], "checked again, once")
+            with open(conf) as f:
+                check("source=stable" in f.read(), "the source kept is the new channel's")
+            st, u = hub.http_get("/api/update-status")
+            check(u.get("remote_version") == "98.0.0" and u.get("last_check"), "update-status: the new channel's release", u)
+            # changed during every try: given up, and nothing of any channel stays
+            write(check_sh, 'ch=$(cat "%s" 2>/dev/null || echo stable)\necho $ch >> "%s"\necho 97.0.0 > "%s"\n'
+                            '[ $ch = beta ] && rm "%s" || echo beta > "%s"\n' % (channel_file, runs, latest, channel_file, channel_file))
+            st, c = hub.http_post("/api/update-check", {})
+            check(st == 502 and c.get("status") == "source_unread" and "channel was changed" in c.get("error", ""),
+                  "changed again and again: 502", (st, c))
+            with open(runs) as f:
+                check(len(f.read().split()) == 5, "three tries, no more")
+            check(not os.path.exists(latest), "no version kept")
+            st, u = hub.http_get("/api/update-status")
+            check(u.get("last_check", 0) is None and u.get("update_available") is False, "nothing offered, last_check null", u)
+            write(check_sh, "exit 0\n")
+            st, c = hub.http_post("/api/update-check", {})
+            check(st == 200, "the next check works", (st, c))
 
             print("[6] A check after a failed install starts nothing")
             write(state, "state=failed\nrun=run-917\nsince=900\n")

@@ -168,20 +168,27 @@ static void hab_rf_flush(hab_rf_post_t *p) {
     hab_rf_begin(p, NULL);
 }
 
-/* A state of a Home Assistant device, or a device that left the list ("removed", 13.5) */
+/* A state a plugin reports: its device can have a page on a remote too (HARMONY_RF_PROTOCOL.md 5.3) */
+static int hab_rf_is_plugin(const cJSON *it) {
+    const char *source = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(it, "source"));
+    return source && strcmp(source, "plugin") == 0;
+}
+
+/* A state of a Home Assistant or plugin device, or a device that left the list ("removed", 13.5) */
 static int hab_rf_wants(const cJSON *it) {
     const cJSON *js = cJSON_GetObjectItemCaseSensitive(it, "source");
     return cJSON_IsString(cJSON_GetObjectItemCaseSensitive(it, "device")) &&
-           (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "removed")) ||
+           (hab_rf_is_plugin(it) || cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "removed")) ||
             (cJSON_IsString(js) && strcmp(js->valuestring, "ha") == 0));
 }
 
 /* A device of GET /api/device-state's list, or of a device_state event, with the fields of
- * RF_MSG_HA_STATE. NULL for another device. */
+ * RF_MSG_HA_STATE. "source" only for a plugin's. NULL for another device. */
 static cJSON *hab_rf_entry(const cJSON *it) {
     static const char *const fields[] = { "device", "available", "power", "level", "volume", "muted", "input",
-                                          "color_temp", "hue", "mode", "fan_mode", "temperature", "removed" };
+                                          "color_temp", "hue", "mode", "fan_mode", "temperature", "assumed", "removed" };
     cJSON *o = hab_rf_wants(it) ? cJSON_CreateObject() : NULL;
+    if (o && hab_rf_is_plugin(it)) cJSON_AddStringToObject(o, "source", "plugin");
     for (size_t i = 0; o && i < sizeof(fields) / sizeof(fields[0]); i++) {
         const cJSON *v = cJSON_GetObjectItemCaseSensitive(it, fields[i]);
         if (v) cJSON_AddItemToObject(o, fields[i], cJSON_Duplicate(v, 1));

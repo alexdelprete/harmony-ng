@@ -5,7 +5,7 @@ import { FOCUS_TRAP_COMPANION } from './focus-trap';
  *
  * The Clipboard API exists only in a secure context (HTTPS or localhost), and the Hub serves the
  * app over plain HTTP: there a selection and `execCommand('copy')` do it, which browsers still
- * allow from a click (android-app/src/clipboard.js does the same).
+ * allow from a click.
  *
  * Inside an open sheet or dialog the focus trap would pull the focus straight back from the
  * helper textarea, so `copy` then ran on an empty selection: it reported success and copied

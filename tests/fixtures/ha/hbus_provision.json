@@ -3,7 +3,7 @@
   "code": 200,
   "msg": "OK",
   "data": {
-    "activeRemoteId": "1234567",
+    "activeRemoteId": 1234567,
     "hubSwVersion": "4.0.0",
     "discoveryServer": "https://svcs.myharmony.com/Discovery/Discovery.svc",
     "hubName": "Test Hub",

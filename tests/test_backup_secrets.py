@@ -221,6 +221,23 @@ def run_changed(env):
         text = json.dumps([stored(hub, "config/devices.json"), stored(hub, "mqtt.json")])
         check(not [s for s in SECRETS if s in text], "none stored for the new address", text[:600])
 
+    # the same broker, but the file's connection is not encrypted as the stored one is
+    for field, value in (("tls", False), ("tlsVerify", "insecure")):
+        with full_hub(env) as hub:
+            fill(hub)
+            tls = dict(MQTT, tls=True, tlsVerify="verify")
+            put(hub, "mqtt.json", json.dumps(tls).encode())
+            weaker = copy.deepcopy(bundle)
+            weaker["mqtt"] = {k: v for k, v in dict(tls, **{field: value}).items() if k != "password"}
+            kept, missing, _ = imported(hub, weaker)
+            check({"section": "mqtt", "field": "password"} in missing and "password" not in stored(hub, "mqtt.json"),
+                  "no broker password for a weaker %s" % field, "%s %s" % (kept, missing))
+            weaker["mqtt"][field] = tls[field]
+            put(hub, "mqtt.json", json.dumps(tls).encode())
+            kept, missing, _ = imported(hub, weaker)
+            check({"section": "mqtt", "field": "password"} in kept and stored(hub, "mqtt.json")["tls"] is True,
+                  "kept with the same %s, TLS restored" % field, "%s %s" % (kept, missing))
+
     with full_hub(env) as hub:
         fill(hub)
         # a password typed into the file is used; what the file does not have goes, and is named

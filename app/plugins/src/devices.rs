@@ -1,8 +1,8 @@
 //! "What do you have?": the things a user picks, and the plugins that control each.
 //!
 //! The plugins come from the Hub's marketplace: its default repository is the official one
-//! (Harmony-NG/harmony-ng-plugins, [`OFFICIAL_REPOSITORY`]), whose catalog builds each plugin for
-//! the Hub's platform. The app pins the Matter bridge and Apple TV downloads.
+//! (Harmony-NG/harmony-ng-plugins, [`OFFICIAL_REPOSITORY`]), whose signed catalog builds each
+//! plugin for the Hub's platform.
 
 /// The official plugin repository, the Hub's default (`plugin_mgr.h`).
 pub const OFFICIAL_REPOSITORY: &str = crate::api::OFFICIAL_CATALOG;

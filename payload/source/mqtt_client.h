@@ -14,8 +14,22 @@ extern "C" {
  * retained message at a subscribe (MQTT 3.1.1 3.3.1.3); a live message is 0 */
 int mqtt_message_retained(void);
 
-/* Initialize MQTT client parameters */
-int mqtt_init(const char *host, int port, const char *client_id, const char *user, const char *pass);
+/* Encrypts a connection: takes sock, connected to the broker host, and returns a stream socket that
+ * carries the same bytes in clear on this side, or -1 with a code (a short name) and a message. It
+ * owns sock from then on. Runs on the connecting thread and may block. */
+typedef int (*mqtt_secure_fn)(int sock, const char *host, char *code, size_t code_sz, char *err, size_t err_sz);
+
+/* Initialize MQTT client parameters. secure: how the connection is encrypted, NULL for plain TCP.
+ * With one, nothing is ever sent to the broker on a connection it did not accept. */
+int mqtt_init(const char *host, int port, const char *client_id, const char *user, const char *pass,
+              mqtt_secure_fn secure);
+
+/* Why the last attempt to connect failed; both empty once connected, and before the first attempt.
+ * code: unresolved, refused, timeout, network, no_mqtt (connected, but no MQTT answer), login (user
+ * name or password refused), rejected (another refusal of the broker), or one of mqtt_secure_fn. */
+#define MQTT_ERR_CODE_LEN 24
+#define MQTT_ERR_TEXT_LEN 192
+void mqtt_last_error(char *code, size_t code_sz, char *text, size_t text_sz);
 
 /* Configure LWT (Last Will and Testament) */
 void mqtt_set_lwt(const char *topic, const char *payload, int retain);

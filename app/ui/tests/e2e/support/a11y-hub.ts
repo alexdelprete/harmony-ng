@@ -186,6 +186,7 @@ export async function a11yHub(
     'fsm',
     'linked_devices',
     'activity_pages',
+    'open_app_key',
   );
   await page.routeWebSocket('**/ws', (ws) =>
     ws.send(JSON.stringify({ ...snapshot, activity_state: activityState })),

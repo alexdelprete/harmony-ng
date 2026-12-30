@@ -41,6 +41,9 @@ export interface ActivityDraft {
   page: string;
   /** The participating devices in power-on order: the Hub powers them on in this order. */
   deviceIds: string[];
+  /** Optional media device override (`''` automatic, `'none'` off, else device id). */
+  mediaDevice: string;
+  readonly mediaDeviceInitial?: string;
   startSequence: ActivityStep[];
   stopSequence: ActivityStep[];
   readonly rest: Readonly<Record<string, unknown>>;
@@ -51,7 +54,9 @@ export const MAX_ORDER = 99;
 export const DEFAULT_ICON = 'watchtv.png';
 
 export function draftFromActivity(activity: Activity): ActivityDraft {
-  const { id, name, icon, order, deviceIds, startSequence, stopSequence, ...rest } = activity;
+  const { id, name, icon, order, deviceIds, mediaDevice, startSequence, stopSequence, ...rest } =
+    activity;
+  const md = typeof mediaDevice === 'string' ? mediaDevice : '';
   return {
     id,
     name,
@@ -60,6 +65,8 @@ export function draftFromActivity(activity: Activity): ActivityDraft {
     page: typeof rest.page === 'string' ? rest.page : '',
     // A device listed twice (a hand-edited file) is powered on once, at its first place.
     deviceIds: [...new Set(deviceIds ?? [])],
+    mediaDevice: md,
+    ...(md ? { mediaDeviceInitial: md } : {}),
     startSequence: readSequence(startSequence),
     stopSequence: readSequence(stopSequence),
     rest,
@@ -79,6 +86,7 @@ export function newDraft(activities: readonly Activity[]): ActivityDraft {
     order: nextOrder(activities),
     page: '',
     deviceIds: [],
+    mediaDevice: '',
     startSequence: [],
     stopSequence: [],
     rest: { type: 'Custom' },
@@ -146,6 +154,7 @@ export function sharedPageName(draft: ActivityDraft, activities: readonly Activi
 }
 
 export function saveRequest(draft: ActivityDraft): ActivitySaveRequest {
+  const includeMedia = draft.mediaDevice !== '' || Boolean(draft.mediaDeviceInitial);
   const page = draft.page.trim();
   return {
     ...draft.rest,
@@ -156,6 +165,7 @@ export function saveRequest(draft: ActivityDraft): ActivitySaveRequest {
     icon: draft.icon,
     order: draft.order,
     deviceIds: draft.deviceIds,
+    ...(includeMedia ? { mediaDevice: draft.mediaDevice } : {}),
     startSequence: draft.startSequence,
     stopSequence: draft.stopSequence,
   };

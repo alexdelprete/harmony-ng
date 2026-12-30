@@ -1505,9 +1505,11 @@ void render_screen(void) {
     bool flipped = false;
     if (transition != TRANSITION_NONE) s_dot.valid = false; /* the shown frame may be another */
     if (transition != TRANSITION_NONE) flipped = transition_play(transition);
-    /* Scroll frames (drags, flings) are paced like slides. A frame that took longer than the pace
-       to draw is shown at once (wait_for_paced_refresh() in remote_present.c). */
-    else flipped = fb_present(g_backbuffer, ui_scroll_active());
+    /* Scroll frames (drags, flings), a video and a running app are paced like slides, at most 36 per
+       second: a copy that does not start at a refresh shows two frames at once
+       (wait_for_paced_refresh() in remote_present.c). */
+    else flipped = fb_present(g_backbuffer, ui_scroll_active() || remote_picture_active() ||
+                                            remote_plugin_app_foreground());
     uint64_t t2 = get_monotonic_us();
     if (frame_timing_enabled()) {
         frame_timing_t t = { screen_name(), g_theme.name, home_layout_name(),

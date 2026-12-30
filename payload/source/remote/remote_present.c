@@ -1,8 +1,16 @@
 /* Showing frames on the remote's framebuffer, and the frame timing log.
  *
- * The framebuffer has up to three pages of 240x320. A frame is copied into a page the
- * display isn't showing, and FBIOPAN_DISPLAY points the LCD controller at it. That costs
- * one 150 KB copy instead of one per page, and the shown page is never written to. */
+ * Every remote copies its frames today: this remote_ui only runs on the 6.18 kernel, a DRM driver
+ * ("tilcdcdrmfb"). There most pans end in a "Sync lost" of the LCD controller, and after a wake the
+ * page on the screen is often another one than the page the kernel says it shows, so an old frame
+ * stays. A second pan after a wake can also leave the screen lit with no picture until the next
+ * blank (#1313). So the display stays at page 0, and frames are copied into it. The frames of a
+ * scroll, a swipe, a video or an app wait for the refresh: a copy takes less time than the display
+ * needs to read a page, so it stays ahead of it.
+ *
+ * Page flipping stays for a kernel where a pan works. The framebuffer has up to three pages of
+ * 240x320. A frame is copied into a page the display isn't showing, and FBIOPAN_DISPLAY points the
+ * LCD controller at it, so the shown page is never written to. */
 #include "remote_present.h"
 #include "remote_state.h"
 #include "remote_power.h"
@@ -21,7 +29,8 @@
 #define FRAME_TIMING_LOG  "/tmp/frame_timing.log"
 
 static struct fb_var_screeninfo s_vinfo;
-static int s_pages = 1;  /* pages to flip between; 1 = copy into every page */
+static int s_pages = 1;  /* pages to flip between; 1 = copy */
+static int s_copies = 3; /* pages a copied frame goes into: 1 when page 0 is surely the one shown */
 static int s_shown = 0;  /* page the display shows */
 static uint64_t s_last_paced_us = 0;
 
@@ -72,13 +81,31 @@ static int pan_to_first_page(void) {
     return -1;
 }
 
+/* The kernel's display driver is a DRM driver (6.18), not the stock 2.6 one */
+static bool drm_display(void) {
+    struct fb_fix_screeninfo fix;
+    memset(&fix, 0, sizeof(fix));
+    if (ioctl(g_fb_fd, FBIOGET_FSCREENINFO, &fix) != 0) return false;
+    char id[sizeof(fix.id) + 1] = {0}; /* a full id has no zero at its end */
+    memcpy(id, fix.id, sizeof(fix.id));
+    return strstr(id, "drm") != NULL;
+}
+
 void fb_present_init(void) {
     s_pages = 1;
     s_shown = 0;
+    s_copies = 3;
     s_last_paced_us = 0;
     if (g_fb_fd < 0 || !g_fb_mem) return;
     if (ioctl(g_fb_fd, FBIOGET_VSCREENINFO, &s_vinfo) != 0) return;
     int pages = page_count();
+    if (drm_display()) {
+        /* An earlier run may have left another page on the screen */
+        if (pages < 2 || pan_to_first_page() >= 0) s_copies = 1;
+        printf("[+] Display: %d framebuffer pages, DRM driver, %s\n", pages,
+               s_copies == 1 ? "copying into page 0" : "no pan to page 0 worked, copying into every page");
+        return;
+    }
     s_vinfo.xoffset = 0;
     s_vinfo.yoffset = 0;
     if (ioctl(g_fb_fd, FBIOPAN_DISPLAY, &s_vinfo) != 0 && pan_to_first_page() < 0) return;
@@ -92,8 +119,9 @@ bool fb_can_animate(void) {
     return g_fb_fd >= 0 && g_fb_mem && g_fb_size >= FB_SIZE;
 }
 
-static void copy_to_every_page(const uint16_t *frame) {
-    for (size_t off = 0; off + FB_SIZE <= g_fb_size && off < FB_SIZE * 3; off += FB_SIZE) {
+/* Page 0 first: it is the one most likely on the screen */
+static void copy_frame(const uint16_t *frame) {
+    for (size_t off = 0; off + FB_SIZE <= g_fb_size && off < FB_SIZE * (size_t)s_copies; off += FB_SIZE) {
         memcpy((uint8_t *)g_fb_mem + off, frame, FB_SIZE);
     }
 }
@@ -101,7 +129,7 @@ static void copy_to_every_page(const uint16_t *frame) {
 static bool present_frame(const uint16_t *frame, bool wait_vsync) {
     if (s_pages < 2) {
         if (wait_vsync) wait_for_paced_refresh();
-        copy_to_every_page(frame);
+        copy_frame(frame);
         return false;
     }
     int next = (s_shown + 1) % s_pages;
@@ -124,7 +152,7 @@ static bool present_frame(const uint16_t *frame, bool wait_vsync) {
         errno = err;
         perror("[-] FBIOPAN_DISPLAY; copying frames into every page from now on");
         s_pages = 1;
-        copy_to_every_page(frame);
+        copy_frame(frame);
         return false;
     }
     s_shown = next;
@@ -144,7 +172,7 @@ void fb_present_rect(const uint16_t *frame, int x, int y, int w, int h) {
     if (x + w > FB_WIDTH) w = FB_WIDTH - x;
     if (y + h > FB_HEIGHT) h = FB_HEIGHT - y;
     if (w <= 0 || h <= 0) return;
-    for (size_t off = 0; off + FB_SIZE <= g_fb_size && off < FB_SIZE * 3; off += FB_SIZE) {
+    for (size_t off = 0; off + FB_SIZE <= g_fb_size && off < FB_SIZE * (size_t)s_copies; off += FB_SIZE) {
         /* page flipping: only the page shown; the next frame is copied whole into another */
         if (s_pages >= 2 && off != (size_t)s_shown * FB_SIZE) continue;
         uint16_t *page = (uint16_t *)((uint8_t *)g_fb_mem + off);

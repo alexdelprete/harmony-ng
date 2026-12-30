@@ -4,6 +4,7 @@
   import ListRow from '@ui/lib/components/ListRow.svelte';
   import SectionLabel from '@ui/lib/components/SectionLabel.svelte';
   import TextField from '@ui/lib/components/TextField.svelte';
+  import { isAddress } from '../lib/address';
   import type { FoundHub } from '../lib/backend';
   import { ti } from '../lib/i18n/index.svelte';
   import type { Install } from '../lib/install.svelte';
@@ -31,15 +32,10 @@
     refused !== null && refused === address ? ti('start.address_invalid') : undefined,
   );
 
-  /** An IPv4 address or a host name (a fully qualified one may end in a dot): what install_hub.py's
-   *  --hub-ip takes. No IPv6 literal: the tools build user@host and http://host/ strings without brackets. */
-  const LABEL = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?';
-  const ADDRESS = new RegExp(`^${LABEL}(?:\\.${LABEL})*\\.?$`);
-
   function useAddress(event: SubmitEvent): void {
     event.preventDefault();
     const typed = address.trim();
-    if (typed.replace(/\.$/, '').length > 253 || !ADDRESS.test(typed)) {
+    if (!isAddress(typed)) {
       refused = address;
       return;
     }

@@ -1,7 +1,7 @@
 /**
  * Typed client for the Hub REST API.
  *
- * The behaviour mirrors the legacy web and Android clients (android-app/src/api/api_core.js):
+ * The behaviour mirrors the legacy web and Android clients:
  * a 12 s default timeout, `Authorization: Bearer <token>`, a 401 that wakes an auth hook, and a
  * readable message taken from the Hub's `error` / `message` / `reply` field.
  */

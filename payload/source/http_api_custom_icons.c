@@ -2,6 +2,8 @@
 #include "http_api_custom_icons.h"
 #include "icon_trim.h"
 #include "platform.h"
+#include "harmony_limits.h"
+#include "hub_info.h"
 #include "http_server.h"
 #include "http_util.h"
 #include "cJSON.h"
@@ -54,64 +56,39 @@ static size_t b64_decode_buffer(const char *src, size_t src_len, uint8_t *dst, s
     return out_len;
 }
 
-/* Custom icons on flash: the remote takes at most RF_ICON_MAX_BYTES per icon (the web UIs make
- * 40 x 40 images of a few KB), and /data is small. Users with USB storage may raise these via
- * /api/settings (clamped to safe bounds). */
-#define CUSTOM_ICON_MAX_BYTES 16384
-#ifndef CUSTOM_ICONS_MAX_COUNT
-#if PLATFORM_OS_MANAGED
-#define CUSTOM_ICONS_MAX_COUNT 2048
-#else
-#define CUSTOM_ICONS_MAX_COUNT 128
-#endif
-#endif
-#ifndef CUSTOM_ICONS_MAX_TOTAL
-#if PLATFORM_OS_MANAGED
-#define CUSTOM_ICONS_MAX_TOTAL (32 * 1024 * 1024)
-#else
-#define CUSTOM_ICONS_MAX_TOTAL (512 * 1024)
-#endif
-#endif
-#define CUSTOM_ICON_USB_MARKER "/cache/kernel6/usb-storage"
-
-/* /data is on a USB stick: a system U-Boot-NG booted from the stick (harmony.usb= in the kernel
- * arguments), or the old data-on-stick mode until rc.sh converts it (non-empty
- * /cache/kernel6/usb-storage, as http_api_network.c reads it) */
-int custom_icons_data_on_usb(void) {
-    struct stat sb;
-    if (stat(CUSTOM_ICON_USB_MARKER, &sb) == 0 && sb.st_size > 0) return 1;
-    const char *path = "/proc/cmdline";
-#ifdef TEST_HARNESS
-    const char *t = getenv("HARMONY_PROC_CMDLINE");
-    if (t && t[0]) path = t;
-#endif
-    char line[1024] = "";
-    FILE *f = fopen(path, "r");
-    if (!f) return 0;
-    if (!fgets(line, sizeof(line), f)) line[0] = '\0';
-    fclose(f);
-    for (char *p = line; (p = strstr(p, "harmony.usb=")); p++)
-        if (p == line || p[-1] == ' ') return 1;
-    return 0;
-}
+/* Custom icon limits live in harmony_limits.h: per-icon max is hard-capped at 16 KB
+ * (RF_ICON_MAX_BYTES — larger icons are useless on the remote screen). Count and total
+ * grow with the storage. */
 
 static void custom_icons_get_limits(size_t *max_bytes, size_t *max_count, size_t *max_total) {
     struct hub_settings s;
-    *max_bytes = CUSTOM_ICON_MAX_BYTES;
-    *max_count = CUSTOM_ICONS_MAX_COUNT;
-    *max_total = CUSTOM_ICONS_MAX_TOTAL;
-    if (!PLATFORM_OS_MANAGED && !custom_icons_data_on_usb()) return;
-    if (config_store_get_settings(&s) != 0) return;
-    if (s.custom_icon_max_bytes >= 4096 && s.custom_icon_max_bytes <= 262144) {
-        *max_bytes = (size_t)s.custom_icon_max_bytes;
+    struct harmony_effective_limits lim;
+    int cfg_b = 0, cfg_c = 0, cfg_t = 0;
+    if (config_store_get_settings(&s) == 0) {
+        cfg_b = s.custom_icon_max_bytes;
+        cfg_c = s.custom_icon_max_count;
+        cfg_t = s.custom_icon_max_total_bytes;
     }
-    if (s.custom_icon_max_count >= 16 && s.custom_icon_max_count <= 2048) {
-        *max_count = (size_t)s.custom_icon_max_count;
+    harmony_limits_compute(&lim, cfg_b, cfg_c, cfg_t, hub_info_ram_mb());
+    *max_bytes = lim.custom_icon_max_bytes;
+    *max_count = lim.custom_icon_max_count;
+    *max_total = lim.custom_icon_max_total;
+}
+
+static size_t custom_icons_total_bytes(const char *dir_path) {
+    DIR *d = opendir(dir_path);
+    if (!d) return 0;
+    size_t total = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (de->d_name[0] == '.') continue;
+        char p[320];
+        struct stat st;
+        snprintf(p, sizeof(p), "%s/%s", dir_path, de->d_name);
+        if (stat(p, &st) == 0 && S_ISREG(st.st_mode)) total += (size_t)st.st_size;
     }
-    if (s.custom_icon_max_total_bytes >= 128 * 1024 &&
-        s.custom_icon_max_total_bytes <= 64 * 1024 * 1024) {
-        *max_total = (size_t)s.custom_icon_max_total_bytes;
-    }
+    closedir(d);
+    return total;
 }
 
 /* 1 when adding a file named name of size bytes keeps /data/harmony/custom_icons within its limits
@@ -174,8 +151,7 @@ static void *extract_icons_thread(void *arg) {
     return NULL;
 }
 
-/* Free RAM left after unpacking a pack of another version into /tmp, for the daemons */
-#define ICON_UNPACK_RESERVE_KB 8192UL
+/* Free RAM left after unpacking a pack of another version into /tmp, for the daemons (ICON_UNPACK_RESERVE_KB, harmony_limits.h) */
 
 static unsigned long free_ram_kb(void) {
 #ifdef TEST_HARNESS
@@ -274,11 +250,7 @@ void http_ensure_icons_extracted(void) {
 
 /* Limits of the icon proxy download. wget's -T only ends a stalled transfer, and the size was
  * looked at after the download: a server that keeps sending filled /tmp (RAM) and kept the
- * worker for as long as it sent. */
-#define PROXY_FETCH_MAX_BYTES (2 * 1024 * 1024)
-#ifndef PROXY_FETCH_MAX_MS
-#define PROXY_FETCH_MAX_MS 20000 /* the whole download */
-#endif
+ * worker for as long as it sent. (PROXY_FETCH_MAX_BYTES, PROXY_FETCH_MAX_MS, harmony_limits.h) */
 
 static void add_icon_name(const char *name, void *ctx) {
     size_t n = strlen(name);
@@ -515,7 +487,7 @@ int http_api_custom_icons_handle(int client_fd, const char *method, const char *
 
         if (!custom_icons_room_for(main_name, png_len, max_icon_count, max_icon_total)) {
             free(png_data);
-            send_json_error(client_fd, 507, "No room for more custom icons: delete some or raise limits on USB storage");
+            send_json_error(client_fd, 507, "No room for more custom icons: delete some or raise the limits (USB storage)");
             close(client_fd);
             return 1;
         }
@@ -527,15 +499,21 @@ int http_api_custom_icons_handle(int client_fd, const char *method, const char *
 
         if (write_file_atomic_sized(p_data, (const char *)png_data, png_len) != 0) {
             free(png_data);
-            send_json_error(client_fd, 500, "Failed to write custom icon to flash storage");
+            send_json_error(client_fd, 500, "Failed to write custom icon to storage");
             close(client_fd);
             return 1;
         }
         if (write_file_atomic_sized(p_cache, (const char *)png_data, png_len) != 0) {
             fprintf(stderr, "[-] Could not copy custom icon to %s\n", p_cache);
         }
-        FILE *ft = fopen(p_tmp, "wb");
-        if (ft) { fwrite(png_data, 1, png_len, ft); fclose(ft); }
+        /* Avoid filling /tmp RAM on 32/64 MB Hubs when custom icons grow past 512 KB on USB storage. */
+        unsigned ram_mb = hub_info_ram_mb();
+        int skip_tmp_mirror = (ram_mb > 0 && ram_mb <= 64 &&
+                               custom_icons_total_bytes(HARMONY_TMP_WWW "/assets/icons") + png_len > CUSTOM_ICONS_TMP_MIRROR_MAX);
+        if (!skip_tmp_mirror) {
+            FILE *ft = fopen(p_tmp, "wb");
+            if (ft) { fwrite(png_data, 1, png_len, ft); fclose(ft); }
+        }
         free(png_data);
 
         static_cache_flush();

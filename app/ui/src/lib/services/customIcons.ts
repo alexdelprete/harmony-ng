@@ -20,10 +20,10 @@ export const DEFAULT_CUSTOM_ICON_LIMITS: CustomIconLimits = {
   max_total_bytes: CUSTOM_ICON_MAX_TOTAL_BYTES,
 };
 
-/** Bounds offered in the UI when USB storage (`mode === 'usb'`) is active. */
+/** Bounds offered in the UI when >1 GiB storage is active (per-icon size stays capped at 16 KB for remote screens). */
 export const USB_ICON_LIMIT_BOUNDS = {
   minIconKb: 4,
-  maxIconKb: 256,
+  maxIconKb: 16,
   minCount: 16,
   maxCount: 2048,
   minTotalKb: 128,

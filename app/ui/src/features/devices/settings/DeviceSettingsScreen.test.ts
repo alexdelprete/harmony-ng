@@ -189,6 +189,37 @@ describe('DeviceSettingsScreen', () => {
     });
   });
 
+  it('suggests the settings for a volume that jumps, stored only by Save', async () => {
+    const volume = { name: 'VolumeUp', keyCode: '0000 006d ...' };
+    const { http } = setup('2001', undefined, (tv) => ({ ...tv, commands: [volume] }));
+    const take = await screen.findByRole('button', { name: 'Try these settings' });
+    expect(take).toHaveAccessibleDescription(/“Frames after the first” at 0/);
+    const frames = screen.getByRole('spinbutton', { name: 'Frames after the first' });
+    const perHold = screen.getByRole('switch', { name: /Step once per hold/ });
+    expect(frames).toHaveValue(3);
+
+    await userEvent.click(take);
+
+    expect(take).not.toBeInTheDocument();
+    expect(frames).toHaveValue(0);
+    expect(perHold).toBeChecked();
+    expect(perHold).toHaveFocus();
+    expect(http.post).not.toHaveBeenCalled();
+
+    await userEvent.click(save());
+    expect(http.post).toHaveBeenCalledExactlyOnceWith('/api/device-save', {
+      deviceId: '2001',
+      pressMinRepeats: 0,
+      repeatPerHold: true,
+    });
+  });
+
+  it('suggests no volume settings to a device without volume commands', async () => {
+    setup('2001');
+    await screen.findByRole('spinbutton', { name: 'Frames after the first' });
+    expect(screen.queryByRole('button', { name: 'Try these settings' })).toBeNull();
+  });
+
   it('sends one save on a double click, and keeps a list read meanwhile from the form', async () => {
     const { http, inventory, devices } = setup('2001');
     const name = await screen.findByRole('textbox', { name: 'Name' });
@@ -273,7 +304,7 @@ describe('DeviceSettingsScreen', () => {
 
   it('stores the power steps of the mode chosen, and the custom steps edited', async () => {
     const { http } = setup('2001');
-    await userEvent.click(await screen.findByRole('radio', { name: /Discrete/ }));
+    await userEvent.click(await screen.findByRole('radio', { name: /Separate commands/ }));
     await userEvent.click(save());
 
     expect(http.post).toHaveBeenCalledWith('/api/device-save', {
@@ -282,7 +313,9 @@ describe('DeviceSettingsScreen', () => {
       powerOffSequence: [{ type: 'Command', deviceId: '2001', command: 'PowerOff' }],
     });
     // The stored steps read back as the mode they are, with nothing left to save.
-    await waitFor(() => expect(screen.getByRole('radio', { name: /Discrete/ })).toBeChecked());
+    await waitFor(() =>
+      expect(screen.getByRole('radio', { name: /Separate commands/ })).toBeChecked(),
+    );
     expect(screen.getByRole('radio', { name: /Toggle/ })).toBeDisabled();
     expect(save()).toBeDisabled();
 
@@ -290,7 +323,7 @@ describe('DeviceSettingsScreen', () => {
     const steps = screen.getByRole('list', { name: 'Turn on' });
     expect(within(steps).getAllByRole('listitem')).toHaveLength(1);
     expect(screen.queryByRole('button', { name: /Switched/ })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Add a delay' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add a wait' }));
     await userEvent.click(save());
 
     expect(http.post).toHaveBeenLastCalledWith('/api/device-save', {
@@ -689,6 +722,27 @@ describe('DeviceSettingsScreen', () => {
       expect(within(inputs()).getByText('TV')).toBeVisible();
       expect(within(inputs()).queryByRole('button', { name: 'Add input' })).toBeNull();
       expect(within(inputs()).queryByRole('textbox')).toBeNull();
+    });
+
+    it('marks sequence commands and shows the sequence hint', async () => {
+      setup('2001', undefined, (device) => ({
+        ...device,
+        commands: [...device.commands, { name: 'InputFM', transport: 'macro', isMacro: true }],
+      }));
+      expect(
+        await screen.findByText(
+          'An input reached by several commands (InputTuner, then InputFM) names a sequence of the device: create it with New sequence.',
+        ),
+      ).toBeVisible();
+      await userEvent.click(within(inputs()).getByRole('button', { name: 'Add input' }));
+      expect(
+        within(row(1)).getByRole('option', { name: 'InputFM (sequence)' }),
+      ).toBeInTheDocument();
+      // a normal command has no mark
+      const marked = within(row(1))
+        .getAllByRole('option')
+        .filter((option) => option.textContent?.includes('(sequence)'));
+      expect(marked).toHaveLength(1);
     });
   });
 

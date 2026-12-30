@@ -17,6 +17,7 @@
   import { getRouter, guardUnsavedChanges } from '../../../lib/router/router.svelte';
   import type { ScreenProps } from '../../../lib/router/routes';
   import { getActivities } from '../../../lib/services/activities';
+  import { getSequences } from '../../../lib/services/sequences';
   import { appHubHttp, appInventory } from '../../../lib/services/app-hub';
   import {
     copySlot,
@@ -49,6 +50,7 @@
   } from '../../../lib/services/rf-status';
   import type {
     Activity,
+    GlobalSequence,
     RemoteSlotConfig,
     RemoteSlotMap,
     RfRemoteConfig,
@@ -86,7 +88,7 @@
   interface Props extends ScreenProps {
     http?: Pick<HubHttpClient, 'get' | 'post' | 'baseUrl'>;
     hub?: Pick<HubStore, 'rfStatus' | 'configChanged' | 'staleFiles' | 'markFresh'> &
-      Partial<Pick<HubStore, 'lastButton' | 'btStatus'>>;
+      Partial<Pick<HubStore, 'lastButton' | 'btStatus' | 'snapshot'>>;
     inventory?: Pick<InventoryStore, 'devices' | 'error' | 'follow'>;
     snackbar?: Pick<SnackbarService, 'show'>;
     loadRenderer?: typeof loadRemoteRenderer;
@@ -124,6 +126,7 @@
   const settingsOnly = $derived(tabbed && view === 'settings');
 
   let activities = $state<Activity[]>([]);
+  let sequences = $state<GlobalSequence[]>([]);
   let apps = $state.raw<RemoteApp[] | null>(null);
   /** The activity the map shows: the address's at first, kept when another slot is picked. */
   let activityId = $state(untrack(() => params['activity'] ?? OFF_ID));
@@ -162,6 +165,7 @@
     readonly run: number;
     readonly map: RemoteSlotMap;
     readonly activities: Activity[];
+    readonly sequences: GlobalSequence[];
     readonly config: RfRemoteConfig | null;
     readonly apps: RemoteApp[] | null;
   }
@@ -173,9 +177,10 @@
     const run = ++reads;
     const asked = slot;
     try {
-      const [map, list, config, apps] = await Promise.all([
+      const [map, list, seqList, config, apps] = await Promise.all([
         getButtonMap(http, asked),
         getActivities(http),
+        getSequences(http).catch(() => []),
         readConfig(asked),
         readRemoteApps(http, asked),
       ]);
@@ -183,6 +188,7 @@
         run,
         map,
         activities: Array.isArray(list?.activities) ? list.activities : [],
+        sequences: seqList,
         config,
         apps,
       };
@@ -214,6 +220,7 @@
   function show(answer: Read): void | false {
     if (answer.run !== reads) return false;
     activities = answer.activities;
+    sequences = answer.sequences;
     apps = answer.apps;
     // An old link may name a deleted activity: the map opens on Off rather than store keys
     // under that id.
@@ -608,10 +615,12 @@
           {remote}
           config={shownConfig}
           {activities}
+          {sequences}
           devices={inventory.devices ?? []}
           {http}
           {loadRenderer}
           {apps}
+          opensApps={hub.snapshot?.hub.capabilities.includes('open_app_key') === true}
           bind:activityId
           button={hub.lastButton ?? null}
         >

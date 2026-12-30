@@ -33,11 +33,7 @@
 70-daemon-tests-b 112
 77-daemon-tests-c 274
 78-usb-wifi 103
-80-webui 73
-81-webui-power-seq 1
-84-webui-device-inputs 1
 85-app-token 2
-86-i18n 7
 90-tests-docs 31
 95-leftovers 1
 96-futex-openapi-scripts 15

@@ -463,9 +463,15 @@ def events(hub):
     for act, fails in (("35", 1), ("36", 0)):
         m, frames = start(act, done)
         ev = [f for f in frames if f.get("type") == "device_command" and f.get("device") == "62"]
-        first = next((i for i, f in enumerate(frames) if f.get("type") == "device_command" and f.get("device") == "61"), -1)
+        # by its command: activity 30, which ran before, ends with Slow on the same device, and that event
+        # can still come after this start
+        first = next((i for i, f in enumerate(frames) if f.get("type") == "device_command" and f.get("command") == "Ok"), -1)
+        if first == -1:   # its answer came after the end of the switch
+            m_ok, extra = ws.wait_for("device_command", 3, lambda f: f.get("command") == "Ok")
+            frames = frames + extra
+            first = frames.index(m_ok) if m_ok else -1
         check(m and m.get("failedSteps", 0) == fails and [(e.get("result"), e.get("reason")) for e in ev] == [("sent", None)] and
-              first > frames.index(ev[0]),
+              bool(ev) and first > frames.index(ev[0]),
               "a plugin that refuses: counted, and nothing waits" if fails else "a plugin that never answers: sent, nothing counted",
               (m, ev))
         off()

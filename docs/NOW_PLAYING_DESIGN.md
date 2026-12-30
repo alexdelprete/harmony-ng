@@ -218,10 +218,11 @@ say `Next`. A catalog command therefore gets an optional field `control`:
   the held values in place of the entry's `null` ones, and `position` counts on from the held
   `elapsed` while the held state is `"playing"`, at most to `duration`.
 - **`GET /api/media/cover/<hash>`** (`user` role): section 6.
-- **WebSocket**: the action `media_control` with the fields of the REST body and `msgId`; `user`
-  role, as its REST twin. `media_watch`: section 5.
-- **MQTT**: the action `media_control` on `<base>/cmd`, with the rules of `ha_command` for a
-  `HomeAssistant` device.
+- **WebSocket**: the action `media_control` with the fields of the REST body (using `cmdAction` in
+  place of `action`, since `action` is `"media_control"`) and `msgId`; `user` role, as its REST
+  twin. `media_watch`: section 5.
+- **MQTT**: the action `media_control` on `<base>/cmd` (using `cmdAction` in place of `action`),
+  with the rules of `ha_command` for a `HomeAssistant` device.
 
 ### Hard keys
 
@@ -277,7 +278,7 @@ which knows the media device, decides the rest:
 favourite opens the remote's Now Playing screen, as `{"action": "sleep_timer"}` opens the Sleep
 Timer. It is sent in `RF_MSG_BUTTON_LIST_CHUNK` with `payload[24]` `0x06` (`RF_ATYPE_NOW_PLAYING`),
 only to remotes with `RF_CAP_NOW_PLAYING`, and with the Sleep Timer key's rules for hard keys and
-for older remotes. A key of the fallback layout takes one entry per activity. Both kinds share the 24
+for older remotes. A key of the fallback layout takes one entry per activity. Both kinds share the 32
 entries of `RF_SLEEP_TRIGGERS_MAX`: the Sleep Timer keys go first, and a `now_playing` key that finds
 no room is left out with a log line.
 

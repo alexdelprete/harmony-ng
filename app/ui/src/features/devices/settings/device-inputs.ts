@@ -37,6 +37,16 @@ export function inputCommands(device: Device): string[] {
   return [...new Set(device.commands.map((command) => commandOf(command).name))];
 }
 
+/** The names of the device's commands that are sequences (`transport: "macro"`). */
+export function inputMacroCommands(device: Device): Set<string> {
+  return new Set(
+    device.commands
+      .map((command) => commandOf(command))
+      .filter((command) => command.transport === 'macro' && command.name !== '')
+      .map((command) => command.name),
+  );
+}
+
 /** Names as the Hub compares them: A to Z without case, other letters as they are. */
 const fold = (name: string) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 const bytes = (text: string) => new TextEncoder().encode(text).length;

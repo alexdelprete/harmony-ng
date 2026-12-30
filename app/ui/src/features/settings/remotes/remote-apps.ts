@@ -1,7 +1,9 @@
+import type { SelectOption } from '../../../lib/components/SelectField.svelte';
+import { t } from '../../../lib/i18n/index.svelte';
 import type { HubHttpClient } from '../../../lib/services/http';
 import { getRemotePlugins } from '../../../lib/services/remote-plugins';
 
-/** An app installed on a remote, as the button map offers it to an activity. */
+/** An app installed on a remote, as the button map offers it to an activity or a key. */
 export interface RemoteApp {
   id: string;
   name: string;
@@ -20,4 +22,19 @@ export async function readRemoteApps(
   } catch {
     return null;
   }
+}
+
+/** The remote's apps to pick from, and the stored one when it is not among them. */
+export function appOptions(apps: readonly RemoteApp[] | null, stored: string): SelectOption[] {
+  return [
+    ...(apps ?? []).map(({ id, name }) => ({ value: id, label: name })),
+    ...(stored && !apps?.some(({ id }) => id === stored)
+      ? [
+          {
+            value: stored,
+            label: apps ? t('remote_map.start_app_missing', { app: stored }) : stored,
+          },
+        ]
+      : []),
+  ];
 }

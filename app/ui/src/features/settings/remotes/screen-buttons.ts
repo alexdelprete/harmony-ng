@@ -190,7 +190,7 @@ export function widthOf(button: ScreenButton): ScreenButtonWidth {
  * (`dispatch_screen_stage()` in rf_keymap.c: an activity, Off, help, a layer...); the editor
  * offers none of those, and `kept` leaves such an action as stored.
  */
-export type ScreenButtonAction = 'command' | 'sleep_timer' | 'kept';
+export type ScreenButtonAction = 'command' | 'sleep_timer' | 'sequence' | 'kept';
 
 /** The fields of the button editor. */
 export interface ScreenButtonForm {
@@ -203,6 +203,7 @@ export interface ScreenButtonForm {
   value: string;
   /** Empty opens the remote's Sleep Timer screen; 0 cancels the timer. */
   sleepMinutes: string | number;
+  sequenceId: string;
   width: ScreenButtonWidth;
   /** The icon's file, as the Hub stores it (a stock or an uploaded icon); empty for none. */
   icon: string;
@@ -211,11 +212,13 @@ export interface ScreenButtonForm {
 }
 
 export const isSleepTimer = (button: ScreenButton): boolean => button.action === 'sleep_timer';
+export const isSequenceButton = (button: ScreenButton): boolean =>
+  button.action === 'sequence' || (!button.command && Boolean(button.sequenceId));
 
 /** Whether a button does something the editor does not offer, such as starting an activity. */
 export function keepsAction(button: ScreenButton): boolean {
   const kind = actionKindOf(button);
-  return kind !== 'command' && kind !== 'sleep_timer';
+  return kind !== 'command' && kind !== 'sleep_timer' && kind !== 'sequence';
 }
 
 /** The editor's fields for `button`; a new one points at `deviceId`'s first command. */
@@ -230,13 +233,20 @@ export function screenButtonForm(
   const index = button.command ? commandIndex(commandsOf(device), button) : firstOffered(device);
   return {
     label: button.label ?? '',
-    action: keepsAction(button) ? 'kept' : isSleepTimer(button) ? 'sleep_timer' : 'command',
+    action: keepsAction(button)
+      ? 'kept'
+      : isSleepTimer(button)
+        ? 'sleep_timer'
+        : isSequenceButton(button)
+          ? 'sequence'
+          : 'command',
     deviceId: target,
     commandIndex: index >= 0 ? String(index) : '',
     value: button.command
       ? boundText(bindingValueSpec(deviceById(devices, target), button, devices), button)
       : '',
     sleepMinutes: button.minutes === undefined ? '' : String(button.minutes),
+    sequenceId: button.sequenceId ?? '',
     width: widthOf(button),
     icon: button.icon ?? '',
     iconOnly: Boolean(button.iconOnly),
@@ -253,6 +263,7 @@ const TARGET_FIELDS = [
   'commandId',
   'transport',
   'plugin',
+  'sequenceId',
   'minutes',
   'value',
   'by',
@@ -279,6 +290,8 @@ export function screenButtonFromForm(
   pageDeviceId?: string,
   /** True when the chosen command has its own icon (used when the button has none). */
   hasCommandIcon = false,
+  /** Friendly name of the selected global sequence when `form.action === 'sequence'`. */
+  sequenceLabel?: string,
 ): ScreenButton | null {
   const next: ScreenButton = { ...button };
   if (form.action !== 'kept') for (const field of TARGET_FIELDS) delete next[field];
@@ -288,6 +301,12 @@ export function screenButtonFromForm(
     name = sleepLabel;
     next.action = 'sleep_timer';
     Object.assign(next, withMinutes(form.sleepMinutes));
+  } else if (form.action === 'sequence') {
+    if (!form.sequenceId) return null;
+    next.action = 'sequence';
+    next.type = 'sequence';
+    next.sequenceId = form.sequenceId;
+    name = sequenceLabel || form.sequenceId;
   } else if (form.action === 'command') {
     const commands = commandsOf(deviceById(devices, form.deviceId));
     const index = Number(form.commandIndex);

@@ -44,15 +44,20 @@ SHIM_SRC = r"""
 extern void *__libc_malloc(size_t);
 extern void *__libc_calloc(size_t, size_t);
 static int fail(size_t n) {
-    const char *min = getenv("FAIL_ALLOC_MIN"), *flag = getenv("FAIL_ALLOC_FLAG");
-    return min && flag && n >= (size_t)strtoul(min, NULL, 10) && access(flag, F_OK) == 0;
+    const char *min = getenv("FAIL_ALLOC_MIN"), *max = getenv("FAIL_ALLOC_MAX"), *flag = getenv("FAIL_ALLOC_FLAG");
+    if (!min || !flag || access(flag, F_OK) != 0) return 0;
+    if (n < (size_t)strtoul(min, NULL, 10)) return 0;
+    if (max && n > (size_t)strtoul(max, NULL, 10)) return 0;
+    return 1;
 }
 void *malloc(size_t n) { if (fail(n)) { errno = ENOMEM; return NULL; } return __libc_malloc(n); }
 void *calloc(size_t a, size_t b) { if (fail(a * b)) { errno = ENOMEM; return NULL; } return __libc_calloc(a, b); }
 """
-# On x86-64 the activity inventory of a plan build is about 900 KB and the plan buffer
-# (PLAN_JSON_MAX) 409856 bytes: 600000 fails only the first, 400000 the buffer first
-INVENTORY_ONLY = 600000
+# With dynamic activity_inventory (issue #1307), the largest allocation in
+# load_activity_inventory() is the step scratch buffer (MAX_ACTIVITY_STEPS * ~324 B ≈ 20 KB)
+# and the ir_inventory is ~100 KB; PLAN_BUFFER (409856 B) stays larger.
+# 15000 fails the step scratch buffer without breaking small cJSON/HTTP allocations.
+INVENTORY_ONLY = 15000
 PLAN_BUFFER = 400000
 
 
@@ -202,6 +207,8 @@ def main():
                  (PLAN_BUFFER, "the plan buffer", "out of memory"))
         for min_size, what, help_err in cases:
             env = {"LD_PRELOAD": MOCK_LIB + ":" + SHIM, "FAIL_ALLOC_MIN": str(min_size), "FAIL_ALLOC_FLAG": flag}
+            if min_size == INVENTORY_ONLY:
+                env["FAIL_ALLOC_MAX"] = "300000"
             with HubHarness(port=PORT_NOMEM, config_dir=cfg, env=env) as hub:
                 st, _ = hub.http_post("/api/activity", {"activity": "10"})
                 running = st == 200 and wait_state(hub, "10")

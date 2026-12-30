@@ -449,7 +449,49 @@ def test_ir_capture(hub):
     os.remove(rx)
 
 
+def test_import_without_inotify():
+    """A Hub out of inotify instances: an import names the files it changed itself, and a running activity
+    that it removed ends"""
+    print("[-] 3.3 config_changed after an import, without inotify")
+    with HubHarness(port=PORT, env={"HARMONY_MOCK_NO_INOTIFY": "1"}) as hub:
+        def stored(name):
+            with open(os.path.join(hub.data_dir, "config", name + ".json")) as f:
+                return json.load(f)
+
+        ws = hub.ws()
+        ws.drain(0.5)
+
+        def imported(name, target, payload, want, status=200):
+            st, r = hub.http_post("/import", {"target": target, "payload": payload})
+            files = {n for m in ws.drain(0.7) if m.get("type") == "config_changed" for n in m.get("files", [])}
+            check(st == status and files == want, "%s: %s" % (name, sorted(want) or "no event"), "%s %s %s" % (st, r, files))
+
+        def host(dev):
+            return next(d for d in stored("devices")["devices"] if str(d["id"]) == dev).get("bdaddr")
+
+        for name in ("devices", "activities", "settings"):
+            imported("an import of " + name, name, stored(name), {name})
+        imported("a refused import", "activities", "no JSON", set(), 400)
+        # folded into devices.json
+        imported("an import of bluetooth", "bluetooth", {"devices": [{"id": "1", "bdaddr": "AA:BB:CC:DD:EE:01"}]}, {"devices"})
+        check(host("1") == "AA:BB:CC:DD:EE:01", "its host is in devices.json", host("1"))
+        imported("a bundle with bluetooth, without devices", "bundle",
+                 {"bluetooth": {"devices": [{"id": "2", "bdaddr": "AA:BB:CC:DD:EE:02"}]}}, {"devices"})
+        check(host("2") == "AA:BB:CC:DD:EE:02", "its host is in devices.json", host("2"))
+
+        hub.http_post("/api/activity", {"activity": "10"})
+        m, frames = ws.wait_for("activity_state", 10, lambda m: m.get("state") == 2 and m.get("activity") == "10" and not m.get("sending"))
+        check(m is not None, "activity 10 runs", frames)
+        acts = stored("activities")
+        acts["activities"] = [a for a in acts["activities"] if str(a["id"]) != "10"]
+        st, r = hub.http_post("/import", {"target": "activities", "payload": acts})
+        m, frames = ws.wait_for("activity_state", 10, lambda m: m.get("state") == 0 and m.get("activity") == "-1")
+        check(st == 200 and m is not None, "an import without it: the Hub goes to PowerOff", (st, r, frames))
+        ws.close()
+
+
 def main():
+    test_import_without_inotify()
     with HubHarness(port=PORT) as hub:
         test_activity_switch(hub)
         test_state_watcher(hub)

@@ -1,5 +1,6 @@
 /* U-Boot-NG install over the stock layout (ubootng.h, hub_util ubootng-install). */
 #include "ubootng.h"
+#include "sha256.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -154,4 +155,27 @@ int ubootng_write(const struct flash_part *kernel, const struct flash_part *kern
         if (rc == -2) break;   /* a bad offset: trying again changes nothing */
     }
     return rc == 0 ? 0 : -3;
+}
+
+#define PASSWORD_MAGIC "HNGFBPW1"
+
+int ubootng_password_record(const char *password, const uint8_t salt[16], uint8_t rec[UBOOTNG_PASSWORD_REC]) {
+    size_t n = strlen(password);
+    if (n < UBOOTNG_PASSWORD_MIN || n > UBOOTNG_PASSWORD_MAX) return -1;
+    for (size_t i = 0; i < n; i++)
+        if (password[i] <= ' ' || password[i] > '~') return -1;
+    memcpy(rec, PASSWORD_MAGIC, 8);
+    memcpy(rec + 8, salt, 16);
+    sha256_ctx_t c;
+    sha256_init(&c);
+    sha256_update(&c, salt, 16);
+    sha256_update(&c, (const uint8_t *)password, n);
+    sha256_final(rec + 24, &c);
+    uint32_t crc = flash_crc32(0, rec, 56);
+    for (int i = 0; i < 4; i++) rec[56 + i] = (uint8_t)(crc >> (24 - 8 * i));
+    return 0;
+}
+
+int ubootng_password_set(const uint8_t rec[UBOOTNG_PASSWORD_REC]) {
+    return memcmp(rec, PASSWORD_MAGIC, 8) == 0 && flash_crc32(0, rec, 56) == be32(rec + 56);
 }

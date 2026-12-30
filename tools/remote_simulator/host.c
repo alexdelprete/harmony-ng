@@ -110,6 +110,7 @@ bool is_remote_docked(void) { return g_battery_info.charging; }
 bool remote_on_external_power(void) { return is_remote_docked(); }
 void expand_timezone(const char *in, char *out, size_t n) { snprintf(out,n,"%s",in); }
 void set_backlight_level(int n) {}
+void update_btn_backlight(bool screen_on) { (void)screen_on; }
 void trigger_manual_suspend_to_ram(void) {}
 void remote_hardware_cleanup(void) {}
 void init_gyro_interrupt(void) {}
@@ -146,6 +147,8 @@ void rf_query_device_info(void) {}
 void rf_start_pairing(void) {}
 void rf_stop_pairing(void) {}
 void rf_unpair(void) {}
+void rf_unpair_ask_hub(void) {}
+bool rf_unpair_allowed(void) { return true; }
 void send_remote_config_backup_rf(void) {}
 void send_version_report_rf(void) {}
 #ifdef SIM_THEME_PICKER

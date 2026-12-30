@@ -3,7 +3,7 @@ import { Mirror } from './mirror';
 
 /**
  * The Logitech Harmony IR archive (github.com/pickysysadmin/logitech-harmony-ir-archive), read
- * on demand as the legacy client does (android-app/src/irdb.js): manufacturers, then a
+ * on demand as the legacy client does: manufacturers, then a
  * manufacturer's models, a model's device file and its codeset. Untrusted: read with guards.
  */
 export const HARMONY_ARCHIVE_SOURCES = [

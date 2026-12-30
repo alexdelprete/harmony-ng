@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mqttStatusResponseFixture } from '../../../test/fixtures/mqttStatus';
-import { mqttChanges, mqttErrors, mqttForm, mqttStatusOf } from './mqtt-form';
+import { mqttChanges, mqttErrors, mqttForm, mqttStatusOf, setTls } from './mqtt-form';
 
 const saved = mqttForm(mqttStatusResponseFixture.config);
 
@@ -16,6 +16,9 @@ describe('mqttForm', () => {
       clientId: '',
       discoveryPrefix: 'homeassistant',
       haDiscovery: true,
+      tls: false,
+      tlsVerify: 'verify',
+      tlsCa: '',
     });
   });
 });
@@ -69,5 +72,30 @@ describe('mqttErrors', () => {
       'mqtt.error_topic',
     );
     expect(mqttErrors({ ...saved, clientId: 'two words' }).clientId).toBe('mqtt.error_client_id');
+  });
+});
+
+describe('TLS', () => {
+  it('proposes the usual port and keeps one that was typed', () => {
+    const form = { ...saved };
+    setTls(form, true);
+    expect(form).toMatchObject({ tls: true, port: 8883 });
+    setTls(form, false);
+    expect(form.port).toBe(1883);
+
+    form.port = 18883;
+    setTls(form, true);
+    expect(form.port).toBe(18883);
+  });
+
+  it('takes a certificate and no private key, only for its own check', () => {
+    const block = (kind: string) => `-----BEGIN ${kind}-----\nMIIB\n-----END ${kind}-----\n`;
+    const own = { ...saved, tls: true, tlsVerify: 'ca' as const };
+    expect(mqttErrors({ ...own, tlsCa: block('CERTIFICATE') })).toEqual({});
+    expect(mqttErrors({ ...own, tlsCa: '' })).toEqual({ tlsCa: 'mqtt.error_ca' });
+    expect(mqttErrors({ ...own, tlsCa: block('CERTIFICATE') + block('PRIVATE KEY') })).toEqual({
+      tlsCa: 'mqtt.error_ca_key',
+    });
+    expect(mqttErrors({ ...own, tlsVerify: 'verify', tlsCa: 'x' })).toEqual({});
   });
 });

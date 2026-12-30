@@ -1,7 +1,9 @@
 #define _GNU_SOURCE
+#include "harmony_limits.h"
 #include "http_auth.h"
 #include "http_util.h"
 #include "sha256.h"
+#include "media_control.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -191,7 +193,6 @@ struct auth_rate_limit_entry {
     time_t lock_until;
     time_t last_attempt;
 };
-#define MAX_RATE_LIMIT_ENTRIES 32
 static struct auth_rate_limit_entry g_rate_limits[MAX_RATE_LIMIT_ENTRIES];
 static pthread_mutex_t g_rate_limit_mutex = PTHREAD_MUTEX_INITIALIZER;
 
@@ -623,7 +624,7 @@ int load_user_accounts(struct user_account *users, int max_users, int *auth_enab
     /* users.json present but unreadable or broken (cut by a power loss, full partition) must not
      * read as "authentication off": fail closed unless the legacy file still has accounts. */
     int users_file_broken = (access(path, F_OK) == 0);
-    char *json_txt = read_file_text_alloc(path, 65536, &flen);
+    char *json_txt = read_file_text_alloc(path, CONFIG_USERS_READ_MAX_BYTES, &flen);
     if (json_txt) {
         cJSON *root = cJSON_Parse(json_txt);
         free(json_txt);
@@ -848,9 +849,11 @@ static int credential_while_off(const char *req, const struct user_account *user
 
 /* The request check; out_cred (when not NULL) gets what the role was given for, in the form
  * http_auth_credential_role() checks again: "L" loopback, "A" authentication off, "S<session
- * token>", "P<SHA-256 of the access token>", "B<ha1>:<account>" for a Basic password. */
+ * token>", "P<SHA-256 of the access token>", "B<ha1>:<account>" for a Basic password. With
+ * ws_upgrade a valid credential is kept also while authentication is off (credential_while_off());
+ * the role is an admin's then, whatever the account's. */
 static enum http_role check_request(const char *req, const char *client_ip, char *out_user, size_t out_user_len,
-                                    char *out_cred, size_t out_cred_len) {
+                                    char *out_cred, size_t out_cred_len, int ws_upgrade) {
     if (out_user && out_user_len > 0) out_user[0] = '\0';
     if (out_cred && out_cred_len > 0) out_cred[0] = '\0';
 
@@ -873,7 +876,7 @@ static enum http_role check_request(const char *req, const char *client_ip, char
              * keeps that credential, so the socket follows it once authentication is on again
              * (the token's own role then). A session (made while authentication is off needs no
              * password) and no credential stay "A", which ends at the switch. */
-            if (!credential_while_off(req, users, count, out_cred, out_cred_len))
+            if (!ws_upgrade || !credential_while_off(req, users, count, out_cred, out_cred_len))
                 snprintf(out_cred, out_cred_len, "A");
         }
         return ROLE_ADMIN;
@@ -954,7 +957,7 @@ static enum http_role check_request(const char *req, const char *client_ip, char
 enum http_role http_auth_check_request(const char *req, const char *client_ip,
                                        const char *method, char *out_user, size_t out_user_len) {
     (void)method;
-    return check_request(req, client_ip, out_user, out_user_len, NULL, 0);
+    return check_request(req, client_ip, out_user, out_user_len, NULL, 0, 0);
 }
 
 int http_auth_request_is_account(const char *req, const char *client_ip) {
@@ -963,7 +966,7 @@ int http_auth_request_is_account(const char *req, const char *client_ip) {
     if (!req) return 0;
     /* no role or a user's (sign-in turned on since the request's role was given: while it is off
      * every request is an admin's), "A" (sign-in off) and "P" (an access token) are no admin account */
-    if (check_request(req, client_ip, user, sizeof(user), cred, sizeof(cred)) != ROLE_ADMIN) return 0;
+    if (check_request(req, client_ip, user, sizeof(user), cred, sizeof(cred), 0) != ROLE_ADMIN) return 0;
     return cred[0] == 'S' || cred[0] == 'B' || cred[0] == 'L';
 }
 
@@ -1032,7 +1035,7 @@ enum http_role http_auth_check_ws_upgrade(const char *req, const char *client_ip
     if (out_cred && out_cred_len > 0) out_cred[0] = '\0';
     if (!req) return ROLE_NONE;
     if (strcasestr(req, "Authorization:")) {
-        return check_request(req, client_ip, out_user, out_user_len, out_cred, out_cred_len);
+        return check_request(req, client_ip, out_user, out_user_len, out_cred, out_cred_len, 1);
     }
     /* token in the query string of the request line only (never read it from a body) */
     const char *line_end = strpbrk(req, "\r\n");
@@ -1055,7 +1058,7 @@ enum http_role http_auth_check_ws_upgrade(const char *req, const char *client_ip
     char synth[256];
     snprintf(synth, sizeof(synth), "GET /ws HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", token);
     enum http_role role = check_request(token[0] ? synth : "GET /ws HTTP/1.1\r\n\r\n", client_ip, out_user,
-                                        out_user_len, out_cred, out_cred_len);
+                                        out_user_len, out_cred, out_cred_len, 1);
     http_auth_wipe(token, sizeof(token));
     http_auth_wipe(synth, sizeof(synth));
     return role;
@@ -1067,6 +1070,7 @@ int http_auth_is_user_role_permitted(const char *method, const char *clean_path)
             strcmp(clean_path, "/api/auth/me") == 0 ||
             strcmp(clean_path, "/api/auth/tokens") == 0 || /* own tokens only (the handler filters) */
             strcmp(clean_path, "/api/activities") == 0 ||
+            (strcmp(clean_path, "/api/sequences") == 0 && strcmp(method, "GET") == 0) ||
             strcmp(clean_path, "/api/activity") == 0 ||
             strcmp(clean_path, "/api/current_activity") == 0 ||
             strcmp(clean_path, "/api/devices") == 0 ||
@@ -1080,6 +1084,10 @@ int http_auth_is_user_role_permitted(const char *method, const char *clean_path)
             strcmp(clean_path, "/api/ha-bridge") == 0 || /* the Home Assistant bridge's status (API.md 12.6) */
             strcmp(clean_path, "/api/ha-bridge/icons") == 0 || /* its icons on the remotes (API.md 12.6) */
             strcmp(clean_path, "/api/device-state") == 0 || /* device state (docs/API.md 13.5) */
+#if HARMONY_NOW_PLAYING_V2
+            strcmp(clean_path, "/api/media/now-playing") == 0 ||
+            strncmp(clean_path, "/api/media/cover/", 17) == 0 ||
+#endif
             strcmp(clean_path, "/api/activity/help") == 0 || /* Help's list of single fixes (4.11) */
             /* a remote's key layers: hub_rf routes GET only, so no HEAD */
             (strcmp(clean_path, "/api/rf/layer") == 0 && strcmp(method, "GET") == 0) ||
@@ -1117,6 +1125,7 @@ int http_auth_is_user_role_permitted(const char *method, const char *clean_path)
             strcmp(clean_path, "/api/poweroff") == 0 ||
             strcmp(clean_path, "/api/sleep-timer") == 0 || /* start or cancel the sleep timer */
             strcmp(clean_path, "/api/activity-cancel") == 0 ||
+            strcmp(clean_path, "/api/sequences/run") == 0 ||
             strcmp(clean_path, "/api/device-power") == 0 || /* power one device (4.4b) */
             strcmp(clean_path, "/api/activity/help/fix") == 0 || /* one device's Help fix (4.11) */
             strcmp(clean_path, "/api/activity/step-answer") == 0 || /* what to do about a failed step (4.3a) */
@@ -1131,7 +1140,11 @@ int http_auth_is_user_role_permitted(const char *method, const char *clean_path)
             strcmp(clean_path, "/api/bt-text") == 0 ||
             strcmp(clean_path, "/api/bt-mouse") == 0 ||
             strcmp(clean_path, "/api/v1/bt/mouse") == 0 ||
-            strcmp(clean_path, "/api/rf/layer") == 0) { /* a remote's key layer, as a key press */
+            strcmp(clean_path, "/api/rf/layer") == 0
+#if HARMONY_NOW_PLAYING_V2
+            || strcmp(clean_path, "/api/media/control") == 0
+#endif
+            ) { /* a remote's key layer, as a key press */
             return 1;
         }
         return 0;

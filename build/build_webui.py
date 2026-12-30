@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Build Web UI static assets and gzip compress for embedded HTTP delivery.
 
-The legacy web UI (android-app) goes to payload/www (served at /index.html), and the new app
-(app/ui) to payload/www/app (served at /app/, where the Hub sends /). --app-only builds just the
-new app: the release and development builds build the legacy web UI with their own steps.
+The new app (app/ui) goes to payload/www/app (served at /app/, where the Hub sends /), and the
+remote screen renderer WebAssembly and themes (tools/remote_render) go to payload/www/assets
+(served at /assets/). --app-only builds just the new app: the release and development builds
+build the remote renderer assets with their own steps.
 
 Usage:
     python build/build_webui.py
@@ -77,15 +78,15 @@ def ensure_node_modules(app_dir: pathlib.Path) -> bool:
     return True
 
 
-def build_extras(app_dir: pathlib.Path, repo_root: pathlib.Path) -> bool:
+def build_remote_render_assets(www_dir: pathlib.Path, repo_root: pathlib.Path) -> bool:
     """When emcc is there, build the remote screen renderer (WebAssembly) and the theme
-    packages into <app>/public/assets for the screen preview. False when one of them failed
+    packages into www_dir/assets for the screen preview. False when one of them failed
     (the previous files would otherwise be shipped as if they were new)."""
     remote_render_script = repo_root / "tools" / "remote_render" / "build.sh"
     theme_builder = repo_root / "tools" / "remote_render" / "build_theme.py"
     if not (shutil.which("emcc") and remote_render_script.is_file()):
         return True
-    wasm_dest = app_dir / "public" / "assets"
+    wasm_dest = www_dir / "assets"
     wasm_dest.mkdir(parents=True, exist_ok=True)
     print("[*] Compiling remote screen renderer WebAssembly...")
     res = subprocess.run(["bash", str(remote_render_script), "--wasm", str(wasm_dest)], capture_output=True, text=True)
@@ -98,7 +99,28 @@ def build_extras(app_dir: pathlib.Path, repo_root: pathlib.Path) -> bool:
         if res.returncode != 0:
             print(f"[-] Theme build failed: {(res.stderr or res.stdout).strip()[-500:]}", file=sys.stderr)
             return False
+    gzip_script = repo_root / "build" / "gzip_assets.py"
+    res = subprocess.run([sys.executable, str(gzip_script), str(www_dir)], capture_output=True, text=True)
+    if res.returncode != 0:
+        print(f"[-] Gzip step failed: {(res.stderr or res.stdout).strip()[-500:]}", file=sys.stderr)
+        return False
     return True
+
+
+def clean_legacy_www(www_dir: pathlib.Path) -> None:
+    """Remove obsolete legacy web UI root files while preserving /assets/ (remote renderer, themes)
+    and /app/ (the new app)."""
+    for name in ("index.html", "index.html.gz", "favicon.png", "favicon.png.gz"):
+        p = www_dir / name
+        if p.is_file() or p.is_symlink():
+            p.unlink()
+    assets = www_dir / "assets"
+    if assets.is_dir():
+        for pat in ("index-*.js*", "index-*.css*", "web-*.js*", "favicon-*.png*"):
+            for p in assets.glob(pat):
+                if p.is_file() or p.is_symlink():
+                    p.unlink()
+        shutil.rmtree(assets / "icons", ignore_errors=True)
 
 
 def sync_dist_to_www(dist_dir: pathlib.Path, www_dir: pathlib.Path, repo_root: pathlib.Path,
@@ -160,37 +182,24 @@ def build_app(www_dir: pathlib.Path, repo_root: pathlib.Path) -> bool:
     return False
 
 
-def build_ui(app_dir: pathlib.Path, www_dir: pathlib.Path, repo_root: pathlib.Path,
-             favicon: pathlib.Path | None = None) -> bool:
-    """Build the web UI of app_dir into www_dir (served at /). It empties www_dir, the new app's
-    folder included: build the app after it (build_app). False at the first step that failed (it
-    says why)."""
-    return (build_extras(app_dir, repo_root) and ensure_node_modules(app_dir) and run_vite_build(app_dir)
-            and sync_dist_to_www(app_dir / "dist", www_dir, repo_root, favicon=favicon))
-
-
 def build_webui(repo_root: pathlib.Path | None = None) -> bool:
     if repo_root is None:
         repo_root = pathlib.Path(__file__).resolve().parent.parent
 
-    app_dir = repo_root / "android-app"
-    ui_label = "Legacy WebUI (android-app)"
     www_dir = repo_root / "payload" / "www"
 
     print("============================================================")
     print("  Building Web UI Static Assets (Vite & Gzip Compression)   ")
-    print(f"  Selected UI: {ui_label}")
     print("============================================================")
 
-    if not app_dir.is_dir():
-        print(f"[-] Error: WebUI directory {app_dir} not found.", file=sys.stderr)
-        return False
+    www_dir.mkdir(parents=True, exist_ok=True)
+    clean_legacy_www(www_dir)
 
-    if not (build_ui(app_dir, www_dir, repo_root, favicon=app_dir / "favicon.png")
+    if not (build_remote_render_assets(www_dir, repo_root)
             and build_app(www_dir, repo_root)):
         return False
 
-    print(f"[+] {ui_label} and the new app (/app/) built and compressed successfully in payload/www!")
+    print("[+] Remote renderer assets (/assets/) and the web app (/app/) built and compressed in payload/www!")
     return True
 
 

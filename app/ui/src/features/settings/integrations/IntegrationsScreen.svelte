@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Banner from '../../../lib/components/Banner.svelte';
   import Button from '../../../lib/components/Button.svelte';
   import EmptyState from '../../../lib/components/EmptyState.svelte';
   import ListGroup from '../../../lib/components/ListGroup.svelte';
   import ListRow from '../../../lib/components/ListRow.svelte';
   import SaveBar from '../../../lib/components/SaveBar.svelte';
+  import SelectField from '../../../lib/components/SelectField.svelte';
   import SectionLabel from '../../../lib/components/SectionLabel.svelte';
   import { appSnackbar } from '../../../lib/components/snackbar.svelte.js';
   import StatusDot from '../../../lib/components/StatusDot.svelte';
@@ -18,11 +20,19 @@
   import type { InventoryStore } from '../../../lib/services/inventory.svelte';
   import { getMqttStatus, saveMqtt } from '../../../lib/services/mqtt';
   import type { SessionStore } from '../../../lib/services/session.svelte';
-  import type { MqttStatus, MqttStatusResponse } from '../../../lib/services/types';
+  import type { MqttStatus, MqttStatusResponse, MqttTlsVerify } from '../../../lib/services/types';
   import ActionBuilder from './ActionBuilder.svelte';
   import HaBridgeSection from './HaBridgeSection.svelte';
   import HomeAssistantSection from './HomeAssistantSection.svelte';
-  import { mqttChanges, mqttErrors, mqttForm, mqttStatusOf, type MqttForm } from './mqtt-form';
+  import {
+    mqttChanges,
+    mqttErrors,
+    mqttFailure,
+    mqttForm,
+    mqttStatusOf,
+    setTls,
+    type MqttForm,
+  } from './mqtt-form';
   import TopicsReference from './TopicsReference.svelte';
   import { errorMessage } from '../../../lib/util/errors';
 
@@ -62,6 +72,7 @@
   const liveLabel = $derived(
     t(live?.connected ? 'mqtt.connected' : live?.enabled ? 'mqtt.disconnected' : 'mqtt.off'),
   );
+  const failure = $derived(mqttFailure(live));
   // Rediscovery goes through the broker with the topic the Hub uses now, not one being typed.
   const baseTopic = $derived(live?.baseTopic || savedForm.baseTopic);
   // Older firmware without the bridge does not announce `ha_bridge` and answers 404 (docs/API.md 1.2).
@@ -120,7 +131,10 @@
       {#snippet trailing()}<StatusDot label={liveLabel} tone={liveTone} />{/snippet}
     </ListRow>
   </ListGroup>
-  <p class="hint">{t('mqtt.trust_hint')}</p>
+  {#if failure}
+    <div class="failure"><Banner tone="warning" message={failure} /></div>
+  {/if}
+  <p class="hint">{t(savedForm.tls ? 'mqtt.trust_hint_tls' : 'mqtt.trust_hint')}</p>
 
   <div class="switches">
     <SwitchRow label={t('mqtt.enabled')} bind:checked={form.enabled} />
@@ -141,6 +155,37 @@
       error={errors.port && t(errors.port)}
       bind:value={() => form.port, (port) => (form.port = Number(port))}
     />
+    <!-- A Hub without TLS for MQTT would store the switch and connect in clear. -->
+    {#if saved.tls !== undefined}
+      <SwitchRow
+        label={t('mqtt.tls')}
+        description={t('mqtt.tls_hint')}
+        bind:checked={() => form.tls, (on) => setTls(form, on)}
+      />
+      {#if form.tls}
+        <SelectField
+          label={t('mqtt.tls_check')}
+          options={[
+            { value: 'verify', label: t('mqtt.check_verify') },
+            { value: 'ca', label: t('mqtt.check_ca') },
+            { value: 'insecure', label: t('mqtt.check_insecure') },
+          ]}
+          hint={form.tlsVerify === 'insecure' ? t('mqtt.check_insecure_hint') : undefined}
+          bind:value={() => form.tlsVerify, (check) => (form.tlsVerify = check as MqttTlsVerify)}
+        />
+        {#if form.tlsVerify === 'ca'}
+          <TextField
+            label={t('mqtt.ca')}
+            rows={6}
+            code
+            placeholder="-----BEGIN CERTIFICATE-----"
+            hint={t('mqtt.ca_hint')}
+            error={errors.tlsCa && t(errors.tlsCa)}
+            bind:value={form.tlsCa}
+          />
+        {/if}
+      {/if}
+    {/if}
     <TextField
       label={t('mqtt.username')}
       autocomplete="off"
@@ -221,6 +266,10 @@
     flex-direction: column;
     gap: var(--space-2);
     margin-top: var(--space-4);
+  }
+
+  .failure {
+    margin-top: var(--space-2);
   }
 
   .hint {

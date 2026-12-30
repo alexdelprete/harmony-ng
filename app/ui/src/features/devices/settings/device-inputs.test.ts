@@ -6,6 +6,7 @@ import {
   hasInputProblems,
   hubInputError,
   inputCommands,
+  inputMacroCommands,
   inputProblems,
   INPUTS_MAX,
   readInputs,
@@ -41,6 +42,20 @@ describe('device inputs', () => {
     expect(
       inputCommands({ ...tv, commands: [{ name: 'Home' }, { name: 'Home' }, 'Back'] }),
     ).toEqual(['Home', 'Back']);
+  });
+
+  it('identifies sequence commands for input labelling', () => {
+    expect([
+      ...inputMacroCommands({
+        ...tv,
+        commands: [
+          { name: 'InputHdmi1', transport: 'ir' },
+          { name: 'InputFM', transport: 'macro' },
+          { name: '', transport: 'macro' },
+          'Back',
+        ],
+      }),
+    ]).toEqual(['InputFM']);
   });
 
   it('sends the names trimmed, and leaves out the rows with nothing in them', () => {

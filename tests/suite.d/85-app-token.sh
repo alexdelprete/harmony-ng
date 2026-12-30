@@ -6,9 +6,3 @@ python3 "$SCRIPT_DIR/test_app_token.py"
 python3 "$SCRIPT_DIR/test_hub_user_tokens.py"
 # root's SSH keys from the web UI: listed with a token, changed only with an account login
 python3 "$SCRIPT_DIR/test_ssh_keys_api.py"
-if command -v node >/dev/null 2>&1; then
-    node "$SCRIPT_DIR/test_app_token_login.mjs"
-    node "$SCRIPT_DIR/test_android_hub_http.mjs"
-else
-    echo "    (node not found, test_app_token_login.mjs skipped)"
-fi

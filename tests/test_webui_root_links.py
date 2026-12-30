@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Neither web UI sends the user to the Hub's root on purpose.
+"""The web app does not send the user to the Hub's root on purpose.
 
-The Hub sends / to the new app (/app/) when it has it (payload/source/http_server.c), so a legacy
-web UI page that loads "/" (a link, location = "/", a fetch of "/") would drop its user into the
-new app, and the new app would leave its own folder. The legacy web UI names its page,
-/index.html, and the new app its folder, /app/; both route by #hash. Checked in android-app/
-(index.html and src/) and app/ui/ (index.html and src/, tests left out).
+The Hub sends / to the web app (/app/) when it has it (payload/source/http_server.c), so a page
+that loads "/" (a link, location = "/", a fetch of "/") would leave its own folder. The web app
+names its folder, /app/, and routes by #hash. Checked in app/ui/ (index.html and src/, tests left
+out).
 """
 import pathlib
 import re
@@ -17,7 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 ROOT_TARGET = re.compile(
     r"""(?:location(?:\.href)?\s*=|location\.(?:assign|replace)\(|href\s*=|window\.open\(|"""
     r"""request\(|fetch\()\s*\\?(["'`])(?:\./?|/)(?:[#?][^"'`\\]*)?\\?\1""")
-SOURCES = {"android-app": (".js", ".html"), "app/ui": (".ts", ".svelte", ".html")}
+SOURCES = {"app/ui": (".ts", ".svelte", ".html")}
 
 
 def root_targets(text):
@@ -46,7 +45,7 @@ def main():
         print("  FAIL " + line)
     if found:
         sys.exit(1)
-    print("  PASS no page of the two web UIs targets /")
+    print("  PASS no page of the web app targets /")
 
 
 if __name__ == "__main__":

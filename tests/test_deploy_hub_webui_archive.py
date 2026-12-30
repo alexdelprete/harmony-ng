@@ -171,6 +171,16 @@ class WebuiArchive(unittest.TestCase):
         self.assertEqual(self.hub_files(), LOCAL_FILES)
         self.assertEqual(self.per_file, [])
 
+    def test_the_old_ui_goes_when_the_app_is_deployed_without_it(self):
+        old = ("index.html", "index.html.gz")
+        for rel in old:
+            (self.www / rel).unlink()
+        for rel in (*old, "favicon.png", "assets/index-old.js"):
+            self.hub_state(rel, b"old web UI")
+        self.assertTrue(self.deploy(), self.deployer.deploy_failures)
+        self.assertEqual(self.hub_files(), {rel: d for rel, d in LOCAL_FILES.items() if rel not in old})
+        self.assertEqual(self.per_file, [])
+
     def test_dry_run_opens_no_connection(self):
         self.deployer.dry_run = True
         self.hub_state("assets/index-old.js", b"old")

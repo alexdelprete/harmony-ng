@@ -39,6 +39,7 @@
   import { buttonsPath, remoteToEdit } from '../settings/remotes/remote-page';
   import ActivityRow from './ActivityRow.svelte';
   import CurrentActivityCard from './CurrentActivityCard.svelte';
+  import ListRow from '../../lib/components/ListRow.svelte';
   import { draftFromActivity, saveRequest } from './draft';
   import { deviceNames, inOrder, reorder } from './list';
   import PowerOffRow from './PowerOffRow.svelte';
@@ -320,6 +321,20 @@
       wide={wide.current}
       onturnoff={turnOff}
     />
+
+    {#if canEdit && hub.snapshot?.hub.capabilities.includes('global_sequences')}
+      <section>
+        <SectionLabel id="sequences-link-label" label={t('sequences.title')} />
+        <ListGroup labelledby="sequences-link-label">
+          <ListRow
+            title={t('sequences.title')}
+            subtitle={t('sequences.link_subtitle')}
+            href="#/sequences"
+            chevron
+          />
+        </ListGroup>
+      </section>
+    {/if}
 
     <TransitionSimulator {activities} {devices} rules={hasStepRules(hub)} />
   </div>

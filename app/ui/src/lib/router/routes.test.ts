@@ -172,7 +172,7 @@ describe('route table', () => {
   });
 });
 
-describe('legacy android-app views', () => {
+describe('legacy web UI bookmark views', () => {
   const views = [
     ['activities', '/activities'],
     ['activity-remote', '/remote'],

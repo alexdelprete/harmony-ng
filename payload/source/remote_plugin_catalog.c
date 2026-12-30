@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "harmony_limits.h"
 #include "remote_plugin_catalog.h"
 #include "remote_plugin_pkg.h"
 #include "http_util.h"
@@ -22,11 +23,9 @@
  * unsigned and their entries marked "verified": false; a package is always checked against the
  * catalog's SHA-256. */
 
-#define CATALOG_MAX_BYTES   (256L * 1024)
 #define CATALOG_MAX_MS      20000
 #define PACKAGE_MAX_MS      120000
 #define CACHE_MAX_AGE_S     600
-#define REPOS_MAX           8
 
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 

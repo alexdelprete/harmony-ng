@@ -139,7 +139,7 @@ the names of its tests. Depth in bold is over three.
 | 5.04 | proven | #507 | `SystemScreen.test.ts` › shows the status, the storage and the system the Hub reports | `inventory.ts` | 1 | Device and command counts. |
 | 5.05 | proven | #507 | same | `activities.ts` | 1 | "<name> (<id>)". |
 | 5.06 | proven | #507, #711 | `SystemScreen.test.ts` › shows the status, the storage and the system the Hub reports; › reads the storage again on its own Refresh | `/api/disk-space` | 1 | Figures and the storage Refresh. |
-| 5.07 | proven | #507 | `src/features/settings/status-lines.test.ts` › says what is off, and an update to install; `UpdateSection.test.ts` › checks with the token… | `/api/update-status`, `/api/update-check` | 0 | "Update available" and the check. |
+| 5.07 | proven | #507 | `src/features/settings/status-lines.test.ts` › says what is off, and an update to install; `UpdatesScreen.test.ts` › checks with the token of a private source | `/api/update-status`, `/api/update-check` | 0 | "Update available" and the check. |
 | 5.08 | proven | #507, #651, #711 | `status-lines.test.ts` › sums up each page from the event stream and from what it reads | `snapshot.ts`, `rfStatus.ts`, `btStatus.ts`, `mqttStatus.ts` | 0 | Every badge, the plugin count included. |
 | 6.01 | proven | #510, #719 | `src/features/activities/ActivitiesScreen.test.ts` › shows the running activity, what comes next, and turns it off at once | WS `activity_state`, `/api/activities` | 0 | Running card, devices, and the Starting and Stopping badges. |
 | 6.02 | proven | #510 | `ActivitiesScreen.test.ts` › says when Refresh cannot read the list again…; › opens the editor, a copy and the Power Off steps | `/api/activities` | 0 | Refresh and New. |
@@ -311,8 +311,8 @@ the names of its tests. Depth in bold is over three.
 | 16.11 | proven | #514 | `AccountsSection.test.ts` › adds an account with the role chosen… | `/api/users` | 2 | Add, delete. |
 | 16.12 | proven | #514 | `TokensSection.test.ts` › makes a token with the role chosen and shows it once… | `/api/auth/tokens` | 2 | List, make, revoke. |
 | 16.13 | proven | #491 | e2e `sign-in.spec.ts` › signs out from Settings, Users and access, after a confirmation | logout | 2 | Confirm then sign-in. |
-| 16.14 | proven | #507, #711 | `HubScreen.test.ts` › saves a mirror as the Hub reads it, and refuses an address it would not take; `UpdateSection.test.ts` › checks with the token… | `/api/update-check`, `/api/settings` | 2 | Mirror saved and checked, token. |
-| 16.15 | proven | #507 | › asks before following beta, and goes back to the Hub's channel on Cancel | `/api/update-channel` | 2 | Warning, POST. |
+| 16.14 | proven | #507, #711 | `SourceSection.test.ts` › saves a mirror as the Hub reads it, and refuses an address it would not take; `UpdatesScreen.test.ts` › checks with the token of a private source | `/api/update-check`, `/api/settings` | 2 | Mirror saved and checked, token. |
+| 16.15 | proven | #507 | `UpdateSection.test.ts` › asks before following beta, and goes back to the Hub's channel on Cancel | `/api/update-channel` | 2 | Warning, POST. |
 | 16.16 | proven | #507, #711 | `UpdateSection.test.ts` › follows a picked pull request build after a confirmation; › reads the build list again on its Refresh; › names the development build installed, with its commit | `/api/update-dev-builds`, `/api/update-channel` | **4** | List, Refresh, pick, installed build. |
 | 16.17 | proven | #507, #711 | `VersionsSection.test.ts` › lists the versions the Hub reports and those of its active remotes | `/api/update-status` | 2 | Every version, build time included. |
 | 16.18 | proven | #507 | `src/features/update/hub-update.test.ts` › asks before installing, then follows…; e2e `hub-system.spec.ts` › installs, blocks the app… | `/api/update-apply` | 1 | End to end. |
@@ -368,7 +368,7 @@ replaced by a route that `docs/API.md` documents as the same route or its succes
 | `/api/bt-key`, `/api/bt-text`, `/api/bt-mouse` | WebSocket `bt_key`, `bt_text`, `bt_mouse` (API.md 10.7) | `BtInput.svelte.test.ts`, `bluetooth.test.ts` |
 | `/api/device-commands` | the commands come with `GET /api/inventory` | `DeviceScreen.test.ts` |
 | `/api/remote-pair-status` | `GET /api/remote-status` (API.md 6.6: same route) | `bt-remote.test.ts` |
-| `/api/update-check-state` | `POST /api/update-check` (API.md 2.2: same route) | `UpdateSection.test.ts` |
+| `/api/update-check-state` | `POST /api/update-check` (API.md 2.2: same route) | `UpdatesScreen.test.ts` |
 | `/api/users/delete` | `DELETE /api/users` (API.md 11: same route) | `AccountsSection.test.ts` |
 | `/ir/new-device`, `/ir/device`, `/ir/device-mqtt`, `/ir/device-power`, `/ir/command`, `/ir/delete-device`, `/ir/delete-command`, `/bt/delete-command` | `/api/device-save`, `/api/command-save`, `/api/device-delete`, `/api/command-delete` (`docs/API.md` documents each legacy path as their alias) | `devices.test.ts`, `commands.test.ts`, `BtKeyboardScreen.svelte.test.ts` |
 | `/api/icons/archive` | not used: the icon pack cache is row 16.20, open | – |

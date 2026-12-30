@@ -749,7 +749,6 @@ def extract_remote_icons(
     firmware_path: pathlib.Path,
     output_dir: pathlib.Path,
     archive_path: Optional[pathlib.Path] = None,
-    android_sync: bool = False,
 ) -> int:
     """Extract all icons from a remote .hfw2 -> ota-update.EzHex -> squashfs -> opt/luadraws."""
     seven_zip = find_7z_executable()
@@ -818,15 +817,6 @@ def extract_remote_icons(
                 for png_file in sorted(asset_root.rglob("*.png")):
                     tar.add(png_file, arcname=f"icons/{png_file.relative_to(asset_root).as_posix()}")
             print(f"[+] Successfully built: {archive_path} ({archive_path.stat().st_size:,} bytes)")
-
-        if android_sync:
-            android_icons_dir = REPO_DIR / "android-app" / "public" / "assets" / "icons"
-            android_icons_dir.mkdir(parents=True, exist_ok=True)
-            copied = 0
-            for png_file in consolidated_icons_dir.glob("*.png"):
-                shutil.copy2(png_file, android_icons_dir / png_file.name)
-                copied += 1
-            print(f"[+] Synced {copied} icons directly to Android app assets: {android_icons_dir}")
 
         return extracted_count
     finally:
@@ -1068,11 +1058,6 @@ def main():
         "--archive",
         help="Optional destination path to generate compressed icons.tar.gz archive directly",
     )
-    sub_icons.add_argument(
-        "--android",
-        action="store_true",
-        help="Also sync extracted icons directly to android-app/public/assets/icons/",
-    )
 
     # 4. flash / install
     sub_flash = subparsers.add_parser("flash", aliases=["install"], help="Flash firmware bundle directly over USB HID")
@@ -1178,12 +1163,12 @@ def main():
         fw_path = None
         backups: list[pathlib.Path] = []
         if args.from_backup:
-            if args.out_dir is not None or args.android:
-                print("[-] --from-backup builds --archive only (cannot be combined with --out-dir or --android).",
+            if args.out_dir is not None:
+                print("[-] --from-backup builds --archive only (cannot be combined with --out-dir).",
                       file=sys.stderr)
                 sys.exit(2)
             backups = [pathlib.Path(args.from_backup)]
-        elif args.archive and not args.firmware and args.out_dir is None and not args.android:
+        elif args.archive and not args.firmware and args.out_dir is None:
             backups = remote_backup_candidates()
         if backups and not args.archive:
             print("[-] --from-backup builds an archive: pass --archive PATH too.", file=sys.stderr)
@@ -1230,7 +1215,7 @@ def main():
 
         out_dir = pathlib.Path(args.out_dir) if args.out_dir else (REPO_DIR / "data" / "remote_icons" / "extracted")
         arc_path = pathlib.Path(args.archive) if args.archive else None
-        extract_remote_icons(fw_path, out_dir, archive_path=arc_path, android_sync=args.android)
+        extract_remote_icons(fw_path, out_dir, archive_path=arc_path)
 
     # ACTION: flash / install
     elif args.action in ["flash", "install"]:

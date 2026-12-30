@@ -118,8 +118,8 @@ jobs:
             if [ -n "$INPUT_VERSION" ]; then
               TARGET_VER="$INPUT_VERSION"
             else
-              # --next only prints: --bump would write the files and raise versionCode, and the
-              # --version below raises it again (the repository then had +2, the APK +1)
+              # --next only prints: --bump would write the files, which the --version
+              # below does
               TARGET_VER=$(python scripts/bump_version.py --next "$INPUT_BUMP")
             fi
             # "v4.0.0" typed in the dispatch form: the tag, release and VERSION get one "v" only
@@ -198,24 +198,16 @@ jobs:
         with:
           node-version: '26'
           cache: 'npm'
-          cache-dependency-path: |
-            android-app/package-lock.json
-            app/ui/package-lock.json
+          cache-dependency-path: app/ui/package-lock.json
       - name: Set up Emscripten
         uses: mymindstorm/setup-emsdk@v15
         with:
           version: 6.0.13
-      - name: Build remote screen renderer (WebAssembly)
-        run: tools/remote_render/build.sh --wasm android-app/public/assets
-      - name: Build Web Bundle
-        working-directory: android-app
+      - name: Build remote screen renderer (WebAssembly) & themes
         run: |
-          npm ci
-          npm run build
-      - name: Sync to payload/www & Gzip
-        run: |
-          mkdir -p payload/www
-          cp -rf android-app/dist/* payload/www/
+          mkdir -p payload/www/assets
+          tools/remote_render/build.sh --wasm payload/www/assets
+          python tools/remote_render/build_theme.py --tar payload/www/assets/themes
           python build/gzip_assets.py payload/www
       - name: Build the new app (served at /app/)
         run: python build/build_webui.py --app-only
@@ -516,70 +508,9 @@ jobs:
           name: kernel6-images
           path: build/output/kernel6_asset/
 
-  build-android:
-    name: Build Android APK
-    needs: [prepare-version, build-webui]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - name: Sync Version
-        run: python scripts/bump_version.py --version ${{ needs.prepare-version.outputs.version }}
-      - name: Set up JDK 21
-        uses: actions/setup-java@v6
-        with:
-          java-version: '21'
-          distribution: 'temurin'
-          cache: 'gradle'
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: '26'
-          cache: 'npm'
-          cache-dependency-path: 'android-app/package-lock.json'
-      - name: Build Web Bundle & Sync Capacitor
-        working-directory: android-app
-        run: |
-          npm ci
-          npm run build
-          npx cap sync android
-      - name: Build Android APKs via Gradle
-        working-directory: android-app/android
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          chmod +x gradlew
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > app/release.jks
-            export ANDROID_KEYSTORE_PATH="release.jks"
-          fi
-          ./gradlew assembleDebug assembleRelease
-          rm -f app/release.jks
-
-      - name: Collect APKs
-        run: |
-          mkdir -p build/output/apk
-          cp -f android-app/android/app/build/outputs/apk/debug/*.apk build/output/apk/harmony-hub-debug.apk || true
-          if ls android-app/android/app/build/outputs/apk/release/*-release.apk 1> /dev/null 2>&1; then
-            cp -f android-app/android/app/build/outputs/apk/release/*-release.apk build/output/apk/harmony-hub-release.apk
-          else
-            cp -f android-app/android/app/build/outputs/apk/release/*.apk build/output/apk/harmony-hub-release-unsigned.apk || true
-          fi
-      - name: Archive Android APKs
-        uses: actions/upload-artifact@v7
-        with:
-          name: android-apks
-          path: build/output/apk/
-
   package-release:
     name: Package Release Bundles
-    needs: [prepare-version, build-webui, build-remote, build-hub, build-kernel6, build-android]
+    needs: [prepare-version, build-webui, build-remote, build-hub, build-kernel6]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -689,13 +620,8 @@ jobs:
             (cd artifacts/webui-assets && zip -r "${RELEASE_DIR}/harmony-webui-v${VERSION}.zip" .)
             tar -czvf "${RELEASE_DIR}/harmony-webui-v${VERSION}.tar.gz" -C artifacts/webui-assets .
           fi
-          
-          # 4. Copy APKs
-          if [ -d artifacts/android-apks ]; then
-            cp -f artifacts/android-apks/*.apk "${RELEASE_DIR}/"
-          fi
 
-          # 5. The payload of the portable installer (installer-app.yml, scripts/package_installer.py):
+          # 4. The payload of the portable installer (installer-app.yml, scripts/package_installer.py):
           # the Hub bundle as is, with the remote bundle in remote/, so that tools/install_hub.py
           # and remote/deploy_remote.py find their files as in the two bundles
           if [ -d staging_hub ] && [ -d staging_remote ]; then

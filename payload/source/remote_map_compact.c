@@ -9,6 +9,7 @@
  *
  * Cheap when there is nothing to do: one stat() per file.
  */
+#include "harmony_limits.h"
 #include "remote_map_compact.h"
 #include "remote_slots.h"
 #include "atomic_file.h"
@@ -22,8 +23,7 @@
 
 /* What hub_rf and hub_btstack took before (hub_rf below it, hub_btstack up to it; GET
  * /api/ui-remote-layout served the layouts only up to 262144 bytes): a larger file was never
- * loaded, so it is not read here either */
-#define REMOTE_MAP_OLD_READ_MAX 500000
+ * loaded, so it is not read here either (REMOTE_MAP_OLD_READ_MAX, harmony_limits.h) */
 
 static void mlog(remote_map_compact_log_fn log_fn, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void mlog(remote_map_compact_log_fn log_fn, const char *fmt, ...) {

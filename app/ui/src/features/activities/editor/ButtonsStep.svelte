@@ -30,9 +30,63 @@
     devices: Device[];
     /** Null until the Hub's RF status is known. */
     rfStatus: RfStatus | null;
+    /** True when the Hub advertises `now_playing` (docs/NOW_PLAYING_DESIGN.md 4 & 10). */
+    hasNowPlaying?: boolean;
   }
 
-  let { buttons, draft, devices, rfStatus }: Props = $props();
+  let { buttons, draft = $bindable(), devices, rfStatus, hasNowPlaying = false }: Props = $props();
+
+  const MEDIA_BOUND_KEYS = [
+    'Play',
+    'Pause',
+    'Stop',
+    'SkipForward',
+    'SkipBackward',
+    'FastForward',
+    'Rewind',
+  ] as const;
+
+  const mediaOptions = $derived([
+    { value: '', label: t('activity_editor.media_auto') },
+    { value: 'none', label: t('activity_editor.media_off') },
+    ...devices
+      .filter((device) => String(device.id) !== 'none')
+      .map((device) => ({ value: String(device.id), label: device.name })),
+  ]);
+
+  const mediaBound = $derived.by(() => {
+    const actId = draft.id;
+    if (
+      !hasNowPlaying ||
+      !draft.mediaDevice ||
+      draft.mediaDevice === 'none' ||
+      actId === undefined ||
+      !buttons.maps
+    ) {
+      return { activity: [] as string[], fallback: [] as string[] };
+    }
+    const actKeys: string[] = [];
+    const fbKeys: string[] = [];
+    for (const { map } of buttons.maps) {
+      const act = map?.activities?.[actId];
+      const fb1 = map?.activities?.['-1'];
+      const fb2 = map?.activities?.['default'];
+      for (const k of MEDIA_BOUND_KEYS) {
+        if (act && k in act && act[k] !== undefined && act[k] !== null) {
+          if (!actKeys.includes(k)) actKeys.push(k);
+        } else if (
+          (fb1 && k in fb1 && fb1[k] !== undefined && fb1[k] !== null) ||
+          (fb2 && k in fb2 && fb2[k] !== undefined && fb2[k] !== null)
+        ) {
+          if (!fbKeys.includes(k)) fbKeys.push(k);
+        }
+      }
+    }
+    return {
+      activity: MEDIA_BOUND_KEYS.filter((k) => actKeys.includes(k)),
+      fallback: MEDIA_BOUND_KEYS.filter((k) => fbKeys.includes(k) && !actKeys.includes(k)),
+    };
+  });
 
   /** The paired remotes the roles go to. */
   const status = $derived(rfStatus ?? buttons.status);
@@ -148,6 +202,30 @@
         slots: slots.map(slotLabel).join(', '),
       })}
     </p>
+  {/if}
+  {#if hasNowPlaying}
+    <SelectField
+      label={t('activity_editor.media_device')}
+      hint={mediaBound.fallback.length > 0
+        ? t('activity_editor.media_bound_hint', {
+            keys: mediaBound.fallback.map((k) => keyName(k)).join(', '),
+          })
+        : undefined}
+      bind:value={draft.mediaDevice}
+      options={mediaOptions}
+    />
+    {#if mediaBound.activity.length > 0 && draft.id !== undefined}
+      <Banner
+        tone="warning"
+        message={t('activity_editor.media_bound_offer', {
+          keys: mediaBound.activity.map((k) => keyName(k)).join(', '),
+        })}
+        action={{
+          label: t('activity_editor.media_clear_keys'),
+          onclick: () => void buttons.clearKeys(draft.id!, mediaBound.activity),
+        }}
+      />
+    {/if}
   {/if}
 </div>
 

@@ -44,6 +44,8 @@ export interface RemoteSettings {
   /** Seconds. */
   timeout: number;
   btnBacklight: ButtonBacklight;
+  /** Key backlight intensity, 1 to 5. */
+  btnBacklightLevel: number;
   /** Whole hours, 0 to 23. */
   nightStart: number;
   nightEnd: number;
@@ -73,6 +75,7 @@ export const DEFAULT_REMOTE_SETTINGS: RemoteSettings = {
   brightness: 2,
   timeout: 10,
   btnBacklight: 2,
+  btnBacklightLevel: 5,
   nightStart: 22,
   nightEnd: 7,
   // No RF theme id means keep the handset's theme until explicitly selected.
@@ -132,6 +135,7 @@ const CODECS: { [K in RemoteSettingName]: Codec<RemoteSettings[K]> } = {
   brightness: number(1, 5),
   timeout: number(5, 600),
   btnBacklight: number(0, 2, 'btn_backlight') as Codec<ButtonBacklight>,
+  btnBacklightLevel: number(1, 5, 'btn_backlight_level'),
   nightStart: number(0, 23, 'night_start'),
   nightEnd: number(0, 23, 'night_end'),
   theme: word(REMOTE_THEMES),

@@ -7,7 +7,7 @@ const en = {
   start: {
     repair: 'A Hub that no longer starts',
     repair_hint:
-      'A Hub with USB recovery (U-Boot-NG): write its system again, over USB or, for a Hub Pro 2400, over the network.',
+      'A Hub with USB recovery (U-Boot-NG): write its system again, over USB, or over the network for a Hub Pro 2400 or a Hub with a USB Ethernet adapter.',
     title: 'What do you want to install?',
     intro:
       'Harmony-NG replaces the software of the Logitech Harmony Hub and of its screen remotes. The original files are saved and checked before Harmony-NG is installed.',
@@ -31,7 +31,7 @@ const en = {
       'Leaves the previous owner’s Logitech setup out of Harmony-NG. Choose it before the first install: it cannot be undone from this app.',
     uboot_ng: 'Also install USB recovery (U-Boot-NG)',
     uboot_ng_hint:
-      'Adds a boot loader that lets a Hub that no longer starts be repaired over USB, with no serial cable. Harmony Hub only, not the Pro 2400. Optional: the Hub runs the same without it. With it, the Pair button held at power-on starts USB recovery instead of the factory reset.',
+      'Adds a boot loader that lets a Hub that no longer starts be repaired over USB, or over the network for a Hub Pro 2400, with no serial cable. Optional: the Hub runs the same without it. With it, the Pair button held at power-on starts USB recovery instead of the factory reset.',
     stopped: 'The install was stopped.',
     network: 'Hubs on your network',
     searching: 'Looking for Hubs on your network…',
@@ -197,7 +197,10 @@ const en = {
     enter:
       'Unplug the Hub. Hold Pair while you plug it into this computer with a USB data cable, until its light turns amber.',
     auto: 'A Hub that keeps restarting by itself enters USB recovery on its own after seven tries: its light is amber. A Hub that hangs or was unplugged does not: use Pair.',
-    pro: 'A Hub Pro 2400 is repaired over the network: connect it to this network with Ethernet.',
+    pro: 'A Hub Pro 2400, or a Hub with a USB Ethernet adapter plugged in before it starts, is repaired over the network: connect it to this network with Ethernet. For Pair, hold it while the Hub gets power, until its light turns amber.',
+    address: 'IP address of the Hub in recovery (optional)',
+    address_hint:
+      'Leave it empty to look on USB and on this network. Your router lists the address: a Hub Pro 2400 keeps its usual one, unless a fixed address was set on the Hub.',
     remote:
       'A screen remote with USB recovery is repaired over USB: connect it to this computer and hold OK and Mute while it starts, until its screen shows the fastboot band. A remote whose system does not start shows it by itself.',
     steps: 'Steps',
@@ -320,7 +323,7 @@ const en = {
     detect: {
       recovery_searching: 'Looking for a Hub in USB recovery, on USB and on the network',
       recovery_usb: 'Found a Hub in USB recovery on USB ({version})',
-      recovery_udp: 'Found a Hub Pro 2400 in recovery at {address} ({version})',
+      recovery_udp: 'Found a Hub in recovery on the network at {address} ({version})',
       recovery_remote: 'Found a remote in USB recovery on USB ({version})',
       looking: 'Looking for the Hub',
       ssh_system: 'The Hub at {ip} answers over SSH (Linux 6.18 system)',
@@ -438,6 +441,8 @@ const en = {
         '{file} was not found. Build it now (about 1,350 device and activity icons, from a remote backup on this computer when there is one, else from Logitech’s remote firmware)?',
       fallback_wifi_ssid: 'Fallback Wi-Fi network name (leave it empty to skip, for Ethernet only)',
       fallback_wifi_password: 'Fallback Wi-Fi password (empty for an open network)',
+      fastboot_password: 'The recovery password of this Hub',
+      fastboot_password_again: 'That password is wrong. The recovery password of this Hub',
       method_update: 'Update {name} at {address} over the network (Harmony-NG)',
       method_install: 'Install on {name} at {address} (original firmware)',
       remote_driver:
@@ -515,7 +520,7 @@ const en = {
     },
     hint: {
       recovery_not_found:
-        'Hold Pair while you plug in the Hub, until its light turns amber, then start again. A Hub Pro 2400 must be on this network over Ethernet.',
+        'Hold Pair while you plug in the Hub, until its light turns amber, then start again. A Hub Pro 2400, or a Hub with a USB Ethernet adapter, must be on this network over Ethernet.',
       recovery_several: 'Connect only the Hub to repair, then start again.',
       recovery_images: 'Use the installer of a complete Harmony-NG release.',
       recovery_usb_access:
@@ -527,6 +532,8 @@ const en = {
         'Keep the Hub plugged in and start again: it stays in USB recovery until a system is written.',
       recovery_no_start:
         'If its light is amber, it is in USB recovery again: start again, and send the exported log if it happens again.',
+      recovery_no_start_net:
+        'The system was written. A Hub set to a fixed address answers at that address, not at the one it had in recovery, and a Hub with its Ethernet turned off does not answer on the network: look for it there. If its light is amber, it is in recovery again: start again.',
       recovery_remote_no_start:
         'If it shows the logo with the fastboot band, it is in USB recovery again: start again, and send the exported log if it happens again.',
       host_key_changed:

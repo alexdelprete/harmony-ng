@@ -6,15 +6,13 @@
   import SectionLabel from '../../../lib/components/SectionLabel.svelte';
   import Sheet from '../../../lib/components/Sheet.svelte';
   import { t } from '../../../lib/i18n/index.svelte';
-  import { appHubHttp } from '../../../lib/services/app-hub';
   import { errorMessage } from '../../../lib/util/errors';
 
   /**
    * About the app (UI_DESIGN.md 7.6 App): its release, the licences of the packages it bundles,
-   * where to ask for help, the credit for the design it is based on (Melodious, #831), and the
-   * Hub's legacy web UI, kept at /index.html while the app replaces
-   * it (payload/source/http_server.c). The licences are `licenses.txt`, written next to the app by the
-   * build; they are read and shown here, as a Hub serves a `.txt` file as a download.
+   * where to ask for help, and the credit for the design it is based on (Melodious, #831). The
+   * licences are `licenses.txt`, written next to the app by the build; they are read and shown
+   * here, as a Hub serves a `.txt` file as a download.
    */
   interface Props {
     readLicences?: () => Promise<string>;
@@ -25,8 +23,6 @@
   const REPOSITORY = 'https://github.com/Harmony-NG/harmony-ng';
   /** The design the app is based on (docs/UI_DESIGN.md, credit). */
   const DESIGN_SOURCE = 'https://github.com/schlambos/harmony-hub-control';
-  /** On the active Hub: the page's own when the base URL is empty. */
-  const legacyUrl = `${appHubHttp.baseUrl}/index.html`;
 
   let open = $state(false);
   let licences = $state<string | null>(null);
@@ -73,12 +69,6 @@
     title={t('app_settings.design_credit')}
     subtitle="github.com/schlambos/harmony-hub-control"
     href={DESIGN_SOURCE}
-    external
-  />
-  <ListRow
-    title={t('app_settings.legacy_ui')}
-    subtitle={t('app_settings.legacy_ui_hint')}
-    href={legacyUrl}
     external
   />
 </ListGroup>

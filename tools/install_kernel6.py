@@ -981,7 +981,7 @@ class Installer:
         raise SystemExit(f"Error: flash-image failed (exit {rc or 'unknown'}): the kernel partition may be "
                          "incomplete. Do not restart or unplug the Hub: run this tool again now. If the Hub "
                          "will not boot: with U-Boot-NG (USB recovery) it starts fastboot (amber), repair it with "
-                         "the installer app over USB; without it, recover over serial with tools/uboot_mm_load.py "
+                         "the installer app (over USB, a Pro 2400 over the network); without it, recover over serial with tools/uboot_mm_load.py "
                          "and harmony-hub-recovery.uImage (see docs/OFFLINE_UNBRICK_AND_ROOT_GUIDE.md).")
 
     def install_uboot_ng(self, image: pathlib.Path) -> bool:
@@ -1017,7 +1017,7 @@ class Installer:
             self.start_services()   # a newer U-Boot-NG in place: it starts at the next boot
             return False
         if rc in ("2", "3", "126", "127"):
-            # U-Boot-NG is optional: a refusal (a Hub Pro 2400, no room in /cache, a staged update)
+            # U-Boot-NG is optional: a refusal (another flash layout, no room in /cache, a staged update)
             # wrote nothing, and the run goes on (install_hub.py: the deploy follows)
             self.steady_light()
             self.start_services()
@@ -1425,8 +1425,9 @@ def main() -> None:
                          "(a second-hand Hub's devices and activities)")
     ap.add_argument("--yes", "-y", action="store_true", help="do not ask for confirmation before installing or updating")
     ap.add_argument("--uboot-ng", action="store_true",
-                    help="afterwards install U-Boot-NG (u-boot-ng-hub.uImage in --files): USB recovery with "
-                         "fastboot instead of the serial console; moves the kernel and root partitions")
+                    help="afterwards install U-Boot-NG (u-boot-ng-hub.uImage in --files): USB recovery (a "
+                         "Pro 2400: over the network) with fastboot instead of the serial console; moves the "
+                         "kernel and root partitions")
     ssh_hostkeys.add_reset_option(ap, "the Hub")
     backup_location.add_option(ap)
     a = ap.parse_args()

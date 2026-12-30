@@ -156,7 +156,7 @@ static unsigned button_icon(int slot, const char *label) {
     return 0;
 }
 
-static uint8_t s_plugin_api, s_theme_api; /* of the next version reports */
+static uint8_t s_plugin_api, s_theme_api, s_max_acts; /* of the next version reports */
 
 static void version_report(uint8_t caps9) {
     uint16_t caps = (uint16_t)g_remote_versions[0].caps;
@@ -165,7 +165,8 @@ static void version_report(uint8_t caps9) {
     payload[9] = caps9;
     payload[10] = s_plugin_api;
     payload[11] = s_theme_api;
-    rf_build_frame(&f, 1, RF_MSG_VERSION_REPORT, 0x21, 0, payload, 12);
+    payload[12] = s_max_acts;
+    rf_build_frame(&f, 1, RF_MSG_VERSION_REPORT, 0x21, 0, payload, 13);
     handle_rf_frame(&f);
 }
 
@@ -343,6 +344,19 @@ int main(void) {
     g_remote_versions[0].config_version = (uint8_t)g_config_version;
     version_report(RF_CAP9_DEVICE_ICONS | RF_CAP9_HA_LIGHT_COLOR | RF_CAP9_HA_OWN_ORDER | RF_CAP9_HA_CLIMATE | RF_CAP9_ACT_PAGES | RF_CAP9_ACT_APPS);
     CHECK(g_config_version == raised + 5, "RF_CAP9_ACT_APPS from an updated remote raises the config version");
+    /* payload[12], the activities it keeps: 0 is an older remote with 24 */
+    const uint8_t apps9 = g_remote_versions[0].caps9;
+    static const struct { uint8_t max; int raises; } acts[] = { {24, 0}, {32, 1}, {32, 0}, {0, 1}, {0, 0} };
+    for (size_t i = 0; i < sizeof(acts) / sizeof(acts[0]); i++) {
+        int was = g_config_version;
+        g_remote_versions[0].config_version = (uint8_t)was;
+        s_max_acts = acts[i].max;
+        version_report(apps9);
+        CHECK(g_remote_versions[0].max_activities == acts[i].max && g_config_version == was + acts[i].raises,
+              acts[i].raises ? "a remote that keeps another number of activities raises the config version"
+                             : "the same number of activities (none reported is 24) raises nothing");
+    }
+    raised = g_config_version - 5; /* the checks below count from here */
     g_remote_versions[0].config_version = (uint8_t)g_config_version;
 
     /* payload[10] and [11], the plugin and theme APIs, survive a hub_rf restart (#1274): each one

@@ -325,13 +325,26 @@ static int mqtt_port(const cJSON *mqtt) {
     return cJSON_IsNumber(port) && port->valueint > 0 ? port->valueint : 1883;
 }
 
+/* The connection is encrypted and checked the same way: a restore that turns TLS off must not send
+ * the stored password in clear */
+static int same_mqtt_tls(const cJSON *a, const cJSON *b) {
+    static const char *const keys[] = { "tls", "tlsVerify", "tlsCa" };
+    for (int i = 0; i < 3; i++) {
+        const cJSON *x = cJSON_GetObjectItemCaseSensitive(a, keys[i]), *y = cJSON_GetObjectItemCaseSensitive(b, keys[i]);
+        if ((!x || cJSON_IsFalse(x)) && (!y || cJSON_IsFalse(y))) continue;
+        if (!cJSON_Compare(x, y, 1)) return 0;
+    }
+    return 1;
+}
+
 void backup_secrets_merge_mqtt(cJSON *mqtt, const cJSON *stored, const cJSON *left_out,
                                struct backup_secrets_report *report) {
     if (str_of(mqtt, "password")[0]) return;
     const char *password = str_of(stored, "password");
     cJSON *entry = section_entry("mqtt", "password");
     if (left_out && password[0] && strcasecmp(mqtt_host(mqtt), mqtt_host(stored)) == 0 &&
-            mqtt_port(mqtt) == mqtt_port(stored) && strcmp(str_of(mqtt, "username"), str_of(stored, "username")) == 0) {
+            mqtt_port(mqtt) == mqtt_port(stored) && strcmp(str_of(mqtt, "username"), str_of(stored, "username")) == 0 &&
+            same_mqtt_tls(mqtt, stored)) {
         cJSON_DeleteItemFromObjectCaseSensitive(mqtt, "password");
         cJSON_AddStringToObject(mqtt, "password", password);
         entry_add(report->kept, entry);

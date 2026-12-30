@@ -72,7 +72,7 @@ describe('CommandEditor', () => {
       '0000 006D 0000{enter}0002  0010 0030',
     );
     await userEvent.click(sheet.getByRole('button', { name: 'More repeats' }));
-    await userEvent.selectOptions(sheet.getByLabelText('Emitter port'), 'Blaster 2');
+    await userEvent.selectOptions(sheet.getByLabelText('IR blasters'), 'Blaster 2');
     await userEvent.click(sheet.getByRole('radio', { name: /Fire once/ }));
     await userEvent.click(sheet.getByRole('button', { name: 'Save' }));
 
@@ -179,7 +179,7 @@ describe('CommandEditor', () => {
     const { post } = renderEditor(home);
     const sheet = within(dialog('Home'));
     expect(sheet.queryByRole('radiogroup', { name: 'Protocol' })).toBeNull();
-    expect(sheet.queryByLabelText('Emitter port')).toBeNull();
+    expect(sheet.queryByLabelText('IR blasters')).toBeNull();
     expect(sheet.getByLabelText('Bluetooth HID code')).toHaveValue('HID:0C:0223');
 
     await userEvent.click(sheet.getByRole('button', { name: 'Test' }));
@@ -207,7 +207,7 @@ describe('CommandEditor', () => {
     const { post } = renderEditor(ok, bedroomTv);
     const sheet = within(dialog('OK'));
     expect(sheet.getByLabelText('Bluetooth HID code')).toHaveValue('HID:07:0052');
-    expect(sheet.queryByLabelText('Emitter port')).toBeNull();
+    expect(sheet.queryByLabelText('IR blasters')).toBeNull();
 
     await userEvent.click(sheet.getByRole('radio', { name: /Fire once/ }));
     await userEvent.click(sheet.getByRole('button', { name: 'Save' }));
@@ -259,7 +259,7 @@ describe('CommandEditor', () => {
     renderEditor(find, { ...livingTv, bdaddr: 'AA:BB:CC:DD:EE:01', commands: [find] });
     const sheet = within(dialog('Find'));
     expect(sheet.getByRole('button', { name: 'Ctrl' })).toBeDisabled();
-    expect(sheet.getByText(/The host has no keyboard page/)).toBeInTheDocument();
+    expect(sheet.getByText(/The host gets no keyboard from the Hub/)).toBeInTheDocument();
   });
 
   it('saves a command whose name another one already has, when the name is left as it is', async () => {
@@ -463,7 +463,7 @@ describe('CommandEditor', () => {
   it('labels port 0 as the device’s port, and the others as the device settings do', () => {
     renderEditor();
 
-    const options = within(within(dialog('PowerOn')).getByLabelText('Emitter port'))
+    const options = within(within(dialog('PowerOn')).getByLabelText('IR blasters'))
       .getAllByRole('option')
       .map((option) => option.textContent);
     expect(options).toEqual([
@@ -548,7 +548,7 @@ describe('CommandEditor', () => {
   it('renames a Home Assistant command without a code or a hold behaviour', async () => {
     const { post } = renderEditor(lights);
     const sheet = within(dialog('Lights'));
-    expect(sheet.queryByRole('radiogroup', { name: 'Hold behavior' })).toBeNull();
+    expect(sheet.queryByRole('radiogroup', { name: 'Hold behaviour' })).toBeNull();
 
     await userEvent.type(sheet.getByLabelText('Command name'), ' on');
     await userEvent.click(sheet.getByRole('button', { name: 'Save' }));

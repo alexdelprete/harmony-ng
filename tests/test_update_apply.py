@@ -25,6 +25,7 @@ import unittest
 REPO_DIR = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = REPO_DIR / "payload" / "scripts" / "update.sh"
 FINISH = SCRIPT.with_name("finish_install.sh")
+INIT = REPO_DIR / "payload" / "scripts" / "init.sh"
 
 # A whole Ed25519 public key line (the Hub's key check wants the full 68-character blob)
 ED_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAiiACbtw7zFBaJ9uICKf3GGoYrHCkZPnK1d7B0o4saR owner"
@@ -1125,6 +1126,44 @@ done
         self.assertEqual((self.root / "cache/www/app/index.html.gz").read_text(), "new app\n")
         self.assertTrue((self.root / "cache/www/app/assets/index-new-app.js.gz").exists())
         self.assertFalse((self.root / "cache/www/app/assets/index-old-app.js.gz").exists())
+
+    def assert_old_web_ui_goes(self, run) -> None:
+        """An update to a web UI with only app/ and assets/, then the cleanup of init.sh, which the
+        restart at the end of the update runs: nothing of the old web UI is left"""
+        www = self.root / "cache/www"
+        old = ("index.html.gz", "favicon.png", "assets/index-old.js.gz", "assets/index-old.css.gz",
+               "assets/web-old.js.gz", "assets/favicon-old.png")
+        for rel in old:
+            self.write(www / rel, "old\n")
+        for rel in ("assets/themes/dark.css", "assets/remote_render.wasm.gz"):
+            self.write(www / rel, "kept\n")
+        r = run()
+        self.assertIn("WebUI bundle updated", r.stdout, r.stderr)
+        text = INIT.read_text()
+        start = text.index("# The old web UI, replaced by the app")
+        block = self.sandboxed(text[start:text.index("\nfi\n", start) + 4])
+        subprocess.run(["sh", "-c", block], check=True)
+        self.assertEqual({p.relative_to(www).as_posix() for p in www.rglob("*") if p.is_file()},
+                         {"app/index.html.gz", "app/assets/index-new-app.js.gz", "assets/themes/dark.css",
+                          "assets/remote_render.wasm.gz"})
+
+    def test_the_old_web_ui_goes_with_the_package(self):
+        for rel in ("www/index.html.gz", "www/assets/index-new.js.gz"):
+            del self.new_files[rel]
+        self.new_files["www/app/index.html.gz"] = "new app\n"
+        self.new_files["www/app/assets/index-new-app.js.gz"] = "new chunk\n"
+        self.serve_bundle()
+        self.assert_old_web_ui_goes(self.run_apply)
+
+    def test_the_old_web_ui_goes_with_the_modular_fallback(self):
+        self.stock_layout()
+        listed = ["hub_util", "hub_daemon"]
+        self.serve_modular(listed, listed)
+        new = self.root / "www-new"
+        self.write(new / "app/index.html.gz", "new app\n")
+        self.write(new / "app/assets/index-new-app.js.gz", "new chunk\n")
+        subprocess.run(["tar", "-czf", str(self.root / "serve/www.tar.gz"), "-C", str(new), "."], check=True)
+        self.assert_old_web_ui_goes(lambda: self.run_apply(data_budget=self.data_used() + 4 * 1024 * 1024))
 
     def test_modular_fallback_keeps_the_applet_links(self):
         """The fallback downloads hub_sntp too (copy of hub_util):

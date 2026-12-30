@@ -22,7 +22,8 @@ void remote_plugin_app_forget(const char *id);
 void remote_plugin_app_prepare_data(const char *data_dir);
 /* The app with this id runs (any app when id is NULL) */
 bool remote_plugin_app_running(const char *id);
-/* Starts an installed app; from_hub: the Hub asked (RF_PLUGIN_OP_LAUNCH). 0 or RF_PLUGIN_ERR_* */
+/* Starts an installed app; the menu, Help, the Sleep Timer screen and the Apps picker close.
+ * from_hub: the Hub asked (RF_PLUGIN_OP_LAUNCH). 0 or RF_PLUGIN_ERR_* */
 int remote_plugin_app_launch(const char *id, int entry, const char *args, bool from_hub);
 /* Stops the app with this id, or the running one when id is NULL. 0 or RF_PLUGIN_ERR_* */
 int remote_plugin_app_stop_id(const char *id);

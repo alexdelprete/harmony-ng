@@ -1296,25 +1296,33 @@ dev_channel_url() {
   esac
 }
 
-# source_version URL [quick|follow]: the release the source's VERSION file names, "" when it
-# cannot be read (v2 checks v2/VERSION first). quick: v2/VERSION once, then the plain VERSION
-# once (an official branch that is only compared: a missing branch must not cost the retries and
-# their waits). follow: the same with a second try of v2/VERSION (the official branch the Hub
-# follows: one failed read must not move a beta Hub to the stable branch). A v4 branch has only
-# the plain VERSION (scripts/publish_ota.py); on a v3 branch it says 1.14.0 (for 1.x Hubs), which
-# matches no 2.x or newer Hub.
+# source_version URL [quick|follow]: the release the source names, "" when it cannot be read.
+# The plain VERSION is read first: a v4 branch has only that one (scripts/publish_ota.py), so its
+# check costs one download. On a v2 or v3 branch (ota, and ota4 while it holds a v3 release) it
+# says 1.14.0, for the 1.x Hubs, and v2/VERSION (VERSION_V2) names the release; the same files are
+# asked for when a source has no VERSION. Tries of VERSION, and of v2/VERSION after a 1.x VERSION:
+# 3; quick: 1 (an official branch that is only compared: a missing branch must not cost the retries
+# and their waits); follow: 2 (the official branch the Hub follows: one failed read must not move a
+# beta Hub to the stable branch). A source without VERSION has one try of the other files (every
+# published branch has VERSION: this is what a missing branch costs).
 source_version() {
+  _tries=3
+  [ "$2" = quick ] && _tries=1
+  [ "$2" = follow ] && _tries=2
   _sv=""
-  if [ "$2" = quick ] || [ "$2" = follow ]; then
-    _tries=1
-    [ "$2" = follow ] && _tries=2
-    { download_retry "$1/v2/VERSION?_=${TIMESTAMP}" /tmp/ota_ver.$$ 8 $_tries || \
-      download_retry "$1/VERSION?_=${TIMESTAMP}" /tmp/ota_ver.$$ 8 1; } && _sv=$(cat /tmp/ota_ver.$$ | tr -d '\r\n v')
-  elif download_retry "$1/v2/VERSION?_=${TIMESTAMP}" /tmp/ota_ver.$$ 8 2 || \
-     download_retry "$1/VERSION_V2?_=${TIMESTAMP}" /tmp/ota_ver.$$ 8 2 || \
-     download_retry "$1/VERSION?_=${TIMESTAMP}" /tmp/ota_ver.$$ 8 3; then
-    _sv=$(cat /tmp/ota_ver.$$ | tr -d '\r\n v')
+  _v2_tries=1
+  if download_retry "$1/VERSION?_=${TIMESTAMP}" /tmp/ota_ver.$$ 8 $_tries; then
+    _sv=$(tr -d '\r\n v' < /tmp/ota_ver.$$)
+    _v2_tries=$_tries
   fi
+  case "$_sv" in
+    ""|1.*)
+      # 1.x is no release for a 2.x or newer Hub: kept only when no other file names one
+      if download_retry "$1/v2/VERSION?_=${TIMESTAMP}" /tmp/ota_ver.$$ 8 $_v2_tries || \
+         { [ -z "$2" ] && download_retry "$1/VERSION_V2?_=${TIMESTAMP}" /tmp/ota_ver.$$ 8 1; }; then
+        _sv=$(tr -d '\r\n v' < /tmp/ota_ver.$$)
+      fi ;;
+  esac
   rm -f /tmp/ota_ver.$$ 2>/dev/null
   echo "$_sv"
 }
@@ -1322,7 +1330,8 @@ source_version() {
 # The two official branches. A Hub on beta follows whichever holds the newer release: ota-beta
 # may not exist yet, and a full release goes to the stable branch only. fetch-remote-ota and repair-tls want
 # the files of the Hub's own version, which after a channel switch can be on the other branch.
-# PICKED_VER: the version read for the branch kept (do_check does not read it again).
+# PICKED_VER: the version read for the branch kept, "" when it could not be read, with all its tries
+# (follow_time64 and do_check do not read PICKED_REPO again).
 PICKED_REPO=""
 PICKED_VER=""
 pick_official_branch() {
@@ -1371,9 +1380,11 @@ follow_time64() {
   [ "$REPO" = "$OTA_STABLE" ] || [ "$REPO" = "$OTA_BETA" ] || return 0
   uname -r | grep -q harmony || return 0
   grep -q '"cache"' /proc/mtd 2>/dev/null && return 0
+  if [ "$REPO" != "$PICKED_REPO" ]; then
+    PICKED_VER=$(source_version "$REPO")
+    PICKED_REPO="$REPO"
+  fi
   _ft_cur="$PICKED_VER"
-  [ "$REPO" = "$PICKED_REPO" ] || _ft_cur=""
-  [ -n "$_ft_cur" ] || _ft_cur=$(source_version "$REPO")
   [ -n "$_ft_cur" ] || return 0
   is_version_newer "$_ft_cur" "$(get_local_version)" && return 0
   _ft_best=""
@@ -1412,9 +1423,11 @@ do_check() {
   fi
 
   # 1. The source's VERSION file, with retries (read already when the branch was picked)
-  REMOTE_VER=""
-  [ "$REPO" = "$PICKED_REPO" ] && REMOTE_VER="$PICKED_VER"
-  [ -n "$REMOTE_VER" ] || REMOTE_VER=$(source_version "$REPO")
+  if [ "$REPO" = "$PICKED_REPO" ]; then
+    REMOTE_VER="$PICKED_VER"
+  else
+    REMOTE_VER=$(source_version "$REPO")
+  fi
 
   # 2. Fallback: the GitHub releases API of the same repo (only for a raw.githubusercontent.com
   #    source: another mirror has no releases to ask, and the official ones are not its releases)
@@ -1452,16 +1465,22 @@ do_check() {
   # The release's notice (release.json, scripts/publish_ota.py): whether it installs over the
   # air. Optional: an older source has none. It is not signed, so it only words the notice
   # (apply decides on the signed manifest), counts only for the version found, and names no
-  # page: the page is always the project's GitHub release.
+  # page: the page is always the project's GitHub release. Every published branch has it: three
+  # tries, and when it still cannot be read, what the last check of this source found for this
+  # version stays (one failed read offered a release that only the release bundle installs).
   INSTALLABLE=1
   RELEASE_URL="https://github.com/Harmony-NG/harmony-ng/releases/tag/v${REMOTE_VER}"
   [ "$DEV_CHANNEL" = 1 ] && RELEASE_URL=$(dev_channel_url)
-  if download_retry "${REPO}/v2/release.json?_=${TIMESTAMP}" /tmp/ota_rel.$$ 8 1 || \
-     download_retry "${REPO}/release.json?_=${TIMESTAMP}" /tmp/ota_rel.$$ 8 1; then
+  if download_retry "${REPO}/release.json?_=${TIMESTAMP}" /tmp/ota_rel.$$ 8 3 || \
+     download_retry "${REPO}/v2/release.json?_=${TIMESTAMP}" /tmp/ota_rel.$$ 8 1; then
     if grep -q "\"version\": *\"v*${REMOTE_VER}\"" /tmp/ota_rel.$$ && \
        grep -q '"ota_installable": *false' /tmp/ota_rel.$$; then
       INSTALLABLE=0
     fi
+  elif grep -qx "source=${REPO}" /data/harmony/update_state.conf 2>/dev/null && \
+       grep -qx "remote_version=${REMOTE_VER}" /data/harmony/update_state.conf && \
+       grep -qx 'ota_installable=0' /data/harmony/update_state.conf; then
+    INSTALLABLE=0
   fi
   rm -f /tmp/ota_rel.$$ 2>/dev/null
 
@@ -1480,12 +1499,14 @@ do_check() {
 
   # The next major version (v4, the Linux 6.18 system) has a branch of its own (ota4); the v3
   # branch names it in VERSION_V4 (scripts/publish_ota.py --v4-pointer-branch). It is shown,
-  # and installed with the release bundle only.
+  # and installed with the release bundle only. Asked for by a Hub before v4 only: on v4 and later
+  # it can name no next major version, and their branches have no such file.
   # (not on a development channel: its folder has none)
   NEXT_MAJOR=""
   _v4src="$REPO"
   [ "$REPO" = "$OTA_BETA" ] && _v4src="$OTA_STABLE"
-  if [ "$DEV_CHANNEL" != 1 ] && download_retry "${_v4src}/VERSION_V4?_=${TIMESTAMP}" /tmp/ota_v4.$$ 8 1; then
+  if [ "$DEV_CHANNEL" != 1 ] && [ "${LOCAL_MAJOR:-0}" -lt 4 ] 2>/dev/null && \
+     download_retry "${_v4src}/VERSION_V4?_=${TIMESTAMP}" /tmp/ota_v4.$$ 8 1; then
     _v4=$(tr -d '\r\n v' < /tmp/ota_v4.$$)
     case "$_v4" in
       ""|*[!0-9.]*) ;;

@@ -16,7 +16,7 @@ A Hub with U-Boot-NG (USB recovery, install_kernel6.py --uboot-ng) keeps it: the
 behind it (0x70000) and U-Boot-NG starts it with the stock boot arguments; the stock root goes where
 the stock kernel looks for it (0x1f0000). Pair held at power on then starts fastboot (USB recovery)
 instead of the stock factory reset, also on the stock firmware, and a cut write needs no serial
-console: the installer app repairs the Hub over USB. That repair writes the 6.18 system of the app's
+console: the installer app repairs the Hub over USB (a Pro 2400: over the network). That repair writes the 6.18 system of the app's
 release, not the stock firmware: the Hub then runs 6.18 without Harmony-NG's programs, and this tool
 has to be run again. install_kernel6.py later writes the 6.18 kernel behind U-Boot-NG again.
 
@@ -327,7 +327,7 @@ def wait_restore(hub, pid: str, boot: str, sleep=time.sleep, now=time.time, alt_
                 print(f"  written, the Hub restarts: {info}")   # no new limit: the restart must come
             elif state == "stopped":
                 fallback = ("else hold Pair while you plug the Hub in: U-Boot-NG starts fastboot (amber), and "
-                            "the installer app repairs it over USB" if ubootng else
+                            "the installer app repairs it (over USB, a Pro 2400 over the network)" if ubootng else
                             "else the serial console, docs/OFFLINE_UNBRICK_AND_ROOT_GUIDE.md")
                 raise SystemExit(f"Error: hub_util restore failed or ended during the write ({info}): the flash is "
                                  "incomplete. Do not restart or unplug the Hub: run this tool again now, while the "
@@ -342,7 +342,7 @@ def wait_restore(hub, pid: str, boot: str, sleep=time.sleep, now=time.time, alt_
                                  "U-Boot-NG boots the stick's default system first. Unplug the stick, then unplug the "
                                  "Hub and plug it in again: it starts the stock firmware. (Was the Hub's power cut "
                                  "during the write? Then the flash is incomplete: hold Pair while you plug the Hub "
-                                 "in, and the installer app repairs it over USB.)")
+                                 "in, and the installer app repairs it, over USB or, a Pro 2400, over the network.)")
             elif state == "no_log":
                 raise SystemExit("Error: the Hub restarted and runs the 6.18 system; the restore's log is gone, so "
                                  "it did not finish. Run this tool again.")

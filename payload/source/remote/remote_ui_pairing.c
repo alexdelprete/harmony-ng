@@ -5,10 +5,30 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Unpairing asks to confirm or cancel; otherwise the one option starts, stops or unpairs.
+/* Unpairing asks to confirm or cancel, then asks the Hub; without its answer the pairing stays and
+   the screen offers another try or an unpair without the Hub, which asks once more. Otherwise the
+   one option starts, stops or unpairs. While the Hub is asked there is nothing to choose.
    Back (the key or a swipe) returns to Settings. */
 int pair_opt_count(void) {
-    return g_unpair_confirm_active ? 2 : 1;
+    return unpair_prompt_open() ? 2 : 1;
+}
+
+/* The option that ends the pairing. In the last question it is not where "Unpair anyway" was, so
+ * a double tap there lands on Cancel, as in the first one. */
+static int unpair_wipe_opt(unpair_step_t step) {
+    return step == UNPAIR_FORCE ? 1 : 0;
+}
+
+static void unpair_prompt_choose(int idx) {
+    unpair_step_t step = g_unpair_step;
+    bool wipe = idx == unpair_wipe_opt(step);
+    g_selected_pair_opt = 0; /* Cancel in the last question */
+    g_unpair_step = step == UNPAIR_NO_ANSWER && wipe ? UNPAIR_FORCE : UNPAIR_OFF;
+    if (step == UNPAIR_FORCE) {
+        if (wipe && rf_unpair_allowed()) rf_unpair();
+    } else if (wipe == (step == UNPAIR_CONFIRM)) {
+        rf_unpair_ask_hub(); /* confirmed, or Try again */
+    }
 }
 
 void execute_pairing_menu_opt(int idx) {
@@ -17,18 +37,15 @@ void execute_pairing_menu_opt(int idx) {
      * address is not known yet */
     bool is_paired = is_remote_paired();
 
-    if (g_unpair_confirm_active) {
-        if (idx == 0) {
-            rf_unpair();
-        } else {
-            g_unpair_confirm_active = false;
-        }
+    if (unpair_prompt_open()) {
+        unpair_prompt_choose(idx);
+    } else if (g_unpair_step == UNPAIR_ASKING) {
         g_selected_pair_opt = 0;
     } else if (idx == 0 && g_pairing_state == 1) {
         rf_stop_pairing();
         g_selected_pair_opt = 0;
     } else if (idx == 0 && is_paired) {
-        g_unpair_confirm_active = true;
+        g_unpair_step = UNPAIR_CONFIRM;
         g_selected_pair_opt = 1; /* Double OK, like a double tap, must land on Cancel. */
     } else if (idx == 0) {
         rf_start_pairing();
@@ -40,7 +57,7 @@ void execute_pairing_menu_opt(int idx) {
 void ui_open_pairing_screen(void) {
     g_current_view = VIEW_PAIRING;
     g_selected_pair_opt = 0;
-    g_unpair_confirm_active = false;
+    if (g_unpair_step != UNPAIR_ASKING) g_unpair_step = UNPAIR_OFF;
     rf_query_device_info();
 }
 
@@ -69,9 +86,19 @@ void render_pairing_screen(void) {
     /* A saved pairing counts even before the Hub replies with its address. */
     bool paired = is_remote_paired();
     bool searching = g_pairing_state == 1;
-    if (g_unpair_confirm_active) {
-        ui_label(12, 49, FB_WIDTH - 24, 46, tr(STR_UNPAIR_CONFIRM), &g_font_title, RGB_WHITE, true);
-        ui_label(12, 108, FB_WIDTH - 24, 64, tr(STR_WIPE_BONDING_CONF), &g_font_main, RGB_YELLOW, true);
+    unpair_step_t step = g_unpair_step; /* a thread of remote_rf.c changes it */
+    if (step == UNPAIR_ASKING) {
+        ui_label(12, 108, FB_WIDTH - 24, 64, tr(STR_UNPAIR_ASKING), &g_font_title, RGB_YELLOW, true);
+        return;
+    }
+    bool prompt = step != UNPAIR_OFF;
+    if (prompt) {
+        bool silent = step == UNPAIR_NO_ANSWER;
+        ui_label(12, 49, FB_WIDTH - 24, 46, tr(silent ? STR_UNPAIR_NO_ANSWER : STR_UNPAIR_CONFIRM), &g_font_title,
+                 RGB_WHITE, true);
+        ui_label(12, 108, FB_WIDTH - 24, 64,
+                 tr(silent ? STR_UNPAIR_STILL_PAIRED : step == UNPAIR_FORCE ? STR_UNPAIR_STAYS_LISTED : STR_WIPE_BONDING_CONF),
+                 &g_font_main, RGB_YELLOW, true);
     } else {
         remote_str_id_t status = searching ? STR_STATUS_PAIRING : paired ? STR_STATUS_PAIRED :
                                  g_pairing_state == 3 ? STR_STATUS_FAILED : STR_STATUS_NOT_PAIRED;
@@ -89,8 +116,9 @@ void render_pairing_screen(void) {
 
     for (int i = 0; i < pair_opt_count(); i++) {
         int y = pair_opt_y(i);
-        bool wipe = g_unpair_confirm_active && !i;
-        remote_str_id_t action = wipe ? STR_CONFIRM_UNPAIR : i ? STR_CANCEL :
+        bool wipe = prompt && i == unpair_wipe_opt(step);
+        remote_str_id_t action = wipe ? (step == UNPAIR_CONFIRM ? STR_CONFIRM_UNPAIR : STR_UNPAIR_ANYWAY) :
+                                 prompt ? (step == UNPAIR_NO_ANSWER ? STR_TRY_AGAIN : STR_CANCEL) :
                                  searching ? STR_STOP_PAIRING : paired ? STR_UNPAIR_FROM_HUB : STR_START_PAIRING;
         bool down = ui_pressed(0, y, FB_WIDTH, PAIR_ACTION_H);
         bool selected = i == g_selected_pair_opt;

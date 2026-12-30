@@ -18,7 +18,7 @@
   import { DRAWINGS, GESTURE_PAD, NUMBER_PAD, type RemoteModel } from './remote-drawings';
   import ScreenPreview from './ScreenPreview.svelte';
   import { shownPictures } from './shown-pictures';
-  import type { RemoteApp } from './remote-apps';
+  import { appOptions, type RemoteApp } from './remote-apps';
 
   /**
    * The remote's keys as pictures (docs/UI_INVENTORY.md 11.3.06 to 11.3.10 and the slot view of
@@ -88,17 +88,9 @@
   const touch = $derived(model === 'touch' && !headless);
   const shown = $derived(shownPictures(model, headless, at, gesturesMissing));
 
-  const appOptions = $derived([
+  const startApps = $derived([
     { value: '', label: t('remote_map.start_app_none') },
-    ...(apps ?? []).map(({ id, name }) => ({ value: id, label: name })),
-    ...(startApp && !apps?.some(({ id }) => id === startApp)
-      ? [
-          {
-            value: startApp,
-            label: apps ? t('remote_map.start_app_missing', { app: startApp }) : startApp,
-          },
-        ]
-      : []),
+    ...appOptions(apps, startApp),
   ]);
 
   type BarView = Exclude<RemoteScreenView, 'device'>;
@@ -184,12 +176,12 @@
           ]}
           onchange={(value) => onstartpage(value as StartPage)}
         />
-        {#if appOptions.length > 1}
+        {#if startApps.length > 1}
           <SelectField
             label={t('remote_map.start_app')}
             hint={t('remote_map.start_app_hint')}
             value={startApp}
-            options={appOptions}
+            options={startApps}
             onchange={onstartapp}
           />
         {/if}

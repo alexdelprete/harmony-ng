@@ -6,6 +6,7 @@ import type {
   BtHost,
   BtPage,
   BtPairingRequest,
+  BtSettings,
   BtStatus,
 } from './types';
 import { HubWsError } from './wsRequests';
@@ -28,6 +29,19 @@ export function getBtAdapters(http: BluetoothHttp): Promise<BtAdaptersInfo> {
 /** Saves `bt_adapters.json` (admin); every `hub_btstack` restarts with it (docs/API.md 6.10). */
 export function saveBtAdapters(http: BluetoothHttp, config: BtAdaptersConfig): Promise<unknown> {
   return http.post('/api/bt/adapters', config);
+}
+
+/** Hub-wide Classic Bluetooth settings (docs/API.md 6.11). */
+export function getBtSettings(http: BluetoothHttp): Promise<BtSettings> {
+  return http.get<BtSettings>('/api/bt/settings');
+}
+
+/** Saves Hub-wide Classic Bluetooth settings (admin); running instances apply them at once. */
+export function saveBtSettings(
+  http: BluetoothHttp,
+  settings: Pick<BtSettings, 'disable_sniff'>,
+): Promise<BtSettings> {
+  return http.post<BtSettings>('/api/bt/settings', settings);
 }
 
 /** Turns pairing mode on for 180 s; it disconnects the connected hosts (6.2). */

@@ -1,5 +1,5 @@
 import type { CommandClass, Device, DeviceCommand } from '../../lib/services/types';
-import { commandTransport } from './devices';
+import { commandTransport, pluginControl } from './devices';
 import { DOUBLE_PRESS_MS, LONG_PRESS_MS } from '../settings/remotes/remote-config';
 
 /**
@@ -97,6 +97,9 @@ export function effectiveHoldBehavior(
   command: DeviceCommand | null | undefined,
 ): { mode: CommandClass; repeats: boolean } | null {
   if (!device || !command) return null;
+
+  // A plugin's slider or select is sent once, also from a held key (docs/PLUGINS.md).
+  if (pluginControl(device, command)) return { mode: 'auto', repeats: false };
 
   const explicit = command.commandClass;
   if (explicit === 'repeatable') return { mode: 'repeatable', repeats: true };

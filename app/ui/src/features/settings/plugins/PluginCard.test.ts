@@ -83,4 +83,33 @@ describe('PluginCard', () => {
     expect(screen.getByRole('button', { name: 'Stop Demo Wake' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Restart Demo Wake' })).toBeInTheDocument();
   });
+
+  it('shows an update badge and link to Updates when an update is available', async () => {
+    const http = mockHubHttp(
+      async () => ({}),
+      async () => ({ ok: true }),
+    );
+    const props = {
+      http,
+      plugin: runningPlugin,
+      canInstall: true,
+      onchanged: async () => undefined,
+    };
+    const { rerender } = render(PluginCard, { ...props, updateAvailable: null });
+
+    expect(screen.queryByText('Update available')).toBeNull();
+    expect(screen.queryByRole('link', { name: /in Updates/ })).toBeNull();
+
+    await rerender({ ...props, updateAvailable: { version: '1.3.0', rebuild: false } });
+    expect(screen.getByText('Update available')).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: 'Update to v1.3.0 in Updates Demo TV' }),
+    ).toHaveAttribute('href', '#/settings/updates');
+
+    await rerender({ ...props, updateAvailable: { version: '1.2.0', rebuild: true } });
+    expect(screen.getByText('Rebuild for this Hub')).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: 'Update to v1.2.0 in Updates Demo TV' }),
+    ).toHaveAttribute('href', '#/settings/updates');
+  });
 });

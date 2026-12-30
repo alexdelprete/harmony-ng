@@ -100,7 +100,7 @@ static void set_view(const render_options_t *o) {
     g_is_syncing_config = false;
     g_is_switching_activity = false;
     g_is_ota_updating = false;
-    g_unpair_confirm_active = false;
+    g_unpair_step = UNPAIR_OFF;
     g_menu_open = false;
     g_key_hint_pending = false;
     g_link_panel_open = false;
@@ -147,10 +147,12 @@ static void set_view(const render_options_t *o) {
         g_browse_sel = 0;
     } else if (strcmp(v, "settings") == 0) {
         g_current_view = VIEW_SETTINGS;
-    } else if (strcmp(v, "pairing") == 0 || strcmp(v, "unpair") == 0) {
+    } else if (strcmp(v, "pairing") == 0 || strncmp(v, "unpair", 6) == 0) {
         g_current_view = VIEW_PAIRING;
-        g_unpair_confirm_active = strcmp(v, "unpair") == 0;
-        g_selected_pair_opt = g_unpair_confirm_active ? 1 : 0;
+        g_unpair_step = strcmp(v, "unpair") == 0 ? UNPAIR_CONFIRM : strcmp(v, "unpair-asking") == 0 ? UNPAIR_ASKING :
+                        strcmp(v, "unpair-no-answer") == 0 ? UNPAIR_NO_ANSWER :
+                        strcmp(v, "unpair-anyway") == 0 ? UNPAIR_FORCE : UNPAIR_OFF;
+        g_selected_pair_opt = g_unpair_step == UNPAIR_CONFIRM || g_unpair_step == UNPAIR_NO_ANSWER ? 1 : 0;
     } else if (strcmp(v, "not-paired") == 0) {
         g_current_view = VIEW_NOT_PAIRED;
     } else if (strncmp(v, "help-", 5) == 0) {

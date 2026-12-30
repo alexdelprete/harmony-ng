@@ -41,7 +41,7 @@ export function defaultConfig(plugin: InstalledPlugin): Record<string, ConfigVal
 
 /**
  * The settings saved: on and off for a boolean field, a number for a number field, text trimmed
- * but a password, the default for a field left empty (android-app/src/app/app_devices_studio.js,
+ * but a password, the default for a field left empty (retired legacy UI,
  * `submitNewDeviceProfile`).
  */
 export function configValues(

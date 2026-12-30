@@ -301,7 +301,7 @@ static void run_oversize(const char *name, size_t plen) {
     g_puback_id = -1;
     g_big_stage = 0;
     pthread_create(&t, NULL, broker_oversize, &plen);
-    mqtt_init("127.0.0.1", g_port, "io-test", "", "");
+    mqtt_init("127.0.0.1", g_port, "io-test", "", "", NULL);
     mqtt_subscribe("t/#", on_any, NULL);
     mqtt_set_birth("", NULL, 0);
     mqtt_connect();
@@ -328,6 +328,7 @@ static void run_oversize(const char *name, size_t plen) {
 
 /* ---- 5. the broker answers one ping, then nothing more ---- */
 static volatile int g_pings;
+static volatile int g_pong_go; /* the tick that sent the ping is over: its answer must not come within it */
 
 static void *broker_vanishes(void *arg) {
     (void)arg;
@@ -338,7 +339,10 @@ static void *broker_vanishes(void *arg) {
     while (g_pings < 2 && read_packet(c, buf, sizeof(buf))) {
         if (buf[0] != 0xC0) continue;
         const uint8_t pong[2] = {0xD0, 0x00};
-        if (g_pings == 0) send(c, pong, sizeof(pong), 0);
+        if (g_pings == 0) {
+            for (int i = 0; i < 300 && !g_pong_go; i++) usleep(10000);
+            send(c, pong, sizeof(pong), 0);
+        }
         g_pings++;
     }
     for (int i = 0; i < 300 && !g_big_stage; i++) usleep(10000);
@@ -371,7 +375,7 @@ int main(void) {
     /* 1 */
     pthread_t t;
     pthread_create(&t, NULL, broker_order, NULL);
-    mqtt_init("127.0.0.1", g_port, "io-test", "", "");
+    mqtt_init("127.0.0.1", g_port, "io-test", "", "", NULL);
     mqtt_subscribe("t/cmd", on_msg, NULL);
     mqtt_set_birth("t/status", "online", 1);
     mqtt_connect_async();
@@ -388,7 +392,7 @@ int main(void) {
     char *payload = malloc(want);
     for (size_t i = 0; i < want; i++) payload[i] = (char)('a' + i % 26);
     pthread_create(&t, NULL, broker_big, &want);
-    mqtt_init("127.0.0.1", g_port, "io-test", "", "");
+    mqtt_init("127.0.0.1", g_port, "io-test", "", "", NULL);
     mqtt_set_birth("", NULL, 0);
     check("connect for the large publish", mqtt_connect() == 0 && mqtt_is_connected());
     int rc = mqtt_publish_ex("t/big", payload, want, 1, 1);
@@ -400,7 +404,7 @@ int main(void) {
 
     /* 3 */
     pthread_create(&t, NULL, broker_partial, NULL);
-    mqtt_init("127.0.0.1", g_port, "io-test", "", "");
+    mqtt_init("127.0.0.1", g_port, "io-test", "", "", NULL);
     mqtt_subscribe("t/x", on_msg, NULL);
     mqtt_connect();
     for (int i = 0; i < 20; i++) {
@@ -421,7 +425,7 @@ int main(void) {
 
     /* 4 */
     pthread_create(&t, NULL, broker_end, NULL);
-    mqtt_init("127.0.0.1", g_port, "io-test", "", "");
+    mqtt_init("127.0.0.1", g_port, "io-test", "", "", NULL);
     mqtt_subscribe("t/x", on_msg, NULL);
     mqtt_set_lwt("t/status", "offline", 1);
     mqtt_connect();
@@ -448,7 +452,7 @@ int main(void) {
     run_oversize("2.1 MB publish (4-byte length)", 2100000);
     g_big_stage = 0;
     pthread_create(&t, NULL, broker_badlen, NULL);
-    mqtt_init("127.0.0.1", g_port, "io-test", "", "");
+    mqtt_init("127.0.0.1", g_port, "io-test", "", "", NULL);
     mqtt_set_birth("", NULL, 0);
     mqtt_subscribe("t/#", on_any, NULL);
     mqtt_connect();
@@ -464,11 +468,12 @@ int main(void) {
     /* 5 */
     g_big_stage = 0;
     pthread_create(&t, NULL, broker_vanishes, NULL);
-    mqtt_init("127.0.0.1", g_port, "io-test", "", "");
+    mqtt_init("127.0.0.1", g_port, "io-test", "", "", NULL);
     mqtt_subscribe("t/#", on_any, NULL);
     mqtt_connect();
     g_skip_s += 31;
     mqtt_tick();
+    g_pong_go = 1;
     wait_pings(1);
     g_skip_s += 31; /* the main loop was busy: the answer waits in the socket */
     mqtt_tick();

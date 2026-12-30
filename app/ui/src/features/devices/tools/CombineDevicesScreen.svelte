@@ -204,6 +204,9 @@
               maps: String(shown.maps.length),
             })}
           />
+          {#if shown.sequences}
+            <ListRow title={t('combine.sequences', { count: String(shown.sequences) })} />
+          {/if}
           {#if shown.inputSteps}
             <ListRow title={t('combine.input_steps', { count: String(shown.inputSteps) })} />
           {/if}

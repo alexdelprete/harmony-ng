@@ -145,7 +145,7 @@ test('creates an activity in six steps and finds it in the list', async ({ page 
   await page.getByRole('button', { name: 'Next: Buttons' }).click();
   await expect(page.getByRole('combobox', { name: 'Volume' })).toHaveValue('1');
   await page.getByRole('button', { name: 'Next: Steps' }).click();
-  await page.getByRole('button', { name: 'Add a delay' }).click();
+  await page.getByRole('button', { name: 'Add a wait' }).click();
   await page.getByRole('button', { name: 'Next: Review' }).click();
   await page.getByRole('button', { name: 'Save activity' }).click();
 
@@ -495,7 +495,7 @@ test('makes a condition with a step in a branch, also on a small phone', async (
   const then = page.getByRole('region', { name: 'Step 3: Then' });
   await then.getByRole('button', { name: 'Add a command' }).click();
   await then.getByRole('combobox', { name: 'Command' }).selectOption('Mute');
-  await then.getByRole('button', { name: 'Add a delay' }).click();
+  await then.getByRole('button', { name: 'Add a wait' }).click();
   await then.getByRole('button', { name: 'Move step 3.2 up' }).click();
   // Nothing sticks out to the side, which would scroll the whole page.
   expect(
@@ -524,7 +524,7 @@ test('edits and saves both Power Off sequences', async ({ page }) => {
   const hub = await fakeHub(page);
   await page.goto('/#/activities/-1/edit');
 
-  await page.getByRole('button', { name: 'Add a delay' }).click();
+  await page.getByRole('button', { name: 'Add a wait' }).click();
   await page.getByRole('tab', { name: 'When leaving Power Off' }).click();
   await page.getByRole('button', { name: 'Add a command' }).click();
   await page.getByRole('combobox', { name: 'Device' }).selectOption('TV');
@@ -817,9 +817,9 @@ test('simulates a transition from Power off and back, for every role', async ({ 
   // Music's older text steps: its input and the wait (docs/API.md 4.6).
   await expect(result.getByRole('listitem')).toHaveText([
     /1\. Power on Receiver\s*Send PowerOn to Receiver \(500 ms, at 0\.0 s\)\s*Command/,
-    /2\. Warm-up\s*Wait 1,500 ms \(0\.5 s to 2\.0 s\)\s*Delay/,
+    /2\. Warm-up\s*Wait 1,500 ms \(0\.5 s to 2\.0 s\)\s*Wait/,
     /3\. Enter Music\s*Send InputCd to Receiver \(300 ms, at 2\.0 s\)\s*Command/,
-    /4\. Enter Music\s*Wait 1,500 ms \(2\.3 s to 3\.8 s\)\s*Delay/,
+    /4\. Enter Music\s*Wait 1,500 ms \(2\.3 s to 3\.8 s\)\s*Wait/,
     /The remote and the app switch to Music at 3\.8 s \(3,800 ms\)\s*Switched/,
   ]);
   await expect(page.getByText('4 steps', { exact: true })).toBeVisible();
@@ -863,7 +863,7 @@ test("keeps a snackbar off the editor's bar, also at the end of the page", async
   await page.goto('/#/activities/2/edit');
   await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Music');
   hub.socket!.send(pendingPushEvent(1));
-  await page.getByRole('button', { name: 'Push to remote' }).click();
+  await page.getByRole('button', { name: 'Send to remote' }).click();
   await scrollToEnd(page);
 
   const bar = page.locator('.bar').filter({ has: page.getByRole('button', { name: /^Next/ }) });

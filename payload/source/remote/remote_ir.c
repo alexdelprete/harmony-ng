@@ -319,6 +319,13 @@ static int ir_allowed(void) {
     return !g_is_ota_updating && remote_ir_tx_available();
 }
 
+static int have_tables(void) {
+    pthread_mutex_lock(&s_codec_lock);
+    int have = s_tables != NULL;
+    pthread_mutex_unlock(&s_codec_lock);
+    return have;
+}
+
 /* A binding's press, release or hold; key_id names the key */
 static uint8_t bound_action(int code_idx, uint32_t key_id, int value, int forced_toggle) {
     static int s_last_toggle = -1; /* the press's bit, for its hold and release frames */
@@ -326,21 +333,25 @@ static uint8_t bound_action(int code_idx, uint32_t key_id, int value, int forced
     if (code_idx < 0) return 0;
     if (value == 0 || value == 2) {
         if (s_last_key != key_id) return 0;
-        if (value == 0) job_release(key_id);
-        else {
-            /* per-hold: one more press per hold of the key */
-            code_t c;
-            pthread_mutex_lock(&s_cfg_lock);
-            int ok = code_get_locked((unsigned)code_idx, &c) == 0;
-            pthread_mutex_unlock(&s_cfg_lock);
-            if (ok && (c.flags & IR_RCODE_PER_HOLD) && !s_running && !s_has_pending) {
-                job_t j = { .code = c, .toggle = toggle_take(&c, -1), .key_id = 0 };
-                job_queue(&j);
-            }
+        if (value == 0) {
+            uint8_t flags = (uint8_t)(RF_FLAG_IR_SENT | (s_last_toggle == 1 ? RF_FLAG_IR_TOGGLE : 0));
+            job_release(key_id);
+            s_last_key = 0;
+            s_last_toggle = -1;
+            return flags;
+        }
+        /* per-hold: one more press per hold of the key */
+        code_t c;
+        pthread_mutex_lock(&s_cfg_lock);
+        int ok = code_get_locked((unsigned)code_idx, &c) == 0;
+        pthread_mutex_unlock(&s_cfg_lock);
+        if (ok && (c.flags & IR_RCODE_PER_HOLD) && !s_running && !s_has_pending && have_tables()) {
+            job_t j = { .code = c, .toggle = toggle_take(&c, -1), .key_id = 0 };
+            job_queue(&j);
         }
         return (uint8_t)(RF_FLAG_IR_SENT | (s_last_toggle == 1 ? RF_FLAG_IR_TOGGLE : 0));
     }
-    if (!ir_allowed()) return 0;
+    if (!ir_allowed() || !have_tables()) return 0;
     job_t j;
     memset(&j, 0, sizeof(j));
     pthread_mutex_lock(&s_cfg_lock);

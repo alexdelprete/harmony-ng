@@ -1,9 +1,10 @@
-# Legacy UI inventory
+# Legacy UI inventory (archived)
 
-What the legacy web UI (`android-app/`) does, screen by screen, and whether the retired v3 UI has it.
-It is the parity checklist of roadmap phase 5 (discussion #314): the new app is the default
-page of the Hub (#700), and the legacy UI stays at `/index.html` until the new app has every
-function listed here (task 5.10); then both old UIs are retired.
+> **Archived:** All non-Capacitor rows are implemented in `app/ui/`, and the legacy web UI & Capacitor Android app (`android-app/`) have been removed (Capacitor/native mobile work moved to `harmony-ng-tauri`).
+
+What the retired legacy web UI (`android-app/`) did, screen by screen, and whether the retired v3 UI had it.
+It was the parity checklist of roadmap phase 5 (discussion #314): the new app has every function
+listed here but the native (Capacitor) ones, and both old UIs are retired (task 5.10).
 
 ## How to use this list
 
@@ -15,11 +16,8 @@ function listed here (task 5.10); then both old UIs are retired.
   for example `☑ #412`. A row with several parts (such as 14.01) is ticked once the new app has
   every part; until then each PR that brings a part names it in the cell, for example
   `☐ media keys: #412`.
-- **Keep the list true until task 5.10**: a PR that adds, changes or removes a function of the
-  legacy UI changes its row (or adds one) in the same PR. The UI Inventory check of CI fails a PR
-  that changes `android-app/src/` or `android-app/index.html` and not this file. When a PR changes
-  no function (a fix, a refactor), its author says so in the PR; a maintainer sets the label
-  `no-inventory-change` and re-runs the check.
+- **The list is closed**: the legacy UI is gone, so no row changes with it anymore, and CI no
+  longer checks this file.
 - **The retired v3 UI**: ✅ has every part of the row, 🟡 has part of it (the cell says what is
   missing), ❌ does not have it. The retired v3 UI gets no more changes; the column says what can be
   carried over from it.
@@ -259,7 +257,7 @@ Retired v3 UI: `views/setup/devices-studio.js`, `views/setup/harmony-search.js`,
 | 7.2.15 | Delete device; "device in use" dialog lists the activities, keys, slots and B25 keys that use it | `#btnDeleteCurrentDevice`, `decision_dialogs.js` | ✅ `components/hub-decisions.js` | 7.5 | ☑ #539 |
 | 7.2.16 | Link to the BT HID code reference | `index.html` | ❌ | 7.5 | ☑ #539 |
 | 7.2.17 | Inputs: a name and the command that selects it, up to 32, add, remove, checked before the save; a Home Assistant device's list is shown, not edited (#549) | `app/device_inputs.js`, `app/app_devices_studio.js` | ❌ | 7.5 | ☑ #648 |
-| 7.2.18 | Inputs: a command that is a sequence (a macro, `"transport": "macro"`) is marked as one in the command list ("Input FM (sequence)"), and a hint says that an input reached by several commands names a sequence made with "+ Sequence / Macro" | `app/device_inputs.js` (`macroCommandNames`), `app/app_devices_studio.js` (`#devInputsMacroHint`) | ❌ | 7.5 | ☐ |
+| 7.2.18 | Inputs: a command that is a sequence (a macro, `"transport": "macro"`) is marked as one in the command list ("Input FM (sequence)"), and a hint says that an input reached by several commands names a sequence made with "+ Sequence / Macro" | `app/device_inputs.js` (`macroCommandNames`), `app/app_devices_studio.js` (`#devInputsMacroHint`) | ❌ | 7.5 | ☑ implemented in `InputsSection.svelte` / `device-inputs.ts` before retiring `android-app/` |
 | 7.2.19 | Bluetooth host identity: the name and SDP Device ID (vendor and product id) the Hub advertises to this host, stored as `btName`, `btVendorId`, `btProductId`; empty leaves the Hub default, checked like the Hub (1 to 63 printable characters, ids 0x0000 to 0xFFFF); the pairing form offers the device's name as its default | none (new, #893) | ❌ | 7.5 | ☑ |
 | 7.2.20 | Linked devices: the devices this one works together with (a TV and its soundbar), up to 16, ticked in a sheet, removed in the list; the Hub stores the link on both (`linkedDevices`, `docs/API.md` 3.12) | none: the retired UIs never had it | ❌ | 7.5 | ☑ |
 
@@ -353,7 +351,7 @@ Retired v3 UI: `views/setup/remote.js`, `views/setup/remote-buttons.js`.
 | 11.1.03 | One card per slot (six slots): product, firmware, config version, RF address, battery (percent, millivolts, charging), in sync or not | `renderRfSlotCard`, `syncRfSlotCards` | 🟡 no versions, battery, sync state | 7.6 Remotes | ☑ #506 |
 | 11.1.04 | Per slot: pair, unpair, remote settings, pull config, refresh | `#rfSlotCardTpl` | 🟡 pair and unpair only | 7.6 Remotes | ☑ #506 |
 | 11.1.05 | Cancel pairing, unpair all, refresh all | `#rfStopPairBtn`, `#rfUnpairBtn`, `#rfRefreshBtn` | 🟡 no unpair all | 7.6 Remotes | ☑ #506 |
-| 11.1.06 | Firmware update over RF per slot, with progress, abort, locks during OTA | `startRemoteOta` | 🟡 one button, no per-slot progress; a slot that needs one USB update (`needs_usb`) or the move to Linux 6.18 (`needs_kernel6`) says so instead | 7.6 Updates | ☑ #506; since #922 it starts on Settings, Updates, after the Hub's, alone or with Update all; the slot card links there and shows how it ended (up to date in the version the remote reports, stopped, failed) |
+| 11.1.06 | Firmware update over RF per slot, with progress, abort, locks during OTA | `startRemoteOta` | 🟡 one button, no per-slot progress; a slot that needs one USB update (`needs_usb`) or the move to Linux 6.18 (`needs_kernel6`) says so instead; a remote newer than the Hub says to update the Hub, here and on Updates | 7.6 Updates | ☑ #506; since #922 it starts on Settings, Updates, after the Hub's, alone or with Update all; the slot card links there and shows how it ended (up to date in the version the remote reports, stopped, failed) |
 | 11.1.07 | Pull config from a remote | `pullConfigFromRemote` (`/api/rf/pull-config`) | ❌ | 7.6 Remotes | ☑ #506 |
 | 11.1.08 | Push config to the remote | `pushConfigToRemote` | ✅ | 7.6 Remotes | ☑ #506 |
 
@@ -410,6 +408,7 @@ are on the page of the button map (11.3), saved with it, since #1083.
 | 11.3.23 | Long press and double press of a key, each with its own binding; long press time and double press window (#497) | `app/app_remotes_screen.js` | ❌ | 7.4 | ☑ #506, #540 |
 | 11.3.24 | Key layers: create, rename, delete, map a layer's keys; the Toggle Key Layer action, with its target layer and a feedback command for on and off (#497) | `app/app_remotes_screen.js` | ❌ | 7.4 | ☑ all but rename: #540; rename, in a sheet that refuses a bad or a taken name, the keys that toggle the layer following it (an activity's own layer keeps its name): #658 |
 | 11.3.25 | The app that opens with an activity on this remote (`startApp`), from the apps installed on it; a copy of the map to a remote without a screen leaves it out | — (new app only; the legacy UI keeps it when it saves) | ❌ | 7.4 | ☑ #1304 |
+| 11.3.26 | The Open an app action on a key: one of the apps installed on the remote (`open_app`) | — (new app only; the legacy UI keeps it, unless that key itself is saved in its editor) | ❌ | 7.4 | ☑ #1314 |
 
 ## 12. MQTT and Home Assistant
 
@@ -417,7 +416,7 @@ Legacy: `#view-mqtt`, `app/app_settings_system.js`. Retired v3 UI: `views/setup/
 
 | ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
-| 12.01 | Broker: enabled, host, port, user, password (blank keeps it), base topic, client id, discovery prefix, HA discovery; status badge | `#mqttForm`, `saveMqttSettings` | 🟡 no enabled switch, no client id | 7.6 Integrations | ☑ #515 |
+| 12.01 | Broker: enabled, host, port, user, password (blank keeps it), base topic, client id, discovery prefix, HA discovery, TLS with its certificate check and own certificate (new app only); status badge, and why the Hub cannot connect (new app only) | `#mqttForm`, `saveMqttSettings` | 🟡 no enabled switch, no client id | 7.6 Integrations | ☑ #515 |
 | 12.02 | Supported topics reference (send command, channel, sync, activity, config, state) | `#mqttTopicsGuide` | ❌ | ? 7.6 Integrations | ☑ #515 |
 | 12.03 | `scripts.yaml` example for `harmony_send_command` | `index.html` | ✅ | ? 7.6 Integrations | ☑ #515 |
 | 12.04 | Action builder: device, commands queue (move, remove, clear), delay, hold, repeats, indent, device id; YAML preview, copy, test on the Hub | `#haActionBuilderCard` | ✅ | ? 7.6 Integrations | ☑ #515 |
@@ -460,7 +459,7 @@ Legacy: `#view-plugins`, `app/app_plugins.js`. Retired v3 UI: `views/setup/plugi
 
 | ID | Function | Legacy source | the retired v3 UI | Target | New app |
 |---|---|---|---|---|---|
-| 15.01 | Installed: Hub storage bar, status (running, stopped, disabled, on-demand), enable, start, stop, restart, uninstall | `renderInstalledPlugins` | 🟡 no start, no stop | 7.6 Plugins | ☑ #516 |
+| 15.01 | Installed: Hub storage bar, status (running, stopped, disabled, on-demand), enable, start, stop, restart, uninstall; new app: a badge and a link to Updates when an update waits (#1331) | `renderInstalledPlugins` | 🟡 no start, no stop | 7.6 Plugins | ☑ #516 |
 | 15.02 | Pull a plugin's files again | `renderInstalledPlugins` (`/api/plugins/pull`) | ❌ | 7.6 Plugins | ☑ #516 |
 | 15.03 | "Add device" and "Pair with TV" from a plugin card | `renderInstalledPlugins`, `openAddDeviceForPlugin` | ❌ | 7.6 Plugins, 7.5 | ☑ Pair with TV: #516; Add device: #537 |
 | 15.04 | Marketplace: catalog, supported devices, install, installed mark, "Update to v{version}", "Needs Harmony-NG {version}" badge in place of Install | `renderMarketplaceCatalog` | ✅ plus a docs link | 7.6 Plugins, 7.6 Updates | ☑ #516; "Update to v{version}" moved to Settings, Updates, after the Hub's, with the rebuild of a plugin built for another platform; the card links there (#922) |

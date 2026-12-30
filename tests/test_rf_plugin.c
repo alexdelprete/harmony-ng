@@ -62,13 +62,44 @@ static int s_answer = 0;          /* -1: no ACK at all */
 static uint8_t s_status;
 static rf_frame_t s_reply[16];
 static int s_nreply;
+static int s_lost_frame, s_lost_lists; /* this frame of the next so many lists does not arrive */
 static rf_frame_t s_last_req;
+/* A remote whose app ends some launches after it was told to stop */
+static bool s_app_remote;
+static volatile bool s_app_runs, s_stop_asked;
+static volatile int s_launches, s_stops, s_ends_after, s_hold_ms, s_lost_stops;
+static char s_asked[256]; /* the apps asked for, in order, each named once in a row */
+static void note_launch(const char *id) {
+    size_t n = strlen(s_asked), l = strlen(id);
+    s_launches++;
+    if (n > l && strcmp(&s_asked[n - l], id) == 0 && s_asked[n - l - 1] == ' ') return;
+    snprintf(&s_asked[n], sizeof(s_asked) - n, " %s", id);
+}
 int rf_send_frame_acked(rf_frame_t *frame, int timeout_ms) {
     (void)timeout_ms;
     s_last_req = *frame;
+    if (s_hold_ms) usleep(s_hold_ms * 1000);
+    if (s_app_remote && frame->payload[0] == RF_PLUGIN_OP_LAUNCH) note_launch((const char *)&frame->payload[2]);
+    if (s_app_remote && frame->payload[0] == RF_PLUGIN_OP_STOP) {
+        s_stops++;
+        if (s_lost_stops > 0 && s_lost_stops--) return -1;
+    }
     if (s_answer != 0) return -1;
+    if (s_app_remote) {
+        s_status = 0;
+        if (frame->payload[0] == RF_PLUGIN_OP_STOP) s_stop_asked = true;
+        else if (s_app_runs && s_stop_asked && s_ends_after-- <= 0) s_app_runs = false;
+        if (frame->payload[0] == RF_PLUGIN_OP_LAUNCH && s_app_runs) s_status = RF_PLUGIN_ERR_BUSY;
+    }
     g_ack_status = s_status;
-    for (int i = 0; i < s_nreply; i++) rf_plugin_note_ctrl(frame->dev_slot, &s_reply[i]);
+    int lost = frame->payload[0] == RF_PLUGIN_OP_LIST && s_lost_lists > 0 && s_lost_lists-- ? s_lost_frame : -1;
+    int less = frame->dev_slot == 2; /* the remote in slot 2 has one plugin less */
+    for (int i = less; i < s_nreply; i++) {
+        rf_frame_t f = s_reply[i];
+        if (less && f.payload[0] == RF_PLUGIN_OP_ENTRY) f.payload[1]--;
+        if (less) f.payload[2]--;
+        if (i != lost) rf_plugin_note_ctrl(frame->dev_slot, &f);
+    }
     return 0;
 }
 
@@ -91,6 +122,35 @@ static void end(int n, uint32_t data_free, uint32_t keep, uint32_t tmp_free, uin
     put32(&p[11], tmp_free);
     put32(&p[15], tmp_need);
     rf_build_frame(&s_reply[s_nreply++], 1, RF_MSG_PLUGIN_CTRL, 0, 0, p, sizeof(p));
+}
+
+static void app_remote(bool other_runs, int ends_after) {
+    s_app_runs = other_runs;
+    s_stop_asked = false;
+    s_ends_after = ends_after;
+    s_launches = s_stops = 0;
+    s_asked[0] = '\0';
+}
+
+/* Opens an app and waits until the request is done */
+static bool open_and_wait(const char *id, bool other_runs, int ends_after) {
+    app_remote(other_runs, ends_after);
+    if (!rf_plugin_open_app(1, id)) return false;
+    int launches, quiet = 0;
+    do {
+        launches = s_launches;
+        usleep(200 * 1000);
+        quiet = s_launches == launches ? quiet + 1 : 0;
+    } while (quiet < 2);
+    return true;
+}
+
+static int s_listed;
+static void *list_slot_1(void *arg) {
+    rf_plugin_entry_t e[RF_PLUGIN_LIST_MAX];
+    (void)arg;
+    s_listed = rf_plugin_list(1, e, RF_PLUGIN_LIST_MAX, 1000);
+    return NULL;
 }
 
 int main(void) {
@@ -151,6 +211,21 @@ int main(void) {
     CHECK(rf_plugin_list(1, e, RF_PLUGIN_LIST_MAX, 300) == -1, "no ACK: no list");
     s_answer = 0;
 
+    /* a lost entry: the list is asked for again, and is never a short one */
+    s_nreply = 0;
+    entry(0, 3, RF_PLUGIN_TYPE_APP, "snake", 1, 0, 0);
+    entry(1, 3, RF_PLUGIN_TYPE_THEME, "snake", 1, 0, 0);
+    entry(2, 3, RF_PLUGIN_TYPE_APP, "doom", 1, 0, 0);
+    end(3, 0, 0, 0, 0);
+    CHECK(rf_plugin_list(1, e, RF_PLUGIN_LIST_MAX, 500) == 3, "an app and a theme of one name are two");
+    s_lost_frame = 2;
+    s_lost_lists = 1;
+    CHECK(rf_plugin_list(1, e, RF_PLUGIN_LIST_MAX, 500) == 3, "a list with a lost entry is asked for again");
+    s_lost_lists = 100;
+    CHECK(rf_plugin_list(1, e, RF_PLUGIN_LIST_MAX, 500) == -1, "one that never comes whole is no list");
+    CHECK(s_lost_lists == 97, "and is asked for three times");
+    s_lost_lists = 0;
+
     /* frames outside a list request are not taken into one */
     {
         rf_frame_t f;
@@ -196,6 +271,106 @@ int main(void) {
     s_blob_busy = false;
     g_remote_versions[0].theme_api = 0;
     unlink(good);
+
+    /* an app opened by a key */
+    s_nreply = 0;
+    entry(0, 3, RF_PLUGIN_TYPE_APP, "weather", 1, 0, 0);
+    entry(1, 3, RF_PLUGIN_TYPE_APP, "roon", 1, 0, 0);
+    entry(2, 3, RF_PLUGIN_TYPE_THEME, "neon", 1, 0, 0);
+    end(3, 0, 0, 0, 0);
+    s_app_remote = true;
+    CHECK(!rf_plugin_open_app(1, "weather"), "a remote that runs no apps: nothing starts");
+    g_remote_versions[0].plugin_api = 1;
+    CHECK(!rf_plugin_open_app(0, "weather") && !rf_plugin_open_app(7, "weather") && !rf_plugin_open_app(1, "Bad/Id"),
+          "a slot out of range or an invalid id is refused");
+    CHECK(open_and_wait("weather", false, 0) && s_launches == 1 && s_stops == 0, "no app runs: one launch, nothing stopped");
+    CHECK(strcmp((const char *)&s_last_req.payload[2], "weather") == 0 && s_last_req.payload[1] == RF_PLUGIN_ENTRY_APPS,
+          "it names the app, opened as from the Apps screen");
+    CHECK(open_and_wait("weather", true, 2) && s_stops == 1 && s_launches == 4 && !s_app_runs,
+          "another app runs: it is stopped once, and the launch is sent again until it has ended");
+    CHECK(open_and_wait("weather", true, 1000) && s_stops == 1 && s_launches > 5 && s_launches < 40,
+          "an app that does not end: the launch is given up");
+    s_answer = -1;
+    CHECK(open_and_wait("weather", false, 0) && s_launches == 3 && s_stops == 0, "no answer: one request, on the air three times");
+    s_answer = 0;
+    CHECK(open_and_wait("doom", true, 0) && s_launches == 1 && s_stops == 0 && s_app_runs,
+          "an app the remote does not have: the one that runs stays");
+    CHECK(open_and_wait("neon", true, 0) && s_stops == 0 && s_app_runs, "nor for a theme of that name");
+    s_lost_frame = 0; /* weather */
+    s_lost_lists = 1;
+    CHECK(open_and_wait("weather", true, 0) && s_stops == 1 && !s_app_runs, "the frame of the wanted app is lost once: it opens");
+    app_remote(true, 0);
+    s_lost_frame = 3; /* the end */
+    s_lost_lists = 1;
+    CHECK(rf_plugin_open_app(1, "weather"), "the end of the list is lost once");
+    usleep(3600 * 1000);
+    CHECK(s_stops == 1 && !s_app_runs, "it opens too");
+    int listed = s_nreply;
+    s_nreply = 0;
+    app_remote(true, 0);
+    CHECK(rf_plugin_open_app(1, "weather"), "a remote that does not say what it has");
+    usleep(6400 * 1000);
+    CHECK(s_launches == 1 && s_stops == 0 && s_app_runs, "keeps the app that runs");
+    s_nreply = listed;
+    s_lost_stops = 3; /* one request, on the air three times */
+    CHECK(open_and_wait("weather", true, 0) && s_stops == 4 && !s_app_runs, "a stop the remote did not get is sent again");
+
+    /* the last app asked for counts */
+    app_remote(false, 0);
+    s_hold_ms = 300;
+    CHECK(rf_plugin_open_app(1, "roon"), "a key");
+    usleep(100 * 1000);
+    CHECK(rf_plugin_open_app(1, "doom") && rf_plugin_open_app(1, "weather"), "and two more while its app opens");
+    usleep(900 * 1000);
+    CHECK(strcmp(s_asked, " roon weather") == 0 && s_launches == 2, "the first opens, then the last");
+    app_remote(false, 0);
+    CHECK(rf_plugin_open_app(1, "roon"), "a key");
+    usleep(100 * 1000);
+    CHECK(rf_plugin_open_app(1, "weather") && rf_plugin_open_app(1, "roon"), "another, and the first again");
+    usleep(900 * 1000);
+    CHECK(s_launches == 1 && strcmp(s_asked, " roon") == 0, "it opens, and nothing after it");
+    app_remote(false, 0);
+    CHECK(rf_plugin_open_app(1, "roon") && rf_plugin_open_app(1, "weather") && rf_plugin_open_app(1, "roon"), "the same without a pause");
+    usleep(900 * 1000);
+    CHECK(s_launches >= 1 && strcmp(&s_asked[strlen(s_asked) - 5], " roon") == 0, "ends in the last one too");
+    s_hold_ms = 0;
+    app_remote(true, 1000);
+    CHECK(rf_plugin_open_app(1, "roon"), "an app that waits for another one to end");
+    usleep(500 * 1000);
+    CHECK(rf_plugin_open_app(1, "weather"), "and a key for a third");
+    usleep(400 * 1000);
+    CHECK(s_app_runs && strcmp(s_asked, " roon weather") == 0, "waits in its place");
+    CHECK(rf_plugin_open_app(1, "doom"), "a key for an app the remote does not have");
+    usleep(400 * 1000);
+    CHECK(s_app_runs && strcmp(s_asked, " roon weather") == 0, "does not take that place");
+    s_ends_after = 0;
+    usleep(400 * 1000);
+    CHECK(!s_app_runs && strcmp(s_asked, " roon weather") == 0, "and opens once the other one has ended");
+    CHECK(open_and_wait("roon", false, 0) && s_launches == 1, "and once it is done, a press opens an app again");
+
+    /* two lists at once: each gets its own remote's */
+    pthread_t th;
+    s_hold_ms = 200;
+    pthread_create(&th, NULL, list_slot_1, NULL);
+    usleep(50 * 1000);
+    n = rf_plugin_list(2, e, RF_PLUGIN_LIST_MAX, 1000);
+    pthread_join(th, NULL);
+    s_hold_ms = 0;
+    CHECK(n == 2 && s_listed == 3, "a key and the web app ask for the lists of two remotes at once");
+
+    /* a package on its way: the radio is its */
+    f = fopen(good, "w");
+    if (f) { fputs("x", f); fclose(f); }
+    g_remote_versions[0].theme_api = 1;
+    s_hold_ms = 500;
+    app_remote(false, 0);
+    CHECK(rf_plugin_install_start(1, good, "neon") == 0 && rf_plugin_busy() && !rf_plugin_open_app(1, "weather") && s_launches == 0,
+          "a package transfer runs: nothing opens");
+    for (int i = 0; i < 100 && rf_plugin_busy(); i++) usleep(50 * 1000);
+    s_hold_ms = 0;
+    g_remote_versions[0].theme_api = 0;
+    unlink(good);
+    s_app_remote = false;
 
     if (failed) {
         printf("[-] %d check(s) failed\n", failed);

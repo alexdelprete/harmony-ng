@@ -27,6 +27,15 @@
 
 #define DEFAULT_MOCK_DIR "/tmp/harmony_mock"
 
+/* The Hub's C library (uClibc-ng, tests/mips.sh) has 64-bit file sizes always: its headers
+ * make open() the function open64(), stat() stat64() and so on, so the real ones have those names,
+ * and open64() and fopen64() are not defined a second time here. */
+#ifdef __UCLIBC__
+#define FILE_SYM(name) name "64"
+#else
+#define FILE_SYM(name) name
+#endif
+
 static int (*real_open)(const char *pathname, int flags, ...) = NULL;
 static int (*real_open64)(const char *pathname, int flags, ...) = NULL;
 static int (*real_close)(int fd) = NULL;
@@ -59,16 +68,16 @@ static off_t g_i2s_tx_played = 0;   /* the size of <mock>/i2s_tx at the open or 
 static pthread_once_t s_real_once = PTHREAD_ONCE_INIT;
 
 static void lookup_real_functions(void) {
-    real_open = dlsym(RTLD_NEXT, "open");
+    real_open = dlsym(RTLD_NEXT, FILE_SYM("open"));
     real_open64 = dlsym(RTLD_NEXT, "open64");
     real_close = dlsym(RTLD_NEXT, "close");
     real_read = dlsym(RTLD_NEXT, "read");
     real_ioctl = dlsym(RTLD_NEXT, "ioctl");
     real_mmap = dlsym(RTLD_NEXT, "mmap");
-    real_fopen = dlsym(RTLD_NEXT, "fopen");
+    real_fopen = dlsym(RTLD_NEXT, FILE_SYM("fopen"));
     real_fopen64 = dlsym(RTLD_NEXT, "fopen64");
     real_unlink = dlsym(RTLD_NEXT, "unlink");
-    real_stat = dlsym(RTLD_NEXT, "stat");
+    real_stat = dlsym(RTLD_NEXT, FILE_SYM("stat"));
     real_rename = dlsym(RTLD_NEXT, "rename");
     real_xstat = dlsym(RTLD_NEXT, "__xstat");
     real_access = dlsym(RTLD_NEXT, "access");
@@ -195,7 +204,7 @@ static const char *resolve_mock_path(const char *pathname, char *resolved, size_
         return resolved;
     }
     if (strstr(pathname, "/sys/class/leds/") != NULL) {
-        snprintf(resolved, max_len, "%s/sysfs/leds", md);
+        snprintf(resolved, max_len, "%s/sysfs/%s", md, strstr(pathname, "/max_brightness") ? "leds_max" : "leds");
         return resolved;
     }
     if (strstr(pathname, "/powersource") != NULL) {
@@ -304,7 +313,7 @@ static int mock_lstat_impl(const char *pathname, struct stat *st, int ver) {
     static int (*real_lstat)(const char *, struct stat *) = NULL;
     static int (*real_lxstat)(int, const char *, struct stat *) = NULL;
     if (!real_lstat && !real_lxstat) {
-        real_lstat = dlsym(RTLD_NEXT, "lstat");
+        real_lstat = dlsym(RTLD_NEXT, FILE_SYM("lstat"));
         real_lxstat = dlsym(RTLD_NEXT, "__lxstat");
     }
     char resolved[512];
@@ -437,7 +446,19 @@ int statvfs(const char *path, struct statvfs *buf) {
         target = resolve_mock_path(path, resolved, sizeof(resolved), &special_type);
     }
     static int (*real_statvfs)(const char *, struct statvfs *) = NULL;
-    if (!real_statvfs) real_statvfs = dlsym(RTLD_NEXT, "statvfs");
+    if (!real_statvfs) real_statvfs = dlsym(RTLD_NEXT, FILE_SYM("statvfs"));
+#ifdef __UCLIBC__
+    /* The Hub's own programs read no HARMONY_* test settings: they get the size of /data that the
+     * harness sets from here (this computer may have no /data), else its disk would raise their limits */
+    const char *total = getenv("HARMONY_STORAGE_TOTAL_BYTES");
+    if (total && total[0] && strcmp(path, "/data") == 0) {
+        if (!real_statvfs || real_statvfs("/", buf) != 0 || !buf->f_frsize) return -1;
+        buf->f_blocks = strtoull(total, NULL, 10) / buf->f_frsize;
+        if (buf->f_bfree > buf->f_blocks) buf->f_bfree = buf->f_blocks;
+        if (buf->f_bavail > buf->f_blocks) buf->f_bavail = buf->f_blocks;
+        return 0;
+    }
+#endif
     return real_statvfs ? real_statvfs(target, buf) : -1;
 }
 
@@ -516,6 +537,7 @@ int open(const char *pathname, int flags, ...) {
     return fd;
 }
 
+#ifndef __UCLIBC__
 int open64(const char *pathname, int flags, ...) {
     init_real_functions();
     ensure_mock_dirs();
@@ -580,6 +602,7 @@ int open64(const char *pathname, int flags, ...) {
     }
     return fd;
 }
+#endif
 
 FILE *fopen(const char *path, const char *mode) {
     init_real_functions();
@@ -608,6 +631,7 @@ FILE *fopen(const char *path, const char *mode) {
     return f;
 }
 
+#ifndef __UCLIBC__
 FILE *fopen64(const char *path, const char *mode) {
     init_real_functions();
     ensure_mock_dirs();
@@ -629,6 +653,7 @@ FILE *fopen64(const char *path, const char *mode) {
     }
     return f;
 }
+#endif
 
 /* Consumes one optional "<errno> [skip]" trigger file in <mock>; returns errno (> 0) when
  * skip reaches 0, or 0 while skipping/absent. */
@@ -848,6 +873,17 @@ int close(int fd) {
     if (fd == g_i2s_rx_mock_fd) g_i2s_rx_mock_fd = -1;
     if (fd == g_i2s_tx_mock_fd) g_i2s_tx_mock_fd = -1;
     return real_close(fd);
+}
+
+/* HARMONY_MOCK_NO_INOTIFY=1: refused, as on a Hub out of inotify instances */
+int inotify_init1(int flags) {
+    static int (*real_in_init)(int) = NULL;
+    if (getenv("HARMONY_MOCK_NO_INOTIFY")) {
+        errno = EMFILE;
+        return -1;
+    }
+    if (!real_in_init) real_in_init = dlsym(RTLD_NEXT, "inotify_init1");
+    return real_in_init ? real_in_init(flags) : -1;
 }
 
 int inotify_add_watch(int fd, const char *pathname, uint32_t mask) {

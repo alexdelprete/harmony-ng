@@ -240,11 +240,13 @@ fn start(
 }
 
 /// Repairs a Hub in USB recovery (U-Boot-NG in fastboot) with the Linux 6.18 system of the release
-/// of the install_hub.py `script`; its outputs are those of [`start`].
+/// of the install_hub.py `script`: the Hub at `address`, else the one found on USB or the network.
+/// Its outputs are those of [`start`].
 #[tauri::command(async)]
 fn start_recovery(
     state: State<'_, AppState>,
     script: PathBuf,
+    address: Option<String>,
     on_output: Channel<Output>,
 ) -> Result<(), CommandError> {
     let mut current = state.run.lock().unwrap_or_else(|e| e.into_inner());
@@ -253,7 +255,7 @@ fn start_recovery(
     }
     let installer = recovery::RecoveryInstaller::new(
         recovery::images_beside(&script),
-        Arc::new(recovery::RealHardware),
+        Arc::new(recovery::RealHardware { address }),
         recovery::Timing::REAL,
     )
     .with_remote_images(recovery::remote_images_beside(&script));

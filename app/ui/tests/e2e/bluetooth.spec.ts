@@ -229,7 +229,7 @@ test('saves a BLE keyboard target only for the selected activity', async ({ page
   hub.remote = { ...hub.remote, name: 'BLE Keyboard', bdaddr: source };
   await page.goto('/#/settings/remotes/b25');
   const activity = page.getByLabel('Activity', { exact: true });
-  const target = page.getByLabel('BLE keyboard target');
+  const target = page.getByLabel('Bluetooth keyboard types on');
   await expect(target).toHaveCount(0);
   await activity.selectOption('4001');
   await expect(target).toHaveValue('');

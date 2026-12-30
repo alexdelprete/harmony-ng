@@ -402,6 +402,49 @@ describe('HubUpdate', () => {
   });
 });
 
+describe('HubUpdate.check', () => {
+  it('says so when the source was not read: the Hub answers ok, last_check stays', async () => {
+    for (const [before, after] of [
+      [1_000, 1_000],
+      [null, null],
+      [1_000, null],
+    ]) {
+      const { update, answer } = setup([idle('4.0.0', { last_check: before })]);
+      await update.read();
+      answer(idle('4.0.0', { last_check: after }));
+      await expect(update.check()).rejects.toThrow('The update source could not be read.');
+    }
+  });
+
+  it('returns the result when last_check moved, is absent or could not be read', async () => {
+    for (const [before, after] of [
+      [idle('4.0.0', { last_check: 1_000 }), idle('4.0.0', { last_check: 1_016 })],
+      [idle('4.0.0', { last_check: null }), idle('4.0.0', { last_check: 1_016 })],
+      [idle('4.0.0'), idle('4.0.0')],
+      [idle('4.0.0', { last_check: 1_000 }), new Error('out of reach')],
+    ] as const) {
+      const { update, answer } = setup([before]);
+      await update.read();
+      answer(after);
+      await expect(update.check()).resolves.toEqual({ ok: true });
+    }
+  });
+
+  it('judges by its own read when a pushed state starts another one meanwhile', async () => {
+    const { http, update } = setup([idle('4.0.0', { last_check: 1_000 })]);
+    await update.read();
+    let answerRead: (status: HubUpdateStatus) => void = () => undefined;
+    vi.mocked(http.get).mockReturnValueOnce(new Promise((resolve) => (answerRead = resolve)));
+    const check = update.check();
+    await vi.waitFor(() => expect(http.get).toHaveBeenCalledTimes(2));
+    vi.mocked(http.get).mockReturnValueOnce(new Promise(() => undefined));
+    void update.read();
+    answerRead(idle('4.0.0', { last_check: 1_016 }));
+    await expect(check).resolves.toEqual({ ok: true });
+    expect(update.status?.last_check).toBe(1_000);
+  });
+});
+
 describe('HubUpdate.checkIfStale', () => {
   const DAY_MS = 24 * 60 * 60_000;
   const checks = (http: ReturnType<typeof setup>['http']) =>

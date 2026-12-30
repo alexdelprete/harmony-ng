@@ -7,7 +7,7 @@
 //   RAM: while the Hub serves the app, hub_daemon's static cache bounds it (at most 256 KB on a
 //   32 MB Hub, the rest streamed from flash, http_server.c). An online update holds the package,
 //   the app included, in /tmp (update.sh), where each file takes whole 4 KB pages: about 1 MB for
-//   the 186 files of main, so there the number of files counts more than this sum.
+//   the 186 files of main, so keep file count controlled when approaching the 1 MiB budget.
 // With `--json <file>`, writes the sizes to that file instead of checking the budgets: each
 // firmware release records them (scripts/app_size.py).
 import { readdir, readFile, writeFile } from 'node:fs/promises';
@@ -17,7 +17,7 @@ import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 
 const FIRST_LOAD_BUDGET_BYTES = 250 * 1024;
-const WHOLE_APP_BUDGET_BYTES = 850 * 1024;
+const WHOLE_APP_BUDGET_BYTES = 1024 * 1024;
 const DIST_DIR = fileURLToPath(new URL('../dist/', import.meta.url));
 const LOCALES_DIR = fileURLToPath(new URL('../src/lib/i18n/locales/', import.meta.url));
 

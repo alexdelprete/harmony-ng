@@ -63,7 +63,7 @@ emcc "${flags[@]}" -Dclock_gettime=sim_clock_gettime -c "$R/remote_state.c" -o s
 emcc "${flags[@]}" -Dopen=sim_no_device -c "$R/remote_input.c" -o input.o
 # Keep only the outbound report encoders. Other operations use host callbacks.
 rf=(-Dwrite=sim_rf_write -Dopen=sim_no_device -ffunction-sections)
-for fn in build_combined_activity_sequence rf_send_{help_request,help_answer,fix_request,sleep_request,pair_input,bt_pair_request,full_sync_request,sync_query} rf_{query_device_info,start_pairing,stop_pairing,unpair} send_{remote_config_backup,version_report}_rf; do
+for fn in build_combined_activity_sequence rf_send_{help_request,help_answer,fix_request,sleep_request,pair_input,bt_pair_request,full_sync_request,sync_query} rf_{query_device_info,start_pairing,stop_pairing,unpair,unpair_ask_hub,unpair_allowed} send_{remote_config_backup,version_report}_rf; do
     rf+=("-D$fn=unused_$fn")
 done
 emcc "${flags[@]}" "${rf[@]}" -c "$R/remote_rf.c" -o rf.o

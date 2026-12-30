@@ -59,7 +59,7 @@ test('copies the web remote to a physical one with a mouse, and saves only when 
   expect(hub.posts).toEqual([]);
 
   await page.getByRole('button', { name: 'Save to the Hub' }).click();
-  await expect(page.getByText('Remote map saved to Hub.')).toBeVisible();
+  await expect(page.getByText('Button map saved on the Hub.')).toBeVisible();
   // One save, and no push to the remote.
   expect(hub.posts).toEqual([
     {

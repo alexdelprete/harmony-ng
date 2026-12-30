@@ -134,28 +134,40 @@ export class HubUpdate {
     this.rolledBackHidden = storage.get(ROLLED_BACK_KEY) ?? '';
   }
 
-  /** Reads `GET /api/update-status`. Out of reach: nothing changes, the follow waits. */
-  async read(): Promise<void> {
+  /**
+   * Reads `GET /api/update-status` and returns the answer, also one that a later read replaced.
+   * Out of reach: null, nothing changes, the follow waits.
+   */
+  async read(): Promise<HubUpdateStatus | null> {
     const read = (this.reads += 1);
     let status: HubUpdateStatus;
     try {
       status = await getUpdateStatus(this.http);
     } catch {
-      return;
+      return null;
     }
     // A later read is under way: this answer is older.
-    if (read !== this.reads) return;
+    if (read !== this.reads) return status;
     this.statusRead = true;
     this.status = status;
     // An update succeeded since: the same version may fail again on a later try.
     if (!status.update_rolled_back) this.hideRolledBack('');
     this.advance(status);
+    return status;
   }
 
-  /** Asks the Hub to check its update source, then reads what it found. */
+  /**
+   * Asks the Hub to check its update source, then reads what it found. A Hub that could not read
+   * the source answers `ok` with what it knew before: only `last_check` tells, which moves with
+   * every check the source answered (docs/API.md 2.1; absent on an older Hub).
+   */
   async check(token = ''): Promise<UpdateCheckResult> {
+    const before = this.status?.last_check;
     const result = await checkForUpdate(this.http, token);
-    await this.read();
+    const last = (await this.read())?.last_check;
+    if (last === null || (last !== undefined && last === before)) {
+      throw new Error(t('update.source_unread'));
+    }
     return result;
   }
 

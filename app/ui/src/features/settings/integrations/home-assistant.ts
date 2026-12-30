@@ -134,7 +134,7 @@ function yamlScalar(text: string): string {
 const CONTROL = /[\u0000-\u001f\u007f]/g;
 
 /**
- * The step, as the legacy builder wrote it (android-app updateHaActionYaml), with each value
+ * The step, as the legacy builder wrote it, with each value
  * quoted where YAML needs it: a device name or command with `:` or `#` would not parse otherwise.
  */
 export function actionYaml(options: ActionOptions): string {

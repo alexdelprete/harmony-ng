@@ -197,6 +197,33 @@ describe('a step of a sequence', () => {
     expect(field).toHaveValue(22.5);
   });
 
+  it('stores a plugin’s slider in its own unit, and offers its options without a step', async () => {
+    const onchange = vi.fn((next: ActivityStep): void => void rerender(shown(next)));
+    const aircon: Device = {
+      id: '40',
+      name: 'Aircon',
+      type: 'plugin:aircon',
+      plugin: 'aircon',
+      commands: [
+        { name: 'Temperature', kind: 'slider', range: [16, 30], step: 0.5, unit: '°C' },
+        { name: 'Mode', kind: 'select', options: ['Auto', 'Cool'] },
+      ],
+    };
+    const shown = (step: ActivityStep) => ({ ...props(step, onchange), devices: [aircon] });
+    const step = { type: 'Command', deviceId: '40', command: 'Temperature' };
+    const { rerender } = render(StepRow, shown(step));
+    const field = screen.getByRole('spinbutton', { name: 'Value (°C)' });
+    await userEvent.type(field, '21.5');
+    expect(onchange).toHaveBeenLastCalledWith({ ...step, value: 21.5 });
+    expect(field).toHaveValue(21.5);
+    expect(field).toHaveAccessibleDescription('From 16 to 30, in steps of 0.5.');
+
+    const mode = { type: 'Command', deviceId: '40', command: 'Mode' };
+    await rerender(shown(mode));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Value' }), 'Cool');
+    expect(onchange).toHaveBeenLastCalledWith({ ...mode, value: 'Cool' });
+  });
+
   it('keeps a stored value it shows, and drops it with the field emptied', async () => {
     const onchange = vi.fn();
     // 33.3 % in the field, 0.3333 stored: typed back to what it showed, it is kept as stored.

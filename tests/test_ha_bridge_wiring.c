@@ -88,6 +88,7 @@ int hub_rf_request(const char *method, const char *path, const char *body) {
 static void (*g_state_listener)(const cJSON *payload);
 void device_state_set_listener(void (*fn)(const cJSON *payload)) { g_state_listener = fn; }
 static int g_entries; /* Home Assistant devices in the table */
+static int g_plugin_entry; /* and a plugin's */
 cJSON *device_state_entries(const char *device_id) {
     (void)device_id;
     cJSON *a = cJSON_CreateArray();
@@ -97,6 +98,8 @@ cJSON *device_state_entries(const char *device_id) {
                  "\"volume\":0.25,\"muted\":false,\"input\":\"HDMI 1\",\"lastChanged\":\"x\"}", 10 + i);
         cJSON_AddItemToArray(a, cJSON_Parse(t));
     }
+    if (g_plugin_entry)
+        cJSON_AddItemToArray(a, cJSON_Parse("{\"device\":\"2\",\"source\":\"plugin\",\"available\":true,\"mode\":\"Cool\",\"assumed\":true}"));
     cJSON_AddItemToArray(a, cJSON_Parse("{\"device\":\"1\",\"source\":\"bt_link\",\"available\":true,\"power\":\"on\"}"));
     return a;
 }
@@ -266,6 +269,14 @@ static void test_rf_states(void) {
                                               "\"color_temp\":null,\"hue\":0.25,\"mode\":\"Heat\",\"fan_mode\":null,\"temperature\":21.5}]}") == 0,
           "an event: a light's white and colour go to hub_rf");
     cJSON_Delete(light);
+    rf_forget();
+    cJSON *ac = cJSON_Parse("{\"devices\":[{\"device\":\"2\",\"source\":\"plugin\",\"available\":true,\"power\":\"unknown\","
+                            "\"level\":0.5,\"mode\":\"Cool\",\"assumed\":true,\"title\":null}]}");
+    g_state_listener(ac);
+    CHECK(posts_are(1) && strcmp(g_rf_states, "{\"devices\":[{\"source\":\"plugin\",\"device\":\"2\",\"available\":true,"
+                                              "\"power\":\"unknown\",\"level\":0.5,\"mode\":\"Cool\",\"assumed\":true}]}") == 0,
+          "an event: a plugin's device too, with its source and whether its values are assumed");
+    cJSON_Delete(ac);
 
     /* hub_rf answers slowly: the main loop goes on, and the latest state replaces the ones that wait */
     rf_forget();
@@ -296,7 +307,8 @@ static void test_rf_states(void) {
     cJSON_Delete(ev);
     rf_forget();
     g_entries = 64;
-    for (int i = 0; i < 700 && !strstr(g_rf_states, "\"device\":\"73\""); i++) {
+    g_plugin_entry = 1;
+    for (int i = 0; i < 700 && !strstr(g_rf_states, "\"device\":\"2\""); i++) {
         ha_bridge_daemon_tick();
         usleep(10000);
     }
@@ -307,7 +319,7 @@ static void test_rf_states(void) {
     int n = 0, all = 0;
     for (const char *q = g_rf_states; (q = strstr(q, "\"device\":")); q++) n++;
     for (const char *q = g_rf_states; (q = strstr(q, "\"all\":")); q++) all++;
-    CHECK(n == 64 && all == 1, "... every device once, the first post names them all");
+    CHECK(n == 65 && all == 1 && strstr(g_rf_states, "\"73\",\"2\"]"), "... every device once, the first post names them all, the plugin's too");
 }
 
 int main(void) {

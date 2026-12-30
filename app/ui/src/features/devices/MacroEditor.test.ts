@@ -137,7 +137,7 @@ describe('MacroEditor', () => {
     const { sender, onclose } = renderEditor();
     await userEvent.type(screen.getByLabelText('Command name'), 'TheaterMode');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Save & test' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save and test' }));
 
     expect(sender.send).toHaveBeenCalledWith(livingTv, {
       name: 'TheaterMode',

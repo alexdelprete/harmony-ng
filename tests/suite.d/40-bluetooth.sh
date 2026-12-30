@@ -3,26 +3,26 @@
 build_test -Wall -Wextra -Wno-format-truncation -O1 -g -fsanitize=address,undefined -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/hub_btstack" \
     -o "$BUILD_DIR/test_bt_hub_btstack" "$SCRIPT_DIR/test_bt_hub_btstack.c" \
     "$REPO_ROOT/payload/source/hub_btstack/bt_reconnect_queue.c" "$REPO_ROOT/payload/source/hub_btstack/bt_status_json.c" \
-    "$REPO_ROOT/payload/source/hub_btstack/bt_le_pair_window.c" "$REPO_ROOT/payload/source/cJSON.c" -lm \
+    "$REPO_ROOT/payload/source/hub_btstack/bt_le_pair_window.c" "$REPO_ROOT/payload/source/harmony_limits.c" "$REPO_ROOT/payload/source/cJSON.c" -lm \
     && "$BUILD_DIR/test_bt_hub_btstack"
 # issue 294: PIN pairing (0000 first, the host's code when refused), the PS3 BD Remote profile
 build_test -Wall -Wextra -Wno-format-truncation -O1 -g -fsanitize=address,undefined -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/hub_btstack" \
     -o "$BUILD_DIR/test_bt_ps3_pin" "$SCRIPT_DIR/test_bt_ps3_pin.c" \
     "$REPO_ROOT/payload/source/hub_btstack/bt_reconnect_queue.c" "$REPO_ROOT/payload/source/hub_btstack/bt_status_json.c" \
-    "$REPO_ROOT/payload/source/hub_btstack/bt_le_pair_window.c" "$REPO_ROOT/payload/source/cJSON.c" -lm \
+    "$REPO_ROOT/payload/source/hub_btstack/bt_le_pair_window.c" "$REPO_ROOT/payload/source/harmony_limits.c" "$REPO_ROOT/payload/source/cJSON.c" -lm \
     && "$BUILD_DIR/test_bt_ps3_pin"
 # Classic HID remote as a Hub input (bt_classic_input.c) loaded from a remote_definition manifest
 build_test -Wall -Wextra -Wno-format-truncation -O1 -g -fsanitize=address,undefined -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/hub_btstack" \
     -o "$BUILD_DIR/test_bt_classic_input" "$SCRIPT_DIR/test_bt_classic_input.c" \
     "$REPO_ROOT/payload/source/hub_btstack/bt_reconnect_queue.c" "$REPO_ROOT/payload/source/hub_btstack/bt_status_json.c" \
-    "$REPO_ROOT/payload/source/hub_btstack/bt_le_pair_window.c" "$REPO_ROOT/payload/source/cJSON.c" -lm \
+    "$REPO_ROOT/payload/source/hub_btstack/bt_le_pair_window.c" "$REPO_ROOT/payload/source/harmony_limits.c" "$REPO_ROOT/payload/source/cJSON.c" -lm \
     && "$BUILD_DIR/test_bt_classic_input"
 # roadmap 3.3: hub_btstack answers hub_daemon (ACK / NACK of a request, after the real send) and
 # pushes its link events (LINK_UP / LINK_DOWN / LINK_GONE, HELLO); no hub_daemon socket blocks nothing
 build_test -Wall -Wextra -Wno-format-truncation -O1 -g -fsanitize=address,undefined -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/hub_btstack" \
     -o "$BUILD_DIR/test_bt_reply" "$SCRIPT_DIR/test_bt_reply.c" \
     "$REPO_ROOT/payload/source/hub_btstack/bt_reconnect_queue.c" "$REPO_ROOT/payload/source/hub_btstack/bt_status_json.c" \
-    "$REPO_ROOT/payload/source/hub_btstack/bt_le_pair_window.c" "$REPO_ROOT/payload/source/cJSON.c" -lm \
+    "$REPO_ROOT/payload/source/hub_btstack/bt_le_pair_window.c" "$REPO_ROOT/payload/source/harmony_limits.c" "$REPO_ROOT/payload/source/cJSON.c" -lm \
     && "$BUILD_DIR/test_bt_reply"
 # roadmap 3.3: hub_btstack's real sender and hub_daemon's real reader in one process (the line
 # formats of docs/API.md 6.9 agree on both sides)
@@ -33,7 +33,7 @@ build_test -Wall -Wextra -O1 -g -fsanitize=address,undefined -pthread -DTEST_HAR
 # more than one adapter, one hub_btstack each: an instance's paths, config/bt_adapters.json, routing
 # by role and by device, what each instance owns, the hciN it opens
 build_test -Wall -Wextra -O1 -g -fsanitize=address,undefined -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/hub_btstack" \
-    -o "$BUILD_DIR/test_bt_adapters" "$SCRIPT_DIR/test_bt_adapters.c" "$REPO_ROOT/payload/source/cJSON.c" \
+    -o "$BUILD_DIR/test_bt_adapters" "$SCRIPT_DIR/test_bt_adapters.c" "$REPO_ROOT/payload/source/harmony_limits.c" "$REPO_ROOT/payload/source/cJSON.c" \
     "$REPO_ROOT/payload/source/hub_btstack/bt_status_json.c" "$REPO_ROOT/payload/source/hub_btstack/bt_pages.c" -lm \
     && "$BUILD_DIR/test_bt_adapters"
 # one hub_btstack per adapter, hub_daemon's side: each instance's HELLO, link events and requests,
@@ -70,3 +70,17 @@ python3 "$SCRIPT_DIR/test_bt_script_hub.py"
 python3 "$SCRIPT_DIR/test_bt_identity_api.py"
 # more than one Bluetooth adapter: GET/POST /api/bt/adapters, a device's btAdapter and its repair flag
 python3 "$SCRIPT_DIR/test_bt_adapters_api.py"
+# Classic Bluetooth settings (disable sniff mode): persistence, link policy, reload_settings hook
+build_test -Wall -Wextra -Wno-format-truncation -O1 -g -fsanitize=address,undefined -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/hub_btstack" \
+    -o "$BUILD_DIR/test_bt_settings" "$SCRIPT_DIR/test_bt_settings.c" \
+    "$REPO_ROOT/payload/source/hub_btstack/bt_reconnect_queue.c" "$REPO_ROOT/payload/source/hub_btstack/bt_status_json.c" \
+    "$REPO_ROOT/payload/source/hub_btstack/bt_le_pair_window.c" "$REPO_ROOT/payload/source/cJSON.c" "$REPO_ROOT/payload/source/harmony_limits.c" -lm \
+    && "$BUILD_DIR/test_bt_settings"
+# The link policy of the Classic links (bt_link_policy.c): what is sent when the setting or a link changes
+build_test -Wall -Wextra -Wno-format-truncation -O1 -g -fsanitize=address,undefined -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/hub_btstack" \
+    -o "$BUILD_DIR/test_bt_link_policy" "$SCRIPT_DIR/test_bt_link_policy.c" \
+    "$REPO_ROOT/payload/source/hub_btstack/bt_reconnect_queue.c" "$REPO_ROOT/payload/source/hub_btstack/bt_status_json.c" \
+    "$REPO_ROOT/payload/source/hub_btstack/bt_le_pair_window.c" "$REPO_ROOT/payload/source/cJSON.c" "$REPO_ROOT/payload/source/harmony_limits.c" -lm \
+    && "$BUILD_DIR/test_bt_link_policy"
+# Hub-wide Classic Bluetooth settings API: GET/POST /api/bt/settings, validation, backup, admin auth
+python3 "$SCRIPT_DIR/test_bt_settings_api.py"

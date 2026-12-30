@@ -4,7 +4,7 @@ const es: InstallerCatalog = {
   start: {
     repair: 'Un Hub que ya no arranca',
     repair_hint:
-      'Un Hub con recuperación por USB (U-Boot-NG): volver a escribir su sistema, por USB o, en un Hub Pro 2400, por la red.',
+      'Un Hub con recuperación por USB (U-Boot-NG): volver a escribir su sistema, por USB, o por la red en un Hub Pro 2400 o un Hub con un adaptador Ethernet USB.',
     title: '¿Qué quiere instalar?',
     intro:
       'Harmony-NG sustituye el software del Logitech Harmony Hub y de sus mandos con pantalla. Los archivos originales se guardan y se comprueban antes de instalar Harmony-NG.',
@@ -28,7 +28,7 @@ const es: InstallerCatalog = {
       'Deja fuera de Harmony-NG la configuración Logitech del dueño anterior. Elíjalo antes de la primera instalación: no se puede deshacer desde esta aplicación.',
     uboot_ng: 'Instalar también la recuperación por USB (U-Boot-NG)',
     uboot_ng_hint:
-      'Añade un cargador de arranque que permite reparar por USB un Hub que ya no arranca, sin cable serie. Solo Harmony Hub, no el Pro 2400. Opcional: el Hub funciona igual sin él. Con él, mantener pulsado Pair al encender inicia la recuperación por USB en lugar del restablecimiento de fábrica.',
+      'Añade un cargador de arranque que permite reparar por USB, o por la red en un Hub Pro 2400, un Hub que ya no arranca, sin cable serie. Opcional: el Hub funciona igual sin él. Con él, mantener pulsado Pair al encender inicia la recuperación por USB en lugar del restablecimiento de fábrica.',
     stopped: 'La instalación se detuvo.',
     network: 'Hubs en su red',
     searching: 'Buscando Hubs en su red…',
@@ -195,7 +195,10 @@ const es: InstallerCatalog = {
     enter:
       'Desconecte el Hub. Mantenga pulsado Pair mientras lo conecta a este ordenador con un cable USB de datos, hasta que su luz se ponga ámbar.',
     auto: 'Un Hub que se reinicia solo una y otra vez entra en recuperación por USB por sí mismo tras siete intentos: su luz es ámbar. Un Hub que se cuelga o se desenchufó no lo hace: use Pair.',
-    pro: 'Un Hub Pro 2400 se repara por la red: conéctelo a esta red por Ethernet.',
+    pro: 'Un Hub Pro 2400, o un Hub con un adaptador Ethernet USB conectado antes de arrancar, se repara por la red: conéctelo a esta red por Ethernet. Con Pair: manténgalo pulsado mientras el Hub recibe corriente, hasta que su luz se ponga ámbar.',
+    address: 'Dirección IP del Hub en recuperación (opcional)',
+    address_hint:
+      'Déjelo vacío para buscar por USB y en esta red. Su router muestra la dirección: un Hub Pro 2400 conserva la habitual, salvo que se haya fijado una dirección en el Hub.',
     remote:
       'Un mando con pantalla con recuperación por USB se repara por USB: conéctelo a este ordenador y mantenga pulsados OK y Silencio mientras arranca, hasta que su pantalla muestre la banda de fastboot. Un mando cuyo sistema no arranca la muestra por sí solo.',
     steps: 'Pasos',
@@ -318,7 +321,7 @@ const es: InstallerCatalog = {
     detect: {
       recovery_searching: 'Buscando un Hub en recuperación por USB, por USB y en la red',
       recovery_usb: 'Se encontró un Hub en recuperación por USB ({version})',
-      recovery_udp: 'Se encontró un Hub Pro 2400 en recuperación en {address} ({version})',
+      recovery_udp: 'Se encontró un Hub en recuperación en la red en {address} ({version})',
       recovery_remote: 'Se encontró un mando en recuperación por USB ({version})',
       looking: 'Buscando el Hub',
       ssh_system: 'El Hub en {ip} responde por SSH (sistema Linux 6.18)',
@@ -438,6 +441,9 @@ const es: InstallerCatalog = {
       fallback_wifi_ssid:
         'Nombre de la red Wi-Fi de reserva (déjelo vacío para omitirla, solo Ethernet)',
       fallback_wifi_password: 'Contraseña de la red Wi-Fi de reserva (vacía para una red abierta)',
+      fastboot_password: 'La contraseña de recuperación de este Hub',
+      fastboot_password_again:
+        'Esa contraseña no es correcta. La contraseña de recuperación de este Hub',
       method_update: 'Actualizar {name} en {address} por la red (Harmony-NG)',
       method_install: 'Instalar en {name} en {address} (firmware original)',
       remote_driver:
@@ -519,7 +525,7 @@ const es: InstallerCatalog = {
     },
     hint: {
       recovery_not_found:
-        'Mantenga pulsado Pair al conectar el Hub, hasta que su luz se ponga ámbar, y vuelva a empezar. Un Hub Pro 2400 debe estar en esta red por Ethernet.',
+        'Mantenga pulsado Pair al conectar el Hub, hasta que su luz se ponga ámbar, y vuelva a empezar. Un Hub Pro 2400, o un Hub con un adaptador Ethernet USB, debe estar en esta red por Ethernet.',
       recovery_several: 'Conecte solo el Hub que quiere reparar y vuelva a empezar.',
       recovery_images: 'Use el instalador de una versión completa de Harmony-NG.',
       recovery_usb_access:
@@ -532,6 +538,8 @@ const es: InstallerCatalog = {
         'Mantenga el Hub conectado y vuelva a empezar: sigue en recuperación por USB hasta que se escriba un sistema.',
       recovery_no_start:
         'Si su luz es ámbar, vuelve a estar en recuperación por USB: vuelva a empezar y envíe el registro exportado si vuelve a ocurrir.',
+      recovery_no_start_net:
+        'El sistema se ha escrito. Un Hub con dirección fija responde en esa dirección, no en la que tenía en recuperación, y un Hub con Ethernet desactivado no responde en la red: búsquelo allí. Si su luz es ámbar, vuelve a estar en recuperación: vuelva a empezar.',
       recovery_remote_no_start:
         'Si muestra el logotipo con la banda de fastboot, vuelve a estar en recuperación por USB: empiece de nuevo y envíe el registro exportado si vuelve a ocurrir.',
       host_key_changed:

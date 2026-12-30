@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "harmony_limits.h"
 #include "hw_action.h"
 #include "http_api_plugins.h"
 #include "plugin_mgr.h"
@@ -17,8 +18,7 @@
 #include <errno.h>
 #include <pthread.h>
 
-/* The largest archive an upload may carry (base64 in JSON, 4/3 of this on the wire) */
-#define PLUGIN_UPLOAD_MAX_BYTES (1L * 1024 * 1024)
+/* The largest archive an upload may carry (base64 in JSON, 4/3 of this on the wire) (PLUGIN_UPLOAD_MAX_BYTES, harmony_limits.h) */
 
 /* A plugin runs as root: installing one is running code as root. While authentication is off
  * every LAN client is an admin, so these routes are refused until it is on. */

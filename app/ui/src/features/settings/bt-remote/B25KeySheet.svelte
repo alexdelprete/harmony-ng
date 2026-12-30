@@ -7,7 +7,7 @@
   import HaValueField from '../../devices/HaValueField.svelte';
   import { boundText, haValueSpec, replacedBySlider } from '../../devices/ha-value';
   import { commandOf } from '../../../lib/services/devices';
-  import type { Activity, BtKeyBinding, Device } from '../../../lib/services/types';
+  import type { Activity, BtKeyBinding, Device, GlobalSequence } from '../../../lib/services/types';
   import { keptValue, NOTHING } from '../remotes/button-map';
   import {
     bindingActivity,
@@ -36,6 +36,8 @@
     binding: BtKeyBinding | undefined;
     devices: readonly Device[];
     activities: readonly Activity[];
+    /** The global sequences a key can run (docs/API.md 5.6). */
+    sequences?: readonly GlobalSequence[];
     /** `null` leaves the key unmapped in this context. */
     onapply: (binding: BtKeyBinding | null) => void;
     onclose: () => void;
@@ -49,6 +51,7 @@
     binding,
     devices,
     activities,
+    sequences = [],
     onapply,
     onclose,
   }: Props = $props();
@@ -69,6 +72,7 @@
   let on = $state<Choice>({ deviceId: '', command: '', value: '' });
   let off = $state<Choice>({ deviceId: '', command: '', value: '' });
   let activityId = $state('');
+  let sequenceId = $state('');
   let layer = $state('');
   let tried = $state(false);
 
@@ -104,6 +108,7 @@
       on = choiceOf(current?.on);
       off = choiceOf(current?.off);
       activityId = bindingActivity(current) ?? '';
+      sequenceId = current?.sequenceId ?? '';
       layer = current?.layer ?? '';
       tried = false;
     });
@@ -123,6 +128,9 @@
     { value: 'activity_start', label: t('b25.action_activity_start') },
     { value: 'activity_stop', label: t('b25.action_activity_stop') },
     { value: 'layer_toggle', label: t('remotes.action_layer_toggle') },
+    ...(sequences.length > 0 || bindingKind(binding) === 'sequence'
+      ? [{ value: 'sequence', label: t('sequences.action_label') }]
+      : []),
     ...(bindingKind(binding) === 'other'
       ? [
           {
@@ -175,6 +183,15 @@
     ...activities.map((each) => ({ value: each.id, label: each.name })),
   ]);
 
+  const sequenceOptions = $derived([
+    { value: '', label: t('b25.choose') },
+    ...missing(
+      sequenceId,
+      sequences.some((each) => each.id === sequenceId),
+    ),
+    ...sequences.map((each) => ({ value: each.id, label: each.name })),
+  ]);
+
   const activityError = $derived(
     tried && kind === 'activity_start' && !activityId ? t('b25.pick_activity') : undefined,
   );
@@ -217,6 +234,9 @@
           onapply({ action: 'layer_toggle', ...(layer && { layer }), ...turnedOn, ...turnedOff });
         return;
       }
+      case 'sequence':
+        if (sequenceId) onapply({ action: 'sequence', sequenceId });
+        return;
       case 'other':
         return onclose();
     }
@@ -281,6 +301,13 @@
         options={activityOptions}
         bind:value={activityId}
         error={activityError}
+      />
+    {:else if kind === 'sequence'}
+      <SelectField
+        label={t('sequences.pick_label')}
+        options={sequenceOptions}
+        bind:value={sequenceId}
+        error={tried && !sequenceId ? t('sequences.pick_one') : undefined}
       />
     {:else if kind === 'layer_toggle'}
       <SelectField label={t('remotes.target_layer')} options={layerOptions} bind:value={layer} />

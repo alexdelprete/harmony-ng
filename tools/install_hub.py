@@ -14,7 +14,7 @@ Runs the existing tools one after the other, each as it runs on its own:
   backup   the stock backup of /cache and /data, checked (the root tools take it; --backup-only
            when it is missing). Nothing more is written to the Hub before this step is done.
   kernel6  tools/install_kernel6.py <ip> --no-deploy --yes (required on the stock kernel); with --uboot-ng
-           (opt-in) also U-Boot-NG, the USB recovery bootloader (Harmony Hub only)
+           (opt-in) also U-Boot-NG, the USB recovery bootloader (a Pro 2400: recovery over the network)
   deploy   deploy_hub.py <ip> --skip-kernel-check (the kernel6 step compared the system already)
   verify   hub_daemon runs and the web UI answers
 
@@ -582,7 +582,7 @@ class Installer(ToolSteps):
             self.ip = relocated
         self.mode = install_kernel6.CURRENT
         if self.args.uboot_ng and "U-Boot-NG was not installed" in out:
-            # optional: refused with nothing written (a Hub Pro 2400, no room, a staged update); the
+            # optional: refused with nothing written (another flash layout, no room, a staged update); the
             # deploy goes on
             self.ui.log("warn", "U-Boot-NG was not installed (nothing written); see the output above.")
             self.ui.step("kernel6", "done", text("kernel6.uboot_ng_refused", "The Hub runs the Linux 6.18 system; "
@@ -788,7 +788,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         "Hub's devices and activities)")
     p.add_argument("--uboot-ng", action="store_true",
                    help="passed to install_kernel6.py: also install U-Boot-NG, the USB recovery bootloader "
-                        "(Harmony Hub only, opt-in)")
+                        "(a Pro 2400: recovery over the network; opt-in)")
     p.add_argument("--skip-fw-check", action="store_true", help="no Logitech firmware check in the USB root step")
     p.add_argument("--no-backup", action="store_true",
                    help="passed to the root tools: no stock backup of the Hub; they ask first (not with --yes), as it is "

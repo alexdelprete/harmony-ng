@@ -216,6 +216,8 @@ cJSON *rf_api_key_run(const char *buf) {
         cJSON_AddStringToObject(o, "activity", res.activity);
     } else if (res.kind == RF_KEY_SLEEP_TIMER) {
         cJSON_AddNumberToObject(o, "minutes", res.sleep_minutes);
+    } else if (res.kind == RF_KEY_SEQUENCE) {
+        cJSON_AddStringToObject(o, "sequenceId", res.sequence_id);
     }
     return o;
 }
@@ -1119,7 +1121,7 @@ void *api_server_worker(void *arg) {
                         fclose(f);
                     } else {
                         snprintf(res_body, sizeof(res_body),
-                            "{\"slot\":%d,\"brightness\":2,\"timeout\":10,\"touchEnabled\":true,\"touch\":1,\"capButtonsEnabled\":true,\"cap_buttons\":1,\"gyroEnabled\":true,\"gyro\":1,\"btnBacklight\":2,\"btn_backlight\":2,\"nightStart\":22,\"night_start\":22,\"nightEnd\":7,\"night_end\":7,\"navToggleKey\":139,\"nav_key\":139,\"navToggleMode\":1,\"nav_mode\":1,\"usbEth\":false,\"usbeth\":0,\"confirmActivity\":true,\"confirm_act\":1,\"touchSensitivity\":2,\"touch_sensitivity\":2,\"remoteMode\":0,\"remote_mode\":0,\"noScreen\":false,\"no_screen\":0,\"debugLogging\":false,\"debug_logging\":0,\"powerDebug\":false,\"power_debug\":0,\"language\":\"en\",\"language_id\":0,\"fontSize\":\"normal\",\"font_size\":0,\"numpadEnabled\":true}",
+                            "{\"slot\":%d,\"brightness\":2,\"timeout\":10,\"touchEnabled\":true,\"touch\":1,\"capButtonsEnabled\":true,\"cap_buttons\":1,\"gyroEnabled\":true,\"gyro\":1,\"btnBacklight\":2,\"btn_backlight\":2,\"btnBacklightLevel\":5,\"btn_backlight_level\":5,\"nightStart\":22,\"night_start\":22,\"nightEnd\":7,\"night_end\":7,\"navToggleKey\":139,\"nav_key\":139,\"navToggleMode\":1,\"nav_mode\":1,\"usbEth\":false,\"usbeth\":0,\"confirmActivity\":true,\"confirm_act\":1,\"touchSensitivity\":2,\"touch_sensitivity\":2,\"remoteMode\":0,\"remote_mode\":0,\"noScreen\":false,\"no_screen\":0,\"debugLogging\":false,\"debug_logging\":0,\"powerDebug\":false,\"power_debug\":0,\"language\":\"en\",\"language_id\":0,\"fontSize\":\"normal\",\"font_size\":0,\"numpadEnabled\":true}",
                             slot);
                     }
                     /* navKeysActive: the slot's map has navigation keys (navKeys), so the remote's
@@ -1177,6 +1179,8 @@ void *api_server_worker(void *arg) {
                             if (!jrm) jrm = cJSON_GetObjectItem(root, "remote_mode");
                             cJSON *jbb = cJSON_GetObjectItem(root, "btnBacklight");
                             if (!jbb) jbb = cJSON_GetObjectItem(root, "btn_backlight");
+                            cJSON *jbbl = cJSON_GetObjectItem(root, "btnBacklightLevel");
+                            if (!jbbl) jbbl = cJSON_GetObjectItem(root, "btn_backlight_level");
                             cJSON *jns = cJSON_GetObjectItem(root, "nightStart");
                             if (!jns) jns = cJSON_GetObjectItem(root, "night_start");
                             cJSON *jne = cJSON_GetObjectItem(root, "nightEnd");
@@ -1243,6 +1247,23 @@ void *api_server_worker(void *arg) {
                             int touch_sens = (jts && jts->valueint >= 1 && jts->valueint <= 3) ? jts->valueint : 2;
                             int remote_mode = 0;
                             int btn_backlight = (jbb && jbb->valueint >= 0 && jbb->valueint <= 2) ? jbb->valueint : 2;
+                            char path[64];
+                            snprintf(path, sizeof(path), "/data/harmony/remote_slot%d_config.json", slot);
+
+                            /* Read existing config to compute diff for pending push banner if push fails */
+                            char old_cfg[4096] = {0};
+                            FILE *cur_f = fopen(path, "r");
+                            if (cur_f) {
+                                size_t cr = fread(old_cfg, 1, sizeof(old_cfg) - 1, cur_f);
+                                old_cfg[cr] = '\0';
+                                fclose(cur_f);
+                            }
+
+                            /* A client that does not know the key level leaves it out: the stored one stays */
+                            cJSON *old_root = jbbl ? NULL : cJSON_Parse(old_cfg);
+                            if (!jbbl) jbbl = cJSON_GetObjectItem(old_root, "btnBacklightLevel");
+                            int btn_backlight_level = (jbbl && jbbl->valueint >= 1 && jbbl->valueint <= 5) ? jbbl->valueint : 5;
+                            cJSON_Delete(old_root);
                             int night_start = (jns && jns->valueint >= 0 && jns->valueint <= 23) ? jns->valueint : 22;
                             int night_end = (jne && jne->valueint >= 0 && jne->valueint <= 23) ? jne->valueint : 7;
                             int usbeth = (jue && (cJSON_IsTrue(jue) || (cJSON_IsNumber(jue) && jue->valueint != 0))) ? 1 : 0;
@@ -1295,6 +1316,8 @@ void *api_server_worker(void *arg) {
                             cJSON_AddNumberToObject(norm, "remote_mode", remote_mode);
                             cJSON_AddNumberToObject(norm, "btnBacklight", btn_backlight);
                             cJSON_AddNumberToObject(norm, "btn_backlight", btn_backlight);
+                            cJSON_AddNumberToObject(norm, "btnBacklightLevel", btn_backlight_level);
+                            cJSON_AddNumberToObject(norm, "btn_backlight_level", btn_backlight_level);
                             cJSON_AddNumberToObject(norm, "nightStart", night_start);
                             cJSON_AddNumberToObject(norm, "night_start", night_start);
                             cJSON_AddNumberToObject(norm, "nightEnd", night_end);
@@ -1323,18 +1346,6 @@ void *api_server_worker(void *arg) {
                             /* a request that names the switch decided it: false turns a kept one off */
                             if (!jpn) rf_nav_keep_legacy_switch(slot, norm);
 
-                            char path[64];
-                            snprintf(path, sizeof(path), "/data/harmony/remote_slot%d_config.json", slot);
-
-                            /* Read existing config to compute diff for pending push banner if push fails */
-                            char old_cfg[4096] = {0};
-                            FILE *cur_f = fopen(path, "r");
-                            if (cur_f) {
-                                size_t cr = fread(old_cfg, 1, sizeof(old_cfg) - 1, cur_f);
-                                old_cfg[cr] = '\0';
-                                fclose(cur_f);
-                            }
-
                             char *norm_str = cJSON_Print(norm);
                             if (norm_str) {
                                 if (strcmp(old_cfg, norm_str) != 0 && atomic_file_write_str(path, norm_str) != 0) {
@@ -1348,7 +1359,7 @@ void *api_server_worker(void *arg) {
                                                        confirm_act, touch_sens, remote_mode,
                                                        btn_backlight, night_start, night_end, usbeth, no_screen,
                                                        cap_buttons, power_debug, lang_id, theme, layout, physical_nav,
-                                                       font_size, numpad_enabled);
+                                                       font_size, numpad_enabled, btn_backlight_level);
                             if (push_res == 0) {
                                 /* ACKed by the remote: a notice for this slot goes, unless its buttons wait too */
                                 rf_pending_settings_sent((uint8_t)slot);

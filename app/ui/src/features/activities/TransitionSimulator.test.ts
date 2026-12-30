@@ -67,7 +67,7 @@ describe('TransitionSimulator', () => {
     expect(rowsOf(main!)).toEqual([
       'Movie counts as stopped at 0.0 s; the rest of its stop steps runs in the background Handover',
       '1. Enter Watch TV Send PowerOn to TV (250 ms, at 0.0 s) Command',
-      '2. Enter Watch TV Wait 1,500 ms (0.3 s to 1.8 s) Delay',
+      '2. Enter Watch TV Wait 1,500 ms (0.3 s to 1.8 s) Wait',
       // Its key is held 400 ms, then the 250 ms delay.
       '3. Enter Watch TV Send Input HDMI 1 to TV (650 ms, at 1.8 s) Command',
       'The remote and the app switch to Watch TV at 2.4 s (2,400 ms) Switched',

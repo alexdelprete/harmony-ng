@@ -1,4 +1,6 @@
 #include "remote_state.h"
+#include "remote_input.h"
+#include "remote_rf.h"
 
 /* UI Views & Remote Modes */
 ui_view_t g_current_view = VIEW_ACTIVITIES;
@@ -11,7 +13,7 @@ volatile bool g_rf_link_connected = false;
 volatile int g_pairing_state = 0; /* 0=idle, 1=pairing, 2=paired, 3=failed */
 uint8_t g_paired_hub_addr[4] = {0};
 uint8_t g_remote_own_addr[4] = {0};
-bool g_unpair_confirm_active = false;
+volatile unpair_step_t g_unpair_step = UNPAIR_OFF;
 
 /* Hub & OTA Update Notification State */
 bool g_update_config_available = false;
@@ -113,6 +115,7 @@ char g_icon_rx_id[32] = {0};
 int g_selected_category = 0;
 int g_selected_sub_item = 0;
 int g_factory_reset_stage = 0;
+uint8_t g_remote_skin_id = 0;
 uint64_t g_suspend_countdown_start_ms = 0;
 int g_selected_pair_opt = 0;
 bool g_touch_enabled = true;
@@ -135,6 +138,7 @@ int g_act_trigger_count = 0;
 bool g_gyro_enabled = true;
 int g_deep_standby_min = -1;   /* -1 = at once (2 s after the screen blanks, as stock), 15, 30, 60, 120, 240, 0 = never */
 int g_btn_backlight_mode = 2;  /* 0 = OFF, 1 = ON, 2 = NIGHT_SCHEDULE */
+int g_btn_backlight_level = 5; /* 1..5 */
 int g_battery_display = BATTERY_DISPLAY_ICON;
 int g_clock_format = CLOCK_FORMAT_24H;
 bool g_clean_wake = false;     /* keeps the panel powered while the screen is off (see fb_set_blank) */
@@ -390,29 +394,146 @@ static uint16_t context_nav_key(int role) {
     return keys ? keys[role] : 0;
 }
 
+uint16_t linux_to_harmony_rf_key(int code) {
+    switch (code) {
+        /* Activities & Power */
+        case 116: return 0x01EC; /* KEY_POWER -> PowerOffActivity */
+
+        /* Navigation */
+        case 103: return 0x0052; /* KEY_UP -> DirectionUp */
+        case 108: return 0x0051; /* KEY_DOWN -> DirectionDown */
+        case 105: return 0x0050; /* KEY_LEFT -> DirectionLeft */
+        case 106: return 0x004F; /* KEY_RIGHT -> DirectionRight */
+        case 352:
+        case 28:  return 0x0058; /* KEY_OK / ENTER -> Select */
+        case 174: return 0x0094; /* KEY_EXIT -> Exit */
+        case 158: return 0x0225; /* KEY_BACK -> Back */
+        case 139:
+        case 127: return 0x0065; /* KEY_MENU / COMPOSE -> Menu */
+        case 358: return 0x01FF; /* KEY_INFO -> Info */
+        case 395: return 0x008D; /* KEY_LIST -> Guide */
+        case 389: return 0x009A; /* KEY_ORIGINAL -> Dvr */
+
+        /* Volume & Channel */
+        case 115: return 0x00E9; /* KEY_VOLUMEUP -> VolumeUp */
+        case 114: return 0x00EA; /* KEY_VOLUMEDOWN -> VolumeDown */
+        case 113: return 0x00E2; /* KEY_MUTE -> VolumeMute */
+        case 402: return 0x009C; /* KEY_CHANNELUP -> ChannelUp */
+        case 403: return 0x009D; /* KEY_CHANNELDOWN -> ChannelDown */
+        case 412: return 0x0224; /* KEY_PREVIOUS -> PrevChannel */
+
+        /* Transport / Playback */
+        case 207: return 0x00B0; /* KEY_PLAY -> Play */
+        case 119: return 0x00B1; /* KEY_PAUSE -> Pause */
+        case 167: return 0x00B2; /* KEY_RECORD -> Record */
+        case 159: return 0x00B3; /* KEY_FORWARD -> FastForward */
+        case 168: return 0x00B4; /* KEY_REWIND -> Rewind */
+        case 128: return 0x00B7; /* KEY_STOP -> Stop */
+
+        /* Color Buttons */
+        case 398: return 0x01F7; /* KEY_RED -> Red */
+        case 399: return 0x01F6; /* KEY_GREEN -> Green */
+        case 400: return 0x01F5; /* KEY_YELLOW -> Yellow */
+        case 401: return 0x01F4; /* KEY_BLUE -> Blue */
+
+        /* Home Automation */
+        case 148: return 0x0FF2; /* KEY_PROG1 -> Light On */
+        case 149: return 0x0FF3; /* KEY_PROG2 -> Light Off */
+        case 202: return 0x0FF4; /* KEY_PROG3 -> Plug On */
+        case 203: return 0x0FF5; /* KEY_PROG4 -> Plug Off */
+        case 78:  return 0x0FF0; /* KEY_KPPLUS -> RockerUp */
+        case 74:  return 0x0FF1; /* KEY_KPMINUS -> RockerDown */
+
+        default:  return 0;
+    }
+}
+
+/* The keys every screen remote has, in RF_NAV_ROLE_* order: the D-pad, OK and Back */
+static const uint16_t s_dpad_keys[RF_NAV_ROLE_COUNT] = { 0x0052, 0x0051, 0x0050, 0x004F, 0x0058, 0x0224 };
+
+/* The remotes' Back button sends 0x0224 (KEY_PREVIOUS); the Hub's map names it "Back", 0x0225. For
+ * the navigation roles both are that one button. */
+static uint16_t nav_key_code(uint16_t rf_code) {
+    return rf_code == 0x0225 ? 0x0224 : rf_code;
+}
+
+bool nav_keys_local_view(void) {
+    return g_current_view == VIEW_SETTINGS || g_current_view == VIEW_PAIRING || g_current_view == VIEW_NOT_PAIRED;
+}
+
 /* The views where the keys always drive the screen: without touch nothing else can */
 static bool nav_keys_fall_back(void) {
-    return !g_touch_enabled || g_current_view == VIEW_SETTINGS || g_current_view == VIEW_PAIRING;
+    return !g_touch_enabled || nav_keys_local_view();
+}
+
+/* Whether this remote has the key. The map can name one it lacks (made for another model): only the
+ * Elite family has the rocker and the home control keys. Off keeps its own job. */
+static bool remote_has_key(uint16_t rf_code) {
+    if (rf_code == 0x01EC) return false;
+    if (rf_code >= 0x0FF0 && rf_code <= 0x0FF5 && !remote_keys_activities_devices()) return false;
+    /* msp430_keymap of the keypad driver (harmony_msp430.c), the same in the stock kernel; Off apart.
+     * linux_to_harmony_rf_key() also knows codes no keypad sends (127, 158). */
+    static const uint16_t keypad[] = {
+        168, 167, 105, 352, 106, 207, 119, 114, 108, 403, 159, 128, 398, 399, 400, 115, 174, 103, 139, 402,
+        389, 113, 395, 412, 358, 401, 148, 149, 202, 203, 78, 74,
+    };
+    for (size_t i = 0; i < sizeof(keypad) / sizeof(keypad[0]); i++) {
+        if (linux_to_harmony_rf_key(keypad[i]) == rf_code) return true;
+    }
+    return false;
+}
+
+static bool nav_key_free(const uint16_t *keys, uint16_t rf_code) {
+    for (int r = 0; r < RF_NAV_ROLE_COUNT; r++) {
+        if (keys[r] == rf_code) return false;
+    }
+    return true;
+}
+
+/* The key of each role now. Where the keys must drive the screen no role stays without one: the
+ * default key, else its D-pad key, else any free D-pad key. There is always one: at most five
+ * other roles have a key and the D-pad set has six. */
+static void nav_role_keys(uint16_t *keys) {
+    memset(keys, 0, RF_NAV_ROLE_COUNT * sizeof(*keys));
+    for (int r = 0; r < RF_NAV_ROLE_COUNT; r++) {
+        uint16_t code = nav_key_code(context_nav_key(r));
+        if (code && nav_key_free(keys, code) && remote_has_key(code)) keys[r] = code;
+    }
+    if (!nav_keys_fall_back()) return;
+    for (int r = 0; r < RF_NAV_ROLE_COUNT; r++) {
+        uint16_t code = rf_nav_legacy_key(r);
+        if (!keys[r] && nav_key_free(keys, code) && remote_has_key(code)) keys[r] = code;
+    }
+    for (int r = 0; r < RF_NAV_ROLE_COUNT; r++) {
+        if (!keys[r] && nav_key_free(keys, s_dpad_keys[r])) keys[r] = s_dpad_keys[r];
+    }
+    for (int r = 0; r < RF_NAV_ROLE_COUNT; r++) {
+        for (int k = 0; !keys[r] && k < RF_NAV_ROLE_COUNT; k++) {
+            if (nav_key_free(keys, s_dpad_keys[k])) keys[r] = s_dpad_keys[k];
+        }
+    }
 }
 
 uint16_t nav_role_key(int role) {
     if (role < 0 || role >= RF_NAV_ROLE_COUNT) return 0;
-    uint16_t code = context_nav_key(role);
-    if (code || !nav_keys_fall_back()) return code;
-    code = rf_nav_legacy_key(role);
-    for (int r = 0; r < RF_NAV_ROLE_COUNT; r++) {
-        if (r != role && context_nav_key(r) == code) return 0;
-    }
-    return code;
+    uint16_t keys[RF_NAV_ROLE_COUNT];
+    nav_role_keys(keys);
+    return keys[role];
 }
 
 int nav_role_of_key(uint16_t rf_code) {
     if (!rf_code) return -1;
+    rf_code = nav_key_code(rf_code);
+    uint16_t keys[RF_NAV_ROLE_COUNT];
+    nav_role_keys(keys);
     for (int r = 0; r < RF_NAV_ROLE_COUNT; r++) {
-        if (nav_role_key(r) == rf_code) return r;
+        if (keys[r] == rf_code) return r;
     }
-    /* no role has the Back key (one that had it returned above) */
-    if (rf_code == 0x0225 && nav_keys_fall_back()) return RF_NAV_ROLE_BACK;
+    /* no role has the key (one that had it returned above) */
+    for (int r = 0; nav_keys_local_view() && r < RF_NAV_ROLE_COUNT; r++) {
+        if (s_dpad_keys[r] == rf_code) return r;
+    }
+    if (rf_code == 0x0224 && nav_keys_fall_back()) return RF_NAV_ROLE_BACK;
     return -1;
 }
 
@@ -434,8 +555,8 @@ const char *nav_key_label(uint16_t rf_code) {
         case 0x0050: return "Left";
         case 0x004F: return "Right";
         case 0x0058: return "OK";
+        case 0x0224:
         case 0x0225: return "Back";
-        case 0x0224: return "Prev";
         case 0x0065: return "Menu";
         case 0x0094: return "Exit";
         case 0x01FF: return "Info";

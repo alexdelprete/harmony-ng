@@ -84,7 +84,7 @@ describe('CombineDevicesScreen', () => {
     const preview = await screen.findByRole('region', { name: 'What will change' });
     expect(preview).toHaveTextContent('3 commands · IR, BT');
     expect(preview).toHaveTextContent(
-      'Activities: 2 · Other devices: 0 · Remote maps and layouts: 1',
+      'Activities: 2 · Other devices: 0 · Button maps and layouts: 1',
     );
     expect(preview).toHaveTextContent('“PowerOn” becomes “PowerOn (Media Player)”');
 

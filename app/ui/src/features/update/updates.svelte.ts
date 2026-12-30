@@ -73,9 +73,11 @@ function remoteFailure(error: string): string {
  */
 export class Updates {
   installed = $state.raw<InstalledPlugin[] | null>(null);
-  /** Read when the screen opens: the Hub downloads it from the internet (docs/UI_DESIGN.md 16). */
+  /** Read when Updates or the Marketplace opens: the Hub downloads it from the internet (docs/UI_DESIGN.md 16). */
   catalog = $state.raw<MarketplacePlugin[] | null>(null);
   catalogError = $state('');
+  catalogLoading = $state(false);
+  private catalogRead: { refresh: boolean; done: Promise<void> } | null = null;
   finished = $state.raw<Record<string, FinishedItem>>({});
   run = $state.raw<UpdateRun | null>(null);
   /** The RF status read while a remote updates; the event stream's otherwise. */
@@ -143,18 +145,44 @@ export class Updates {
     return (this.options.now ?? Date.now)();
   }
 
+  /**
+   * Reads the marketplace catalog; the loaded entries stay until the new ones are there. A plain
+   * read is cheap, as the Hub answers from its own copy for 10 minutes; `refresh` makes the Hub
+   * download it again. A read under way is shared, but a refresh does not settle for a plain one.
+   */
+  async loadCatalog(refresh = false): Promise<void> {
+    const running = this.catalogRead;
+    if (running) {
+      await running.done;
+      if (running.refresh || !refresh) return;
+      return this.loadCatalog(true);
+    }
+    this.catalogError = '';
+    this.catalogLoading = true;
+    const done = getMarketplace(this.http, refresh)
+      .then(
+        (entries) => {
+          this.catalog = entries;
+        },
+        (error: unknown) => {
+          this.catalogError = errorMessage(error);
+        },
+      )
+      .finally(() => {
+        this.catalogRead = null;
+        this.catalogLoading = false;
+      });
+    this.catalogRead = { refresh, done };
+    await done;
+  }
+
   /** Reads the installed plugins and the catalog; a part that fails says so and stays empty. */
   async load(refresh = false): Promise<void> {
     const plugins = getPlugins(this.http).then(
       (reply) => (this.installed = reply.plugins),
       () => undefined,
     );
-    this.catalogError = '';
-    const catalog = getMarketplace(this.http, refresh).then(
-      (entries) => (this.catalog = entries),
-      (error: unknown) => (this.catalogError = errorMessage(error)),
-    );
-    await Promise.all([plugins, catalog]);
+    await Promise.all([plugins, this.loadCatalog(refresh)]);
   }
 
   /** Carries on with a run kept over the reload after the Hub's update, once the state is read. */

@@ -143,6 +143,41 @@ class KernelPackages(unittest.TestCase):
         self.publish()
 
 
+class WebUi(KernelPackages):
+    """package_ota(): the web UI is the folder with the app's page (app/index.html), and a signed
+    release without one is not made: a Hub would get new programs and keep its old web UI."""
+
+    def setUp(self):
+        super().setUp()
+        self.www = self.repo / "www"
+        p = mock.patch.object(publish_ota, "WWW_SEARCH_PATHS", [self.repo / "none", self.www])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_a_web_root_with_only_app_and_assets_is_published(self):
+        for rel in ("app/index.html.gz", "app/assets/index-a.js.gz", "assets/remote_render.wasm.gz"):
+            f = self.www / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(rel.encode())
+        files = self.publish()
+        self.assertIn("www.tar.gz", files)
+        self.assertEqual(hashlib.sha256((self.repo / "out/www.tar.gz").read_bytes()).hexdigest(),
+                         files["www.tar.gz"]["sha256"])
+        with tarfile.open(self.repo / "out/hub_ota.tar.gz", "r:gz") as tar:
+            names = {n.removeprefix("./") for n in tar.getnames()}
+        for rel in ("app/index.html.gz", "app/assets/index-a.js.gz", "assets/remote_render.wasm.gz"):
+            self.assertIn(f"www/{rel}", names)
+
+    def test_a_signed_release_without_a_web_ui_stops(self):
+        self.assertNotIn("www.tar.gz", self.publish())
+        with mock.patch.object(sys, "argv", ["publish_ota.py", "--require-signature"]), \
+                mock.patch.object(publish_ota, "find_candidate_file", return_value=self.k6 / "kbuild-id"), \
+                mock.patch.object(publish_ota, "check_shared_libc"), mock.patch.object(publish_ota, "package_remote",
+                                                                                      side_effect=lambda dst, _: dst.write_bytes(b"R")):
+            with self.assertRaises(SystemExit):
+                self.publish()
+
+
 class SharedLibc(BuildPlatform):
     """The shared-library remote image is published only when it links the C library version of
     the Hub binaries: the Hub sends it to the remotes that report the Hub's own."""

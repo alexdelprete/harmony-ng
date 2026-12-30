@@ -21,7 +21,8 @@ own mock root (port 9100, clients bound to 127.0.0.2).
  9  the new app is the default: / is sent to /app/ when the Hub has the app's page (plain or
     compressed), also for HEAD and with a query string, not for good (an update to a version
     without the app brings the legacy web UI back at /), and / keeps the legacy web UI on a Hub
-    without it; the legacy web UI stays at /index.html with its files
+    without it; /index.html, the old web UI's address, is sent to /app/ the same way, also when
+    an old page is left over
 """
 
 import gzip
@@ -283,7 +284,8 @@ def test_default_app():
         os.makedirs(cache_app, exist_ok=True)
         with open(os.path.join(cache_app, "index.html.gz"), "wb") as f:
             f.write(gzip.compress(b"<html>new app</html>"))
-        for method, path in (("GET", "/"), ("HEAD", "/"), ("GET", "/?x=1")):
+        for method, path in (("GET", "/"), ("HEAD", "/"), ("GET", "/?x=1"), ("GET", "/index.html"),
+                             ("HEAD", "/index.html")):
             status, hdrs, body = request(method, path)
             check(status == "HTTP/1.1 302 Found" and hdrs.get("location") == "/app/" and not body,
                   "%s %s is sent to /app/" % (method, path), repr((status, hdrs.get("location"), body[:40])))
@@ -292,11 +294,6 @@ def test_default_app():
         _, hdrs, body = request("GET", "/app/", headers={"Accept-Encoding": "gzip"})
         check(hdrs.get("content-encoding") == "gzip" and gzip.decompress(body) == b"<html>new app</html>",
               "the compressed app page is served", repr((hdrs.get("content-encoding"), body[:20])))
-        status, _, body = request("GET", "/index.html")
-        check(status.startswith("HTTP/1.1 200") and b"legacy" in body, "/index.html opens the legacy page",
-              repr((status, body[:40])))
-        _, _, body = request("GET", "/assets/index-legacy.js")
-        check(b"legacy bundle" in body, "the legacy page's files are still served", repr(body[:40]))
 
 
 def test_target_length():

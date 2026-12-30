@@ -24,7 +24,7 @@ export const screens: Record<string, string> = {
   '/settings/bluetooth': 'btstack',
   '/settings/remotes': 'Harmony Ultimate',
   '/settings/remotes/1': 'Brightness',
-  '/settings/remotes/1/buttons/1001': 'Push to remote',
+  '/settings/remotes/1/buttons/1001': 'Send to remote',
   '/settings/integrations': '192.0.2.50:1883',
   '/settings/plugins': 'Demo TV',
   '/settings/backup': 'Full backup',

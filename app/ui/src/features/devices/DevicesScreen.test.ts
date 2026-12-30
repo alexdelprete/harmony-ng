@@ -96,7 +96,7 @@ describe('DevicesScreen', () => {
     );
 
     expect(
-      await screen.findByText(/All devices are hidden from this tab. Clear "Hide in Devices" in/),
+      await screen.findByText(/All devices are hidden from this tab. Clear “Hide in Devices” in/),
     ).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Hidden devices (5)' })).toHaveAttribute(
       'href',
@@ -206,7 +206,7 @@ describe('DevicesScreen', () => {
 
     await userEvent.type(screen.getByRole('searchbox'), 'projector');
 
-    expect(screen.getByText('No device or command matches "projector".')).toBeTruthy();
+    expect(screen.getByText('No device or command matches “projector”.')).toBeTruthy();
     // It may be a hidden one: the way to them stays.
     expect(screen.getByRole('link', { name: 'Hidden devices (1)' })).toBeTruthy();
   });

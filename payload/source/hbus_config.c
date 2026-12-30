@@ -81,13 +81,14 @@ int hbus_resolve_id(const char *numeric, char *out, size_t cap) {
     return found;
 }
 
+#include "harmony_limits.h"
 static char *read_text(const char *path, size_t *len_out) {
     FILE *f = fopen(path, "r");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if (sz < 0 || sz > 1024 * 1024) {
+    if (sz < 0 || (size_t)sz > harmony_effective_config_max()) {
         fclose(f);
         return NULL;
     }

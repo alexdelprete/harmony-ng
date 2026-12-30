@@ -1,3 +1,4 @@
+#include "harmony_limits.h"
 #include "mqtt_client.h"
 
 #include <arpa/inet.h>
@@ -18,11 +19,8 @@
 #include <time.h>
 #include <unistd.h>
 
-#define MQTT_BUF_SIZE 4096
-/* Larger packets (an inventory index of a big setup) are built in a heap buffer */
-#define MQTT_MAX_PACKET (64 * 1024)
+/* Larger packets (an inventory index of a big setup) are built in a heap buffer (MQTT_MAX_PACKET, harmony_limits.h) */
 #define MQTT_KEEPALIVE_SEC 30
-#define MQTT_MAX_SUBS 32
 
 typedef struct {
     char topic[128];
@@ -35,6 +33,7 @@ static int  g_port = 1883;
 static char g_client_id[64] = "harmony_hub";
 static char g_user[256] = {0};
 static char g_pass[256] = {0};
+static mqtt_secure_fn g_secure;
 
 static char g_lwt_topic[128] = {0};
 static char g_lwt_payload[128] = {0};
@@ -150,19 +149,29 @@ static size_t decode_remaining_len(const uint8_t *buf, size_t buf_len, size_t *o
 
 /* Why the last connection attempt failed, logged once per distinct reason (the caller retries
  * with a backoff, a log line per attempt would only repeat itself) */
-static char g_last_fail[128];
+static char g_last_fail[MQTT_ERR_TEXT_LEN];
+static char g_last_code[MQTT_ERR_CODE_LEN];
 
-int mqtt_init(const char *host, int port, const char *client_id, const char *user, const char *pass) {
+void mqtt_last_error(char *code, size_t code_sz, char *text, size_t text_sz) {
+    client_lock();
+    snprintf(code, code_sz, "%s", g_last_code);
+    snprintf(text, text_sz, "%s", g_last_fail);
+    client_unlock();
+}
+
+int mqtt_init(const char *host, int port, const char *client_id, const char *user, const char *pass,
+              mqtt_secure_fn secure) {
     client_lock();
     g_gen++; /* a connect still running for the old settings must not install its socket */
-    /* Every call replaces all four: a cleared user or password must not survive from the last
+    /* Every call replaces all of them: a cleared user or password must not survive from the last
      * configuration (the settings page reconnects through here after each save) */
     snprintf(g_host, sizeof(g_host), "%s", host ? host : "");
     g_port = port > 0 ? port : 1883;
     if (client_id && client_id[0]) snprintf(g_client_id, sizeof(g_client_id), "%s", client_id);
     snprintf(g_user, sizeof(g_user), "%s", user ? user : "");
     snprintf(g_pass, sizeof(g_pass), "%s", pass ? pass : "");
-    g_last_fail[0] = '\0';
+    g_secure = secure;
+    g_last_fail[0] = g_last_code[0] = '\0';
 
     g_sub_count = 0;
     g_connected = 0;
@@ -260,19 +269,31 @@ int mqtt_short_session_warn(int streak) {
 }
 
 static volatile int s_connecting = 0;
+static unsigned int g_connect_gen; /* g_gen of the attempt that runs (one at a time) */
+
+/* The code of a failed connect() */
+static const char *net_code(int err) {
+    return err == ECONNREFUSED ? "refused" : err == ETIMEDOUT ? "timeout" : "network";
+}
 
 int mqtt_is_connecting(void) {
     return __atomic_load_n(&s_connecting, __ATOMIC_SEQ_CST);
 }
 
-static int connect_failed(int sock, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-static int connect_failed(int sock, const char *fmt, ...) {
-    char why[128];
+static int connect_failed(int sock, const char *code, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static int connect_failed(int sock, const char *code, const char *fmt, ...) {
+    char why[MQTT_ERR_TEXT_LEN];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(why, sizeof(why), fmt, ap);
     va_end(ap);
     client_lock();
+    if (g_connect_gen != g_gen) { /* the settings it failed with are gone */
+        client_unlock();
+        if (sock >= 0) close(sock);
+        return -1;
+    }
+    snprintf(g_last_code, sizeof(g_last_code), "%s", code);
     if (strcmp(why, g_last_fail) != 0) {
         snprintf(g_last_fail, sizeof(g_last_fail), "%s", why);
         fprintf(stderr, "[-] MQTT: cannot connect to %s:%d: %s\n", g_host, g_port, why);
@@ -298,7 +319,8 @@ int mqtt_connect(void) {
     /* The settings of this attempt: the globals may be replaced (mqtt_init) while it waits */
     client_lock();
     mqtt_disconnect();
-    unsigned int gen = g_gen;
+    unsigned int gen = g_connect_gen = g_gen;
+    mqtt_secure_fn c_secure = g_secure;
     char c_host[sizeof(g_host)], c_client_id[sizeof(g_client_id)], c_user[sizeof(g_user)], c_pass[sizeof(g_pass)];
     char c_lwt_topic[sizeof(g_lwt_topic)], c_lwt_payload[sizeof(g_lwt_payload)];
     int c_port = g_port, c_lwt_retain = g_lwt_retain;
@@ -317,12 +339,12 @@ int mqtt_connect(void) {
 
     if (inet_aton(c_host, &saddr.sin_addr) == 0) {
         struct hostent *he = gethostbyname(c_host);
-        if (!he || !he->h_addr_list || !he->h_addr_list[0]) return connect_failed(-1, "host name not resolved");
+        if (!he || !he->h_addr_list || !he->h_addr_list[0]) return connect_failed(-1, "unresolved", "host name not resolved");
         memcpy(&saddr.sin_addr, he->h_addr_list[0], sizeof(saddr.sin_addr));
     }
 
     int sock = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock < 0) return connect_failed(-1, "socket: %s", strerror(errno));
+    if (sock < 0) return connect_failed(-1, "network", "socket: %s", strerror(errno));
     /* close-on-exec: a helper started with system() kept the connection open after a reconnect */
     fcntl(sock, F_SETFD, FD_CLOEXEC);
 
@@ -339,22 +361,28 @@ int mqtt_connect(void) {
 
     int rc = connect(sock, (struct sockaddr *)&saddr, sizeof(saddr));
     if (rc < 0) {
-        if (errno != EINPROGRESS) return connect_failed(sock, "%s", strerror(errno));
+        if (errno != EINPROGRESS) return connect_failed(sock, net_code(errno), "%s", strerror(errno));
         fd_set wfds;
         FD_ZERO(&wfds);
         FD_SET(sock, &wfds);
         struct timeval tv = { .tv_sec = 2, .tv_usec = 0 };
         int sel = select(sock + 1, NULL, &wfds, NULL, &tv);
-        if (sel < 0) return connect_failed(sock, "select: %s", strerror(errno));
-        if (sel == 0) return connect_failed(sock, "no answer within 2 s");
+        if (sel < 0) return connect_failed(sock, "network", "select: %s", strerror(errno));
+        if (sel == 0) return connect_failed(sock, "timeout", "no answer within 2 s");
         int err = 0;
         socklen_t len = sizeof(err);
         if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &err, &len) < 0 || err != 0) {
-            return connect_failed(sock, "%s", strerror(err ? err : errno));
+            if (!err) err = errno;
+            return connect_failed(sock, net_code(err), "%s", strerror(err));
         }
     }
 
     if (sock_flags >= 0) fcntl(sock, F_SETFL, sock_flags & ~O_NONBLOCK);
+    if (c_secure) {
+        char code[MQTT_ERR_CODE_LEN] = "", why[MQTT_ERR_TEXT_LEN] = "";
+        sock = c_secure(sock, c_host, code, sizeof(code), why, sizeof(why));
+        if (sock < 0) return connect_failed(-1, code, "%s", why);
+    }
     struct timeval tv;
     tv.tv_sec = 2;
     tv.tv_usec = 0;
@@ -438,18 +466,18 @@ int mqtt_connect(void) {
     }
 
     size_t total_len = (size_t)(p - pkt);
-    if (send(sock, pkt, total_len, 0) != (ssize_t)total_len) {
-        return connect_failed(sock, "CONNECT not sent: %s", strerror(errno));
+    if (send(sock, pkt, total_len, MSG_NOSIGNAL) != (ssize_t)total_len) {
+        return connect_failed(sock, "no_mqtt", "CONNECT not sent: %s", strerror(errno));
     }
 
     /* Read CONNACK */
     uint8_t ack[4];
     ssize_t got = recv(sock, ack, 4, 0);
     if (got != 4 || ack[0] != 0x20) {
-        return connect_failed(sock, got <= 0 ? "connection closed or no CONNACK within 2 s" : "unexpected reply to CONNECT");
+        return connect_failed(sock, "no_mqtt", "%s", got <= 0 ? "connection closed or no CONNACK within 2 s" : "unexpected reply to CONNECT");
     }
     if (ack[3] != 0x00) {
-        return connect_failed(sock, "%s (code %u)%s", connack_reason(ack[3]), (unsigned)ack[3],
+        return connect_failed(sock, ack[3] == 4 || ack[3] == 5 ? "login" : "rejected", "%s (code %u)%s", connack_reason(ack[3]), (unsigned)ack[3],
                               (ack[3] == 4 || ack[3] == 5) && !c_pass[0] ? ", no password stored" : "");
     }
     /* Switch to non-blocking */
@@ -463,7 +491,7 @@ int mqtt_connect(void) {
         close(sock);
         return -1;
     }
-    g_last_fail[0] = '\0';
+    g_last_fail[0] = g_last_code[0] = '\0';
     g_rxlen = 0;
     g_rx_skip = 0;
     g_fd = sock;

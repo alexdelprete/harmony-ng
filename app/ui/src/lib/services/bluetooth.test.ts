@@ -16,11 +16,13 @@ import {
   connectBtHost,
   disconnectBtHost,
   forgetBtHost,
+  getBtSettings,
   getBtStatus,
   linkBtDevice,
   reconnectBtHost,
   releaseAllBtKeys,
   saveBtMacro,
+  saveBtSettings,
   sendBtKey,
   sendBtMouse,
   sendBtPin,
@@ -43,6 +45,20 @@ describe('Bluetooth service', () => {
     const http = hub();
     await expect(getBtStatus(http)).resolves.toBe(btStatusFixture);
     expect(http.get).toHaveBeenCalledWith('/api/bt-status');
+  });
+
+  it('reads and saves Classic Bluetooth settings', async () => {
+    const http = mockHubHttp(
+      async () => ({ ok: true, disable_sniff: false }),
+      async () => ({ ok: true, disable_sniff: true }),
+    );
+    await expect(getBtSettings(http)).resolves.toEqual({ ok: true, disable_sniff: false });
+    expect(http.get).toHaveBeenCalledWith('/api/bt/settings');
+    await expect(saveBtSettings(http, { disable_sniff: true })).resolves.toEqual({
+      ok: true,
+      disable_sniff: true,
+    });
+    expect(http.post).toHaveBeenCalledWith('/api/bt/settings', { disable_sniff: true });
   });
 
   it.each([

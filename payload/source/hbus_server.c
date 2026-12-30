@@ -181,7 +181,7 @@ cJSON *hbus_digest(const char *activity_numeric, int activity_status) {
     cJSON_AddStringToObject(d, "tzoffset", "0");
     cJSON_AddNumberToObject(d, "mode", 3);
     cJSON_AddNumberToObject(d, "wifiStatus", 1);
-    cJSON_AddObjectToObject(d, "updates");
+    cJSON_AddArrayToObject(d, "updates");
     cJSON_AddBoolToObject(d, "hubUpdate", 0);
     cJSON_AddNumberToObject(d, "contentVersion", 0);
     cJSON_AddStringToObject(d, "accountId", "0");
@@ -757,7 +757,14 @@ static cJSON *provision_reply(const cJSON *req) {
     cJSON_AddNumberToObject(r, "code", 200);
     cJSON_AddStringToObject(r, "msg", "OK");
     cJSON *d = cJSON_AddObjectToObject(r, "data");
-    cJSON_AddStringToObject(d, "activeRemoteId", hbus_remote_id());
+    const char *rid_s = hbus_remote_id();
+    char *end = NULL;
+    errno = 0;
+    unsigned long long rid = strtoull(rid_s, &end, 10);
+    if (errno == 0 && rid_s[0] >= '0' && rid_s[0] <= '9' && end && end > rid_s && *end == '\0')
+        cJSON_AddNumberToObject(d, "activeRemoteId", (double)rid);
+    else
+        cJSON_AddStringToObject(d, "activeRemoteId", rid_s);
     cJSON_AddStringToObject(d, "hubSwVersion", HARMONY_VERSION);
     cJSON_AddStringToObject(d, "discoveryServer", HBUS_DISCOVERY_SERVER);
     cJSON_AddStringToObject(d, "hubName", hub_name());

@@ -51,6 +51,7 @@ function open(
   layerNames: string[] = [],
   devices = [lounge, hall, heating],
   fixedDevice: string | null = null,
+  apps: { id: string; name: string }[] | null = null,
 ) {
   render(BindingEditor, {
     title: 'Up',
@@ -61,6 +62,7 @@ function open(
     devices,
     activities: [],
     layerNames,
+    apps,
     fixedDevice,
     inherited: null,
     none: null,
@@ -166,7 +168,7 @@ describe('BindingEditor: a Home Assistant value (docs/API.md 12.4)', () => {
     const onapply = open(binding, vi.fn(), ['Lights']);
     await userEvent.type(screen.getByRole('spinbutton', { name: 'Value (%)' }), '60');
     await pickCommand(document.body, 'Input', {
-      field: 'Feedback command when turned on (optional)',
+      field: 'Command sent when turned on (optional)',
     });
     expect(screen.getByRole('combobox', { name: 'Value' })).toHaveValue('');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -202,5 +204,18 @@ describe('BindingEditor: a Home Assistant value (docs/API.md 12.4)', () => {
       expect(onapply).toHaveBeenCalledWith(expect.objectContaining({ deviceId: page.id, command }));
       cleanup();
     }
+  });
+
+  it('offers no app on a device page, whose keys send its commands', () => {
+    const types = () =>
+      [...screen.getByRole<HTMLSelectElement>('combobox', { name: 'Action type' }).options].map(
+        ({ value }) => value,
+      );
+    const apps = [{ id: 'weather', name: 'Weather' }];
+    open({}, vi.fn(), [], [lounge], null, apps);
+    expect(types()).toContain('open_app');
+    cleanup();
+    open({}, vi.fn(), [], [lounge], lounge.id, apps);
+    expect(types()).not.toContain('open_app');
   });
 });

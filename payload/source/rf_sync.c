@@ -37,7 +37,7 @@ void record_config_diff(int slot, const char *old_json_str, cJSON *norm) {
 
     const char *keys[] = {
         "brightness", "timeout", "touch", "gyro", "nav_key", "nav_mode",
-        "btn_backlight", "night_start", "night_end", "remote_mode", "no_screen",
+        "btn_backlight", "btn_backlight_level", "night_start", "night_end", "remote_mode", "no_screen",
         "cap_buttons"
     };
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
@@ -159,6 +159,13 @@ void save_remote_config_backup(uint8_t slot, const uint8_t *p) {
         cJSON_AddBoolToObject(root, "keyAckEnabled", (p[23] & RF_SET_KEY_ACK_ENABLED) != 0);
     }
 
+    int key_bl_level = (p[23] & RF_SET_KEY_BL_MASK) >> RF_SET_KEY_BL_SHIFT;
+    int has_key_bl = (key_bl_level >= 1 && key_bl_level <= 5);
+    if (has_key_bl) {
+        cJSON_AddNumberToObject(root, "btnBacklightLevel", key_bl_level);
+        cJSON_AddNumberToObject(root, "btn_backlight_level", key_bl_level);
+    }
+
     /* The remote answers every settings push with this backup, which has no no-screen byte and
      * no power debug value: keep what the settings API stored for them. Replacing the file with
      * the frame's view lost both, and the next config push turned no-screen mode and power
@@ -173,11 +180,14 @@ void save_remote_config_backup(uint8_t slot, const uint8_t *p) {
         static const char *const keep[] = { "noScreen", "no_screen", "powerDebug", "power_debug",
                                             "debugLogging", "debug_logging", "fontSize", "font_size",
                                             "numpadEnabled", "keyAckEnabled",
-                                            "longPressMs", "doublePressMs", NULL };
+                                            "longPressMs", "doublePressMs",
+                                            "btnBacklightLevel", "btn_backlight_level", NULL };
         for (int k = 0; old && keep[k]; k++) {
             if (k >= 2 && k <= 5 && (p[18] == 1 || p[18] == 2)) continue; /* the frame carried power debug */
             if (k >= 6 && k <= 8 && has_ui_opts) continue; /* the frame carried fontSize + numpadEnabled */
             if (k == 9 && has_key_ack) continue; /* the frame carried keyAckEnabled */
+            if (has_key_bl && (strcmp(keep[k], "btnBacklightLevel") == 0 ||
+                               strcmp(keep[k], "btn_backlight_level") == 0)) continue; /* the frame carried btnBacklightLevel */
             cJSON *ov = cJSON_GetObjectItem(old, keep[k]);
             if (ov) cJSON_AddItemToObject(root, keep[k], cJSON_Duplicate(ov, 1));
         }
@@ -187,6 +197,8 @@ void save_remote_config_backup(uint8_t slot, const uint8_t *p) {
     if (!cJSON_GetObjectItem(root, "fontSize")) cJSON_AddStringToObject(root, "fontSize", "normal");
     if (!cJSON_GetObjectItem(root, "numpadEnabled")) cJSON_AddBoolToObject(root, "numpadEnabled", 1);
     if (!cJSON_GetObjectItem(root, "keyAckEnabled")) cJSON_AddBoolToObject(root, "keyAckEnabled", 0);
+    if (!cJSON_GetObjectItem(root, "btnBacklightLevel")) cJSON_AddNumberToObject(root, "btnBacklightLevel", 5);
+    if (!cJSON_GetObjectItem(root, "btn_backlight_level")) cJSON_AddNumberToObject(root, "btn_backlight_level", 5);
     /* the switch stays stored while its keys are not in the map: reported on now with a map that
      * cannot be read or saved (as the settings route does), or one the start's migration kept */
     if (legacy_rc < 0) cJSON_AddBoolToObject(root, "physicalNavEnabled", 1);
@@ -232,7 +244,8 @@ void rf_build_settings_push_ex(rf_frame_t *f, uint8_t slot, int bright, int time
                                int remote_mode, int btn_backlight,
                                int night_start, int night_end, int usbeth, int no_screen,
                                int cap_buttons, int power_debug, int language, int theme, int layout,
-                               int physical_nav, int font_size, int numpad_enabled) {
+                               int physical_nav, int font_size, int numpad_enabled,
+                               int btn_backlight_level) {
     uint8_t payload[26] = {0};
     payload[0] = (uint8_t)(bright < 1 ? 1 : (bright > 5 ? 5 : bright));
     payload[1] = (uint8_t)(touch ? 1 : 0);
@@ -262,8 +275,10 @@ void rf_build_settings_push_ex(rf_frame_t *f, uint8_t slot, int bright, int time
     payload[23] = (uint8_t)((physical_nav >= RF_NAV_KEYS_NONE && physical_nav <= RF_NAV_KEYS_PER_ACTIVITY) ? physical_nav : RF_NAV_KEYS_NONE); /* RF_NAV_KEYS_* */
     int fsz = (font_size >= RF_FONT_NORMAL && font_size <= RF_FONT_XLARGE) ? font_size : RF_FONT_NORMAL;
     int key_ack = (slot >= 1 && slot <= MAX_PAIRED_REMOTES && g_slot_key_ack[slot - 1]) ? RF_SET_KEY_ACK_ENABLED : 0;
+    int key_bl = (btn_backlight_level >= 1 && btn_backlight_level <= 5)
+                 ? ((btn_backlight_level << RF_SET_KEY_BL_SHIFT) & RF_SET_KEY_BL_MASK) : 0;
     payload[24] = (uint8_t)((fsz & RF_SET_FONT_MASK) | (numpad_enabled ? 0 : RF_SET_NUMPAD_DISABLED) |
-                            key_ack | RF_SET_UI_OPTS_VALID);
+                            key_ack | key_bl | RF_SET_UI_OPTS_VALID);
     rf_build_frame(f, slot, RF_MSG_SETTINGS_PUSH, ++g_tx_seq, RF_FLAG_ACK_REQ, payload, 25);
 }
 
@@ -276,7 +291,7 @@ void rf_build_settings_push(rf_frame_t *f, uint8_t slot, int bright, int timeout
     rf_build_settings_push_ex(f, slot, bright, timeout, touch, gyro, nav_key, nav_mode, confirm_act,
                               touch_sens, remote_mode, btn_backlight, night_start, night_end, usbeth,
                               no_screen, cap_buttons, power_debug, language, theme, layout,
-                              physical_nav, RF_FONT_NORMAL, 1);
+                              physical_nav, RF_FONT_NORMAL, 1, 0);
 }
 
 int rf_send_settings_push_slot_ex(uint8_t slot, int bright, int timeout, int touch, int gyro,
@@ -284,13 +299,14 @@ int rf_send_settings_push_slot_ex(uint8_t slot, int bright, int timeout, int tou
                                   int remote_mode, int btn_backlight,
                                   int night_start, int night_end, int usbeth, int no_screen,
                                   int cap_buttons, int power_debug, int language, int theme, int layout,
-                                  int physical_nav, int font_size, int numpad_enabled) {
+                                  int physical_nav, int font_size, int numpad_enabled,
+                                  int btn_backlight_level) {
     if (g_rf_fd < 0 || !g_has_paired_device) return -1;
     rf_frame_t f;
     rf_build_settings_push_ex(&f, slot, bright, timeout, touch, gyro, nav_key, nav_mode, confirm_act, touch_sens,
                               remote_mode, btn_backlight, night_start, night_end, usbeth, no_screen,
                               cap_buttons, power_debug, language, theme, layout, physical_nav,
-                              font_size, numpad_enabled);
+                              font_size, numpad_enabled, btn_backlight_level);
     return rf_send_frame_acked(&f, 300);
 }
 
@@ -303,7 +319,7 @@ int rf_send_settings_push_slot(uint8_t slot, int bright, int timeout, int touch,
     return rf_send_settings_push_slot_ex(slot, bright, timeout, touch, gyro, nav_key, nav_mode, confirm_act,
                                          touch_sens, remote_mode, btn_backlight, night_start, night_end,
                                          usbeth, no_screen, cap_buttons, power_debug, language, theme, layout,
-                                         physical_nav, RF_FONT_NORMAL, 1);
+                                         physical_nav, RF_FONT_NORMAL, 1, 0);
 }
 
 void rf_send_hub_activity_sync_slot(const char *act_id, uint8_t seq, uint8_t slot, uint8_t state) {

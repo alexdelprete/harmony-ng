@@ -16,6 +16,10 @@ on:
       - 'app/remotes/**'
       # the release keys, which the release module's test compares with its own
       - 'payload/source/ota_keys.h'
+      # the USB rooting template and Dropbear binary checked by hub::root tests
+      - 'tools/root_hub_usb.py'
+      - 'tools/bin/README.md'
+      - 'tools/bin/dropbearmulti_mips'
       - '.github/workflows/app-rust.yml'
   pull_request:
     branches: [ '**' ]

@@ -1,4 +1,5 @@
-/* Home Assistant devices on the remote (docs/HARMONY_RF_PROTOCOL.md 5.3): the bridge's state and
+/* Home Assistant devices, and plugin devices with sliders or selects, on the remote
+ * (docs/HARMONY_RF_PROTOCOL.md 5.3): the bridge's state and
  * the chosen icons (RF_MSG_HA_BRIDGE), the devices' states (RF_MSG_HA_STATE) and the values a
  * remote sends from a device page (RF_MSG_HA_VALUE). The devices themselves go in the config push
  * (rf_config_push.c, rf_ha_page.c).
@@ -17,7 +18,8 @@
  * then tells the remotes. Until all three are read no frame goes. */
 void rf_ha_start(void);
 /* Once a second from the main loop: a read that failed again after 5 s, frames a push or an
- * update held back, and a device list that changed (a page a remote no longer holds) */
+ * update held back, and a device list or a plugin's manifest that changed (a page a remote no
+ * longer holds) */
 void rf_ha_tick(void);
 
 /* The bridge as hub_daemon last gave it: 1 connected, 0 not, -1 not known yet */

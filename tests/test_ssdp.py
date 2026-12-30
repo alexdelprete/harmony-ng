@@ -48,18 +48,28 @@ def headers(text):
     return lines[0], out
 
 
-def msearch(st, timeout=2.0):
+def msearch_all(st, timeout=1.0, max_replies=10):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.settimeout(timeout)
     s.bind(("127.0.0.1", 0))
     req = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: %s\r\n\r\n" % st)
     s.sendto(req.encode(), ("127.0.0.1", SSDP_PORT))
-    try:
-        data, _ = s.recvfrom(4096)
-    except socket.timeout:
-        data = b""
+    replies = []
+    deadline = time.monotonic() + timeout
+    while len(replies) < max_replies and time.monotonic() < deadline:
+        s.settimeout(max(0.05, deadline - time.monotonic()))
+        try:
+            data, _ = s.recvfrom(4096)
+        except socket.timeout:
+            break
+        replies.append(data.decode(errors="replace"))
     s.close()
-    return data.decode(errors="replace")
+    return replies
+
+
+def msearch(st, timeout=2.0):
+    replies = msearch_all(st, timeout=timeout, max_replies=1)
+    return replies[0] if replies else ""
 
 
 def listen_multicast(timeout):
@@ -120,18 +130,34 @@ def main():
         m = re.match(r"^uuid:([0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})::" + re.escape(URN) + "$", usn)
         check(m is not None, "USN uuid v5 :: harmony URN", usn)
         uuid_v5 = m.group(1) if m else ""
-        r2 = msearch("ssdp:all")
-        _, h2 = headers(r2)
-        check(h2.get("ST") == URN and h2.get("USN") == usn, "ssdp:all answered with the harmony URN", str(h2.get("ST")))
+        r2_all = msearch_all("ssdp:all", timeout=0.8, max_replies=5)
+        r2_by_st = {headers(r)[1].get("ST"): headers(r)[1] for r in r2_all}
+        expected_all = {
+            "upnp:rootdevice": "uuid:%s::upnp:rootdevice" % uuid_v5,
+            "uuid:%s" % uuid_v5: "uuid:%s" % uuid_v5,
+            URN: usn,
+        }
+        check(len(r2_all) == 3 and {st: r2_by_st.get(st, {}).get("USN") for st in expected_all} == expected_all,
+              "ssdp:all sends three UPnP responses (rootdevice, uuid, harmony URN)", str(r2_by_st))
         r3 = msearch("upnp:rootdevice")
         _, h3 = headers(r3)
         check(h3.get("ST") == "upnp:rootdevice" and h3.get("USN") == "uuid:%s::upnp:rootdevice" % uuid_v5,
               "upnp:rootdevice answered, USN trails upnp:rootdevice (UPnP 1.0)", str(h3.get("USN")))
+        r_uuid = msearch("uuid:%s" % uuid_v5)
+        _, hu = headers(r_uuid)
+        check(hu.get("ST") == "uuid:%s" % uuid_v5 and hu.get("USN") == "uuid:%s" % uuid_v5,
+              "uuid:<uuid> answered with bare USN (no :: suffix)", str(hu))
+        r_uuid_upper = msearch("UUID:%s" % uuid_v5.upper())
+        _, huu = headers(r_uuid_upper)
+        check(huu.get("ST") == "UUID:%s" % uuid_v5.upper() and huu.get("USN") == "uuid:%s" % uuid_v5,
+              "uuid:<UUID> matched case-insensitively with bare USN", str(huu))
         r4 = msearch("urn:schemas-upnp-org:device:MediaRenderer:1")
         check(r4 == "", "other search targets get no reply", r4[:40])
         # same uuid on a restart: derived from hub_id
         st, xml = http_get("/description")
         check(st == 200 and ("<UDN>uuid:%s</UDN>" % uuid_v5) in xml, "/description UDN is the SSDP uuid", xml[:120])
+        check(re.search(r"<URLBase>http://[0-9.]+:%d/</URLBase>" % LEGACY_PORT, xml) is not None,
+              "/description includes URLBase with advertised IP and legacy port", xml[:300])
         check("<deviceType>%s</deviceType>" % URN in xml and "<manufacturer>Logitech</manufacturer>" in xml
               and "<friendlyName>Test Hub</friendlyName>" in xml, "description deviceType, manufacturer, friendlyName")
         st2, status = hub.http_get("/api/status")

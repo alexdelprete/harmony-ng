@@ -8,6 +8,8 @@ hub_fetch (payload/source/hub_fetch.c, http_client.c, tls_client.c) on the host 
 - Content-Length, chunked and read-until-close bodies; --max refuses a larger answer;
 - redirects are followed; Authorization is dropped on a redirect to another host, and a
   redirect from https to http is refused;
+- --tunnel carries a socket's bytes over TLS both ways, says why a handshake failed, and checks
+  an IPv4 address against the certificate's names (under ASan and UBSan);
 - a header with CR or LF is refused; an HTTP error status exits 1 and removes the output.
 """
 
@@ -27,7 +29,7 @@ REPO = os.path.dirname(TESTS_DIR)
 SRC = os.path.join(REPO, "payload", "source")
 BUILD = os.path.join(REPO, "build", "tmp", "test_host")
 sys.path.insert(0, TESTS_DIR)
-from hub_harness import build_hub_fetch_test  # noqa: E402
+from hub_harness import BIN_DIR, build_hub_fetch_test  # noqa: E402
 
 SEEN = []
 
@@ -105,14 +107,25 @@ def make_ca(d, name):
             "-days", "3", "-subj", "/CN=" + name, cwd=d)
 
 
-def make_leaf(d, ca, name, dns):
+def make_leaf(d, ca, name, dns, san=None, dates=()):
+    """A server certificate for dns; san: its subjectAltName instead of DNS:<dns>; dates: its first
+    and last day as YYMMDD"""
     with open(os.path.join(d, name + ".ext"), "w") as f:
-        f.write("subjectAltName=DNS:%s\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\n"
-                "extendedKeyUsage=serverAuth\n" % dns)
+        f.write("subjectAltName=%s\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\n"
+                "extendedKeyUsage=serverAuth\n" % (san or "DNS:" + dns))
     openssl("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", name + ".key",
             "-out", name + ".csr", "-subj", "/CN=" + dns, cwd=d)
-    openssl("x509", "-req", "-in", name + ".csr", "-CA", ca + ".pem", "-CAkey", ca + ".key", "-CAcreateserial",
-            "-out", name + ".crt", "-days", "2", "-extfile", name + ".ext", cwd=d)
+    if dates:
+        open(os.path.join(d, name + ".idx"), "w").close()
+        with open(os.path.join(d, name + ".cnf"), "w") as f:
+            f.write("[ca]\ndefault_ca=c\n[c]\ndatabase=%s.idx\nnew_certs_dir=.\nrand_serial=yes\n"
+                    "default_md=sha256\npolicy=p\n[p]\ncommonName=supplied\n" % name)
+        openssl("ca", "-batch", "-config", name + ".cnf", "-in", name + ".csr", "-cert", ca + ".pem",
+                "-keyfile", ca + ".key", "-out", name + ".crt", "-notext", "-startdate", dates[0] + "000000Z",
+                "-enddate", dates[1] + "000000Z", "-extfile", name + ".ext", cwd=d)
+    else:
+        openssl("x509", "-req", "-in", name + ".csr", "-CA", ca + ".pem", "-CAkey", ca + ".key", "-CAcreateserial",
+                "-out", name + ".crt", "-days", "2", "-extfile", name + ".ext", cwd=d)
     return os.path.join(d, name + ".crt"), os.path.join(d, name + ".key")
 
 
@@ -286,6 +299,186 @@ class Fetch(unittest.TestCase):
                                capture_output=True, timeout=30)
                 with open(status) as f:
                     self.assertIn("sent=%s\n" % sent, f.read(), args)
+
+
+SANITIZE = ["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-DHUB_BUILD_DATE_UTC=20260101"]
+
+
+@unittest.skipIf(BIN_DIR, "needs builds of its own (sanitizers, another build date), not the Hub's program")
+class Tunnel(unittest.TestCase):
+    """hub_fetch --tunnel: fd 0 is the TCP connection to the server, fd 1 the caller's socket"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hub_fetch = build_hub_fetch_test(force=True, extra_cflags=SANITIZE,
+                                             out=os.path.join(BUILD, "hub_fetch_asan"))
+        cls.d = tempfile.mkdtemp(prefix="tls_tunnel_")
+        make_ca(cls.d, "ca")
+        make_ca(cls.d, "other_ca")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.d, ignore_errors=True)
+
+    def path(self, name):
+        return os.path.join(self.d, name)
+
+    def tunnel(self, host, *args, cert=None, serve=None, hub_fetch=None):
+        """Starts a one-connection server (TLS with cert, else serve(conn) on the plain socket) and
+        the tunnel to it: (the first line, the caller's socket, the server's TLS socket or None)"""
+        listener = socket.create_server(("127.0.0.1", 0))
+        got = []
+
+        def accept():
+            conn, _ = listener.accept()
+            if not cert:
+                serve(conn)
+                conn.close()
+                return
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(*cert)
+            try:
+                got.append(ctx.wrap_socket(conn, server_side=True))
+            except OSError:
+                pass
+
+        t = threading.Thread(target=accept, daemon=True)
+        t.start()
+        tcp = socket.create_connection(listener.getsockname())
+        ours, theirs = socket.socketpair()
+        self.proc = subprocess.Popen([hub_fetch or self.hub_fetch, "--tunnel", *args, host], stdin=tcp, stdout=theirs,
+                                     stderr=subprocess.PIPE)
+        tcp.close()
+        theirs.close()
+        ours.settimeout(30)
+        line = b""
+        while not line.endswith(b"\n"):
+            c = ours.recv(1)
+            if not c:
+                break
+            line += c
+        t.join(10)
+        listener.close()
+        self.addCleanup(self.finish, self.proc)
+        self.addCleanup(ours.close)
+        for s in got:
+            s.settimeout(30)
+            self.addCleanup(s.close)
+        return line.decode().rstrip("\n"), ours, got[0] if got else None
+
+    def finish(self, proc):
+        err = proc.communicate(timeout=20)[1].decode()
+        self.assertNotIn("Sanitizer", err)
+        self.assertNotIn("runtime error", err)
+
+    def refused(self, code, host, *args, **kw):
+        line, ours, _ = self.tunnel(host, *args, **kw)
+        self.assertEqual(line.split(" ")[0], code, line)
+        self.assertEqual(ours.recv(1), b"")
+        self.assertEqual(self.proc.wait(20), 1)
+
+    def test_both_ways(self):
+        """More than the socket buffers hold, in both directions at once"""
+        line, ours, server = self.tunnel("localhost", "--ca", self.path("ca.pem"),
+                                         cert=make_leaf(self.d, "ca", "both", "localhost"))
+        self.assertEqual(line, "ok")
+        up, down = os.urandom(3000000), os.urandom(2000000)
+
+        def read(s, n):
+            data = b""
+            while len(data) < n:
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+            return data
+
+        result = {}
+        jobs = [threading.Thread(target=ours.sendall, args=(up,)),
+                threading.Thread(target=server.sendall, args=(down,)),
+                threading.Thread(target=lambda: result.update(down=read(ours, len(down))))]
+        # one thread per TLS socket direction is not safe in Python: the server writes, then reads
+        jobs[1].start()
+        jobs[2].start()
+        jobs[1].join(60)
+        jobs[2].join(60)
+        jobs[0].start()
+        result["up"] = read(server, len(up))
+        jobs[0].join(60)
+        self.assertTrue(result["up"] == up and result["down"] == down)
+
+    def test_last_bytes_go_out(self):
+        """What the caller wrote before it closed reaches the server, unread bytes for it or not"""
+        cert = make_leaf(self.d, "ca", "last", "localhost")
+        for unread in (False, True):
+            line, ours, server = self.tunnel("localhost", "--ca", self.path("ca.pem"), cert=cert)
+            self.assertEqual(line, "ok")
+            if unread:
+                server.sendall(b"nobody reads this")
+                ours.recv(1)
+            ours.sendall(b"offline")
+            ours.close()
+            data = b""
+            while True:
+                chunk = server.recv(100)
+                if not chunk:
+                    break
+                data += chunk
+            self.assertEqual(data, b"offline")
+            self.assertEqual(self.proc.wait(20), 0)
+
+    def test_server_ends(self):
+        for abrupt in (False, True):
+            line, ours, server = self.tunnel("localhost", "--insecure", cert=make_leaf(self.d, "ca", "ends", "localhost"))
+            self.assertEqual(line, "ok")
+            if abrupt:
+                server.shutdown(socket.SHUT_RDWR)
+            else:
+                server.close()
+            self.assertEqual(ours.recv(1), b"")
+            self.assertEqual(self.proc.wait(20), 0)
+
+    def test_ipv4_address(self):
+        """An address is found among the names of the certificate, or in its common name"""
+        ca = ("--ca", self.path("ca.pem"))
+        for name, cn, san in (("ip", "broker", "DNS:broker,IP:10.0.0.1,IP:127.0.0.1"), ("ipcn", "127.0.0.1", "DNS:broker"),
+                              ("iptext", "broker", "DNS:127.0.0.1")):
+            line, ours, _ = self.tunnel("127.0.0.1", *ca, cert=make_leaf(self.d, "ca", name, cn, san))
+            self.assertEqual(line, "ok", name)
+        for name, cn, san in (("ipno", "broker", "DNS:broker,IP:127.0.0.2"), ("ip6", "broker", "IP:::1"),
+                              ("iplong", "127.0.0.10", "DNS:127.0.0.10")):
+            self.refused("cert_name", "127.0.0.1", *ca, cert=make_leaf(self.d, "ca", name, cn, san))
+        # the address alone is not enough
+        self.refused("cert_untrusted", "127.0.0.1", "--ca", self.path("other_ca.pem"),
+                     cert=(self.path("ip.crt"), self.path("ip.key")))
+
+    def test_own_certificate(self):
+        """The server's own certificate as the CA file, made as a CA or not"""
+        for name, ca in (("self", "TRUE"), ("selfleaf", "FALSE")):
+            openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", name + ".key", "-out", name + ".crt", "-days",
+                    "2", "-subj", "/CN=" + name, "-addext", "subjectAltName=DNS:localhost",
+                    "-addext", "basicConstraints=critical,CA:" + ca, cwd=self.d)
+            cert = (self.path(name + ".crt"), self.path(name + ".key"))
+            line, ours, _ = self.tunnel("localhost", "--ca", cert[0], cert=cert)
+            self.assertEqual(line, "ok", name)
+            self.refused("cert_name", "other.lan", "--ca", cert[0], cert=cert)
+
+    def test_why_it_failed(self):
+        ca = ("--ca", self.path("ca.pem"))
+        good = make_leaf(self.d, "ca", "good", "localhost")
+        self.refused("cert_untrusted", "localhost", "--ca", self.path("other_ca.pem"), cert=good)
+        self.refused("cert_name", "other.lan", *ca, cert=good)
+        self.refused("cert_expired", "localhost", *ca,
+                     cert=make_leaf(self.d, "ca", "old", "localhost", dates=("200101", "200201")))
+        with open(self.path("empty.pem"), "w") as f:
+            f.write("no certificate\n")
+        self.refused("ca_file", "localhost", "--ca", self.path("empty.pem"), serve=lambda c: None)
+        self.refused("not_tls", "localhost", *ca, serve=lambda c: c.recv(100))
+        self.refused("not_tls", "localhost", *ca, serve=lambda c: c.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n"))
+        # a build date in the future: a clock that is not set yet
+        early = build_hub_fetch_test(force=True, extra_cflags=["-DHUB_BUILD_DATE_UTC=20990101"],
+                                     out=os.path.join(BUILD, "hub_fetch_early"))
+        self.refused("clock", "localhost", *ca, cert=good, hub_fetch=early)
 
 
 if __name__ == "__main__":

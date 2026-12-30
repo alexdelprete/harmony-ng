@@ -195,8 +195,13 @@ int load_ir_inventory(struct ir_inventory *inv) {
 void free_ir_inventory(struct ir_inventory *inv) { (void)inv; }
 
 static struct activity_item *act(struct activity_inventory *inv, const char *id, const char *d1, const char *d2, const char *d3) {
+    if (!inv->items) inv->items = calloc(MAX_ACTIVITIES, sizeof(*inv->items));
     struct activity_item *a = &inv->items[inv->count++];
     memset(a, 0, sizeof(*a));
+    a->device_ids = calloc(MAX_IR_DEVICES, sizeof(*a->device_ids));
+    a->input_targets = calloc(MAX_INPUT_TARGETS, sizeof(*a->input_targets));
+    a->start_steps = calloc(MAX_ACTIVITY_STEPS, sizeof(*a->start_steps));
+    a->stop_steps = calloc(MAX_ACTIVITY_STEPS, sizeof(*a->stop_steps));
     snprintf(a->id, sizeof(a->id), "%s", id);
     const char *d[] = {d1, d2, d3};
     for (int i = 0; i < 3 && d[i]; i++) snprintf(a->device_ids[a->device_count++], 32, "%s", d[i]);
@@ -301,12 +306,30 @@ int load_activity_inventory(struct activity_inventory *inv) {
     a = act(inv, "Q", "tv", NULL, NULL); /* its stop tail powers the TV off */
     STOP("Switched", "", "", 0);
     STOP("Command", "tv", "PowerOff", 100);
-    for (int i = 0; s_deleted && i < inv->count; i++)
-        if (strcmp(inv->items[i].id, s_deleted) == 0) inv->items[i] = inv->items[--inv->count];
+    for (int i = 0; s_deleted && i < inv->count; i++) {
+        if (strcmp(inv->items[i].id, s_deleted) == 0) {
+            free(inv->items[i].device_ids);
+            free(inv->items[i].input_targets);
+            free(inv->items[i].start_steps);
+            free(inv->items[i].stop_steps);
+            inv->items[i] = inv->items[--inv->count];
+        }
+    }
     return 0;
 }
 
-void free_activity_inventory(struct activity_inventory *inv) { (void)inv; }
+void free_activity_inventory(struct activity_inventory *inv) {
+    if (!inv || !inv->items) return;
+    for (int i = 0; i < inv->count; i++) {
+        free(inv->items[i].device_ids);
+        free(inv->items[i].input_targets);
+        free(inv->items[i].start_steps);
+        free(inv->items[i].stop_steps);
+    }
+    free(inv->items);
+    inv->items = NULL;
+    inv->count = 0;
+}
 int config_activity_problem(const cJSON *activity, char *why, size_t why_len) { (void)activity; (void)why; (void)why_len; return 0; }
 
 static cJSON *s_inputs, *s_profile, *s_tv_inputs;

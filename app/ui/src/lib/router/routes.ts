@@ -148,6 +148,15 @@ const subPageRoutes: readonly AppRoute[] = [
     load: () => import('../../features/activities/ActivityEditorScreen.svelte'),
   },
   {
+    name: 'sequences',
+    pattern: '/sequences',
+    tab: 'activities',
+    titleKey: 'sequences.title',
+    subPage: true,
+    parent: '/activities',
+    load: () => import('../../features/sequences/SequencesScreen.svelte'),
+  },
+  {
     // Before the device's route, whose `:id` would take `new`.
     name: 'device-new',
     pattern: '/devices/new',
@@ -522,13 +531,13 @@ export const routes: readonly AppRoute[] = [
 ];
 
 /**
- * Old addresses. The retired v3 web UI used `#/setup`, but the legacy interface people bookmarked
- * (android-app/) uses a bare view id with no slash (`#control`), so both are covered here.
+ * Old addresses. The retired v3 web UI used `#/setup`, and the retired legacy interface people
+ * bookmarked used a bare view id with no slash (`#control`), so both are kept here.
  */
 export const redirects: readonly Redirect[] = [
   { from: '/', to: '/remote', reason: 'The app opens on the Remote tab.' },
 
-  // Bare view ids of android-app/src/app/app_activities_state.js.
+  // Bare view ids from the retired legacy web UI.
   {
     from: '/activities',
     to: '/activities',

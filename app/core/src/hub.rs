@@ -7,9 +7,13 @@
 //! [`status`], [`wifi`] and [`ssh_key`] have landed; the root, backup,
 //! system and deploy come with the rest of milestones M2 and M3.
 
+pub mod config_backup;
 mod discover;
+pub mod root;
 pub mod ssh_key;
 pub mod status;
+pub mod stock_export;
+pub mod unit_id;
 pub mod wifi;
 
 pub use discover::{discover, DiscoveredHub, Discovery, SERVICE_TYPE};

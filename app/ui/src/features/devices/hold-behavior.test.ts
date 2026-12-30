@@ -138,5 +138,13 @@ describe('hold-behavior helpers', () => {
       mode: 'auto',
       repeats: true,
     });
+    // A plugin's slider or select is sent once, whatever its class says.
+    expect(
+      effectiveHoldBehavior(mqttPlugin, {
+        name: 'Volume',
+        kind: 'slider',
+        commandClass: 'repeatable',
+      }),
+    ).toEqual({ mode: 'auto', repeats: false });
   });
 });

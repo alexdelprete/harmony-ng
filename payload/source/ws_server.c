@@ -1,5 +1,7 @@
 #define _GNU_SOURCE
+#include "harmony_limits.h"
 #include "ws_server.h"
+#include "http_api_media.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -241,8 +243,7 @@ static int send_all(int fd, const void *buf, size_t len) {
  * block (2 s per send() call, and send_all() went on as long as each call moved a byte) under
  * one lock for all clients, so a client that read a few bytes now and then held the main loop
  * and every other sender. A client whose queue grows past WS_TXQ_MAX_BYTES, or that has not
- * taken its queue within WS_TXQ_MAX_AGE_S, is dropped. */
-#define WS_TXQ_MAX_BYTES (256 * 1024)
+ * taken its queue within WS_TXQ_MAX_AGE_S, is dropped. (WS_TXQ_MAX_BYTES, harmony_limits.h) */
 #define WS_TXQ_MAX_AGE_S 5
 struct ws_txq {
     pthread_mutex_t lock;
@@ -309,6 +310,7 @@ void ws_remove_client(int client_fd) {
     if (found) {
         if (q->gen == gen) txq_drop(q);
         close(client_fd);
+        http_api_media_ws_close(client_fd);
     }
     pthread_mutex_unlock(&q->lock);
 }
@@ -626,6 +628,7 @@ static void close_client_with(int client_fd, unsigned int gen, uint16_t code) {
         }
         if (q->gen == gen) txq_drop(q);
         close(client_fd);
+        http_api_media_ws_close(client_fd);
     }
     pthread_mutex_unlock(&q->lock);
 }

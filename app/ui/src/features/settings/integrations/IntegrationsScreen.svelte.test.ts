@@ -60,6 +60,7 @@ function renderScreen(
   return hub;
 }
 
+const PEM = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----';
 const save = () => screen.getByRole('button', { name: 'Save' });
 
 afterEach(() => appSnackbar().clear());
@@ -156,6 +157,55 @@ describe('IntegrationsScreen', () => {
     });
     await waitFor(() => expect(save()).toBeDisabled());
     expect(screen.getByRole('switch', { name: 'Use MQTT' })).not.toBeChecked();
+  });
+
+  it('turns TLS on with its usual port and the user’s own certificate', async () => {
+    const { http } = fakeHub();
+    renderScreen(http);
+    await userEvent.click(await screen.findByRole('switch', { name: /Use TLS/ }));
+    expect(screen.getByRole('spinbutton', { name: 'Port' })).toHaveValue(8883);
+    const check = screen.getByRole('combobox', { name: 'Certificate check' });
+    expect(check).toHaveValue('verify');
+
+    await userEvent.selectOptions(check, 'insecure');
+    expect(screen.getByText(/pretend to be the broker/)).toBeVisible();
+
+    await userEvent.selectOptions(check, 'ca');
+    expect(save()).toBeDisabled();
+    const certificate = screen.getByRole('textbox', { name: 'Certificate (PEM)' });
+    await userEvent.type(certificate, 'ca.crt');
+    expect(screen.getAllByText(/Paste a whole certificate/).length).toBeGreaterThan(0);
+    await userEvent.clear(certificate);
+    await userEvent.paste(`${PEM}\n`);
+    await userEvent.click(save());
+    expect(http.post).toHaveBeenLastCalledWith('/api/mqtt-save', {
+      port: 8883,
+      tls: true,
+      tlsVerify: 'ca',
+      tlsCa: PEM,
+    });
+    await waitFor(() => expect(save()).toBeDisabled());
+    expect(screen.getByText(/^Anyone who can publish/)).not.toHaveTextContent('not encrypted');
+  });
+
+  it('offers no TLS on a Hub that does not know it', async () => {
+    const { http, stored } = fakeHub();
+    delete stored.tls;
+    renderScreen(http);
+    await screen.findByRole('spinbutton', { name: 'Port' });
+    expect(screen.queryByRole('switch', { name: /Use TLS/ })).not.toBeInTheDocument();
+  });
+
+  it('says why the Hub cannot reach the broker, until it can', async () => {
+    const { http } = fakeHub();
+    const failed = { ...mqttStatusFixture, connected: false, tls: true };
+    const hub = renderScreen(http, { ...failed, error: 'cert_name', errorMessage: 'TLS: name' });
+    expect((await screen.findAllByText(/certificate is for another address/)).length).toBe(1);
+    // A code this app does not know: the Hub's own text.
+    hub.mqttStatus = { ...failed, error: 'new_code', errorMessage: 'Something else' };
+    expect(await screen.findByText('Something else')).toBeVisible();
+    hub.mqttStatus = mqttStatusFixture;
+    await waitFor(() => expect(screen.queryByText('Something else')).not.toBeInTheDocument());
   });
 
   it('never sends an emptied client id, which the Hub would ignore', async () => {

@@ -1,6 +1,7 @@
 #ifndef RF_BUTTON_LIST_H
 #define RF_BUTTON_LIST_H
 
+#include "harmony_limits.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include "cJSON.h"
@@ -11,9 +12,8 @@ extern "C" {
 #endif
 
 /* start/stop and Help keys a push carries; Sleep Timer keys come after them, at most
- * RF_SLEEP_TRIGGERS_MAX (rf_proto.h). The remote keeps MAX_ACT_TRIGGERS = 1 + 15 + 24 of them (its own
- * PwrOff first); one older than that keeps 16, so the Sleep Timer keys are the ones it drops. */
-#define RF_BUTTON_TRIGGERS_MAX 15
+ * RF_SLEEP_TRIGGERS_MAX (rf_proto.h). The remote keeps MAX_ACT_TRIGGERS = 1 + 15 + 32 of them (its own
+ * PwrOff first); older ones keep 40 or 16, so the Sleep Timer keys are the ones it drops. (RF_BUTTON_TRIGGERS_MAX, harmony_limits.h) */
 
 /* One RF_MSG_BUTTON_LIST_CHUNK entry of the config push */
 typedef struct {

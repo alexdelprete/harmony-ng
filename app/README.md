@@ -16,7 +16,7 @@ tools.
 | `core/` | `hng-core` (lib `hng_core`) | Shared library: stable errors and exit codes, plain-text/JSON output, version information, secrets, the SSH client (`ssh`) and the step engine (`steps`: journal, resume, rollback, dry run, events, redaction; contract in [`docs/APP_TOOLS_CONTRACTS.md`](../docs/APP_TOOLS_CONTRACTS.md)), release download and verification (`release`). The USB HID protocol (`usb`: frames, the client that reads and writes a Hub's files, and the device per operating system), Hub discovery (`hub::discover`) and status (`hub::status`, over USB or the network), and a small HTTP client for the Hub on the LAN (`net`). Stub modules for the rest of `hub`, and for `remote` and `stock_fw`. |
 | `cli/` | `hng` | Command-line front end. |
 | `hub-account/` | `hng-hub-account` | Sign-in to a Hub's account for the native apps ([harmony-ng-apps](https://github.com/Harmony-NG/harmony-ng-apps)): the first admin account, the Hub's identity over mDNS, and saved access as a token that can be revoked (Windows Credential Manager, or the app's own vault elsewhere). The app supplies the HTTP client. |
-| `plugins/` | `hng-plugins` | The plugin library of the native apps ([harmony-ng-apps](https://github.com/Harmony-NG/harmony-ng-apps)): the catalog, the Hub's plugin API, the checks before an install, pairing, Matter and the wording. No network code: each app sends the requests it describes. `plugins.json` pins the downloads the apps offer besides the Hub's own catalog; it is updated by hand. |
+| `plugins/` | `hng-plugins` | The plugin library of the native apps ([harmony-ng-apps](https://github.com/Harmony-NG/harmony-ng-apps)): the Hub's plugin API, official catalog merging, the checks before an install, pairing, Matter and the wording. No network code: each app sends the requests it describes. |
 | `remotes/` | `hng-remotes` | The remotes screen of the native apps ([harmony-ng-apps](https://github.com/Harmony-NG/harmony-ng-apps)): the remotes a Hub knows, their drawings, the keys pressed, pairing and the wording. No network code: each app sends the requests it describes. |
 | `installer/src-tauri/` | `hng-installer` | The graphical Hub installer's Tauri shell ([`installer/README.md`](installer/README.md)). Not a default member: it needs the system WebView libraries, so `cargo build`, `test` and `clippy` here leave it out; build it with `-p hng-installer`. |
 
@@ -85,6 +85,7 @@ hng release verify --channel beta [--platform v4-time64] [--source <mirror>]
 hng fastboot devices
 hng fastboot getvar version-bootloader
 hng fastboot --udp 192.168.1.50 oem-run printenv hubskin
+hng fastboot --udp 192.168.1.50 auth
 hng fastboot flash kernel harmony-hub-flash.uImage
 hng fastboot continue
 ```
@@ -97,7 +98,9 @@ U-Boot-NG asks for, on macOS nothing), and with `--udp <address>` over UDP port
 that answer a broadcast query on the local network. `getvar`, `oem-run` (a
 U-Boot command line, whose output shows on the serial console only), `stage`,
 `flash kernel|root`, `reboot [--bootloader]` and `continue` are the commands of
-Google's `fastboot` tool that U-Boot-NG uses.
+Google's `fastboot` tool that U-Boot-NG uses. `auth` reads the password of a Hub
+on the network from standard input (`hub_util fastboot-password` sets it) and
+sends `oem auth`; it holds for this computer until the Hub leaves fastboot.
 
 `hng hub discover` lists the Harmony-NG Hubs that answer on the local network
 over mDNS (`_harmony-ng._tcp`, `docs/API.md` 1.11): name, unit id, addresses,

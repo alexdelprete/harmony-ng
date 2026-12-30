@@ -86,7 +86,7 @@ daemon) has the detail, for example `[-] OIDC: login refused (id_token): wrong a
 
 ## Limits
 
-- Only the app opened from the Hub in a browser. The legacy web UI, the native apps and scripts keep
+- Only the app opened from the Hub in a browser. The native apps and scripts keep
   using passwords or personal access tokens,
   and an OpenID Connect session cannot create access tokens.
 - No single logout: logging out ends the Hub session, not the one at the provider.

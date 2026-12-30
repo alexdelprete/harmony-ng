@@ -16,6 +16,7 @@ int main(void) {
     assert(read(radio[0], report, sizeof(report)) == sizeof(report));
     assert(report[5] == RF_MSG_VERSION_REPORT);
     assert((((unsigned)report[12] << 8) | report[11]) & RF_CAP_BUTTON_LABELS);
+    assert(report[7 + 12] == RF_MAX_ACTIVITIES); /* the activities it keeps */
     close(radio[0]);
     close(radio[1]);
     g_rf_fd = -1;

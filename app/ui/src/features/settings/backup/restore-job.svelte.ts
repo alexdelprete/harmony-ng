@@ -30,6 +30,8 @@ export type RestorePhase =
       readonly checkError: string;
       readonly signInOn: boolean;
       readonly warning: string;
+      /** What the Hub does not use of it, in its own words. */
+      readonly overLimits: readonly string[];
       readonly secrets: RestoredSecrets | null;
     }
   /** The restore failed in a way that may have written part of it: the comparison says what. */
@@ -51,6 +53,7 @@ type Outcome =
       readonly ok: true;
       readonly signInOn: boolean;
       readonly warning: string;
+      readonly overLimits: readonly string[];
       readonly secrets: RestoredSecrets | null;
     }
   | { readonly ok: false; readonly message: string };
@@ -83,6 +86,7 @@ export class RestoreJob {
         ok: true,
         signInOn: reply.auth_enabled === true,
         warning: reply.warning ?? '',
+        overLimits: reply.warnings ?? [],
         secrets: reply.secrets ?? null,
       };
     } catch (error) {
@@ -132,6 +136,7 @@ export class RestoreJob {
           checkError,
           signInOn: outcome.signInOn,
           warning: outcome.warning,
+          overLimits: outcome.overLimits,
           secrets: outcome.secrets,
         }
       : { phase: 'failed', message: outcome.message, comparison };

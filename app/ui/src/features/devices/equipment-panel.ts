@@ -42,7 +42,8 @@ export interface Panel {
   count: number;
 }
 
-function infrared(device: Device, command: DeviceCommand) {
+/** Whether the command is an infrared code of the device's own, not a sequence of commands. */
+export function infrared(device: Device, command: DeviceCommand): boolean {
   return (
     !isMacro(command) &&
     !command.isMacro &&

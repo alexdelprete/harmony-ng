@@ -1,7 +1,8 @@
-import { render, screen, waitFor, within } from '@testing-library/svelte';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { flushSync } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
+import { HubError } from '../../../lib/services/http';
 import type { BtStatus, BtStatusEvent, Device } from '../../../lib/services/types';
 import { btStatusFixture, btStatusStoppedFixture } from '../../../test/fixtures/btStatus';
 import { inventoryFixture } from '../../../test/fixtures/inventory';
@@ -22,12 +23,20 @@ function setup(
   status: BtStatus = btStatusFixture,
   post: () => Promise<unknown> = async () => ({ ok: true }),
   btEnabled = true,
+  btSettings?: { ok: true; disable_sniff: boolean } | 'missing' | 'slow',
 ) {
-  const http = mockHubHttp(
-    async (path: string) =>
-      path === '/api/services' ? { ...services, bt_enabled: btEnabled } : status,
-    post,
-  );
+  const http = mockHubHttp(async (path: string) => {
+    if (path === '/api/services') return { ...services, bt_enabled: btEnabled };
+    if (path === '/api/bt/settings') {
+      if (btSettings === 'missing') throw new HubError('http', 'Not Found', { status: 404 });
+      if (btSettings === 'slow') {
+        btSettings = undefined;
+        throw new HubError('timeout', 'no answer');
+      }
+      return btSettings ?? { ok: true, disable_sniff: false };
+    }
+    return status;
+  }, post);
   const hub = $state<{ btStatus: BtStatusEvent | null }>({ btStatus: null });
   const inventory = { devices, follow: () => {}, load: vi.fn(async () => {}) };
   const snackbar = { show: vi.fn(() => 0) };
@@ -170,6 +179,76 @@ describe('BluetoothScreen', () => {
     const { http } = setup();
     await userEvent.click(await screen.findByRole('button', { name: 'Disconnect all' }));
     expect(posts(http)).toEqual([['/api/bt-disconnect', {}]]);
+  });
+
+  it('toggles Classic Bluetooth Sniff mode and persists it', async () => {
+    const { http, snackbar } = setup(btStatusFixture, async () => ({
+      ok: true,
+      disable_sniff: true,
+    }));
+    const toggle = await screen.findByRole('switch', {
+      name: 'Disable Classic Bluetooth Sniff mode',
+    });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await userEvent.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'));
+    expect(posts(http)).toEqual([['/api/bt/settings', { disable_sniff: true }]]);
+    expect(snackbar.show).toHaveBeenCalledWith('Bluetooth Sniff mode setting saved.');
+  });
+
+  it('reverts the Sniff mode switch when saving fails', async () => {
+    const { snackbar } = setup(btStatusFixture, async () => {
+      throw new Error('Forbidden');
+    });
+    const toggle = await screen.findByRole('switch', {
+      name: 'Disable Classic Bluetooth Sniff mode',
+    });
+    await userEvent.click(toggle);
+    await waitFor(() =>
+      expect(snackbar.show).toHaveBeenCalledWith('Bluetooth: Forbidden', { duration: 8000 }),
+    );
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('hides the Sniff mode switch when the Hub lacks /api/bt/settings', async () => {
+    setup(btStatusFixture, undefined, true, 'missing');
+    await screen.findByText('Television');
+    expect(
+      screen.queryByRole('switch', { name: 'Disable Classic Bluetooth Sniff mode' }),
+    ).toBeNull();
+  });
+
+  it('says so when the Sniff mode setting is saved but not applied yet', async () => {
+    const { snackbar } = setup(btStatusFixture, async () => ({
+      ok: true,
+      disable_sniff: true,
+      applied: false,
+    }));
+    await userEvent.click(
+      await screen.findByRole('switch', { name: 'Disable Classic Bluetooth Sniff mode' }),
+    );
+    await waitFor(() =>
+      expect(snackbar.show).toHaveBeenCalledWith(
+        'Saved, but Bluetooth did not answer: the setting applies when Bluetooth restarts.',
+      ),
+    );
+  });
+
+  it('asks again for the Sniff mode setting after no answer, not after a 404', async () => {
+    const { http } = setup();
+    const name = 'Disable Classic Bluetooth Sniff mode';
+    await screen.findByRole('switch', { name });
+    const reads = () => http.get.mock.calls.filter(([path]) => path === '/api/bt/settings').length;
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(reads()).toBe(1);
+    cleanup();
+
+    const slow = setup(btStatusFixture, undefined, true, 'slow');
+    await screen.findByText('Television');
+    expect(screen.queryByRole('switch', { name })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await screen.findByRole('switch', { name })).toBeInTheDocument();
+    expect(slow.http.get).toHaveBeenCalledWith('/api/bt/settings');
   });
 
   it('asks for the PIN a host waits for, checks it and sends it', async () => {

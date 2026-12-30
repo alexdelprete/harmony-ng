@@ -216,7 +216,7 @@ export type StartOptions =
       startFresh: boolean;
       /** No stock backup; the installer asks before it goes without one. */
       skipBackup: boolean;
-      /** Opt-in: also install U-Boot-NG, the USB recovery bootloader (Harmony Hub only). */
+      /** Opt-in: also install U-Boot-NG, the USB recovery bootloader (a Pro 2400: over the network). */
       ubootNg: boolean;
     }
   /** install_remote.py, beside install_hub.py: every remote answers at the same address. */
@@ -225,8 +225,11 @@ export type StartOptions =
       /** No new backup; the installer asks when none of this remote is on the computer. */
       skipBackup: boolean;
     }
-  /** The repair of a Hub in USB recovery, with the Linux 6.18 system of the release of the script. */
-  | { device: 'recovery' }
+  /**
+   * The repair of a Hub in USB recovery, with the Linux 6.18 system of the release of the script:
+   * the one at `address`, else the one found on USB or the network.
+   */
+  | { device: 'recovery'; address: string | null }
   /** diagnose.py, beside install_hub.py: checks the Hub at `hubIp`, else one it finds, and a remote. */
   | { device: 'diagnose'; hubIp: string | null };
 
@@ -268,7 +271,11 @@ export const tauriBackend: Backend = {
   start: (script, options, onOutput) => {
     const onOutputChannel = new Channel<Output>(onOutput);
     if (options.device === 'recovery') {
-      return invoke('start_recovery', { script, onOutput: onOutputChannel });
+      return invoke('start_recovery', {
+        script,
+        address: options.address,
+        onOutput: onOutputChannel,
+      });
     }
     return invoke('start', { script, options, onOutput: onOutputChannel });
   },

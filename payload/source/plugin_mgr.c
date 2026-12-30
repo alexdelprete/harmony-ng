@@ -1,10 +1,12 @@
 #define _GNU_SOURCE
+#include "harmony_limits.h"
 #include "plugin_mgr.h"
 #include "plugin_stage.h"
 #include "plugin_defs.h"
 #include "atomic_file.h"
 #include "http_util.h"
 #include "config_store.h"
+#include "cmd_control.h"
 #include "cmd_range.h"
 #include "cmd_ir_alt.h"
 #include "config_sanitize.h"
@@ -80,11 +82,8 @@ static int is_safe_plugin_id(const char *id) {
 }
 
 /* Download limits. /tmp is RAM (30 MB in total on the Hub, a few MB free) and /data is 5 MB of
- * flash shared with the configuration: the largest published plugin archive is 58 KB. */
-#define FETCH_ARCHIVE_MAX_BYTES (1L * 1024 * 1024)
+ * flash shared with the configuration: the largest published plugin archive is 58 KB. (FETCH_ARCHIVE_MAX_BYTES, harmony_limits.h) */
 #define FETCH_ARCHIVE_MAX_MS    120000
-#define FETCH_FILE_MAX_BYTES    (512L * 1024)
-#define FETCH_SMALL_MAX_BYTES   (256L * 1024)
 #define FETCH_SMALL_MAX_MS      20000
 
 /* A URL handed to wget. URLs come from the network (repositories, manifests) and from API
@@ -228,8 +227,7 @@ static int is_stopped_by_request(const char *plugin_id) {
 /* The plugins hub_daemon started: hub_daemon forks and execs each one itself and keeps its
  * pid. A pid file written by the plugin used to decide what was running and what got killed;
  * a stale one named another process. Only waitpid() on a pid of this table: other threads
- * run system(), and a waitpid(-1) would take their child's status. */
-#define MAX_CHILDREN 16
+ * run system(), and a waitpid(-1) would take their child's status. (MAX_CHILDREN, harmony_limits.h) */
 static struct {
     char id[64];
     pid_t pid;
@@ -244,17 +242,20 @@ static unsigned s_events_wanted; /* the events of all running plugins (atomic) *
 static pthread_mutex_t s_kids_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* In-memory plugin metadata cache so key-path lookups (on_demand, enabled) never read flash.
- * Refreshed on init, install/update, enable/disable, and uninstall. Leaf lock only. */
-#ifndef MAX_PLUGIN_META
-#define MAX_PLUGIN_META 64
-#endif
+ * Refreshed on init, install/update, enable/disable, and uninstall. Leaf lock only. (MAX_PLUGIN_META, harmony_limits.h) */
 typedef struct {
     char id[64];
     int on_demand;
     int enabled;
     int runnable; /* built for this Hub, and its program is there */
+#if HARMONY_NOW_PLAYING_V2
+    int media_source; /* manifest "capabilities" contains "media_source" */
+#endif
 } plugin_meta_t;
 static plugin_meta_t s_meta[MAX_PLUGIN_META];
+/* the sliders and selects of the plugin in the same slot of s_meta (cmd_controls_of_manifest()),
+ * NULL for a plugin without any */
+static cJSON *s_meta_controls[MAX_PLUGIN_META];
 static int s_meta_ready = 0;
 static pthread_mutex_t s_meta_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -435,8 +436,7 @@ static int tracked_group(pid_t pgid) {
 #define PLUGIN_TERM_GRACE_S 8
 #endif
 
-/* Plugin processes no slot tracks that were sent SIGTERM, and when the SIGKILL is due */
-#define MAX_LEFTOVERS 32
+/* Plugin processes no slot tracks that were sent SIGTERM, and when the SIGKILL is due (MAX_LEFTOVERS, harmony_limits.h) */
 static struct {
     pid_t pid;
     time_t kill_at;
@@ -755,9 +755,11 @@ static int read_manifest_launch(const char *plug_dir, char *entry_out, size_t en
 static const char *manifest_platform(const cJSON *m);
 static int platform_ok(const char *p);
 
-/* What the cache holds for an installed plugin, from its folder; -1 without a readable manifest */
-static int meta_read_disk(const char *id, plugin_meta_t *m) {
+/* What the cache holds for an installed plugin, from its folder; -1 without a readable manifest.
+ * controls: its sliders and selects too, which the caller deletes, or NULL */
+static int meta_read_disk(const char *id, plugin_meta_t *m, cJSON **controls) {
     memset(m, 0, sizeof(*m));
+    if (controls) *controls = NULL;
     if (!is_safe_plugin_id(id)) return -1;
     cJSON *root = installed_manifest(id);
     if (!root) return -1;
@@ -770,19 +772,33 @@ static int meta_read_disk(const char *id, plugin_meta_t *m) {
         m->on_demand = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "on_demand")) ? 1 : 0;
         m->runnable = platform_ok(manifest_platform(root)) && access(exe, X_OK) == 0;
     }
+#if HARMONY_NOW_PLAYING_V2
+    const cJSON *caps = cJSON_GetObjectItemCaseSensitive(root, "capabilities");
+    if (cJSON_IsArray(caps)) {
+        const cJSON *ci = NULL;
+        cJSON_ArrayForEach(ci, caps) {
+            if (cJSON_IsString(ci) && ci->valuestring && strcmp(ci->valuestring, "media_source") == 0) {
+                m->media_source = 1;
+                break;
+            }
+        }
+    }
+#endif
+    if (controls) *controls = cmd_controls_of_manifest(root, id);
     cJSON_Delete(root);
     return 0;
 }
 
 static int is_plugin_on_demand_disk(const char *plugin_id) {
     plugin_meta_t m;
-    return meta_read_disk(plugin_id, &m) == 0 && m.on_demand;
+    return meta_read_disk(plugin_id, &m, NULL) == 0 && m.on_demand;
 }
 
 /* Reads an installed plugin into the cache, after every change of its folder */
 static void meta_load(const char *id) {
     plugin_meta_t m;
-    if (meta_read_disk(id, &m) != 0) return;
+    cJSON *controls = NULL;
+    if (meta_read_disk(id, &m, &controls) != 0) return;
     pthread_mutex_lock(&s_meta_lock);
     int slot = -1;
     for (int i = 0; i < MAX_PLUGIN_META; i++) {
@@ -793,9 +809,16 @@ static void meta_load(const char *id) {
         if (!s_meta[i].id[0] && slot < 0) slot = i;
     }
     int full = slot < 0 && s_meta_ready;
-    if (slot >= 0) s_meta[slot] = m;
-    else s_meta_ready = 0; /* what is not in the cache is read from its folder */
+    if (slot >= 0) {
+        cJSON *old = s_meta_controls[slot];
+        s_meta[slot] = m;
+        s_meta_controls[slot] = controls;
+        controls = old;
+    } else {
+        s_meta_ready = 0; /* what is not in the cache is read from its folder */
+    }
     pthread_mutex_unlock(&s_meta_lock);
+    cJSON_Delete(controls);
     if (full) printf("[!] More than %d plugins: the manifests of the others are read at each use\n", MAX_PLUGIN_META);
 }
 
@@ -804,6 +827,8 @@ static void meta_remove(const char *id) {
     for (int i = 0; i < MAX_PLUGIN_META; i++) {
         if (strcmp(s_meta[i].id, id) == 0) {
             memset(&s_meta[i], 0, sizeof(s_meta[i]));
+            cJSON_Delete(s_meta_controls[i]);
+            s_meta_controls[i] = NULL;
             break;
         }
     }
@@ -813,6 +838,10 @@ static void meta_remove(const char *id) {
 static void meta_refresh_all(void) {
     pthread_mutex_lock(&s_meta_lock);
     memset(s_meta, 0, sizeof(s_meta));
+    for (int i = 0; i < MAX_PLUGIN_META; i++) {
+        cJSON_Delete(s_meta_controls[i]);
+        s_meta_controls[i] = NULL;
+    }
     s_meta_ready = 1;
     pthread_mutex_unlock(&s_meta_lock);
 
@@ -837,13 +866,95 @@ static int meta_get(const char *id, plugin_meta_t *m) {
         found = 1;
     }
     pthread_mutex_unlock(&s_meta_lock);
-    return found || (!ready && meta_read_disk(id, m) == 0);
+    return found || (!ready && meta_read_disk(id, m, NULL) == 0);
+}
+
+/* Checks value against the control with this keyCode, or says that there is none */
+static cmd_value_result_t controls_take(const cJSON *controls, const char *key_code, const cJSON *value, int at_save,
+                                        cmd_control_value_t *out) {
+    cmd_control_t control;
+    const cJSON *entry = cmd_controls_find(controls, key_code);
+    if (!entry || cmd_control_read(entry, &control) != NULL) return CMD_VALUE_PLAIN;
+    return cmd_control_take(&control, value, at_save, out);
+}
+
+cmd_value_result_t plugin_mgr_control_value(const char *plugin_id, const char *key_code, const cJSON *value,
+                                            int at_save, cmd_control_value_t *out) {
+    cmd_value_result_t result = CMD_VALUE_NOT_INSTALLED;
+    memset(out, 0, sizeof(*out));
+    if (!plugin_id || !key_code || !is_safe_plugin_id(plugin_id)) return result;
+    int found = 0;
+    pthread_mutex_lock(&s_meta_lock);
+    int ready = s_meta_ready;
+    for (int i = 0; i < MAX_PLUGIN_META && !found; i++) {
+        if (strcmp(s_meta[i].id, plugin_id) != 0) continue;
+        result = controls_take(s_meta_controls[i], key_code, value, at_save, out);
+        found = 1;
+    }
+    pthread_mutex_unlock(&s_meta_lock);
+    if (found || ready) return result;
+
+    /* more plugins than the cache holds */
+    plugin_meta_t m;
+    cJSON *controls = NULL;
+    if (meta_read_disk(plugin_id, &m, &controls) == 0) result = controls_take(controls, key_code, value, at_save, out);
+    cJSON_Delete(controls);
+    return result;
+}
+
+/* A copy of the control with this keyCode without the keyCode, NULL when there is none */
+static cJSON *controls_copy_fields(const cJSON *controls, const char *key_code) {
+    const cJSON *entry = cmd_controls_find(controls, key_code);
+    cJSON *fields = entry ? cJSON_Duplicate(entry, 1) : NULL;
+    cJSON_DeleteItemFromObjectCaseSensitive(fields, "keyCode");
+    return fields;
+}
+
+cJSON *plugin_mgr_control_fields(const char *plugin_id, const char *key_code) {
+    if (!plugin_id || !key_code || !is_safe_plugin_id(plugin_id)) return NULL;
+    cJSON *fields = NULL;
+    pthread_mutex_lock(&s_meta_lock);
+    int ready = s_meta_ready;
+    for (int i = 0; i < MAX_PLUGIN_META; i++) {
+        if (strcmp(s_meta[i].id, plugin_id) != 0) continue;
+        fields = controls_copy_fields(s_meta_controls[i], key_code);
+        break;
+    }
+    pthread_mutex_unlock(&s_meta_lock);
+    if (fields || ready) return fields;
+
+    /* more plugins than the cache holds */
+    plugin_meta_t m;
+    cJSON *controls = NULL;
+    if (meta_read_disk(plugin_id, &m, &controls) == 0) fields = controls_copy_fields(controls, key_code);
+    cJSON_Delete(controls);
+    return fields;
 }
 
 int plugin_mgr_is_on_demand(const char *plugin_id) {
     plugin_meta_t m;
     return meta_get(plugin_id, &m) && m.on_demand;
 }
+
+#if HARMONY_NOW_PLAYING_V2
+int plugin_mgr_is_media_source(const char *plugin_id) {
+    plugin_meta_t m;
+    return meta_get(plugin_id, &m) && m.media_source;
+}
+
+int plugin_mgr_get_media_sources(char ids[][64], int max_ids) {
+    if (!ids || max_ids <= 0) return 0;
+    int n = 0;
+    pthread_mutex_lock(&s_meta_lock);
+    for (int i = 0; i < MAX_PLUGIN_META && n < max_ids; i++) {
+        if (s_meta[i].id[0] && s_meta[i].enabled && s_meta[i].media_source) {
+            snprintf(ids[n++], 64, "%s", s_meta[i].id);
+        }
+    }
+    pthread_mutex_unlock(&s_meta_lock);
+    return n;
+}
+#endif
 
 static int meta_is_enabled(const char *plugin_id) {
     plugin_meta_t m;
@@ -1829,10 +1940,7 @@ static void delete_dir_recursive(const char *dir_path) {
     rmdir(dir_path);
 }
 
-/* Space kept free on /data for the configuration: an install that leaves less is refused */
-#ifndef PLUGIN_FLASH_RESERVE
-#define PLUGIN_FLASH_RESERVE (256ULL * 1024)
-#endif
+/* Space kept free on /data for the configuration: an install that leaves less is refused (PLUGIN_FLASH_RESERVE, harmony_limits.h) */
 
 /* a host test points these at /proc (0 blocks, like ramfs) and a meminfo file of its own */
 #ifndef PLUGIN_TMP_STATFS_PATH
@@ -2190,7 +2298,6 @@ void plugin_mgr_shutdown(void) {
 /* Restarts of a plugin that keeps dying: 20 s, 40 s, ... up to 5 min apart */
 #define WD_SLOTS 16
 #define WD_MAX_DELAY_S 300
-#define PLUGIN_LOG_MAX_BYTES (256 * 1024)
 static struct {
     char id[64];
     int restarts;
@@ -2248,10 +2355,7 @@ void plugin_mgr_tick(void) {
     closedir(d);
 }
 
-/* Safety runtime cap for on-demand plugins (overridden in host tests) */
-#ifndef PLUGIN_ON_DEMAND_MAX_RUN_S
-#define PLUGIN_ON_DEMAND_MAX_RUN_S 120
-#endif
+/* Safety runtime cap for on-demand plugins (overridden in host tests) (PLUGIN_ON_DEMAND_MAX_RUN_S, harmony_limits.h) */
 
 void plugin_mgr_watchdog_tick(void) {
     DIR *d = opendir(HARMONY_PLUGINS_DIR);
@@ -2773,8 +2877,16 @@ static int validate_manifest(const cJSON *m, const char *src_dir, char *err_msg,
         const cJSON *dc = dd ? cJSON_GetObjectItemCaseSensitive(dd, cmd_keys[i]) : NULL;
         const cJSON *c = NULL;
         cJSON_ArrayForEach(c, (cJSON_IsArray(dc) ? dc : NULL)) {
+            const char *why = cmd_control_check_entry(dd, j_id->valuestring, c);
+            if (why) {
+                const char *name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(c, "name"));
+                if (err_msg) snprintf(err_msg, err_msg_sz, "Command '%.40s' in %s: %s", name ? name : "", cmd_keys[i], why);
+                return -1;
+            }
+            /* the range of a slider has its own rules, checked above */
+            int is_control = cmd_control_field(c, "kind") != NULL;
             const cJSON *r = cJSON_GetObjectItemCaseSensitive(c, "range");
-            if (r && !cmd_range_valid(r)) {
+            if (r && !is_control && !cmd_range_valid(r)) {
                 if (err_msg) snprintf(err_msg, err_msg_sz, "An entry in %s has a range that must be [min, max] (integers, min <= max)", cmd_keys[i]);
                 return -1;
             }
@@ -2808,8 +2920,7 @@ static int check_sha256(const char *path, const char *want, char *err_msg, size_
 }
 
 /* /tmp is RAM: an unpack that leaves less than this free has taken hub_rf and hub_daemon
- * down with it (OOM killer) */
-#define TMP_RAM_MARGIN (2ULL * 1024 * 1024)
+ * down with it (OOM killer) (TMP_RAM_MARGIN, harmony_limits.h) */
 
 static int pm_fail(char *err, size_t cap, const char *why) {
     if (err) snprintf(err, cap, "%s", why);

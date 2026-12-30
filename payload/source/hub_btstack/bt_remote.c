@@ -1,4 +1,6 @@
+#include "harmony_limits.h"
 #include "bt_remote.h"
+#include "../harmony_limits.h"
 #include "bt_pairing.h"
 #include "bt_hid.h"
 #include "bt_classic_input.h"
@@ -379,7 +381,6 @@ int is_bt_device_id(const char *target) {
     if (!target || !target[0]) return 0;
     if (strncmp(target, "bt", 2) == 0 || strcasecmp(target, "bluetooth") == 0 || strcasecmp(target, "bthid") == 0) return 1;
 
-    #define BT_DEV_CACHE_SZ 32
     static struct {
         char id[64];
         int is_bt;
@@ -414,7 +415,7 @@ int is_bt_device_id(const char *target) {
         fseek(f, 0, SEEK_END);
         long sz = ftell(f);
         fseek(f, 0, SEEK_SET);
-        if (sz > 0 && sz <= 1000000) {
+        if (sz > 0 && (size_t)sz <= harmony_effective_config_max()) {
             char *buf = (char *)malloc(sz + 1);
             if (buf) {
                 size_t n = fread(buf, 1, sz, f);
@@ -590,7 +591,7 @@ static int bt_cmd_is_repeatable(const char *target, const char *command_id, cons
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
     int repeatable = 1;
-    if (sz > 0 && sz <= 1000000) {
+    if (sz > 0 && (size_t)sz <= harmony_effective_config_max()) {
         char *buf = (char *)malloc((size_t)sz + 1);
         if (buf) {
             size_t n = fread(buf, 1, (size_t)sz, f);
@@ -1100,6 +1101,8 @@ static void bt_send_binding(bt_input_t *in, const char *btn, const cJSON *btn_ob
     const char *tr = (j_tr && cJSON_IsString(j_tr)) ? j_tr->valuestring : "";
     cJSON *j_plug = cJSON_GetObjectItemCaseSensitive(btn_obj, "plugin");
     const char *plug = (j_plug && cJSON_IsString(j_plug)) ? j_plug->valuestring : "";
+    cJSON *j_seq = cJSON_GetObjectItemCaseSensitive(btn_obj, "sequenceId");
+    const char *seq_id = (j_seq && cJSON_IsString(j_seq)) ? j_seq->valuestring : "";
 
     char msg[160];
     if (strcmp(action, "passthrough_bt") == 0 && cmd[0]) {
@@ -1180,7 +1183,23 @@ static void bt_send_binding(bt_input_t *in, const char *btn, const cJSON *btn_ob
         snprintf(msg, sizeof(msg), "Dispatched device_cmd %s: dev=%s cmd=%s", act_name, target, cmd);
         hub_bt_log_debug(msg);
     } else if (is_press == 1 || is_press == 3) {
-        if (strcmp(action, "activity_start") == 0 && target[0]) {
+        if ((strcmp(action, "sequence") == 0 || !action[0]) && seq_id[0]) {
+            cJSON *jb = cJSON_CreateObject();
+            char *body = NULL;
+            if (jb) {
+                cJSON_AddStringToObject(jb, "id", seq_id);
+                cJSON_AddStringToObject(jb, "origin", "bt_remote");
+                cJSON_AddStringToObject(jb, "button", btn);
+                body = cJSON_PrintUnformatted(jb);
+                cJSON_Delete(jb);
+            }
+            if (body) {
+                trigger_http_post("/api/sequences/run", body);
+                cJSON_free(body);
+            }
+            snprintf(msg, sizeof(msg), "Dispatched sequence: %s", seq_id);
+            hub_bt_log_debug(msg);
+        } else if (strcmp(action, "activity_start") == 0 && target[0]) {
             char body[64];
             snprintf(body, sizeof(body), "{\"id\":\"%s\"}", target);
             trigger_http_post("/api/activity-start", body);

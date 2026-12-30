@@ -247,10 +247,8 @@ The project rule: no change adds more than 100 KB of RAM per 100 KB of flash it 
 - `POST /api/ethernet-save`: `package_install` when the adapter switch started the install.
 - `GET /api/usb-storage`: `package` (`installed`, `missing`, `builtin`).
 
-See [API.md](API.md#get-apikernel-packages). Web UIs: the legacy UI (`android-app/`) shows the
-state under the USB Wi-Fi adapter switch (Network) and on the USB storage card (System), with
-Install (a failed automatic install), Remove (nothing uses it) and Update the Hub (`update_required`). The new UI
-(`app/ui`) has a Drivers list on its Network and System settings pages.
+See [API.md](API.md#get-apikernel-packages). The web app (`app/ui`) has a Drivers list on its Network
+and System settings pages.
 
 ## 12. Open points
 

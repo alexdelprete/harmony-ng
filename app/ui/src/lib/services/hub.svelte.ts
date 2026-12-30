@@ -482,7 +482,7 @@ export class HubStore {
       case 'activity_state':
         this.activityState = event;
         // A new orchestrator state invalidates the step progress of the previous transition, as
-        // the legacy client does (android-app/src/app/app_core.js, onWsMessage).
+        // the legacy client does.
         this.activityProgress = null;
         break;
       case 'activity_progress':

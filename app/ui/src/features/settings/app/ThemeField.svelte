@@ -7,9 +7,15 @@
   import {
     IMPORTED_THEME,
     PLUGIN_THEME_PREFIX,
+    pluginThemeId,
     type AppTheme,
   } from '../../../lib/design/app-theme';
-  import { initTheme, isThemePreference, type ThemeStore } from '../../../lib/design/theme.svelte';
+  import {
+    initTheme,
+    isThemePreference,
+    type ThemePreference,
+    type ThemeStore,
+  } from '../../../lib/design/theme.svelte';
   import { formatNumber, t } from '../../../lib/i18n/index.svelte';
   import { appHubHttp } from '../../../lib/services/app-hub';
   import { refreshAppThemes } from '../../../lib/services/app-themes';
@@ -19,7 +25,8 @@
   /**
    * The app's theme (UI_DESIGN.md 7.6 App), applied at once and kept on this device: the built-in
    * themes, the Hub's app theme plugins (docs/PLUGINS.md, App themes), then one imported from a
-   * file, whose contrast is checked before it is applied.
+   * file. The contrast of a plugin's theme is checked when the user picks it, of an imported one
+   * when its file is read: the store applies the saved choice at start-up without a question.
    */
   interface Props {
     theme?: Pick<
@@ -44,7 +51,12 @@
   let importButton = $state<HTMLButtonElement>();
   let problem = $state<ThemeFileProblem | null>(null);
   /** A theme that is hard to read, until the user decides. */
-  let doubtful = $state<{ theme: AppTheme; low: LowContrast[] } | null>(null);
+  let doubtful = $state<{
+    low: LowContrast[];
+    apply: () => void;
+    /** Its option in the list, if it has one: marked while the question is open. */
+    option?: ThemePreference;
+  } | null>(null);
 
   onMount(() => {
     void (load ? load() : refreshAppThemes(appHubHttp, theme));
@@ -87,8 +99,19 @@
       : []),
   ]);
 
+  /** Applies a theme, after a question when it is hard to read. */
+  function applyChecked(candidate: AppTheme, apply: () => void, option?: ThemePreference): void {
+    const low = check(candidate);
+    if (low.length > 0) doubtful = { low, apply, option };
+    else apply();
+  }
+
   function choose(value: string | number): void {
-    if (isThemePreference(value)) theme.setPreference(value);
+    if (!isThemePreference(value)) return;
+    const apply = (): void => theme.setPreference(value);
+    const plugin = theme.appThemes.find(({ id }) => id === pluginThemeId(value));
+    if (plugin) applyChecked(plugin, apply, value);
+    else apply();
   }
 
   async function importFile(file: File): Promise<void> {
@@ -98,13 +121,11 @@
       problem = result;
       return;
     }
-    const low = check(result);
-    if (low.length > 0) doubtful = { theme: result, low };
-    else theme.importTheme(result);
+    applyChecked(result, () => theme.importTheme(result));
   }
 
   function useDoubtful(): void {
-    if (doubtful) theme.importTheme(doubtful.theme);
+    doubtful?.apply();
     doubtful = null;
   }
 
@@ -121,7 +142,7 @@
 <RadioGroup
   label={t('app_settings.theme')}
   {options}
-  value={theme.missing ?? theme.preference}
+  value={doubtful?.option ?? theme.missing ?? theme.preference}
   onchange={choose}
 />
 <div class="import">

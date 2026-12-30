@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "harmony_limits.h"
 #include "rf_state.h"
 #include "rf_proto.h"
 #include "cJSON.h"
@@ -148,7 +149,7 @@ int rf_map_has_nav_keys(const cJSON *map) {
     return 0;
 }
 
-/* A JSON file of at most 2 MB, parsed; NULL when missing or not JSON. *missing (may be NULL) is
+/* A JSON file of at most CONFIG_FILE_MAX_BYTES_LARGE, parsed; NULL when missing or not JSON. *missing (may be NULL) is
  * 1 only when the file does not exist: a file that cannot be read or parsed (too large, not JSON,
  * no memory) is not "no file", and nothing may be written over it */
 static cJSON *nav_read_json_ex(const char *path, int *missing) {
@@ -162,7 +163,7 @@ static cJSON *nav_read_json_ex(const char *path, int *missing) {
     if (fseek(f, 0, SEEK_END) == 0) {
         long sz = ftell(f);
         if (sz == 0 && missing) *missing = 1; /* an empty file holds nothing to keep */
-        if (sz > 0 && sz < 2000000 && fseek(f, 0, SEEK_SET) == 0) {
+        if (sz > 0 && sz <= CONFIG_FILE_MAX_BYTES_LARGE && fseek(f, 0, SEEK_SET) == 0) {
             char *buf = malloc((size_t)sz + 1);
             if (buf) {
                 size_t n = fread(buf, 1, (size_t)sz, f);
@@ -483,6 +484,7 @@ void rf_slot_forget(uint8_t slot) {
     v->caps9 = 0;
     v->plugin_api = 0;
     v->theme_api = 0;
+    v->max_activities = 0;
     v->libc = RF_LIBC_NONE;
     v->shared_refused = 0;
     v->last_report_ms = 0;
@@ -1422,6 +1424,10 @@ int rf_state_version_json(int slot, char *buf, size_t len) {
         size_t el = strlen(extra);
         snprintf(extra + el, sizeof(extra) - el, ",\"theme_api\":%u", (unsigned)v->theme_api);
     }
+    if (v->max_activities) {
+        size_t el = strlen(extra);
+        snprintf(extra + el, sizeof(extra) - el, ",\"max_activities\":%u", (unsigned)v->max_activities);
+    }
     char sent[56] = "";
     if (v->ota_sent[0]) snprintf(sent, sizeof(sent), ",\"ota_sent\":\"%s\"", v->ota_sent);
     if (p->rf_addr[0] || p->rf_addr[1] || p->rf_addr[2] || p->rf_addr[3]) {
@@ -1452,7 +1458,6 @@ int rf_state_version_json(int slot, char *buf, size_t len) {
     return (n > 0 && (size_t)n < len) ? n : -1;
 }
 
-#define RF_VERSION_FILE_MAX 1200 /* with ha_pages */
 
 void rf_state_save_version_file(int slot) {
     char buf[RF_VERSION_FILE_MAX];
@@ -1531,6 +1536,7 @@ void rf_state_load_version_file(int slot) {
             cJSON *jcaps9 = cJSON_GetObjectItem(vroot, "caps9");
             cJSON *jplugin_api = cJSON_GetObjectItem(vroot, "plugin_api");
             cJSON *jtheme_api = cJSON_GetObjectItem(vroot, "theme_api");
+            cJSON *jmax_acts = cJSON_GetObjectItem(vroot, "max_activities");
             cJSON *jid = cJSON_GetObjectItem(vroot, "remote_id");
             cJSON *jskin = cJSON_GetObjectItem(vroot, "skin");
             cJSON *jaddr = cJSON_GetObjectItem(vroot, "rf_address");
@@ -1542,6 +1548,7 @@ void rf_state_load_version_file(int slot) {
             if (cJSON_IsNumber(jcaps9) && jcaps9->valueint >= 0 && jcaps9->valueint < 256) v->caps9 = (uint8_t)jcaps9->valueint;
             if (cJSON_IsNumber(jplugin_api) && jplugin_api->valueint >= 0 && jplugin_api->valueint < 256) v->plugin_api = (uint8_t)jplugin_api->valueint;
             if (cJSON_IsNumber(jtheme_api) && jtheme_api->valueint >= 0 && jtheme_api->valueint < 256) v->theme_api = (uint8_t)jtheme_api->valueint;
+            if (cJSON_IsNumber(jmax_acts) && jmax_acts->valueint > 0 && jmax_acts->valueint < 256) v->max_activities = (uint8_t)jmax_acts->valueint;
             if (jv && cJSON_IsString(jv) && jv->valuestring) snprintf(v->sw_version, sizeof(v->sw_version), "%s", jv->valuestring);
             if (jcv && cJSON_IsNumber(jcv)) v->config_version = (uint8_t)jcv->valueint;
             if (jid && cJSON_IsString(jid) && jid->valuestring) snprintf(v->remote_id, sizeof(v->remote_id), "%s", jid->valuestring);

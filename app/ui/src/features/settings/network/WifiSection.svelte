@@ -90,7 +90,7 @@
 
   /**
    * A switch that worked can take the Hub to a network this page does not reach: then no answer
-   * comes back, which is not a failure (android-app saveWifiConfig reads it the same way).
+   * comes back, which is not a failure.
    */
   async function run(mode: ApplyMode | 'test'): Promise<void> {
     confirming = null;

@@ -25,8 +25,8 @@ MAX = 256 * 1024
 
 
 def remote_slots_max():
-    text = (REPO_ROOT / "payload" / "source" / "remote_slots.h").read_text()
-    return text.split("#define REMOTE_MAP_FILE_MAX", 1)[1].split("\n", 1)[0].strip()
+    text = (REPO_ROOT / "payload" / "source" / "harmony_limits.h").read_text()
+    return text.split("#define REMOTE_MAP_FILE_MAX ", 1)[1].split("\n", 1)[0].strip()
 
 
 def big_map(n):

@@ -252,6 +252,21 @@ describe('pluginDefaultCommands', () => {
     ]);
     expect(pluginDefaultCommands('demo-tv', undefined)).toEqual([]);
   });
+
+  it('leaves the range of a slider in the manifest', () => {
+    const commands = pluginDefaultCommands('aircon', {
+      device_type: 'aircon',
+      default_commands: [{ name: 'Temperature', kind: 'slider', range: [16, 30] }],
+    });
+
+    expect(commands).toEqual([
+      {
+        name: 'Temperature',
+        keyCode: 'PLUGIN:aircon:Temperature',
+        raw: 'PLUGIN:aircon:Temperature',
+      },
+    ]);
+  });
 });
 
 describe('pluginCatalogue', () => {

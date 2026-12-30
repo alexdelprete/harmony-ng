@@ -54,8 +54,8 @@ static bool go_back(void) {
             g_current_view = VIEW_DEVICES;
             return true;
         case VIEW_PAIRING:
-            if (g_unpair_confirm_active) {
-                g_unpair_confirm_active = false;
+            if (unpair_prompt_open()) {
+                g_unpair_step = UNPAIR_OFF;
             } else if (!is_remote_paired()) {
                 g_current_view = VIEW_NOT_PAIRED;
             } else {

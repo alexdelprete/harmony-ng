@@ -2,6 +2,7 @@
 #include "atomic_file.h"
 #include "icon_trim.h"
 #include "platform.h"
+#include "harmony_limits.h"
 #include "ota_source.h"
 #include "hub_info.h"
 #include "hub_mdns.h"
@@ -14,6 +15,7 @@
 #include "hw_action.h"
 #include "orchestrator.h"
 #include "hub_mqtt.h"
+#include "mqtt_tls.h"
 #include "hbus_server.h"
 #include "hub_ssdp.h"
 #include "harmony_version.h"
@@ -42,6 +44,11 @@
 
 extern int g_dry_run;
 
+/* A switch as clients send it: true, a number over 0, "1" or "true" */
+static int param_is_true(const cJSON *v) {
+    return cJSON_IsTrue(v) || (cJSON_IsNumber(v) && v->valueint > 0) ||
+           (cJSON_IsString(v) && (strcmp(v->valuestring, "1") == 0 || strcasecmp(v->valuestring, "true") == 0));
+}
 
 
 static void get_disk_space_kb(uint64_t *total_kb, uint64_t *free_kb) {
@@ -184,7 +191,7 @@ int http_api_system_handle(int client_fd, const char *method, const char *clean_
         cJSON_AddBoolToObject(st, "busy", orch_is_busy() ? 1 : 0);
         /* what an import may still add to devices.json (commands-batch answers 413 past it) */
         cJSON_AddNumberToObject(st, "devicesBytes", (double)config_store_devices_bytes());
-        cJSON_AddNumberToObject(st, "configMaxBytes", CONFIG_FILE_MAX_BYTES);
+        cJSON_AddNumberToObject(st, "configMaxBytes", (double)harmony_effective_config_max());
         char local_ip[64];
         net_get_local_ip(client_fd, local_ip, sizeof(local_ip));
         cJSON_AddStringToObject(st, "ip", local_ip);
@@ -266,6 +273,7 @@ int http_api_system_handle(int client_fd, const char *method, const char *clean_
         cJSON_AddNumberToObject(resp, "port", mport);
         cJSON_AddStringToObject(resp, "baseTopic", mbase);
         cJSON_AddBoolToObject(resp, "v2", 1);
+        hub_mqtt_add_status(resp);
         /* what a first save stores when it sends no client id: the forms show it */
         char def_cid[64];
         hub_mqtt_default_client_id(def_cid, sizeof(def_cid));
@@ -530,11 +538,8 @@ int http_api_system_handle(int client_fd, const char *method, const char *clean_
 
             cJSON *p_en = cJSON_GetObjectItemCaseSensitive(params, "enabled");
             if (p_en) {
-                int is_en = (cJSON_IsTrue(p_en) ||
-                             (cJSON_IsNumber(p_en) && p_en->valueint > 0) ||
-                             (cJSON_IsString(p_en) && (strcmp(p_en->valuestring, "1") == 0 || strcasecmp(p_en->valuestring, "true") == 0)));
                 cJSON_DeleteItemFromObject(cfg, "enabled");
-                cJSON_AddBoolToObject(cfg, "enabled", is_en);
+                cJSON_AddBoolToObject(cfg, "enabled", param_is_true(p_en));
             } else if (!cJSON_GetObjectItemCaseSensitive(cfg, "enabled")) {
                 cJSON_AddBoolToObject(cfg, "enabled", 1);
             }
@@ -608,10 +613,29 @@ int http_api_system_handle(int client_fd, const char *method, const char *clean_
             }
             cJSON *p_ha = cJSON_GetObjectItemCaseSensitive(params, "haDiscovery");
             if (p_ha) {
-                int ha_val = (cJSON_IsTrue(p_ha) || (cJSON_IsNumber(p_ha) && p_ha->valueint > 0) ||
-                              (cJSON_IsString(p_ha) && (strcmp(p_ha->valuestring, "1") == 0 || strcasecmp(p_ha->valuestring, "true") == 0)));
                 cJSON_DeleteItemFromObject(cfg, "haDiscovery");
-                cJSON_AddBoolToObject(cfg, "haDiscovery", ha_val);
+                cJSON_AddBoolToObject(cfg, "haDiscovery", param_is_true(p_ha));
+            }
+
+            cJSON *p_tls = cJSON_GetObjectItemCaseSensitive(params, "tls");
+            if (p_tls) {
+                cJSON_DeleteItemFromObject(cfg, "tls");
+                cJSON_AddBoolToObject(cfg, "tls", param_is_true(p_tls));
+            }
+            static const char *const k_tls_text[] = { "tlsVerify", "tlsCa" };
+            for (int i = 0; i < 2; i++) {
+                const char *v = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(params, k_tls_text[i]));
+                if (!v) continue;
+                cJSON_DeleteItemFromObject(cfg, k_tls_text[i]);
+                if (v[0]) cJSON_AddStringToObject(cfg, k_tls_text[i], v);
+            }
+            const char *tls_error = mqtt_tls_config_error(cfg);
+            if (tls_error) {
+                cJSON_Delete(cfg);
+                cJSON_Delete(params);
+                send_json_error(client_fd, 400, tls_error);
+                close(client_fd);
+                return 1;
             }
 
             /* Fields of the old MQTT layer that have no v2 equivalent are dropped: device name
@@ -960,6 +984,23 @@ int http_api_system_handle(int client_fd, const char *method, const char *clean_
         return 1;
     }
 
+    /* Route: GET /api/limits */
+    if (strcmp(clean_path, "/api/limits") == 0 && strcmp(method, "GET") == 0) {
+        struct hub_settings s;
+        config_store_get_settings(&s);
+        struct harmony_effective_limits lim;
+        harmony_limits_compute(&lim, s.custom_icon_max_bytes, s.custom_icon_max_count,
+                               s.custom_icon_max_total_bytes, hub_info_ram_mb());
+        cJSON *resp = harmony_limits_to_json(&lim, s.custom_icon_max_bytes,
+                                             s.custom_icon_max_count,
+                                             s.custom_icon_max_total_bytes);
+        cJSON_AddBoolToObject(resp, "ok", 1);
+        send_cjson_resp(client_fd, 200, resp);
+        cJSON_Delete(resp);
+        close(client_fd);
+        return 1;
+    }
+
     /* Route: GET /api/settings */
     if (strcmp(clean_path, "/api/settings") == 0 && strcmp(method, "GET") == 0) {
         struct hub_settings s;
@@ -982,12 +1023,12 @@ int http_api_system_handle(int client_fd, const char *method, const char *clean_
         cJSON_AddStringToObject(resp, "update_repo", s.update_repo);
         cJSON_AddStringToObject(resp, "update_repo_default", HARMONY_OTA_DEFAULT_URL);
         cJSON_AddBoolToObject(resp, "auto_update_check", s.auto_update_check ? 1 : 0);
-        cJSON_AddNumberToObject(resp, "custom_icon_max_bytes",
-                                s.custom_icon_max_bytes > 0 ? s.custom_icon_max_bytes : 16384);
-        cJSON_AddNumberToObject(resp, "custom_icon_max_count",
-                                s.custom_icon_max_count > 0 ? s.custom_icon_max_count : 128);
-        cJSON_AddNumberToObject(resp, "custom_icon_max_total_bytes",
-                                s.custom_icon_max_total_bytes > 0 ? s.custom_icon_max_total_bytes : 512 * 1024);
+        struct harmony_effective_limits lim;
+        harmony_limits_compute(&lim, s.custom_icon_max_bytes, s.custom_icon_max_count,
+                               s.custom_icon_max_total_bytes, hub_info_ram_mb());
+        cJSON_AddNumberToObject(resp, "custom_icon_max_bytes", (double)lim.custom_icon_max_bytes);
+        cJSON_AddNumberToObject(resp, "custom_icon_max_count", (double)lim.custom_icon_max_count);
+        cJSON_AddNumberToObject(resp, "custom_icon_max_total_bytes", (double)lim.custom_icon_max_total);
         send_cjson_resp(client_fd, 200, resp);
         cJSON_Delete(resp);
         close(client_fd);
@@ -1111,33 +1152,32 @@ int http_api_system_handle(int client_fd, const char *method, const char *clean_
                 }
                 snprintf(s.update_repo, sizeof(s.update_repo), "%s", repo);
             }
-            int usb_active = custom_icons_data_on_usb();
+            int more_icons = platform_icon_limits_raisable();
             item = cJSON_GetObjectItemCaseSensitive(p, "custom_icon_max_bytes");
             if (item && cJSON_IsNumber(item)) {
                 int v = (int)item->valuedouble;
-                if (v <= 0) s.custom_icon_max_bytes = 0;
-                else if (v < 4096) s.custom_icon_max_bytes = 4096;
-                else if (v > 262144) s.custom_icon_max_bytes = 262144;
-                else s.custom_icon_max_bytes = v;
-                if (!usb_active && s.custom_icon_max_bytes > 16384) {
+                if (v > CUSTOM_ICON_MAX_BYTES) {
                     config_store_settings_unlock();
                     cJSON_Delete(p);
-                    send_json_error(client_fd, 400, "Custom icon limits above flash defaults require USB storage");
+                    send_json_error(client_fd, 400, "Custom icon size cannot exceed 16384 bytes (remote screen limit)");
                     close(client_fd);
                     return 1;
                 }
+                if (v <= 0) s.custom_icon_max_bytes = 0;
+                else if (v < CUSTOM_ICON_MIN_BYTES) s.custom_icon_max_bytes = CUSTOM_ICON_MIN_BYTES;
+                else s.custom_icon_max_bytes = v;
             }
             item = cJSON_GetObjectItemCaseSensitive(p, "custom_icon_max_count");
             if (item && cJSON_IsNumber(item)) {
                 int v = (int)item->valuedouble;
                 if (v <= 0) s.custom_icon_max_count = 0;
-                else if (v < 16) s.custom_icon_max_count = 16;
-                else if (v > 2048) s.custom_icon_max_count = 2048;
+                else if (v < CUSTOM_ICONS_MIN_COUNT) s.custom_icon_max_count = CUSTOM_ICONS_MIN_COUNT;
+                else if (v > CUSTOM_ICONS_MAX_COUNT_LARGE) s.custom_icon_max_count = CUSTOM_ICONS_MAX_COUNT_LARGE;
                 else s.custom_icon_max_count = v;
-                if (!usb_active && s.custom_icon_max_count > 128) {
+                if (!more_icons && s.custom_icon_max_count > CUSTOM_ICONS_MAX_COUNT) {
                     config_store_settings_unlock();
                     cJSON_Delete(p);
-                    send_json_error(client_fd, 400, "Custom icon limits above flash defaults require USB storage");
+                    send_json_error(client_fd, 400, "Custom icon limits above flash defaults need a USB stick or more than 1 GiB of storage");
                     close(client_fd);
                     return 1;
                 }
@@ -1146,13 +1186,13 @@ int http_api_system_handle(int client_fd, const char *method, const char *clean_
             if (item && cJSON_IsNumber(item)) {
                 int v = (int)item->valuedouble;
                 if (v <= 0) s.custom_icon_max_total_bytes = 0;
-                else if (v < 128 * 1024) s.custom_icon_max_total_bytes = 128 * 1024;
-                else if (v > 64 * 1024 * 1024) s.custom_icon_max_total_bytes = 64 * 1024 * 1024;
+                else if (v < CUSTOM_ICONS_MIN_TOTAL) s.custom_icon_max_total_bytes = CUSTOM_ICONS_MIN_TOTAL;
+                else if (v > CUSTOM_ICONS_MAX_TOTAL_HARD) s.custom_icon_max_total_bytes = CUSTOM_ICONS_MAX_TOTAL_HARD;
                 else s.custom_icon_max_total_bytes = v;
-                if (!usb_active && s.custom_icon_max_total_bytes > 512 * 1024) {
+                if (!more_icons && s.custom_icon_max_total_bytes > CUSTOM_ICONS_MAX_TOTAL) {
                     config_store_settings_unlock();
                     cJSON_Delete(p);
-                    send_json_error(client_fd, 400, "Custom icon limits above flash defaults require USB storage");
+                    send_json_error(client_fd, 400, "Custom icon limits above flash defaults need a USB stick or more than 1 GiB of storage");
                     close(client_fd);
                     return 1;
                 }
@@ -1186,12 +1226,12 @@ int http_api_system_handle(int client_fd, const char *method, const char *clean_
         cJSON_AddStringToObject(resp, "update_repo", s.update_repo);
         cJSON_AddStringToObject(resp, "update_repo_default", HARMONY_OTA_DEFAULT_URL);
         cJSON_AddBoolToObject(resp, "auto_update_check", s.auto_update_check ? 1 : 0);
-        cJSON_AddNumberToObject(resp, "custom_icon_max_bytes",
-                                s.custom_icon_max_bytes > 0 ? s.custom_icon_max_bytes : 16384);
-        cJSON_AddNumberToObject(resp, "custom_icon_max_count",
-                                s.custom_icon_max_count > 0 ? s.custom_icon_max_count : 128);
-        cJSON_AddNumberToObject(resp, "custom_icon_max_total_bytes",
-                                s.custom_icon_max_total_bytes > 0 ? s.custom_icon_max_total_bytes : 512 * 1024);
+        struct harmony_effective_limits lim;
+        harmony_limits_compute(&lim, s.custom_icon_max_bytes, s.custom_icon_max_count,
+                               s.custom_icon_max_total_bytes, hub_info_ram_mb());
+        cJSON_AddNumberToObject(resp, "custom_icon_max_bytes", (double)lim.custom_icon_max_bytes);
+        cJSON_AddNumberToObject(resp, "custom_icon_max_count", (double)lim.custom_icon_max_count);
+        cJSON_AddNumberToObject(resp, "custom_icon_max_total_bytes", (double)lim.custom_icon_max_total);
         send_cjson_resp(client_fd, 200, resp);
         cJSON_Delete(resp);
         close(client_fd);

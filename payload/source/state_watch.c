@@ -373,6 +373,7 @@ static void *state_watch_thread(void *arg) {
                             (strncmp(ev->name, "hub_btstack_status-", 19) == 0 && strstr(ev->name, ".json"))) bt_due = 1;
                         else if (strcmp(ev->name, "devices.json") == 0) name = "devices";
                         else if (strcmp(ev->name, "activities.json") == 0) name = "activities";
+                        else if (strcmp(ev->name, "sequences.json") == 0) name = "sequences";
                         else if (strcmp(ev->name, "settings.json") == 0) name = "settings";
                         else if (strncmp(ev->name, "remote_slot", 11) == 0 && ev->name[11] >= '1' &&
                                  ev->name[11] <= '6' && strcmp(ev->name + 12, "_map.json") == 0) name = "remote_map";

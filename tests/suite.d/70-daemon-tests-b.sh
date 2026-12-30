@@ -31,3 +31,10 @@ build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_backup_gi
     "$REPO_ROOT/payload/source/backup_gist.c" "$REPO_ROOT/payload/source/http_util.c" "$REPO_ROOT/payload/source/cJSON.c" -lm && \
     "$BUILD_DIR/test_backup_gist"
 python3 "$SCRIPT_DIR/test_backup_gist.py"
+# on-device stock Logitech JSON import (stock_migrate.c, docs/API.md 9.4): the same results as
+# tools/migrate_hub_configs.py, then the route on the daemon
+build_test -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I"$REPO_ROOT/payload/source" \
+    -o "$BUILD_DIR/test_stock_migrate" "$SCRIPT_DIR/test_stock_migrate.c" "$REPO_ROOT/payload/source/stock_migrate.c" \
+    "$REPO_ROOT/payload/source/cJSON.c" "$REPO_ROOT/payload/source/timezone_db.c" -lm && \
+    python3 "$SCRIPT_DIR/test_stock_migrate.py" "$BUILD_DIR/test_stock_migrate"
+python3 "$SCRIPT_DIR/test_stock_import_route.py"

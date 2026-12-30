@@ -248,7 +248,7 @@ void screen_btn_touch_down(int x, int y, uint64_t now_ms) {
          * hold; nothing of a Home Assistant device while its bridge is away (5.3) */
         if (remote_ha_is_device(g_browse_dev)) {
             uint8_t kind = remote_ha_kind(g_browse_dev, c->cmd_idx);
-            if (remote_ha_away() || (kind != RF_HA_KIND_BUTTON && kind != RF_HA_KIND_SWITCH)) return;
+            if (remote_ha_device_away(g_browse_dev) || (kind != RF_HA_KIND_BUTTON && kind != RF_HA_KIND_SWITCH)) return;
         }
         s_touch_btn.pending = true;
         s_touch_btn.hold_sent = false;
@@ -792,7 +792,8 @@ void render_devices_screen(void) {
     render_gestures_pull_handle(); /* below the last row: the list ends GESTURE_PULL_H above the edge */
 }
 
-/* Home Assistant devices (docs/HARMONY_RF_PROTOCOL.md 5.3, discussion #351): the device list has
+/* Home Assistant devices (docs/HARMONY_RF_PROTOCOL.md 5.3, discussion #351), not plugin devices
+ * with a page: the device list has
  * one "Home Assistant" row after the other devices; in it the groups, by the device's group (its
  * domain) or, as an option, by its area, then a row that switches between the two; in a group its
  * devices. A push without Home Assistant devices leaves the list as it was. */
@@ -801,11 +802,16 @@ static const char *ha_key(int dev) {
     return k ? k : "";
 }
 
+/* A device below the "Home Assistant" row; a plugin's with a page stays among the others */
+static bool in_ha_list(int dev) {
+    return remote_ha_is_device(dev) && !remote_ha_is_plugin(dev);
+}
+
 /* The first device of each group, in the order the Hub sent the devices */
 static int ha_groups(int *first, int max) {
     int n = 0;
     for (int d = 0; d < g_rf_device_count; d++) {
-        if (!remote_ha_is_device(d)) continue;
+        if (!in_ha_list(d)) continue;
         int g = 0;
         while (g < n && strcmp(ha_key(first[g]), ha_key(d)) != 0) g++;
         if (g == n && n < max) first[n++] = d;
@@ -833,12 +839,12 @@ static int devlist_rows(int level, int group, int *devs, int max) {
     if (level == 2) {
         int f = ha_group_first(group);
         for (int d = 0; f >= 0 && d < g_rf_device_count && n < max; d++)
-            if (remote_ha_is_device(d) && strcmp(ha_key(d), ha_key(f)) == 0) devs[n++] = d;
+            if (in_ha_list(d) && strcmp(ha_key(d), ha_key(f)) == 0) devs[n++] = d;
         return n;
     }
     bool any_ha = false;
     for (int d = 0; d < g_rf_device_count; d++) {
-        if (remote_ha_is_device(d)) any_ha = true;
+        if (in_ha_list(d)) any_ha = true;
         else if (n < max) devs[n++] = d;
     }
     if (any_ha && n < max) devs[n++] = -1;
@@ -1278,7 +1284,7 @@ void ha_slider_touch_down(int x, int y) {
     memset(&s_ha_drag, 0, sizeof(s_ha_drag));
     if (page_covered() || g_browse_dev >= g_rf_device_count) return;
     if (g_current_view != VIEW_DEVICE_BROWSER || g_browse_dev < 0 || !remote_ha_is_device(g_browse_dev) ||
-        browser_options_cmd() >= 0 || remote_ha_away() || x < HA_BACK_EDGE) return;
+        browser_options_cmd() >= 0 || remote_ha_device_away(g_browse_dev) || x < HA_BACK_EDGE) return;
     int idx = list_item_at(x, y);
     if (ha_gap_row(idx)) idx--; /* the lower half of the slider's card */
     const rf_dev_cmd_t *c = idx >= 0 ? browser_cmd(idx) : NULL;
@@ -1374,7 +1380,7 @@ static void ha_temp_press(const rf_dev_cmd_t *c, int n, int x, const remote_ha_r
 static bool ha_activate(const rf_dev_cmd_t *c, int n, int x) {
     int dev = g_browse_dev;
     if (!remote_ha_is_device(dev)) return false;
-    if (remote_ha_away()) {
+    if (remote_ha_device_away(dev)) {
         show_notice(tr(STR_HA_AWAY), 3000);
         return true;
     }
@@ -1431,7 +1437,7 @@ static bool ha_activate(const rf_dev_cmd_t *c, int n, int x) {
 static void options_choose(int opt) {
     const rf_dev_cmd_t *c = options_select();
     if (!c) return;
-    if (remote_ha_away()) {
+    if (remote_ha_device_away(g_browse_dev)) {
         show_notice(tr(STR_HA_AWAY), 3000);
         return;
     }
@@ -1542,7 +1548,7 @@ static void device_list_row(int dev, const char *label, const char *row_icon, in
     }
     int text_x = has_icon ? 17 + icon_size : 16;
     /* the bridge is away (5.3): its devices and their rows greyed */
-    bool greyed = remote_ha_away() && (dev < 0 || remote_ha_is_device(dev));
+    bool greyed = dev < 0 ? remote_ha_away() : remote_ha_is_device(dev) && remote_ha_device_away(dev);
     ui_label(text_x, y, FB_WIDTH - 22 - text_x, card_h, label, ui_device_font(),
              greyed ? RGB_TEXT_MUTED : RGB_WHITE, false);
     if (chevron) fb_chevron(FB_WIDTH - 14, y + card_h / 2, false, is_sel ? RGB_TEAL : RGB_TEXT_MUTED);
@@ -1662,18 +1668,35 @@ static void leave_empty_ha_level(void) {
     g_browse_sel = 0;
 }
 
-/* A Home Assistant command's name as it is drawn */
+/* Room for ha_command_label(): the longest label, and the spaces browser_label() adds */
+#define HA_LABEL_BUF (REMOTE_HA_LABEL_SIZE + 16)
+
+/* The name of a command on a page with sliders and selects, as it is drawn: a plugin's has its words
+ * apart, as on any other device */
 static const char *ha_command_label(int dev, const rf_dev_cmd_t *c, char *buf, size_t size) {
     const char *whole = remote_ha_label(dev, c->cmd_idx);
+    if (remote_ha_is_plugin(dev)) {
+        char name[23];
+        remote_command_display_copy(name, sizeof(name), c->name);
+        browser_label(whole ? whole : name, buf, size);
+        return buf;
+    }
     if (whole) return whole;
     remote_command_display_copy(buf, size, c->name);
     return buf;
 }
 
+/* Whether a press of the command on its row sends itself, as on a device without a page: a plugin's
+ * plain command keeps the icon of its name and its state mark */
+static bool is_plain_row(int dev, const rf_dev_cmd_t *c) {
+    return !remote_ha_is_device(dev) || (remote_ha_is_plugin(dev) && remote_ha_kind(dev, c->cmd_idx) == RF_HA_KIND_BUTTON);
+}
+
 /* A select's options, one a row, the one it shows marked; greyed while the bridge is away */
 static void render_ha_options(const rf_dev_cmd_t *c) {
     int dev = g_browse_dev;
-    char name[23] = {0};
+    bool away = remote_ha_device_away(dev);
+    char name[HA_LABEL_BUF] = {0};
     ui_back_heading(ha_command_label(dev, c, name, sizeof(name)), FB_WIDTH);
     list_geom_t g;
     list_geometry(&g);
@@ -1686,7 +1709,7 @@ static void render_ha_options(const rf_dev_cmd_t *c) {
         bool on = idx == shown;
         ui_row(BROWSER_X, y, width, card_h, ui_key_focus() && idx == g_browse_sel,
                ui_pressed(BROWSER_X, y, width, card_h), idx + 1 < g.count);
-        uint16_t mark = remote_ha_away() || !on ? RGB_TEXT_MUTED : RGB_TEAL;
+        uint16_t mark = away || !on ? RGB_TEXT_MUTED : RGB_TEAL;
         int d = HA_OPTION_MARK, mx = BROWSER_X + 10, my = y + (card_h - d) / 2;
         fb_round(mx, my, d, d, d / 2, mark, mark); /* a ring, filled for the option shown */
         fb_round(mx + 2, my + 2, d - 4, d - 4, (d - 4) / 2, RGB_CARD, RGB_CARD);
@@ -1695,7 +1718,7 @@ static void render_ha_options(const rf_dev_cmd_t *c) {
         const char *text = confirming ? tr(STR_CONFIRM_QUESTION) : remote_ha_option(dev, c->cmd_idx, idx);
         int tx = mx + d + 10;
         ui_label(tx, y, BROWSER_X + width - 6 - tx, card_h, text ? text : "", &g_font_main,
-                 confirming ? RGB_YELLOW : remote_ha_away() ? RGB_TEXT_MUTED : RGB_WHITE, false);
+                 confirming ? RGB_YELLOW : away ? RGB_TEXT_MUTED : RGB_WHITE, false);
     }
     fb_clip_reset();
     render_scroll_thumb(&g, scroll);
@@ -1810,6 +1833,15 @@ static void command_row(int y, int width, int card_h, const char *label, uint16_
     ui_label_side(x, y, room, card_h, label, &g_font_main, col, rtl);
 }
 
+/* What stands before a value the device never confirmed (docs/HARMONY_RF_PROTOCOL.md 5.3) */
+static const char *assumed_mark(int dev) {
+    return remote_ha_assumed(dev) ? "~" : "";
+}
+
+static int slider_percent(int value) {
+    return (value * 100 + RF_HA_SLIDER_SCALE / 2) / RF_HA_SLIDER_SCALE;
+}
+
 /* A round-cornered button of a thermostat's target with a "-" or a "+"; way: -1 or 1 */
 static void ha_temp_draw_button(int x, int y, int way, bool on, bool pressed) {
     int w = HA_TEMP_BTN_W, h = HA_TEMP_BTN_H, arm = 18, bar = 3;
@@ -1828,7 +1860,7 @@ static void ha_temp_card(int y, int row_h, const char *title, uint16_t col, cons
     int dev = g_browse_dev, by = y + row_h - HA_TEMP_BTN_H - 8;
     int mx = HA_TEMP_SIDE, mw = FB_WIDTH - 2 * HA_TEMP_SIDE;
     ui_label(BROWSER_X + 6, y + 2, FB_WIDTH - 2 * BROWSER_X - 12, by - y - 4, title, &g_font_main, col, true);
-    bool live = !remote_ha_away() && remote_ha_sendable(dev, c->cmd_idx) && value >= 0;
+    bool live = !remote_ha_device_away(dev) && remote_ha_sendable(dev, c->cmd_idx) && value >= 0;
     for (int way = -1; way <= 1; way += 2) {
         int x = way < 0 ? HA_TEMP_SIDE - 4 - HA_TEMP_BTN_W : FB_WIDTH - HA_TEMP_SIDE + 4;
         bool on = live && remote_ha_range_step(range, value, way) != value;
@@ -1836,8 +1868,12 @@ static void ha_temp_card(int y, int row_h, const char *title, uint16_t col, cons
                             on && !preview && ui_pressed(way < 0 ? BROWSER_X : FB_WIDTH - HA_TEMP_SIDE, y,
                                                          HA_TEMP_SIDE - BROWSER_X, row_h));
     }
-    char text[REMOTE_HA_UNIT_SIZE + 16] = "--", now[16];
-    if (value >= 0) remote_ha_range_text(range, value, text, sizeof(text));
+    char text[REMOTE_HA_UNIT_SIZE + 18] = "--", now[16];
+    if (value >= 0) {
+        char target[REMOTE_HA_UNIT_SIZE + 16];
+        remote_ha_range_text(range, value, target, sizeof(target));
+        snprintf(text, sizeof(text), "%s%s", assumed_mark(dev), target);
+    }
     bool has_room = remote_ha_room_text(dev, now, sizeof(now));
     int th = has_room ? HA_TEMP_BTN_H * 3 / 5 : HA_TEMP_BTN_H;
     ui_label(mx, by, mw, th, text, ui_device_font(), asking ? RGB_YELLOW : live ? RGB_WHITE : RGB_TEXT_MUTED, true);
@@ -1890,13 +1926,16 @@ static void render_device_page(bool preview) {
          * from the heading above and the command below */
         int row_h = card_h + (page_row_span(idx) - 1) * pitch;
         if (row_h != card_h) pressed = is_held || (!preview && ui_pressed(BROWSER_X, y, width, row_h));
-        char command_label[23] = {0};
-        char label[RF_NAME_SIZE + 16] = {0};
+        char command_label[HA_LABEL_BUF] = {0};
+        char label[HA_LABEL_BUF] = {0};
+        const bool plain = !c || is_plain_row(g_browse_dev, c);
         if (confirming) {
             snprintf(label, sizeof(label), "%s", tr(STR_CONFIRM_QUESTION));
         } else if (c) {
-            remote_command_display_copy(command_label, sizeof(command_label), c->name);
-            browser_label(command_label, label, sizeof(label));
+            char name[23] = {0};
+            const char *whole = remote_ha_label(g_browse_dev, c->cmd_idx); /* only a page has long ones */
+            remote_command_display_copy(name, sizeof(name), c->name);
+            browser_label(whole ? whole : name, label, sizeof(label));
         }
         uint16_t text_col = confirming ? RGB_YELLOW : RGB_WHITE;
         char dev_icon_path[128] = {0};
@@ -1905,13 +1944,15 @@ static void render_device_page(bool preview) {
         if (temp) pressed = false; /* its buttons show it */
         ui_cell(BROWSER_X, y, width, row_h, is_sel || is_held || confirming, pressed);
         if (is_held) ui_draw_hold_feedback(BROWSER_X, y, width, row_h, hold_pulse);
-        if (c && remote_ha_is_device(g_browse_dev)) {
-            /* A Home Assistant command: its label as Home Assistant gives it, with the state its
+        if (!plain) {
+            /* A Home Assistant command, or a plugin's slider or select.
+             * Home Assistant's: its label as Home Assistant gives it, with the state its
              * field has: a select its option, a button or a switch on or off, a slider its track;
              * greyed while the bridge is away or when a press sends nothing; a button or a switch
              * with an icon chosen for it shows that too (docs/HARMONY_RF_PROTOCOL.md 5.3) */
             int dev = g_browse_dev;
-            char text[REMOTE_HA_LABEL_SIZE + REMOTE_HA_OPTION_SIZE + 4];
+            bool away = remote_ha_device_away(dev);
+            char text[HA_LABEL_BUF + REMOTE_HA_OPTION_SIZE + 5];
             snprintf(text, sizeof(text), "%s", ha_command_label(dev, c, command_label, sizeof(command_label)));
             uint8_t kind = remote_ha_kind(dev, c->cmd_idx);
             int value = kind == RF_HA_KIND_SLIDER && !preview ? ha_slider_shown(idx, c) : remote_ha_value(dev, c->cmd_idx);
@@ -1920,13 +1961,23 @@ static void render_device_page(bool preview) {
             const char *opt = kind == RF_HA_KIND_SELECT && value >= 0 ? remote_ha_option(dev, c->cmd_idx, value) : NULL;
             int flag = remote_ha_flag(dev, c->cmd_idx);
             if (flag >= 0) opt = tr(flag ? STR_THEME_ON : STR_THEME_OFF);
+            char in_unit[REMOTE_HA_UNIT_SIZE + 16];
+            if (kind == RF_HA_KIND_SLIDER && !temp && value >= 0) {
+                /* beside the name: left of the track there is no room for a unit or "~100%" */
+                if (remote_ha_unit_text(dev, c->cmd_idx, value, in_unit, sizeof(in_unit))) {
+                    opt = in_unit;
+                } else if (remote_ha_assumed(dev)) {
+                    snprintf(in_unit, sizeof(in_unit), "%d%%", slider_percent(value));
+                    opt = in_unit;
+                }
+            }
             if (opt && opt[0]) {
                 size_t l = strlen(text);
-                snprintf(text + l, sizeof(text) - l, ": %s", opt);
+                snprintf(text + l, sizeof(text) - l, ": %s%s", assumed_mark(dev), opt);
             }
             if (confirming) snprintf(text, sizeof(text), "%s", tr(STR_CONFIRM_QUESTION));
             uint16_t col = confirming ? RGB_YELLOW
-                         : remote_ha_away() || !remote_ha_sendable(dev, c->cmd_idx) ? RGB_TEXT_MUTED : RGB_WHITE;
+                         : away || !remote_ha_sendable(dev, c->cmd_idx) ? RGB_TEXT_MUTED : RGB_WHITE;
             if (temp) {
                 ha_temp_card(y, row_h, text, col, c, value, &range, confirming, preview);
             } else if (kind == RF_HA_KIND_SLIDER) {
@@ -1944,21 +1995,21 @@ static void render_device_page(bool preview) {
                 else if (kelvin > 0) snprintf(side, sizeof(side), "%d K", kelvin);
                 else if (band && !confirming)
                     snprintf(side, sizeof(side), "%s", ha_command_label(dev, c, command_label, sizeof(command_label)));
-                else if (value >= 0 && !band)
-                    snprintf(side, sizeof(side), "%d%%", (value * 100 + RF_HA_SLIDER_SCALE / 2) / RF_HA_SLIDER_SCALE);
+                else if (value >= 0 && !band && opt != in_unit)
+                    snprintf(side, sizeof(side), "%d%%", slider_percent(value));
                 ui_label(2, ty - 6, HA_TRACK_X - HA_KNOB / 2 - 2, th + 12, side, &g_font_main, col, true);
                 if (titled) ui_label(BROWSER_X + 6, y + 1, width - 12, ty - y - 6, text, &g_font_main, col, true);
                 int tx = HA_TRACK_X, tw = HA_TRACK_W;
-                uint16_t on = remote_ha_away() ? RGB_TEXT_MUTED : RGB_TEAL;
-                band = band && !remote_ha_away();
+                uint16_t on = away ? RGB_TEXT_MUTED : RGB_TEAL;
+                band = band && !away;
                 if (band) ha_draw_band(field, tx, ty, tw, th);
                 else fb_round(tx, ty, tw, th, th / 2, fb_mix(RGB_BG, RGB_TEXT_MUTED, 14), fb_mix(RGB_BG, RGB_TEXT_MUTED, 10));
                 if (value >= 0) {
                     int fill = tw * value / RF_HA_SLIDER_SCALE;
                     if (fill >= th && !band) fb_round(tx, ty, fill, th, th / 2, on, on);
                     int k = HA_KNOB, kx = tx + fill - k / 2, ky = ty + th / 2 - k / 2;
-                    fb_round(kx, ky, k, k, k / 2, remote_ha_away() ? RGB_TEXT_MUTED : RGB_WHITE,
-                             remote_ha_away() ? RGB_TEXT_MUTED : fb_mix(RGB_WHITE, RGB_TEAL, 6));
+                    fb_round(kx, ky, k, k, k / 2, away ? RGB_TEXT_MUTED : RGB_WHITE,
+                             away ? RGB_TEXT_MUTED : fb_mix(RGB_WHITE, RGB_TEAL, 6));
                     if (band) { /* the colour chosen, inside the knob */
                         uint16_t chosen = ha_band_color(field, value);
                         fb_round(kx + 5, ky + 5, k - 10, k - 10, k / 2 - 5, chosen, chosen);
@@ -1969,7 +2020,7 @@ static void render_device_page(bool preview) {
                 ui_label_side(BROWSER_X + 6, y, width - 26, card_h, text, &g_font_main, col, false);
                 fb_chevron(BROWSER_X + width - 12, y + card_h / 2, false, is_sel ? RGB_TEAL : RGB_TEXT_MUTED);
             } else {
-                bool icon = !confirming && !remote_ha_away() &&
+                bool icon = !confirming && !away &&
                             resolve_button_icon_id(c->icon_id, dev_icon_path, sizeof(dev_icon_path));
                 command_row(y, width, card_h, text, col, icon ? dev_icon_path : NULL,
                             (c->flags & RF_BTN_FLAG_ICON_ONLY) != 0);

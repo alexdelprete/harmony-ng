@@ -103,9 +103,17 @@ static void active_ip(char *out, size_t cap) {
 }
 
 int hub_ssdp_build_response(const char *st, const char *ip, int shim_port, char *out, size_t cap) {
+    const char *uuid = hub_ssdp_uuid();
     const char *reply_st = (st && strcasecmp(st, "ssdp:all") != 0) ? st : SSDP_URN;
-    /* UPnP 1.0: the USN trails the ST it answers; for the root device that is upnp:rootdevice */
-    const char *usn_tail = strcasecmp(reply_st, "upnp:rootdevice") == 0 ? "upnp:rootdevice" : SSDP_URN;
+    char usn[128];
+    if (strncasecmp(reply_st, "uuid:", 5) == 0) {
+        /* UPnP 1.0: for uuid:<device-UUID>, USN is the UUID alone with no :: suffix */
+        snprintf(usn, sizeof(usn), "uuid:%s", uuid);
+    } else {
+        /* UPnP 1.0: the USN trails the ST it answers; for the root device that is upnp:rootdevice */
+        const char *usn_tail = strcasecmp(reply_st, "upnp:rootdevice") == 0 ? "upnp:rootdevice" : SSDP_URN;
+        snprintf(usn, sizeof(usn), "uuid:%s::%s", uuid, usn_tail);
+    }
     int n = snprintf(out, cap,
                      "HTTP/1.1 200 OK\r\n"
                      "CACHE-CONTROL: max-age=%d\r\n"
@@ -113,9 +121,9 @@ int hub_ssdp_build_response(const char *st, const char *ip, int shim_port, char 
                      "LOCATION: http://%s:%d/description\r\n"
                      "SERVER: Linux/2.6 UPnP/1.0 Harmony-NG/%s\r\n"
                      "ST: %s\r\n"
-                     "USN: uuid:%s::%s\r\n"
+                     "USN: %s\r\n"
                      "\r\n",
-                     SSDP_MAX_AGE, ip, shim_port, HARMONY_VERSION, reply_st, hub_ssdp_uuid(), usn_tail);
+                     SSDP_MAX_AGE, ip, shim_port, HARMONY_VERSION, reply_st, usn);
     return (n > 0 && (size_t)n < cap) ? n : -1;
 }
 
@@ -135,12 +143,14 @@ char *hub_ssdp_description_xml(void) {
         else esc[o++] = *p;
     }
     esc[o] = '\0';
+    const char *ip = g_ip[0] ? g_ip : "127.0.0.1";
     char *xml = (char *)malloc(1536);
     if (!xml) return NULL;
     snprintf(xml, 1536,
              "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
              "<root xmlns=\"urn:schemas-upnp-org:device-1-0\">\n"
              "  <specVersion><major>1</major><minor>0</minor></specVersion>\n"
+             "  <URLBase>http://%s:%d/</URLBase>\n"
              "  <device>\n"
              "    <deviceType>%s</deviceType>\n"
              "    <friendlyName>%s</friendlyName>\n"
@@ -153,7 +163,7 @@ char *hub_ssdp_description_xml(void) {
              "    <UDN>uuid:%s</UDN>\n"
              "  </device>\n"
              "</root>\n",
-             SSDP_URN, esc, HARMONY_VERSION, hub_info_id(), hub_ssdp_uuid());
+             ip, g_shim_port, SSDP_URN, esc, HARMONY_VERSION, hub_info_id(), hub_ssdp_uuid());
     return xml;
 }
 
@@ -252,6 +262,7 @@ static void stop(void) {
 }
 
 int hub_ssdp_init(int port, int shim_port) {
+    g_shim_port = shim_port > 0 ? shim_port : 8088;
     /* port 0 (test harness --ssdp-port 0) keeps the responder off for good: a test instance
      * must never announce itself on the real multicast group of the network it runs on */
     if (port == 0) {
@@ -260,7 +271,6 @@ int hub_ssdp_init(int port, int shim_port) {
         return 0;
     }
     g_port = port > 0 ? port : SSDP_PORT;
-    g_shim_port = shim_port > 0 ? shim_port : 8088;
     g_initialized = 1;
     if (SSDP_LOOPBACK_ONLY && g_port == SSDP_PORT) {
         /* test build without --ssdp-port (or with 1900): off, whatever legacy_enabled says */
@@ -323,14 +333,26 @@ void hub_ssdp_handle(void) {
         while (*p && *p != '\r' && *p != '\n' && i + 1 < sizeof(st)) st[i++] = *p++;
         st[i] = '\0';
     }
-    if (strcasecmp(st, "ssdp:all") != 0 && strcasecmp(st, "upnp:rootdevice") != 0 && strcasecmp(st, SSDP_URN) != 0) return;
+    char uuid_st[48];
+    snprintf(uuid_st, sizeof(uuid_st), "uuid:%s", hub_ssdp_uuid());
+    int is_all = (strcasecmp(st, "ssdp:all") == 0);
+    if (!is_all && strcasecmp(st, "upnp:rootdevice") != 0 &&
+        strcasecmp(st, uuid_st) != 0 && strcasecmp(st, SSDP_URN) != 0) return;
     /* the answer is unicast to the sender: only to a private address (our own links, or another
      * private network routed to ours, where a relay forwards the multicast search), never to a
      * public one (reflection, and the Hub's details to any host) */
     if (!net_source_is_private(&from)) return;
     char out[512];
-    int len = hub_ssdp_build_response(st, g_ip, g_shim_port, out, sizeof(out));
-    send_to(out, len, &from);
+    if (is_all) {
+        const char *targets[3] = { "upnp:rootdevice", uuid_st, SSDP_URN };
+        for (int i = 0; i < 3; i++) {
+            int len = hub_ssdp_build_response(targets[i], g_ip, g_shim_port, out, sizeof(out));
+            send_to(out, len, &from);
+        }
+    } else {
+        int len = hub_ssdp_build_response(st, g_ip, g_shim_port, out, sizeof(out));
+        send_to(out, len, &from);
+    }
 }
 
 void hub_ssdp_tick(void) {

@@ -226,6 +226,16 @@
       </li>
       {@render choice('timeout')}
       {@render choice('btnBacklight')}
+      <li class="field">
+        <Stepper
+          label={t('remote_settings.backlight_level')}
+          decrementLabel={t('remote_settings.backlight_level_less')}
+          incrementLabel={t('remote_settings.backlight_level_more')}
+          min={1}
+          max={5}
+          bind:value={edited.btnBacklightLevel}
+        />
+      </li>
       {@render choice('nightStart')}
       {@render choice('nightEnd')}
       {@render choice('theme')}

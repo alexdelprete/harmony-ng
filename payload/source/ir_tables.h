@@ -89,10 +89,10 @@ typedef struct {
  *   seg_len u8
  *   last     CRC-32 (IEEE, as rf_crc32()) of everything before it, uint32
  */
+#include "harmony_limits.h"
 #define IR_TABLES_MAGIC "HIRT"
 #define IR_TABLES_FORMAT 1
-/* The largest file either side takes: the table of archive commit f2d8adca packs to ~65 KB */
-#define IR_TABLES_MAX_BYTES (256u * 1024u)
+/* IR_TABLES_MAX_BYTES lives in harmony_limits.h. */
 
 /* Packs t into a new buffer (*out, malloc'd, the caller frees it). 0, or -1 out of memory or for
  * a count that does not fit the format. */

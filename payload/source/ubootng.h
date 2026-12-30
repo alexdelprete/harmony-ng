@@ -8,6 +8,8 @@
  *   0x1f0000 root      0x250000 root (3.625 MB)
  *   0x5f0000 data, state, mfg: the same
  *
+ * u-boot-env holds only the password for fastboot over the network (ubootng_password_record).
+ *
  * The stock system under U-Boot-NG (hub_util restore keeps U-Boot-NG): the stock kernel at
  * 0x70000, the stock root at 0x1f0000, where the stock kernel's fixed partitions have it.
  *
@@ -68,5 +70,21 @@ int ubootng_write_at(const struct flash_part *parts, int nparts, uint32_t off, c
 int ubootng_write(const struct flash_part *kernel, const struct flash_part *kernel2,
                   const struct flash_ops *ops, const uint8_t *ubootng, size_t ulen,
                   const uint8_t *kimg, size_t klen, int *written, char *err, size_t errlen);
+
+/* The password for fastboot over the network, at the start of u-boot-env (0x60000); U-Boot-NG reads
+ * it (struct hub_password, build/uboot_ng patch 0026), and without a valid record asks for none:
+ *   0  "HNGFBPW1"
+ *   8  salt, 16 random bytes
+ *   24 SHA-256 of the salt and the password
+ *   56 CRC-32 of the 56 bytes before it, big-endian */
+#define UBOOTNG_PASSWORD_REC 60u
+/* "oem auth <password>" is one fastboot command, at most 64 bytes */
+#define UBOOTNG_PASSWORD_MIN 8u
+#define UBOOTNG_PASSWORD_MAX 55u
+
+/* Fills rec for password. -1 when it is not 8 to 55 visible ASCII characters (no spaces). */
+int ubootng_password_record(const char *password, const uint8_t salt[16], uint8_t rec[UBOOTNG_PASSWORD_REC]);
+/* 1 when rec is a valid record: a password is set */
+int ubootng_password_set(const uint8_t rec[UBOOTNG_PASSWORD_REC]);
 
 #endif

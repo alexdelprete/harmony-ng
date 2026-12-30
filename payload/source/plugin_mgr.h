@@ -2,6 +2,8 @@
 #define HARMONY_PLUGIN_MGR_H
 
 #include "cJSON.h"
+#include "cmd_control.h"
+#include "media_control.h"
 #include <stddef.h>
 #include <string.h>
 #include <strings.h>
@@ -91,6 +93,12 @@ int plugin_mgr_takes_apps(const char *plugin_id);
 
 /* 1 when the installed plugin declares "on_demand": true (in-memory cache, zero flash I/O) */
 int plugin_mgr_is_on_demand(const char *plugin_id);
+#if HARMONY_NOW_PLAYING_V2
+/* 1 when the installed plugin declares "media_source" in manifest "capabilities" (cached in RAM) */
+int plugin_mgr_is_media_source(const char *plugin_id);
+/* Fills ids with up to max_ids enabled media_source plugin ids from RAM cache; returns count. */
+int plugin_mgr_get_media_sources(char ids[][64], int max_ids);
+#endif
 
 /* Told once when a queued command never reaches its plugin, with the req_id and seq of its send. On
    the worker's thread or that of a disable, uninstall or shutdown, without a lock of plugin_mgr. */
@@ -158,7 +166,8 @@ typedef struct {
     char id[64];
     int all;
 } plugin_taker_t;
-#define PLUGIN_TAKERS_MAX 16
+#include "harmony_limits.h"
+/* PLUGIN_TAKERS_MAX lives in harmony_limits.h. */
 /* The running plugins whose manifest names ev, at most PLUGIN_TAKERS_MAX. It can wait for a plugin that
  * starts: not for the key path. */
 int plugin_mgr_event_takers(plugin_event_t ev, plugin_taker_t *out);
@@ -170,6 +179,14 @@ cJSON *plugin_mgr_get_device_definition(const char *plugin_id);
 /* A copy of one top-level manifest item of an installed plugin (e.g. "pairing"), or NULL;
  * the caller deletes it */
 cJSON *plugin_mgr_get_manifest_item(const char *plugin_id, const char *key);
+
+/* The value for a command of a plugin device, checked against the slider or select its manifest
+ * describes under this keyCode (cmd_control.h). From memory, so also for the key path. */
+cmd_value_result_t plugin_mgr_control_value(const char *plugin_id, const char *key_code, const cJSON *value,
+                                            int at_save, cmd_control_value_t *out);
+/* A copy of that slider's or select's fields (cmd_control_field_name()), those the manifest has.
+ * NULL for a plain command or a plugin that is not installed; the caller deletes it */
+cJSON *plugin_mgr_control_fields(const char *plugin_id, const char *key_code);
 
 /* Check if a plugin is currently in use by any configured device */
 int plugin_mgr_is_in_use_by_device(const char *plugin_id, char *device_name_out, size_t dev_name_sz);

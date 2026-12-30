@@ -549,14 +549,15 @@ def main():
             time.sleep(0.03)
         time.sleep(0.15)
         # The fifth waits for the gaps of the four before it (interKeyDelay, under the send lock), so a
-        # retry sent after its answer would come well past 90 ms. The retry goes ~20 ms after the fifth,
-        # while the fifth is still handled: its arrival is taken before it waits for the lock.
+        # retry sent after its answer would come well past 90 ms. The retry goes ~5 ms after the fifth,
+        # while the fifth is still handled: its arrival is taken before it waits for the lock. The two
+        # can also arrive the other way round: both are refused all the same.
         def timed_send(*a):
             t = time.time()
             return send(*a) + (time.time() - t,)
         t0 = time.time()
         fifth, fbox = in_thread(timed_send, lights, "Slow5", session)
-        time.sleep(0.02)
+        time.sleep(0.005)
         t_retry = time.time()
         st2, r2 = send(lights, "Slow5", session)
         fifth.join(4)

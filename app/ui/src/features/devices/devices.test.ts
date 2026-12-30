@@ -227,6 +227,8 @@ describe('device state', () => {
     expect(shown(at(null))).toEqual(['State unknown']);
     expect(shown(at(null, { level: undefined }))).toEqual(['State unknown']);
     expect(shown(at(0.37, { available: false }))).toEqual(['State unknown']);
+    // A plugin's cover that never confirmed where it is.
+    expect(shown(at(0.37, { assumed: true }))).toEqual(['State unknown']);
     // A source that does say on or off is believed.
     expect(powerState(at(0.37, { power: 'on' }), cover)?.label).toBe('On');
     // Only a cover's level is a position: a light's is its brightness.
@@ -683,6 +685,27 @@ describe('Home Assistant commands', () => {
     // Without the list, a Combined device's ha command is sent as before: the Hub decides.
     expect(unsentReason(combined, dimmer, [])).toBeNull();
     expect(unsentReason(combined, powerOn, devices)).toBeNull();
+  });
+
+  it('treats a plugin’s slider and select the same, and its other commands as before', () => {
+    const slider: DeviceCommand = { name: 'Temperature', kind: 'slider' };
+    const select: DeviceCommand = { name: 'Mode', kind: 'select', options: ['Auto'] };
+    const plain: DeviceCommand = { name: 'Level', range: [0, 10] };
+    const aircon: Device = {
+      id: '40',
+      name: 'Aircon',
+      type: 'plugin:aircon',
+      plugin: 'aircon',
+      commands: [slider, select, plain],
+    };
+    expect(unsentReason(aircon, slider, [])).toBe('devices.ha_needs_value');
+    expect(haDetails(aircon, slider, [])).toEqual([
+      'Slider',
+      'Takes a value: sent from a remote key or an activity step that sets one.',
+    ]);
+    expect(haDetails(aircon, select, [])[0]).toBe('Choice of options');
+    expect(unsentReason(aircon, plain, [])).toBeNull();
+    expect(haDetails(aircon, plain, [])).toEqual([]);
   });
 
   it('finds a command by the label it is shown with, as well as by its name', () => {

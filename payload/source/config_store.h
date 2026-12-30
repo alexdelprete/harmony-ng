@@ -4,27 +4,13 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "cJSON.h"
+#include "harmony_limits.h"
 #include "step_condition.h"
 
-/* The activity engine's device table (struct ir_inventory). 96 since the Home Assistant bridge
- * (docs/API.md 12.3: up to 64 HomeAssistant devices after the real ones). A host build may raise
- * these with -D in its EXTRA_CFLAGS (harmony-ng-linux's build.sh does); a config with more, restored
- * onto a Hub, keeps only the first ones. */
-#ifndef MAX_IR_DEVICES
-#define MAX_IR_DEVICES 96
-#endif
-#ifndef MAX_IR_COMMANDS
-#define MAX_IR_COMMANDS 512
-#endif
-#ifndef MAX_ACTIVITIES
-#define MAX_ACTIVITIES 24
-#endif
-#ifndef MAX_ACTIVITY_STEPS
-#define MAX_ACTIVITY_STEPS 64
-#endif
-#ifndef MAX_INPUT_TARGETS
-#define MAX_INPUT_TARGETS 8
-#endif
+/* Limits (MAX_IR_DEVICES, MAX_ACTIVITIES, MAX_ACTIVITY_STEPS, MAX_INPUT_TARGETS,
+ * CONFIG_FILE_MAX_BYTES) live in harmony_limits.h and can be overridden with -D in
+ * EXTRA_CFLAGS or -DHARMONY_LIMITS_OVERRIDE. Hub commands per device are unbounded
+ * (bounded only by config file size). */
 
 #define BT_TEXT_FIFO "/tmp/bthid_input"
 
@@ -117,18 +103,18 @@ struct activity_item {
     char name[128];
     char type[64];
     int order;
-    char device_ids[MAX_IR_DEVICES][32];
+    char (*device_ids)[32];                          /* heap [device_count] */
     int device_count;
-    struct { char id[32], name[64]; } input_targets[MAX_INPUT_TARGETS];
+    struct { char id[32], name[64]; } *input_targets; /* heap [input_count] */
     int input_count;
-    struct activity_step start_steps[MAX_ACTIVITY_STEPS];
+    struct activity_step *start_steps;               /* heap [start_count] */
     int start_count;
-    struct activity_step stop_steps[MAX_ACTIVITY_STEPS];
+    struct activity_step *stop_steps;                /* heap [stop_count] */
     int stop_count;
 };
 
 struct activity_inventory {
-    struct activity_item items[MAX_ACTIVITIES];
+    struct activity_item *items; /* heap [count], capped at MAX_ACTIVITIES */
     int count;
     long max_id;
     char current_id[32];
@@ -244,9 +230,8 @@ int config_store_snapshots_held(void);
 /* A deep copy the caller owns and frees: for a writer, or a reader that changes what it got */
 cJSON *config_store_devices_copy(void);
 cJSON *config_store_activities_copy(void);
-/* The largest devices.json / activities.json every reader takes (hub_rf's config push and device
- * cache, hub_btstack, the MQTT inventory and the Logitech shim read less than 1,000,000 bytes) */
-#define CONFIG_FILE_MAX_BYTES 1000000
+/* Flash-baseline config file size limit (CONFIG_FILE_MAX_BYTES) lives in harmony_limits.h;
+ * large-storage (> 1 GiB) systems use harmony_effective_config_max(). */
 /* Sanitizes and writes the tree and makes it the cached one. Returns 0 when the store took the
  * tree (the caller must not use or free it any more), -1 when the caller still owns it, -2 (the
  * caller still owns it) when the file would grow to CONFIG_FILE_MAX_BYTES or more: nothing is

@@ -14,6 +14,13 @@ import type {
  */
 type UpdateHttp = Pick<HubHttpClient, 'get' | 'post'>;
 
+// The Hub answers once it has read its source, 8 (stable) to 11 (beta) small downloads one after
+// the other: 16 s measured on a beta Hub. The same limit as the plugin catalog, which Check reads beside it.
+const CHECK_TIMEOUT_MS = 60_000;
+// One file, tried twice (update.sh dev-list): room for a first try that times out after 10 s and a
+// second that works. The Hub has no limit for the whole request.
+const DEV_BUILDS_TIMEOUT_MS = 30_000;
+
 export function getUpdateStatus(http: UpdateHttp): Promise<HubUpdateStatus> {
   return http.get<HubUpdateStatus>('/api/update-status');
 }
@@ -27,7 +34,9 @@ function tokenBody(token: string): { token?: string } {
 }
 
 export function checkForUpdate(http: UpdateHttp, token = ''): Promise<UpdateCheckResult> {
-  return http.post<UpdateCheckResult>('/api/update-check', tokenBody(token));
+  return http.post<UpdateCheckResult>('/api/update-check', tokenBody(token), {
+    timeoutMs: CHECK_TIMEOUT_MS,
+  });
 }
 
 /** `409` with `status: "busy"` while an update runs already, `"activity_switch"` during a switch. */
@@ -48,7 +57,7 @@ export function setUpdateChannel(
 }
 
 export function getDevBuilds(http: UpdateHttp): Promise<DevBuildList> {
-  return http.get<DevBuildList>('/api/update-dev-builds');
+  return http.get<DevBuildList>('/api/update-dev-builds', { timeoutMs: DEV_BUILDS_TIMEOUT_MS });
 }
 
 /** The characters the Hub takes in a token (docs/API.md 2.2); it ignores any other token. */

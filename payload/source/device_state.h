@@ -20,13 +20,15 @@
 #include <stddef.h>
 #include "cJSON.h"
 #include "state_rule.h"
+#include "media_control.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /* At most this many devices can have a probe (13.3) */
-#define DEVICE_STATE_MAX_PROBES 32
+#include "harmony_limits.h"
+/* DEVICE_STATE_MAX_PROBES lives in harmony_limits.h. */
 
 /* The command states of the last accepted report (13.4 "commands"), for hub_rf (rf_cmdstate.h):
  * one line a command, "<device>\t<power>\t<level>\t<name>", written whole by device_state_tick()
@@ -128,6 +130,63 @@ int device_state_report(const cJSON *obj, int sender, cJSON **answer);
  * (13.1, 13.3): a source the device cannot have, a stateProbe that cannot be used (whatever the
  * source), or a 33rd probe counted as the loader counts. Run on every save of a device. */
 int device_state_check_save(const cJSON *dev, const cJSON *devs, char *err, size_t err_sz);
+
+#if HARMONY_NOW_PLAYING_V2
+/* Held session overlay passed to device_state_select_now_playing() (docs/NOW_PLAYING_DESIGN.md 4, 5). */
+typedef struct {
+    char device[64];
+    int playing;       /* 1 playing, 2 paused, 0 none */
+    int has_title;     /* non-zero when the held session has a non-empty title */
+} ds_np_hold_t;
+
+/* Selected media device summary (docs/NOW_PLAYING_DESIGN.md 4). */
+typedef struct {
+    char device[64];
+    int playing;       /* 1 playing, 2 paused */
+    int has_title;
+    long long media_ms;
+    int from_hold;
+} ds_np_sel_t;
+
+/* Select the Now Playing device for the running activity (docs/NOW_PLAYING_DESIGN.md 4).
+ * Returns 1 and fills *out when a device is selected, 0 when nothing is selected. */
+int device_state_select_now_playing(const char *media_device,
+                                    const char *const *device_ids, int n_devices,
+                                    const ds_np_hold_t *hold,
+                                    ds_np_sel_t *out);
+
+/* Update a device's coverHash (PR 2 hook). If cover_url matches the device's current cover URL,
+ * stores cover_hash (16 lowercase hex chars, or NULL/"" to clear) and marks the entry dirty. */
+int device_state_set_cover_hash(const char *device, const char *cover_url, const char *cover_hash);
+
+/* Read-only snapshot of a device's media fields for /api/media endpoints (never exposes cover URL). */
+typedef struct {
+    int found;
+    int source;                  /* STATE_SRC_* */
+    char plugin[64];
+    int available;
+    int playing;                 /* 0 null, 1 playing, 2 paused, 3 idle */
+    char title[128];
+    char artist[128];
+    char album[128];
+    char app[33];
+    int has_elapsed;
+    int elapsed;
+    long long elapsed_wall_ms;
+    long long elapsed_mono_ms;
+    int has_duration;
+    int duration;
+    int has_shuffle;
+    int shuffle;
+    int has_repeat;
+    int repeat;                  /* 0 unset, 1 off, 2 one, 3 all */
+    char cover_hash[17];
+    int controls_known;
+    uint32_t controls_mask;
+} ds_media_view_t;
+
+int device_state_get_media_view(const char *device, ds_media_view_t *out);
+#endif
 
 #ifdef __cplusplus
 }

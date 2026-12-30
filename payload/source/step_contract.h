@@ -31,8 +31,8 @@ enum {
 /* "verify": {"condition": ..., "timeout_ms": ...}: what the device state has to show, and how long the
  * step waits for it (docs/ACTIVITY_FSM_DESIGN.md 5.2) */
 enum { STEP_VERIFY_NONE = 0, STEP_VERIFY_ON, STEP_VERIFY_OFF, STEP_VERIFY_INPUT, STEP_VERIFY_LINK };
-#define STEP_VERIFY_MIN_MS 1000
-#define STEP_VERIFY_MAX_MS 120000
+#include "harmony_limits.h"
+/* STEP_VERIFY_MIN_MS, STEP_VERIFY_MAX_MS live in harmony_limits.h. */
 #define STEP_VERIFY_DEFAULT_MS 15000
 
 static inline const char *step_complete_name(int v) {

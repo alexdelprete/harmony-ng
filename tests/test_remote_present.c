@@ -17,7 +17,7 @@ static uint64_t clock_us = 1000000;
 static int pages, pans, shown, wakes, vsyncs;
 /* as the 6.18 kernel counts: fb_info's yoffset, and the line the display really starts at */
 static int info_y, mode_y;
-static bool fail_pan, have_vsync;
+static bool fail_pan, have_vsync, drm;
 int g_fb_fd = 7;
 uint16_t *g_fb_mem = display;
 size_t g_fb_size = sizeof(display);
@@ -31,11 +31,20 @@ int __wrap_usleep(useconds_t us) {
     clock_us += us;
     return 0;
 }
+static int copies;             /* whole frames copied since the last refresh */
+static const void *first_copy; /* where the first of them went */
+void *__real_memcpy(void *to, const void *from, size_t n);
+void *__wrap_memcpy(void *to, const void *from, size_t n);
+void *__wrap_memcpy(void *to, const void *from, size_t n) {
+    if (n == FB_SIZE && copies++ == 0) first_copy = to;
+    return __real_memcpy(to, from, n);
+}
 int __wrap_ioctl(int fd, unsigned long op, ...) {
     assert(fd == g_fb_fd);
     if (op == FBIO_WAITFORVSYNC) {
         if (!have_vsync) return -1;
         vsyncs++;
+        copies = 0;
         clock_us += 13889;
         return 0;
     }
@@ -43,6 +52,13 @@ int __wrap_ioctl(int fd, unsigned long op, ...) {
     va_start(args, op);
     struct fb_var_screeninfo *v = va_arg(args, struct fb_var_screeninfo *);
     va_end(args);
+    if (op == FBIOGET_FSCREENINFO) {
+        struct fb_fix_screeninfo *fix = (struct fb_fix_screeninfo *)v;
+        memset(fix, 0, sizeof(*fix));
+        /* 16 bytes, and not always ended by a zero */
+        memcpy(fix->id, drm ? "tilcdcdrmfb" : "DA8xx FB Drv\0\0\0", drm ? 11 : 15);
+        return 0;
+    }
     if (op == FBIOGET_VSCREENINFO) {
         memset(v, 0, sizeof(*v));
         v->yres_virtual = FB_HEIGHT * pages;
@@ -145,6 +161,45 @@ int main(void) {
     memset(frame, 10, FB_SIZE);
     assert(!fb_present(frame, true) && vsyncs == waits + 1);
     assert(!memcmp(display, frame, FB_SIZE));
+    /* The 6.18 kernel: whatever page an earlier run left, page 0 is shown and never panned away
+       from, also when the two offsets come apart at a wake, so every frame is the one on the screen */
+    drm = true;
+    pages = 3;
+    g_fb_size = sizeof(display);
+    for (int info = 0; info < 3; info++) {
+        for (int mode = 0; mode < 3; mode++) {
+            info_y = info * FB_HEIGHT;
+            mode_y = mode * FB_HEIGHT;
+            shown = mode;
+            wakes = 0;
+            fb_present_init();
+            assert(info_y == 0 && mode_y == 0 && shown == 0);
+            old = pans;
+            for (int i = 0; i < 5; i++) {
+                if (i == 3) info_y = FB_HEIGHT;
+                present(100 + i, false);
+                /* one copy, into page 0, and only after the refresh: the line of #982 otherwise */
+                assert(copies == 1 && first_copy == display);
+            }
+            display[FB_WIDTH * FB_HEIGHT + 7] = 0;
+            frame[7] = 0x1234;
+            fb_present_rect(frame, 7, 0, 1, 1);
+            assert(display[7] == 0x1234 && display[FB_WIDTH * FB_HEIGHT + 7] == 0);
+            assert(pans == old);
+        }
+    }
+    /* A pan that does not work there: every page holds the frame, so the one on the screen does */
+    fail_pan = true;
+    mode_y = 2 * FB_HEIGHT;
+    shown = 2;
+    wakes = 0;
+    fb_present_init();
+    present(120, false);
+    assert(copies == 3 && first_copy == display);
+    frame[7] = 0x1234;
+    fb_present_rect(frame, 7, 0, 1, 1);
+    for (int p = 0; p < 3; p++) assert(display[p * FB_WIDTH * FB_HEIGHT + 7] == 0x1234);
+    fail_pan = false;
     g_fb_mem = NULL;
     assert(!fb_can_animate());
     puts("[+] Display: one page, clock fallback, vsync, slow flipped frames at once, pan loss and paced copy");

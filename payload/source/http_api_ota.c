@@ -486,6 +486,15 @@ static void forget_last_check(void) {
     pthread_mutex_unlock(&g_last_check_lock);
 }
 
+/* What the last check found goes: its version, its flag, and its source (which hub_rf and the
+ * remote commands would otherwise still use) */
+static void drop_last_check(void) {
+    unlink(config_store_path("latest_version"));
+    set_flag_file(UPDATE_FLAG, 0);
+    unlink(update_conf_path());
+    forget_last_check();
+}
+
 long ota_last_check_try_up(void) {
     long try_up, ok_at;
     read_last_check(&try_up, &ok_at);
@@ -572,13 +581,40 @@ cJSON *ota_update_status(void) {
 /* One check of the source at a time: two update.sh check in parallel wrote the same files */
 static pthread_mutex_t g_check_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/* A channel change (the channel file, then drop_last_check) and the end of a check, which looks
+ * whether the channel is still the one it checked. Held for file reads and writes only, never
+ * while update.sh runs: a channel change does not wait for a check. */
+static pthread_mutex_t g_channel_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* The output of the last update.sh check */
+static const char *check_log_path(void) { OTA_PATH("HARMONY_TEST_UPDATE_CHECK_LOG", "/tmp/update_check.log"); }
+
+/* The error update.sh check ended with ({"ok":false,"error":"..."}, its last such line); err stays
+ * as it is when the log has none */
+static void read_check_error(char *err, size_t len) {
+    FILE *f = fopen(check_log_path(), "r");
+    if (!f) return;
+    char line[512];
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "{\"ok\":", 6) != 0) continue;
+        cJSON *o = cJSON_Parse(line);
+        const cJSON *e = cJSON_GetObjectItemCaseSensitive(o, "error");
+        if (cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(o, "ok")) && cJSON_IsString(e) && e->valuestring[0]) {
+            snprintf(err, len, "%s", e->valuestring);
+        }
+        cJSON_Delete(o);
+    }
+    fclose(f);
+}
+
 /* Checks the source (update.sh check, else the published VERSION) and records the check; 1 when
- * the source answered. Called with g_check_lock held. */
-static int check_source(const char *repo, const char *token) {
+ * the source answered, else 0 with the reason in err. Called with g_check_lock held. */
+static int check_source(const char *repo, const char *token, char *err, size_t errlen) {
     char cmd[512] = {0};
+#ifndef TEST_HARNESS
     int have_script = access("/data/harmony/update.sh", X_OK) == 0;
     if (have_script) {
-        snprintf(cmd, sizeof(cmd), "/data/harmony/update.sh check '%s' '%s' >/tmp/update_check.log 2>&1", repo, token);
+        snprintf(cmd, sizeof(cmd), "/data/harmony/update.sh check '%s' '%s' >%s 2>&1", repo, token, check_log_path());
     } else {
         /* no update.sh: the request's source, else the update_repo setting, else the default */
         struct hub_settings hs;
@@ -588,9 +624,27 @@ static int check_source(const char *repo, const char *token) {
         snprintf(cmd, sizeof(cmd),
             "LD_LIBRARY_PATH=/data/harmony/lib /data/harmony/bin/hub_fetch -T 6 -o /tmp/update_latest_version '%s/VERSION' 2>/dev/null", src);
     }
-#ifndef TEST_HARNESS
+#else
+    /* test build: no network. HARMONY_TEST_UPDATE_CHECK_MS simulates a slow check;
+     * HARMONY_TEST_UPDATE_CHECK_CMD runs in place of update.sh check (none: the source answered) */
+    (void)repo;
+    (void)token;
+    const char *delay = getenv("HARMONY_TEST_UPDATE_CHECK_MS");
+    if (delay && atoi(delay) > 0) usleep((useconds_t)atoi(delay) * 1000);
+    const char *test_cmd = getenv("HARMONY_TEST_UPDATE_CHECK_CMD");
+    if (!test_cmd || !test_cmd[0]) {
+        record_check(1);
+        return 1;
+    }
+    int have_script = 1;
+    snprintf(cmd, sizeof(cmd), "%s >%s 2>&1", test_cmd, check_log_path());
+#endif
+    snprintf(err, errlen, "The update source could not be read");
+    unlink(check_log_path()); /* no shell started (no memory): the last check's error is not this one's */
     int ok = system(cmd) == 0;
-    if (!have_script) {
+    if (have_script) {
+        if (!ok) read_check_error(err, errlen);
+    } else {
         /* into RAM first: latest_version is written to flash only when it changes */
         char ver[64] = "";
         FILE *f = fopen("/tmp/update_latest_version", "r");
@@ -603,18 +657,13 @@ static int check_source(const char *repo, const char *token) {
         ok = ok && ver[0];
         if (ok) write_latest_version(ver);
     }
-#else
-    /* test build: no network; HARMONY_TEST_UPDATE_CHECK_MS simulates a slow check */
-    const char *delay = getenv("HARMONY_TEST_UPDATE_CHECK_MS");
-    if (delay && atoi(delay) > 0) usleep((useconds_t)atoi(delay) * 1000);
-    int ok = 1;
-#endif
     record_check(ok);
     return ok;
 }
 
 /* The update check. wait 0: returns NULL at once when another check of the source runs (*ok -1).
- * ok (may be NULL): 1 when the source answered or a client gave the version, else 0. */
+ * ok (may be NULL): 1 when the source answered or a client gave the version, else 0: the answer
+ * then says ok false, status "source_unread" and why, with what the last good check found. */
 static cJSON *update_check(const cJSON *params, int wait, int *ok) {
     if (ok) *ok = 1;
     cJSON *refused = dev_channel_auth_refusal();
@@ -623,6 +672,8 @@ static cJSON *update_check(const cJSON *params, int wait, int *ok) {
     char repo[256] = {0};
     char token[128] = {0};
     char client_remote_ver[64] = {0};
+    char source_err[384] = "";
+    int source_ok = 1, checked = 0;
     if (p) {
         cJSON *j_repo = cJSON_GetObjectItemCaseSensitive(p, "repo");
         if (j_repo && cJSON_IsString(j_repo) && j_repo->valuestring && j_repo->valuestring[0]) {
@@ -661,11 +712,29 @@ static cJSON *update_check(const cJSON *params, int wait, int *ok) {
             if (ok) *ok = -1;
             return NULL;
         }
-        int got = check_source(repo, token);
-        pthread_mutex_unlock(&g_check_lock);
-        if (ok) *ok = got;
+        /* the channel changed while update.sh ran: it has just written the version and the source
+         * of the old channel over what the change removed. That goes, and the new channel is
+         * checked, so the answer is for the channel the Hub is on. */
+        for (int tries = 0; ; tries++) {
+            ota_channel_t before, after;
+            read_channel(&before);
+            source_ok = check_source(repo, token, source_err, sizeof(source_err));
+            pthread_mutex_lock(&g_channel_lock);
+            read_channel(&after);
+            if (strcmp(before.value, after.value) == 0) break;
+            drop_last_check();
+            if (tries == 2) {
+                source_ok = 0;
+                snprintf(source_err, sizeof(source_err), "The update channel was changed during the check: check again");
+                break;
+            }
+            pthread_mutex_unlock(&g_channel_lock);
+        }
+        if (ok) *ok = source_ok;
+        checked = 1;
     }
 
+    /* (after a check still under g_channel_lock: the version and the flag are of one channel) */
     char remote_ver[64] = HARMONY_OTA_VERSION;
     int has_update = 0;
     FILE *rf = fopen(config_store_path("latest_version"), "r");
@@ -683,6 +752,10 @@ static cJSON *update_check(const cJSON *params, int wait, int *ok) {
         }
         fclose(rf);
     }
+    if (checked) {
+        pthread_mutex_unlock(&g_channel_lock);
+        pthread_mutex_unlock(&g_check_lock);
+    }
 
     if (ota_kernel_retry()) has_update = 1;   /* the same version again finishes the kernel */
     cJSON *notice = cJSON_CreateObject();
@@ -691,7 +764,9 @@ static cJSON *update_check(const cJSON *params, int wait, int *ok) {
     char msg[384];
     ota_channel_t now;
     read_channel(&now);
-    if (has_update && !installable) {
+    if (!source_ok) {
+        snprintf(msg, sizeof(msg), "%s", source_err); /* never "up to date": nothing was checked */
+    } else if (has_update && !installable) {
         snprintf(msg, sizeof(msg), "v%s is available. It is not installed as an online update: install it with the "
                  "release bundle (%s).", remote_ver, cJSON_GetObjectItem(notice, "release_url")->valuestring);
     } else if (has_update) {
@@ -708,7 +783,11 @@ static cJSON *update_check(const cJSON *params, int wait, int *ok) {
     }
 
     cJSON *st = cJSON_CreateObject();
-    cJSON_AddBoolToObject(st, "ok", 1);
+    cJSON_AddBoolToObject(st, "ok", source_ok);
+    if (!source_ok) {
+        cJSON_AddStringToObject(st, "status", "source_unread");
+        cJSON_AddStringToObject(st, "error", source_err);
+    }
     cJSON_AddStringToObject(st, "current_version", HARMONY_OTA_VERSION);
     cJSON_AddStringToObject(st, "remote_version", remote_ver);
     cJSON_AddStringToObject(st, "message", msg);
@@ -914,18 +993,18 @@ cJSON *ota_update_channel_set_unless(const cJSON *params, int *code, const char 
     ota_channel_t cur;
     read_channel(&cur);
     if (strcmp(cur.value, want.value) != 0) {
-        if (write_channel(&want) != 0) {
+        /* a check that runs now is for the other channel: it drops its result when it ends
+         * (update_check) */
+        pthread_mutex_lock(&g_channel_lock);
+        int written = write_channel(&want) == 0;
+        if (written) drop_last_check();
+        pthread_mutex_unlock(&g_channel_lock);
+        if (!written) {
             *code = 500;
             cJSON_AddBoolToObject(st, "ok", 0);
             cJSON_AddStringToObject(st, "error", "Could not write the update channel");
             return st;
         }
-        /* the last check was for the other channel: its version, its flag, and its source (which
-         * hub_rf and the remote commands would otherwise still use) */
-        unlink(config_store_path("latest_version"));
-        set_flag_file(UPDATE_FLAG, 0);
-        unlink(update_conf_path());
-        forget_last_check();
         drop_retained_remote_image();
     }
     read_channel(&cur);
@@ -943,12 +1022,11 @@ int ota_channel_drop_dev_if_auth_off(void) {
     ota_channel_t cur;
     ota_channel_read(&cur);
     if (!ota_channel_is_dev(&cur) || http_auth_is_enabled()) return 0;
+    pthread_mutex_lock(&g_channel_lock);
     unlink(ota_channel_path());
     unlink(ota_channel_switch_path());
-    unlink(config_store_path("latest_version"));
-    set_flag_file(UPDATE_FLAG, 0);
-    unlink(update_conf_path());
-    forget_last_check();
+    drop_last_check();
+    pthread_mutex_unlock(&g_channel_lock);
     drop_retained_remote_image();
     printf("[*] OTA: authentication is off, update channel %s set back to stable\n", cur.value);
     return 1;
@@ -1126,7 +1204,7 @@ int http_api_ota_handle(int client_fd, const char *method, const char *clean_pat
         cJSON *p = parse_request_params(body);
         cJSON *st = ota_update_check(p);
         cJSON_Delete(p);
-        send_cjson_resp(client_fd, ota_reply_code(st, 200, 200), st);
+        send_cjson_resp(client_fd, ota_reply_code(st, 200, 502), st);
         cJSON_Delete(st);
         close(client_fd);
         return 1;

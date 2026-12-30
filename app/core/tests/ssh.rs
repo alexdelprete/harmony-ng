@@ -258,8 +258,10 @@ async fn relay(
     mut child: Child,
     running: Arc<AtomicUsize>,
 ) {
-    let (stdout, stderr) =
-        tokio::join!(read_all(child.stdout.take()), read_all(child.stderr.take()));
+    tokio::join!(
+        forward(child.stdout.take(), &handle, channel, false),
+        forward(child.stderr.take(), &handle, channel, true),
+    );
     let status = child
         .wait()
         .await
@@ -268,19 +270,37 @@ async fn relay(
         .map_or(255, |code| code as u32);
     running.fetch_sub(1, Ordering::SeqCst);
 
-    let _ = handle.data(channel, stdout).await;
-    let _ = handle.extended_data(channel, 1, stderr).await;
     let _ = handle.exit_status_request(channel, status).await;
     let _ = handle.eof(channel).await;
     let _ = handle.close(channel).await;
 }
 
-async fn read_all(stream: Option<impl AsyncRead + Unpin>) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    if let Some(mut stream) = stream {
-        let _ = stream.read_to_end(&mut bytes).await;
+async fn forward(
+    stream: Option<impl AsyncRead + Unpin>,
+    handle: &server::Handle,
+    channel: ChannelId,
+    extended: bool,
+) {
+    let Some(mut stream) = stream else {
+        return;
+    };
+    let mut buf = [0u8; 4096];
+    loop {
+        match stream.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let chunk = buf[..n].to_vec();
+                let sent = if extended {
+                    handle.extended_data(channel, 1, chunk).await
+                } else {
+                    handle.data(channel, chunk).await
+                };
+                if sent.is_err() {
+                    break;
+                }
+            }
+        }
     }
-    bytes
 }
 
 /// A key, the host key records and a session on a fresh device.
@@ -1162,5 +1182,139 @@ fn only_a_record_later_session_records_its_key_afterwards() {
     assert_eq!(
         fixture.host_keys.recorded("hub-other").expect("readable"),
         None
+    );
+}
+
+#[test]
+fn exec_stream_keeps_going_past_idle_timeout_while_data_flows() {
+    use hng_core::hub::stock_export::Remote;
+
+    let fixture = Fixture::new();
+    let device = fixture.device(1);
+    let mut session = fixture.connect(&device).expect("connected");
+    let mut out = Vec::new();
+    let mut ticks = Vec::new();
+    let (exit, stderr) = session
+        .exec_stream(
+            "i=0; while [ $i -lt 8 ]; do echo line-$i; i=$((i+1)); sleep 0.2; done",
+            &mut out,
+            Duration::from_millis(800),
+            &Limits {
+                timeout: Duration::from_secs(10),
+                cancelled: &|| false,
+            },
+            &mut |n| ticks.push(n),
+        )
+        .expect("streamed");
+    assert_eq!(exit, Exit::Status(0));
+    assert!(stderr.is_empty());
+    let text = String::from_utf8(out).expect("utf8");
+    for i in 0..8 {
+        assert!(text.contains(&format!("line-{i}\n")));
+    }
+    assert!(
+        ticks.len() > 1,
+        "expected multiple progress updates: {ticks:?}"
+    );
+
+    let mut remote_out = Vec::new();
+    let mut remote_ticks = Vec::new();
+    let (status, remote_err) = Remote::exec_to(
+        &mut session,
+        "i=0; while [ $i -lt 5 ]; do echo remote-$i; i=$((i+1)); sleep 0.2; done",
+        &mut remote_out,
+        Duration::from_millis(600),
+        &Limits {
+            timeout: Duration::from_secs(10),
+            cancelled: &|| false,
+        },
+        &mut |n| remote_ticks.push(n),
+    )
+    .expect("Remote::exec_to streamed");
+    assert_eq!(status, Some(0));
+    assert!(remote_err.is_empty());
+    let remote_text = String::from_utf8(remote_out).expect("utf8");
+    for i in 0..5 {
+        assert!(remote_text.contains(&format!("remote-{i}\n")));
+    }
+    assert!(
+        remote_ticks.len() > 1,
+        "expected multiple Remote::exec_to progress updates: {remote_ticks:?}"
+    );
+}
+
+#[test]
+fn exec_stream_stops_on_idle_timeout_and_cancellation() {
+    let fixture = Fixture::new();
+    let device = fixture.device(1);
+    let session = fixture.connect(&device).expect("connected");
+    let mut out = Vec::new();
+    let err = session
+        .exec_stream(
+            "sleep 5",
+            &mut out,
+            Duration::from_millis(250),
+            &Limits {
+                timeout: Duration::from_secs(10),
+                cancelled: &|| false,
+            },
+            &mut |_| {},
+        )
+        .expect_err("should hit idle timeout");
+    assert_eq!(err.kind(), "timeout");
+
+    let cancelled = std::sync::atomic::AtomicBool::new(false);
+    let mut out = Vec::new();
+    let err = session
+        .exec_stream(
+            "echo first; sleep 5",
+            &mut out,
+            Duration::from_secs(5),
+            &Limits {
+                timeout: Duration::from_secs(10),
+                cancelled: &|| cancelled.load(Ordering::Relaxed),
+            },
+            &mut |_| cancelled.store(true, Ordering::Relaxed),
+        )
+        .expect_err("should cancel mid-stream");
+    assert_eq!(err.kind(), "interrupted");
+}
+
+#[test]
+fn exec_with_input_streams_stdin_to_command() {
+    let fixture = Fixture::new();
+    let device = fixture.device(1);
+    let session = fixture.connect(&device).expect("connected");
+    let data = vec![b'x'; 80_000];
+    let reply = session
+        .exec_with_input("cat", &data, &limits())
+        .expect("exec_with_input");
+    assert_eq!(reply.exit, Exit::Status(0));
+    assert_eq!(reply.stdout, data);
+    assert!(reply.stderr.is_empty());
+}
+
+#[test]
+fn exec_with_input_returns_status_when_command_exits_early() {
+    let fixture = Fixture::new();
+    let device = fixture.device(1);
+    let session = fixture.connect(&device).expect("connected");
+    let data = vec![b'x'; 3 * 1024 * 1024];
+    let start = Instant::now();
+    let reply = session
+        .exec_with_input(
+            "exit 3",
+            &data,
+            &Limits {
+                timeout: Duration::from_secs(5),
+                cancelled: &|| false,
+            },
+        )
+        .expect("early exit must not time out");
+    assert_eq!(reply.exit, Exit::Status(3));
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "took {:?}, expected fast exit",
+        start.elapsed()
     );
 }

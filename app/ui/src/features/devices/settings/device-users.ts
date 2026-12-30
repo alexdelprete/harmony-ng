@@ -64,6 +64,11 @@ export function usageLines(users: readonly DeviceUser[]): UsageLine[] {
           text: t('device_users.slot', { slot: user.slot ?? '', keys: keys(user) }),
           href: `#/settings/remotes/${user.slot ?? ''}/buttons`,
         };
+      case 'sequence':
+        return {
+          text: t('device_users.sequence', { name: user.name || user.id }),
+          href: '#/sequences',
+        };
       default:
         return {
           text: t('device_users.bt_remote', { keys: keys(user) }),

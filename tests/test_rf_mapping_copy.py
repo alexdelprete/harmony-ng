@@ -4,8 +4,8 @@ POST /api/rf-mapping-copy (docs/API.md): copy one slot's button mappings, its re
 both, to another slot.
 - copyMappings (default on) copies the map; to a slot without a screen (targetHasScreen false, or
   left out and hub_rf's status gives the slot has_screen false) the screen-only parts go:
-  screen_buttons, favourites and their switches, the navigation keys, the gesture keys, the activity icons and the
-  device pages
+  screen_buttons, favourites and their switches, the navigation keys, the gesture keys, the activity icons, the
+  presses that open an app and the device pages
 - copySettings copies remote_slot<from>_config.json with the target's slot number; a screenless
   target takes no settings: settings alone to it are refused (400), nothing written, no pending push
 - a source without stored settings (an empty slot, a Companion) copies none: copiedSettings false
@@ -63,8 +63,20 @@ MAP = {
             "startPage": "favorites",
             "startApp": "roon",
             "navKeys": {"up": "RockerUp", "select": "Ha1"},
+            "Red": {"type": "open_app", "action": "open_app", "app": "roon", "confirm": True},
+            "Green": {"type": "open_app", "action": "open_app", "app": "roon", "confirm": True, "longPressMs": 700,
+                      "longPress": {"type": "help", "action": "help"},
+                      "doublePress": {"type": "open_app", "app": "weather"}, "doublePressMs": 300},
+            "Blue": {"type": "help", "action": "help", "longPress": {"action": "open_app", "app": "weather"},
+                     "longPressMs": 700},
+            "Info": {"longPress": {"action": "open_app", "app": "weather"}, "longPressMs": 700},
+            "Yellow": {"type": "open_app", "action": "open_app", "app": "roon", "deviceId": "1", "command": "Mute",
+                       "commandId": "7"},
+            "Play": {"deviceId": "1", "command": "Play", "longPress": {"action": "open_app", "app": "weather"},
+                     "longPressMs": 700},
         }
     },
+    "layers": {"10": {"Red": {"action": "open_app", "app": "roon"}, "Info": {"action": "help"}}},
     "devices": {"1": {"Play": {"type": "command", "action": "device_cmd", "deviceId": "1", "command": "Play"}}},
 }
 SETTINGS = {"brightness": 4, "fontSize": "large", "numpadEnabled": False, "slot": 1}
@@ -115,6 +127,15 @@ def main():
               and body.get("sanitizedForScreenless"), "both to a screenless remote: the map only", str(body))
         check("VolumeUp" in a and not any(k in a for k in ("screen_buttons", "favorites", "favoritesEnabled", "numpadFirst", "startPage", "startApp", "Tap", "navKeys"))
               and "devices" not in (m2 or {}), "its screen-only parts removed, the hard keys kept", str(m2))
+        help_key = {"type": "help", "action": "help"}
+        check("Red" not in a and "Info" not in a, "a key that only opened apps is gone, the fallback's shows", str(a))
+        check(a.get("Green") == {"longPress": help_key, "longPressMs": 700}, "another press of such a key stays",
+              str(a.get("Green")))
+        check("Yellow" not in a, "so is one with the command it had before", str(a.get("Yellow")))
+        check(a.get("Play") == {"deviceId": "1", "command": "Play"}, "a command without an action stays", str(a.get("Play")))
+        check(a.get("Blue") == help_key, "a long press that opened an app goes, its key stays", str(a.get("Blue")))
+        check((m2 or {}).get("layers") == {"10": {"Info": {"action": "help"}}}, "the same in a key layer",
+              str((m2 or {}).get("layers")))
         check(c2 is None, "no settings written for a screenless remote")
 
         reset(hub)

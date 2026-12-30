@@ -341,7 +341,9 @@ void fb_draw_text(int x, int y, const char *text, uint16_t fg, uint16_t bg, int 
 
 static int advance(uint32_t cp, const font_aa_t *font) {
     if (cp == 0x85 || cp == 0x2028 || cp == 0x2029 || cp == '\n' || cp == '\r') cp = ' ';
-    return text_control(cp) ? 0 : text_glyph(cp, &font)->adv;
+    text_accented_t a;
+    if (text_control(cp)) return 0;
+    return text_accented(cp, font, &a) ? a.letter->adv : text_glyph(cp, &font)->adv;
 }
 
 int fb_text_width_aa(const char *text, const font_aa_t *font) {
@@ -433,49 +435,62 @@ int fb_split_text(char *first, char *second, size_t size, const char *text,
     return 2;
 }
 
+/* The glyph with its left edge at x and its first drawn row at y */
+static void draw_glyph(int x, int y, const glyph_aa_t *g, const font_aa_t *font, uint16_t fg_color,
+                       int skip, bool mirror) {
+    const uint8_t *src = &font->alpha_data[g->offset];
+    for (int r = skip; r < g->h; r++) {
+        int py = y + r - skip;
+        if (py < g_clip_y0 || py >= g_clip_y1) continue;
+        for (int col = 0; col < g->w; col++) {
+            int px = x + col;
+            if (px < 0 || px >= FB_WIDTH) continue;
+            uint8_t alpha = src[r * g->w + (mirror ? g->w - 1 - col : col)];
+            if (alpha == 0) continue;
+            if (alpha == 255) {
+                g_backbuffer[py * FB_WIDTH + px] = fg_color;
+            } else {
+                uint16_t bg = g_backbuffer[py * FB_WIDTH + px];
+                uint8_t bg_r = ((bg >> 11) & 0x1F) << 3;
+                uint8_t bg_g = ((bg >> 5) & 0x3F) << 2;
+                uint8_t bg_b = (bg & 0x1F) << 3;
+
+                uint8_t fg_r = ((fg_color >> 11) & 0x1F) << 3;
+                uint8_t fg_g = ((fg_color >> 5) & 0x3F) << 2;
+                uint8_t fg_b = (fg_color & 0x1F) << 3;
+
+                uint8_t out_r = (fg_r * alpha + bg_r * (255 - alpha)) >> 8;
+                uint8_t out_g = (fg_g * alpha + bg_g * (255 - alpha)) >> 8;
+                uint8_t out_b = (fg_b * alpha + bg_b * (255 - alpha)) >> 8;
+
+                g_backbuffer[py * FB_WIDTH + px] = ((out_r >> 3) << 11) | ((out_g >> 2) << 5) | (out_b >> 3);
+            }
+        }
+    }
+}
+
 void fb_draw_text_aa(int x, int y, const char *text, uint16_t fg_color, const font_aa_t *font) {
     if (!text || !font) return;
     int pen_x = x;
-    int pen_y = y;
     uint32_t visual[FB_TEXT_MAX];
-    size_t n=fb_text_visual(text,visual,FB_TEXT_MAX);
-    for (size_t i=0;i<n;i++) {
+    size_t n = fb_text_visual(text, visual, FB_TEXT_MAX);
+    for (size_t i = 0; i < n; i++) {
         if (text_control(visual[i])) continue;
-        const font_aa_t *selected_font=font;
-        const glyph_aa_t *g=text_glyph(visual[i],&selected_font);
-        if (g->w > 0 && g->h > 0) {
-            const uint8_t *src = &selected_font->alpha_data[g->offset];
-            int dst_x = pen_x + g->ox;
-            int dst_y = pen_y + g->oy;
-            for (int r = 0; r < g->h; r++) {
-                int py = dst_y + r;
-                if (py < g_clip_y0 || py >= g_clip_y1) continue;
-                for (int col = 0; col < g->w; col++) {
-                    int px = dst_x + col;
-                    if (px < 0 || px >= FB_WIDTH) continue;
-                    uint8_t alpha = src[r * g->w + col];
-                    if (alpha == 0) continue;
-                    if (alpha == 255) {
-                        g_backbuffer[py * FB_WIDTH + px] = fg_color;
-                    } else {
-                        uint16_t bg = g_backbuffer[py * FB_WIDTH + px];
-                        uint8_t bg_r = ((bg >> 11) & 0x1F) << 3;
-                        uint8_t bg_g = ((bg >> 5) & 0x3F) << 2;
-                        uint8_t bg_b = (bg & 0x1F) << 3;
-
-                        uint8_t fg_r = ((fg_color >> 11) & 0x1F) << 3;
-                        uint8_t fg_g = ((fg_color >> 5) & 0x3F) << 2;
-                        uint8_t fg_b = (fg_color & 0x1F) << 3;
-
-                        uint8_t out_r = (fg_r * alpha + bg_r * (255 - alpha)) >> 8;
-                        uint8_t out_g = (fg_g * alpha + bg_g * (255 - alpha)) >> 8;
-                        uint8_t out_b = (fg_b * alpha + bg_b * (255 - alpha)) >> 8;
-
-                        g_backbuffer[py * FB_WIDTH + px] = ((out_r >> 3) << 11) | ((out_g >> 2) << 5) | (out_b >> 3);
-                    }
-                }
-            }
+        text_accented_t a;
+        if (text_accented(visual[i], font, &a)) {
+            int left = pen_x + a.letter->ox, top = y + a.letter->oy + a.skip;
+            draw_glyph(left, top, a.letter, font, fg_color, a.skip, false);
+            int gap = a.marks == 2 ? TEXT_DOTS_GAP : 0;
+            int mark_x = left + (a.letter->w - a.marks * a.mark->w - gap) / 2;
+            int mark_y = top - 1 - a.mark->h;
+            for (int m = 0; m < a.marks; m++)
+                draw_glyph(mark_x + m * (a.mark->w + gap), mark_y, a.mark, font, fg_color, 0, a.mirror);
+            pen_x += a.letter->adv;
+            continue;
         }
+        const font_aa_t *selected_font = font;
+        const glyph_aa_t *g = text_glyph(visual[i], &selected_font);
+        draw_glyph(pen_x + g->ox, y + g->oy, g, selected_font, fg_color, 0, false);
         pen_x += g->adv;
     }
 }

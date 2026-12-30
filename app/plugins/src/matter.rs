@@ -197,9 +197,6 @@ mod tests {
 
     #[test]
     fn the_commands_name_the_bridges_files() {
-        assert!(crate::built_in()
-            .iter()
-            .any(|o| o.id == MATTER_ID && o.pairing == Some(crate::Pairing::Matter)));
         assert!(PAIRING_COMMAND.starts_with(ready!()));
         assert!(HOMES_COMMAND.starts_with(ready!()));
         assert!(PAIRING_COMMAND.contains(

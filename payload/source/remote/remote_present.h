@@ -8,19 +8,20 @@
 extern "C" {
 #endif
 
-/* Showing frames on /dev/fb0 by page flipping, and the frame timing log.
+/* Showing frames on /dev/fb0, and the frame timing log. Every remote copies them today; page flipping
+ * is for a kernel where a pan works (see remote_present.c).
  * Remote only: the host renderer stubs these in tools/remote_render/host_platform.c. */
 
-/* Finds how many framebuffer pages can be flipped between, and shows page 0 */
+/* Shows page 0, and finds how many framebuffer pages can be flipped between (none on 6.18) */
 void fb_present_init(void);
-/* Shows a frame: copies it into a hidden page and pans the display to it. With wait_vsync
- * set, it pans at a refresh at least 25 ms after the last such frame, so animation runs at
- * 36 frames per second. When copying instead, pace the copy at the same rate.
+/* Shows a frame: copies it into the page on the screen, or, when flipping, into a hidden page and
+ * pans the display to it. With wait_vsync set, it does so at a refresh at least 25 ms after the
+ * last such frame, so animation runs at up to 36 frames per second.
  * Returns whether the frame was shown by page flipping. */
 bool fb_present(const uint16_t *frame, bool wait_vsync);
 
 /* Shows one rectangle of a frame: copies it into the page the display shows (every page when
- * copying), with no other pixel touched and no pacing. For a small change such as the send
+ * that page is not known), with no other pixel touched and no pacing. For a small change such as the send
  * indicator in the status bar, where a whole frame would cost a 150 KB copy. */
 void fb_present_rect(const uint16_t *frame, int x, int y, int w, int h);
 

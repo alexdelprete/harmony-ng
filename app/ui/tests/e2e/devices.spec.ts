@@ -336,7 +336,7 @@ for (const layout of layouts) {
       await editor.getByLabel('Infrared code').fill('G:NEC1:(4)()():3');
       await editor.getByRole('button', { name: 'Test' }).click();
       await expect(editor.getByRole('status')).toHaveText('Code sent.');
-      await editor.getByLabel('Emitter port').selectOption({ label: 'Blaster 1' });
+      await editor.getByLabel('IR blasters').selectOption({ label: 'Blaster 1' });
       await editor.getByRole('radio', { name: /Fire once/ }).check();
       await editor.getByRole('button', { name: 'Save' }).click();
       await expect(editor).toBeHidden();

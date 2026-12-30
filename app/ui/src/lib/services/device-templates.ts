@@ -6,7 +6,7 @@ import type { DeviceCommand, PluginDeviceDefinition } from './types';
 
 /**
  * Curated device templates (harmony-ng-plugins `devices/`, format in its README.md), as the legacy
- * UI reads them (android-app/src/device_templates.js): the index and the templates come from
+ * UI reads them: the index and the templates come from
  * GitHub through jsDelivr, else raw.githubusercontent, only once the user opens the list. Template
  * text is untrusted: the screens show it as text, and the Hub checks the device it becomes.
  */

@@ -140,18 +140,21 @@ def main():
         check(st == 200 and "application/json" in head, "POST / answers 200 JSON", head.splitlines()[0] if head else "")
         d = prov.get("data", {})
         check(prov.get("id") == 1 and prov.get("code") == 200 and prov.get("msg") == "OK", "id echoed, code 200 as a number", str(prov)[:120])
-        check(d.get("activeRemoteId") == str(REMOTE_ID), "activeRemoteId from the stock provisioning file", str(d.get("activeRemoteId")))
+        check(d.get("activeRemoteId") == REMOTE_ID and isinstance(d.get("activeRemoteId"), int) and not isinstance(d.get("activeRemoteId"), bool),
+              "activeRemoteId integer from the stock provisioning file", repr(d.get("activeRemoteId")))
         check(d.get("discoveryServer", "").startswith("https://svcs.myharmony.com/"), "discoveryServer host svcs.myharmony.com", d.get("discoveryServer"))
         check(d.get("hubName") == "Test Hub" and d.get("accountId") == "0" and d.get("email") == "" and "ethernetStatus" not in d,
               "hubName, accountId, email, no ethernetStatus", str(d))
         check(d.get("hubSwVersion") == hub.http_get("/api/status")[1].get("version"), "hubSwVersion = version")
         st2, _, prov2 = provision(hub, key="id")
-        check(st2 == 200 and prov2.get("data", {}).get("activeRemoteId") == str(REMOTE_ID), "second POST with a plain id key")
+        check(st2 == 200 and prov2.get("data", {}).get("activeRemoteId") == REMOTE_ID and type(prov2.get("data", {}).get("activeRemoteId")) is int,
+              "second POST with a plain id key")
         st, head, xml = http_get("/description")
         check(st == 200 and "text/xml" in head, "GET /description 200 xml", head.splitlines()[0] if head else "")
-        check("<deviceType>urn:myharmony-com:device:harmony:1</deviceType>" in xml and "<manufacturer>Logitech</manufacturer>" in xml
+        check("<URLBase>http://127.0.0.1:%d/</URLBase>" % LEGACY_PORT in xml
+              and "<deviceType>urn:myharmony-com:device:harmony:1</deviceType>" in xml and "<manufacturer>Logitech</manufacturer>" in xml
               and "<friendlyName>Test Hub</friendlyName>" in xml and "<modelName>Harmony Hub</modelName>" in xml
-              and "<UDN>uuid:" in xml and "<serialNumber>" in xml, "description fields", xml[:200])
+              and "<UDN>uuid:" in xml and "<serialNumber>" in xml, "description fields", xml[:250])
         st, _, _ = http_get("/other")
         check(st == 404, "GET /other is 404", str(st))
         st, _, _ = http_get("/api/status")
@@ -163,7 +166,8 @@ def main():
         check(first is not None, "digest notify right after the upgrade")
         dg = (first or {}).get("data", {})
         check(isinstance(dg.get("configVersion"), int) and dg.get("syncStatus") == 0 and dg.get("activityId") == "-1"
-              and dg.get("activityStatus") == 0 and dg.get("runningActivityList") == "" and isinstance(dg.get("hubSwVersion"), str),
+              and dg.get("activityStatus") == 0 and dg.get("runningActivityList") == "" and dg.get("updates") == []
+              and isinstance(dg.get("hubSwVersion"), str),
               "digest fields", str(dg)[:200])
         cfg_version = dg.get("configVersion")
         ws.ping(b"abcd")
@@ -377,8 +381,8 @@ def main():
     with HubHarness(port=PORT, args=["--legacy-port", str(LEGACY_PORT), "--ssdp-port", "0"], log_path=log_path,
                     extra_config_files={"settings.json": settings(True), "devices.json": devs, "activities.json": acts}) as hub:
         st, _, prov = provision(hub)
-        rid_derived = prov.get("data", {}).get("activeRemoteId", "")
-        check(rid_derived.isdigit() and 0 < int(rid_derived) < 2 ** 31, "activeRemoteId derived from hub_id without the stock file", rid_derived)
+        rid_derived = prov.get("data", {}).get("activeRemoteId")
+        check(type(rid_derived) is int and 0 < rid_derived < 2 ** 31, "activeRemoteId integer derived from hub_id without the stock file", repr(rid_derived))
         ws = legacy_ws(rid_derived)
         recv_until(ws, lambda m: m.get("type") == "connect.stateDigest?notify", WAIT)
         rid = hbus(ws, "vnd.logitech.harmony/vnd.logitech.harmony.engine?config", remote_id=rid_derived)

@@ -207,7 +207,7 @@ test.describe('Hub page', () => {
     const name = page.getByRole('textbox', { name: 'Hub name' });
     await expect(name).toHaveValue('Test Hub');
     hub.sockets[0]!.send(pendingPushEvent(1));
-    const push = page.getByRole('button', { name: 'Push to remote' });
+    const push = page.getByRole('button', { name: 'Send to remote' });
     await expect(push).toBeVisible();
 
     await name.fill('Living room');

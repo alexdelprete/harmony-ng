@@ -1,3 +1,4 @@
+import { compareVersions } from './plugins';
 import type { RfBattery, RfLink, RfOtaState, RfSlot, RfStatus } from './types';
 
 /**
@@ -155,6 +156,21 @@ export function mayRunHubBuild(slot: RfSlot, hubVersion: string | undefined): bo
 /** The version an RF update gives a remote: the first three fields of the Hub's. */
 export function hubRelease(hubVersion: string | undefined): string {
   return (hubVersion ?? '').trim().replace(/^v/, '').split('.').slice(0, 3).join('.');
+}
+
+/**
+ * A touchscreen remote with newer software than the Hub (updated over USB, or used with another
+ * Hub before). The Hub offers it nothing, yet drops the frames it does not know
+ * (docs/HARMONY_RF_PROTOCOL.md 5.4): the user has to update the Hub.
+ */
+export function newerThanHub(slot: RfSlot, hubVersion: string | undefined): boolean {
+  const hub = hubRelease(hubVersion);
+  return (
+    hub !== '' &&
+    slotKind(slot) === 'screen' &&
+    updateOffer(slot) === 'none' &&
+    compareVersions(slot.sw_version ?? '', hub) > 0
+  );
 }
 
 /** The remotes waiting for a settings push: null for none, 0 for every remote, else a slot. */

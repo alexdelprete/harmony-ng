@@ -82,6 +82,10 @@ enum FastbootCommand {
         name: String,
     },
 
+    /// Give the password of a Hub on the network (hub_util fastboot-password), read as one line
+    /// from standard input. It holds for this computer until the Hub leaves fastboot.
+    Auth,
+
     /// Run a U-Boot command line (oem run:); its output shows on the serial console only.
     OemRun {
         /// The command line, such as `setenv bootargs console=ttyATH0,115200`.
@@ -376,6 +380,18 @@ fn run_fastboot(udp: Option<&str>, command: &FastbootCommand, json: bool) -> Res
             let line = format!("getvar:{name}");
             let reply = fb.command(&line, fastboot::COMMAND_TIMEOUT)?;
             Outcome::new(line, reply, None, started)
+        }
+        FastbootCommand::Auth => {
+            let mut password = String::new();
+            std::io::stdin()
+                .read_line(&mut password)
+                .map_err(Error::Io)?;
+            fb.auth(password.trim_end_matches(['\r', '\n']))?;
+            let reply = Reply {
+                message: String::new(),
+                info: Vec::new(),
+            };
+            Outcome::new("oem auth", reply, None, started)
         }
         FastbootCommand::OemRun { command } => {
             let line = command.join(" ");

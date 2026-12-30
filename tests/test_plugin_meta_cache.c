@@ -26,12 +26,20 @@ static void plugin(const char *id, const char *manifest) {
 
 int main(void) {
     assert(system("rm -rf '" HARMONY_PLUGIN_ROOT "' '" HARMONY_PLUGINS_RUN_DIR "' && mkdir -p '" HARMONY_PLUGINS_DIR "'") == 0);
-    plugin("od-a", "{\"id\": \"od-a\", \"version\": \"1\", \"entrypoint\": \"bin/drv\", \"on_demand\": true}\n");
-    plugin("od-b", "{\"id\": \"od-b\", \"version\": \"1\", \"entrypoint\": \"bin/drv\", \"on_demand\": true}\n");
-    plugin("od-c", "{\"id\": \"od-c\", \"version\": \"1\", \"entrypoint\": \"bin/drv\", \"on_demand\": true}\n");
+    plugin("od-a", "{\"id\": \"od-a\", \"version\": \"1\", \"entrypoint\": \"bin/drv\", \"on_demand\": true, \"device_definition\": {\"default_commands\": [{\"name\": \"L\", \"kind\": \"slider\"}]}}\n");
+    plugin("od-b", "{\"id\": \"od-b\", \"version\": \"1\", \"entrypoint\": \"bin/drv\", \"on_demand\": true, \"device_definition\": {\"default_commands\": [{\"name\": \"L\", \"kind\": \"slider\"}]}}\n");
+    plugin("od-c", "{\"id\": \"od-c\", \"version\": \"1\", \"entrypoint\": \"bin/drv\", \"on_demand\": true, \"device_definition\": {\"default_commands\": [{\"name\": \"L\", \"kind\": \"slider\"}]}}\n");
     plugin_mgr_init();
     assert(plugin_mgr_is_on_demand("od-a") && plugin_mgr_is_on_demand("od-b") && plugin_mgr_is_on_demand("od-c"));
     assert(!plugin_mgr_is_on_demand("od-none"));
+    /* the sliders of each too, also of the one without room in the cache */
+    cmd_control_value_t taken;
+    cJSON *half = cJSON_CreateNumber(50);
+    assert(plugin_mgr_control_value("od-a", "PLUGIN:od-a:L", half, 0, &taken) == CMD_VALUE_OK && taken.number == 50);
+    assert(plugin_mgr_control_value("od-b", "PLUGIN:od-b:L", half, 0, &taken) == CMD_VALUE_OK);
+    assert(plugin_mgr_control_value("od-c", "PLUGIN:od-c:L", half, 0, &taken) == CMD_VALUE_OK);
+    assert(plugin_mgr_control_value("od-none", "PLUGIN:od-none:L", half, 0, &taken) == CMD_VALUE_NOT_INSTALLED);
+    cJSON_Delete(half);
     plugin_mgr_shutdown();
     assert(system("rm -rf '" HARMONY_PLUGIN_ROOT "' '" HARMONY_PLUGINS_RUN_DIR "'") == 0);
     printf("test_plugin_meta_cache: OK\n");

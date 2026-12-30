@@ -11,8 +11,14 @@ extern volatile sig_atomic_t g_wake_requested;
 extern char g_timezone_str[64];
 
 void set_backlight_level(int level);
+int btn_backlight_raw(int level);
+void update_btn_backlight(bool screen_on);
 bool is_remote_docked(void);
 bool remote_gyro_wake_allowed(void);
+/* A motion event read at now_boot_ms (get_boot_ms()) wakes the screen: not in the first 2 s after a
+ * blank, where the event is the remote being put down, not picked up */
+#define REMOTE_MOTION_SETTLE_MS 2000
+bool remote_motion_wakes_screen(uint64_t now_boot_ms);
 /* The power source read now (cradle, a computer's USB port or a wall charger), for the reboot
  * decision: is_remote_docked() also counts the debounced charging flag, which stays set for
  * seconds after the remote leaves the cradle, and a reboot on battery switches the remote off */

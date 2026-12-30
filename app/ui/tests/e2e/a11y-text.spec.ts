@@ -35,6 +35,7 @@ const screens = [
   '/settings/backup',
   '/settings/users',
   '/settings/system',
+  '/settings/icons',
 ];
 
 /**

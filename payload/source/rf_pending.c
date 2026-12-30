@@ -1,9 +1,11 @@
 #define _GNU_SOURCE
 #include "rf_pending.h"
 #include "rf_keymap.h"
+#include "rf_plugin_controls.h"
 #include "rf_state.h"
 #include "atomic_file.h"
 #include "cJSON.h"
+#include "cmd_control.h"
 #include "utf8_cut.h"
 
 #include <pthread.h>
@@ -14,16 +16,19 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "harmony_limits.h"
 #define FLAG_FILE "/data/harmony/rf_sync_pending.flag"
 #define DETAILS_FILE "/data/harmony/rf_sync_pending_details.json"
 #define PUSHED_FILE "/data/harmony/rf_pushed.json"
 #define PUSHED_FORMAT 1 /* raise it when a hash is made another way: the old file is then not used */
-#define CONFIG_MAX_BYTES 1000000 /* as config_push_once() */
+#define CONFIG_MAX_BYTES ((long)harmony_effective_config_max()) /* as config_push_once() */
 #define NAME_MAX_BYTES 64
 
 /* A snapshot, also the format of PUSHED_FILE:
- * {"format":1, "devices":{"<id>":{"name","hash","ha"}}, "activities":{"<id>":{"name","hash"}},
+ * {"format":1, "devices":{"<id>":{"name","hash","ha","controls"}}, "activities":{"<id>":{"name","hash"}},
  *  "slots":{"<n>":{"buttons":"<hash>","settings":{"brightness":"2",...}}}}
+ * "controls" is a second hash, of a plugin device with sliders or selects: with their fields, which are
+ * in the plugin's manifest. Only a remote that draws them (RF_CAP_PLUGIN_CONTROLS) needs a push for those.
  * In PUSHED_FILE a part no push has delivered yet is missing. */
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER; /* the four below; held for no big file */
 static cJSON *s_pushed;       /* what the remotes have */
@@ -39,6 +44,7 @@ static cJSON *s_now;          /* the files as they are, each read again when it 
 #define FILES_COUNT (2 + 2 * MAX_PAIRED_REMOTES)
 typedef struct {
     struct { int64_t ino, size, sec, nsec; } f[FILES_COUNT]; /* no padding: compared as bytes */
+    int64_t manifests; /* rf_devices_manifest_changes() */
 } files_id_t;
 static files_id_t s_now_id;
 
@@ -47,7 +53,7 @@ static files_id_t s_now_id;
 static const struct { const char *key, *def; } k_settings[] = {
     { "brightness", "2" }, { "timeout", "10" }, { "touchEnabled", "1" }, { "touchSensitivity", "2" },
     { "gyroEnabled", "1" }, { "navToggleKey", "139" }, { "navToggleMode", "1" }, { "confirmActivity", "1" },
-    { "btnBacklight", "2" }, { "nightStart", "22" }, { "nightEnd", "7" }, { "usbEth", "0" },
+    { "btnBacklight", "2" }, { "btnBacklightLevel", "5" }, { "nightStart", "22" }, { "nightEnd", "7" }, { "usbEth", "0" },
     { "noScreen", "0" }, { "capButtonsEnabled", "1" }, { "powerDebug", "0" }, { "language", "en" },
     { "theme", "" }, { "layout", "" }, { "fontSize", "normal" }, { "numpadEnabled", "1" },
     { "keyAckEnabled", "0" },
@@ -105,6 +111,29 @@ static uint64_t hash_json(const cJSON *j, const char *const *skip) {
     return h;
 }
 
+/* The device without the fields of its plugin's sliders and selects: rf_get_devices_cache() adds them,
+ * devices.json does not have them. The same hash as hash_json() of the device in the file, so an update
+ * of the Hub or of the plugin is no change for a remote that shows plain buttons. */
+static uint64_t hash_device(const cJSON *dev) {
+    if (!rf_plugin_has_controls(dev)) return hash_json(dev, k_hub_only);
+    const char *control_fields[16] = { NULL };
+    for (size_t f = 0; f + 1 < sizeof(control_fields) / sizeof(control_fields[0]); f++)
+        control_fields[f] = cmd_control_field_name(f);
+    cJSON *plain = cJSON_CreateObject(); /* the members only, no copies: a command can be big */
+    const cJSON *it = NULL;
+    cJSON_ArrayForEach(it, dev) {
+        if (strcmp(it->string, "commands") != 0) cJSON_AddItemReferenceToObject(plain, it->string, (cJSON *)it);
+    }
+    uint64_t h = hash_json(plain, k_hub_only);
+    cJSON_Delete(plain);
+    uint64_t commands = hash_text("[");
+    cJSON_ArrayForEach(it, get(dev, "commands")) {
+        uint64_t v = hash_json(it, rf_plugin_is_control(dev, it) ? control_fields : NULL);
+        commands = hash_bytes(commands, &v, sizeof(v));
+    }
+    return h + hash_bytes(hash_text("commands"), &commands, sizeof(commands));
+}
+
 static void add_hash(cJSON *to, const char *key, uint64_t h) {
     char hex[17];
     snprintf(hex, sizeof(hex), "%016llx", (unsigned long long)h);
@@ -133,6 +162,7 @@ static files_id_t files_id(void) {
         id.f[i].sec = st.st_mtim.tv_sec;
         id.f[i].nsec = st.st_mtim.tv_nsec;
     }
+    id.manifests = rf_devices_manifest_changes();
     return id;
 }
 
@@ -174,7 +204,8 @@ static void set_things(cJSON *snap, int file, const char *group, const cJSON *ro
         char cut[NAME_MAX_BYTES + 1];
         utf8_copy(cut, sizeof(cut), name);
         cJSON_AddStringToObject(e, "name", cut);
-        add_hash(e, "hash", hash_json(it, file == 0 ? k_hub_only : NULL));
+        add_hash(e, "hash", file == 0 ? hash_device(it) : hash_json(it, NULL));
+        if (file == 0 && rf_plugin_has_controls(it)) add_hash(e, "controls", hash_json(get(it, "commands"), NULL));
         if (ha) cJSON_AddBoolToObject(e, "ha", 1);
     }
 }
@@ -250,6 +281,7 @@ static const cJSON *files_now(void) {
     }
     bool changed[FILES_COUNT];
     for (int i = 0; i < FILES_COUNT; i++) changed[i] = all || memcmp(&id.f[i], &s_now_id.f[i], sizeof(id.f[i])) != 0;
+    changed[0] = changed[0] || id.manifests != s_now_id.manifests;
     s_now_id = id;
     if ((changed[0] && !read_devices(s_now, id.f[0].size)) || (changed[1] && !read_activities(s_now))) {
         cJSON_Delete(s_now);
@@ -319,13 +351,20 @@ static cJSON *add_change(cJSON *list, const char *kind, const char *action) {
     return c;
 }
 
-static void diff_things(cJSON *list, const cJSON *had, const cJSON *now, bool ha, const char *kind) {
+/* controls: also what only a remote with RF_CAP_PLUGIN_CONTROLS shows */
+static bool same_thing(const cJSON *a, const cJSON *b, bool controls) {
+    if (!cJSON_Compare(get(a, "hash"), get(b, "hash"), 1)) return false;
+    const cJSON *of_a = get(a, "controls"), *of_b = get(b, "controls");
+    return !controls || (!of_a && !of_b) || cJSON_Compare(of_a, of_b, 1);
+}
+
+static void diff_things(cJSON *list, const cJSON *had, const cJSON *now, bool ha, bool controls, const char *kind) {
     for (int pass = 0; pass < 2; pass++) { /* what is there now, then what is gone */
         const cJSON *it = NULL, *group = pass ? had : now, *against = pass ? now : had;
         cJSON_ArrayForEach(it, group) {
             const cJSON *other = get(against, it->string);
             if (cJSON_IsTrue(get(it, "ha")) != ha || (pass && other)) continue;
-            if (other && cJSON_Compare(get(it, "hash"), get(other, "hash"), 1)) continue;
+            if (other && same_thing(it, other, controls)) continue;
             cJSON *c = add_change(list, kind, pass ? "removed" : other ? "changed" : "added");
             cJSON_AddStringToObject(c, "id", it->string);
             copy_member(c, it, "name");
@@ -356,22 +395,23 @@ static void diff_slot(cJSON *list, int slot, const cJSON *had, const cJSON *now)
  * many); NULL while that is not known. now: files_now(). */
 static cJSON *diff_pushed(const cJSON *now) {
     if (!now || !get(s_pushed, "devices")) return NULL;
-    bool any = false, any_ha = false;
+    bool any = false, any_ha = false, any_controls = false;
     for (int slot = 1; slot <= MAX_PAIRED_REMOTES; slot++) {
         if (!takes_push(slot)) continue;
         any = true;
         if (g_remote_versions[slot - 1].caps & RF_CAP_HA_DEVICES) any_ha = true;
+        if (g_remote_versions[slot - 1].caps & RF_CAP_PLUGIN_CONTROLS) any_controls = true;
     }
     cJSON *list = cJSON_CreateArray();
     if (!any) return list;
-    diff_things(list, get(s_pushed, "devices"), get(now, "devices"), false, "device");
-    diff_things(list, get(s_pushed, "activities"), get(now, "activities"), false, "activity");
+    diff_things(list, get(s_pushed, "devices"), get(now, "devices"), false, any_controls, "device");
+    diff_things(list, get(s_pushed, "activities"), get(now, "activities"), false, false, "activity");
     for (int slot = 1; slot <= MAX_PAIRED_REMOTES; slot++) {
         char key[4];
         snprintf(key, sizeof(key), "%d", slot);
         if (takes_push(slot)) diff_slot(list, slot, get(get(s_pushed, "slots"), key), get(get(now, "slots"), key));
     }
-    if (any_ha) diff_things(list, get(s_pushed, "devices"), get(now, "devices"), true, "ha_device");
+    if (any_ha) diff_things(list, get(s_pushed, "devices"), get(now, "devices"), true, false, "ha_device");
     return list;
 }
 
@@ -409,6 +449,18 @@ static void write_notice(const cJSON *left) {
     snprintf(ts, sizeof(ts), "%ld\n", (long)time(NULL));
     if (atomic_file_write_str(DETAILS_FILE, details) != 0 || atomic_file_write_str(FLAG_FILE, ts) != 0)
         fprintf(stderr, "[-] Could not keep the notice of a pending push (flash full?)\n");
+}
+
+/* FLAG_FILE as rf_pending_manifest_changed() left it, st_ino 0 for none: when the manifest is again
+ * as the remotes have it, only this notice goes, not one another writer put there on purpose
+ * (docs/API.md 7.1). Each write makes a new file. Under s_files_lock. */
+static struct stat s_manifest_notice;
+
+static bool notice_is_of_manifest(void) {
+    struct stat now;
+    return s_manifest_notice.st_ino && stat(FLAG_FILE, &now) == 0 && now.st_ino == s_manifest_notice.st_ino &&
+           now.st_mtim.tv_sec == s_manifest_notice.st_mtim.tv_sec &&
+           now.st_mtim.tv_nsec == s_manifest_notice.st_mtim.tv_nsec;
 }
 
 /* A writer saves its file first and its notice after. So when no file changed between the
@@ -506,6 +558,26 @@ void rf_pending_settle(void) {
     pthread_mutex_lock(&s_files_lock);
     settle();
     pthread_mutex_unlock(&s_files_lock);
+}
+
+void rf_pending_manifest_changed(void) {
+    pthread_mutex_lock(&s_files_lock);
+    cJSON *left = changes_left();
+    bool device_changed = false;
+    const cJSON *c = NULL;
+    cJSON_ArrayForEach(c, left) {
+        if (strcmp(cJSON_GetStringValue(get(c, "kind")), "device") == 0) device_changed = true;
+    }
+    bool of_manifest = notice_is_of_manifest();
+    if (device_changed) {
+        of_manifest = of_manifest || access(FLAG_FILE, F_OK) != 0;
+        write_notice(left);
+        if (!of_manifest || stat(FLAG_FILE, &s_manifest_notice) != 0) s_manifest_notice.st_ino = 0;
+    } else if (of_manifest) {
+        settle();
+    }
+    pthread_mutex_unlock(&s_files_lock);
+    cJSON_Delete(left);
 }
 
 int rf_pending_changes_json(char *out, size_t len, int *omitted) {

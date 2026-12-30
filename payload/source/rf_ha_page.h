@@ -1,4 +1,5 @@
-/* The page of a HomeAssistant device as a config push sends it to a remote
+/* The page of a HomeAssistant device, or of a plugin device with sliders or selects
+ * (rf_plugin_controls.h), as a config push sends it to a remote
  * (docs/HARMONY_RF_PROTOCOL.md 5.3): each command's kind, state field, label and options. The
  * push (rf_config_push.c) sends it; the values a remote sends and the states it gets (rf_ha.c)
  * read it again to know whether the remote still holds this page. */
@@ -13,13 +14,17 @@
 #define RF_HA_OPTIONS_MAX 16     /* options of a select (docs/API.md 12.2) */
 #define RF_HA_PAGE_ENTRIES_MAX 255 /* the commands a push sends of one device */
 
-/* What a push to one remote leaves out of RF_MSG_HA_TEXT to stay in RF_HA_TEXT_FRAMES_MAX */
+/* What a push to one remote leaves out of RF_MSG_HA_TEXT to stay in RF_HA_TEXT_FRAMES_MAX. The
+ * HomeAssistant devices are counted first: plugin devices get the room they leave. */
 typedef struct {
-    int with_label, with_area;
+    int with_label, with_area;        /* of the HomeAssistant devices */
+    int plugin_label;                 /* with_label of the plugin devices */
     int climate;                      /* the remote knows a thermostat (RF_CAP9_HA_CLIMATE) */
     int with_range;                   /* it gets each slider's RF_HA_TEXT_RANGE; without, those are not sendable */
-    int selects;                      /* the first selects, in the order of the push, keep their options */
-    int first_select[RF_MAX_DEVICES]; /* by index in the push's device list: the selects before the device's */
+    int plugin_range;                 /* with_range of the plugin devices */
+    bool has_page[RF_MAX_DEVICES];    /* by index in the push's device list: the others are sent as plain buttons */
+    int selects;                      /* the first selects, counted as above, keep their options */
+    int first_select[RF_MAX_DEVICES]; /* by index in the push's device list: the selects counted before the device's */
 } rf_ha_plan_t;
 
 /* One command of the page. All pointers are into the device, or the slot's map. */
@@ -34,19 +39,20 @@ typedef struct {
 typedef struct {
     const cJSON *dev;
     const char *dev_id;
+    bool is_ha;          /* a HomeAssistant device, else a plugin's */
     const cJSON *input;  /* the device's input select, NULL for none */
     const cJSON *item;   /* the next entry */
     int from_sbtns;
     int idx;             /* the index of the entry rf_ha_page_next() gave last */
-    int select;          /* selects seen in the push so far */
+    int select;          /* selects counted so far, from first_select on */
     const rf_ha_plan_t *plan;
 } rf_ha_iter_t;
 
 /* devs, ids: the push's device list (rf_push_devices()), the HomeAssistant ones from plain_count
- * on; order: the remote's order of the first lim positions; caps9: the remote's RF_CAP9_*. Call
+ * on; order: the remote's order of the first lim positions; caps, caps9: the remote's. Call
  * with g_map_lock held. */
 void rf_ha_plan_make(const cJSON *map, const cJSON *const *devs, char ids[][32], int plain_count,
-                     const uint8_t *order, int lim, uint8_t caps9, rf_ha_plan_t *plan);
+                     const uint8_t *order, int lim, uint32_t caps, uint8_t caps9, rf_ha_plan_t *plan);
 
 /* The entries of a device's page, in order; first_select: plan->first_select of the device. Call
  * with g_map_lock held; plan must outlive the iterator. */
@@ -70,7 +76,7 @@ int rf_ha_label_is_long(const char *label);
 
 /* The page a push to slot would send for the device now. Returns 1 with g_map_lock and the
  * device list's lock held until rf_ha_page_close(), 0 with neither when the remote does not get
- * the device. */
+ * the device, or gets it without a page. */
 typedef struct {
     rf_ha_plan_t plan;
     rf_ha_iter_t it;     /* begun */
@@ -82,6 +88,11 @@ void rf_ha_page_close(void);
 /* The range in kelvin of the device's white slider (docs/API.md 12.2, `range`), the warmest first;
  * 0, 0 for none. Takes the device list's lock. */
 void rf_ha_white_range(const char *dev_id, uint16_t kelvin[2]);
+/* Whether the device is there and is no HomeAssistant one: a page it has is a plugin's. Takes the
+ * device list's lock. */
+bool rf_ha_is_plugin_device(const char *dev_id);
+/* Whether a plugin reports the device's state ("stateSource"). Takes the device list's lock. */
+bool rf_ha_plugin_reports(const char *dev_id);
 /* Whether the device has a slider with a range and a step. Takes the device list's lock. */
 bool rf_ha_has_range(const char *dev_id);
 

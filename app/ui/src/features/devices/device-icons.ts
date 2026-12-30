@@ -4,7 +4,7 @@ import { storedIconName } from '../../lib/icons/icon-name.svelte';
 import { deviceIconPaths } from '../../lib/icons/item-icons';
 
 /**
- * The 23 icons of the legacy device wizard (`#newDeviceIcon` in android-app/index.html), stored
+ * The 23 icons of the legacy device wizard, stored
  * as these keys. Brand names are names, not translated. The full picker (`IconPicker`) shows them
  * first.
  */

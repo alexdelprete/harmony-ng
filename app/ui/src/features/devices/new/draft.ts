@@ -123,7 +123,7 @@ export function dropRemovedPlugins(draft: DeviceDraft, plugins: readonly Install
 }
 
 /**
- * The commands a new Bluetooth device starts with, as HID usages (android-app, the legacy
+ * The commands a new Bluetooth device starts with, as HID usages (the retired legacy
  * wizard): the keys every Bluetooth TV box and console answers.
  */
 export const BT_COMMANDS: readonly (readonly [string, string])[] = [

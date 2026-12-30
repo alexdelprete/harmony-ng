@@ -111,18 +111,26 @@ def switch_list(files: Iterable[tuple[str, str]]) -> str:
 
 
 def is_webui_page(rel: str) -> bool:
-    """rel (relative to the web root) is the legacy UI's page or the new app's (index.html*): each
+    """rel (relative to the web root) is the app's page or that of the old UI (index.html*): each
     names a bundle that must be on the Hub before it"""
     folder, _, name = rel.rpartition("/")
     return folder in ("", APP_WWW) and name.startswith("index.html")
 
 
+# The old web UI's files in the web root, which the app replaced
+OLD_UI_ROOT_FILES = ("index.html", "index.html.gz", "favicon.png", "favicon.png.gz")
+
+
 def obsolete_webui_assets(remote_paths: Iterable[str], local_rels: set[str]) -> list[str]:
     """The Hub's web UI assets (the files of assets/ and app/assets/, not their subfolders) that the
-    web UI being deployed, whose files relative to the web root are local_rels, no longer has"""
+    web UI being deployed, whose files relative to the web root are local_rels, no longer has; and
+    the old UI's root files, when the app is deployed without them"""
     folders = {f"{WWW_ROOT}/assets", f"{WWW_ROOT}/{APP_WWW}/assets"}
+    has_app = any(rel.startswith(f"{APP_WWW}/") for rel in local_rels)
+    root_files = {f"{WWW_ROOT}/{name}" for name in OLD_UI_ROOT_FILES} if has_app else set()
     return sorted(p for p in remote_paths
-                  if p.rpartition("/")[0] in folders and p[len(WWW_ROOT) + 1:] not in local_rels)
+                  if (p.rpartition("/")[0] in folders or p in root_files)
+                  and p[len(WWW_ROOT) + 1:] not in local_rels)
 
 
 def webui_moves_script(rels: list[str], obsolete: list[str]) -> str:
@@ -859,7 +867,7 @@ class HubDeployer:
         return next((p for p in (self.bin_dir / "busybox", base / "tools" / "bin" / "busybox") if p.is_file()), None)
 
     def purge_obsolete_assets(self) -> None:
-        """Remove the Hub's web UI assets, the legacy UI's and the new app's, that the build being
+        """Remove the Hub's web UI assets, under /assets/ and /app/assets/, that the build being
         deployed no longer has."""
         for assets in ("assets", f"{APP_WWW}/assets"):
             remote_assets_res = self.run_ssh(
@@ -872,28 +880,33 @@ class HubDeployer:
                     else:
                         print(f"    [-] Purging obsolete asset: {assets}/{r_file}")
                         self.run_ssh(f"rm -f '/cache/www/{assets}/{r_file}' 2>/dev/null || true")
+        if (self.www_dir / APP_WWW).is_dir():
+            for legacy_page in OLD_UI_ROOT_FILES:
+                if not (self.www_dir / legacy_page).is_file():
+                    if self.dry_run:
+                        print(f"    -> Would purge obsolete legacy file (if present): {legacy_page}")
+                    else:
+                        self.run_ssh(f"rm -f '/cache/www/{legacy_page}' 2>/dev/null || true")
 
     def build_web(self) -> bool:
-        """In the source repository, build the web UI into payload/www before anything on the Hub
-        changes: a failed build stops the deploy with the Hub as it was, its services running. The
-        new app (www/app) only warns when it fails: a web UI deployed without the app removes the
-        Hub's (deploy_webui_files), and the Hub then serves the legacy web UI at / again. False when the web UI
-        build failed."""
-        if self.www_dir != self.repo_root / "payload" / "www" or not (self.repo_root / "android-app").is_dir():
+        """In the source repository, build the web app and remote renderer assets into payload/www
+        before anything on the Hub changes: a failed build stops the deploy with the Hub as it was,
+        its services running. False when the build failed."""
+        if self.www_dir != self.repo_root / "payload" / "www" or not (self.repo_root / "app" / "ui").is_dir():
             return True
         if self.dry_run:
             print("    [dry-run] would build web UI first; comparison below uses files currently in payload/www")
             return True
-        ui_src_dir = self.repo_root / "android-app"
         # One copy of the build steps for build_webui.py and this tool (same folder)
         sys.path.insert(0, str(self.script_dir))
         import build_webui
-        if not build_webui.build_ui(ui_src_dir, self.www_dir, self.repo_root):
-            print("[-] WebUI build failed. Nothing was changed on the Hub.", file=sys.stderr)
+        build_webui.clean_legacy_www(self.www_dir)
+        if not build_webui.build_remote_render_assets(self.www_dir, self.repo_root):
+            print("[-] Remote renderer asset build failed. Nothing was changed on the Hub.", file=sys.stderr)
             return False
         if not build_webui.build_app(self.www_dir, self.repo_root):
-            print("[!] The new app (app/ui) was not built (see above): the web UI is deployed without it, "
-                  "and the Hub's /app/ is removed.", file=sys.stderr)
+            print("[-] Web app (app/ui) build failed. Nothing was changed on the Hub.", file=sys.stderr)
+            return False
         return True
 
     def switch_to_kernel6(self, install_tool: pathlib.Path) -> bool:
@@ -912,7 +925,7 @@ class HubDeployer:
         return True
 
     def deploy_webui_files(self) -> bool:
-        """Upload the web UI, the legacy UI and the new app: the assets, then the pages
+        """Upload the web UI (the app and the shared assets): the assets, then the pages
         (index.html*), then the purge of the old assets. With --webui-only the services keep
         running, and a page loaded during the upload still finds the bundle its index.html names.
         The changed files go in one transfer (send_webui_archive), or file by file

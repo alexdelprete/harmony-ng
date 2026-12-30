@@ -76,6 +76,40 @@ static int backlight_raw(int level) {
     return val;
 }
 
+int btn_backlight_raw(int level) {
+    static const int curve[6] = { 0, 10, 22, 40, 68, 99 };
+    if (level <= 0) return 0;
+    if (level > 5) level = 5;
+    int raw = curve[level];
+    FILE *mf = fopen(BTN_LED_MAX_SYSFS, "r");
+    if (mf) {
+        int max_b = 0;
+        if (fscanf(mf, "%d", &max_b) == 1 && max_b > 0 && raw > max_b)
+            raw = max_b;
+        fclose(mf);
+    }
+    return raw;
+}
+
+void update_btn_backlight(bool screen_on) {
+    int lfd = open(BTN_LED_SYSFS, O_WRONLY);
+    if (lfd < 0) return;
+    bool turn_on = screen_on;
+    if (turn_on) {
+        if (g_btn_backlight_mode == 0) turn_on = false;
+        else if (g_btn_backlight_mode == 1) turn_on = true;
+        else if (g_btn_backlight_mode == 2) turn_on = is_night_time();
+    }
+    if (turn_on) {
+        char buf[16];
+        int n = snprintf(buf, sizeof(buf), "%d\n", btn_backlight_raw(g_btn_backlight_level));
+        if (n > 0) (void)!write(lfd, buf, (size_t)n);
+    } else {
+        (void)!write(lfd, "0\n", 2);
+    }
+    close(lfd);
+}
+
 static void write_backlight_raw(int raw) {
     int fd = open(BACKLIGHT_SYSFS, O_WRONLY);
     if (fd >= 0) {
@@ -264,6 +298,11 @@ bool remote_gyro_wake_allowed(void) {
     return strcmp(ps, "cradle") != 0 && strcmp(ps, "wall_adapter") != 0 && strcmp(ps, "usb_charge") != 0;
 }
 
+bool remote_motion_wakes_screen(uint64_t now_boot_ms) {
+    return !g_screen_on && g_gyro_enabled && remote_gyro_wake_allowed() &&
+           ms_since(now_boot_ms, s_last_blank_time_ms) >= REMOTE_MOTION_SETTLE_MS;
+}
+
 bool remote_on_external_power(void) {
     char psrc[16] = {0};
     FILE *fp = fopen("/sys/bus/i2c/devices/1-0048/tps6507x-juniper/powersource", "r");
@@ -362,8 +401,9 @@ void fb_set_blank(bool blank) {
         }
         s_panel_powered_down = false;
     }
-    g_screen_on = !blank;
     uint64_t now_ms = get_boot_ms(); /* the blank time counts a suspend (get_boot_ms) */
+    if (blank) s_last_blank_time_ms = now_ms; /* first: the main loop compares motion events with it */
+    g_screen_on = !blank;
 
     if (g_screen_on) {
         s_last_wake_ms = now_ms;
@@ -385,7 +425,6 @@ void fb_set_blank(bool blank) {
                         g_battery_info.voltage_mv, g_battery_info.percent,
                         g_battery_info.powersource, g_battery_info.charging);
     } else {
-        s_last_blank_time_ms = now_ms;
         pthread_mutex_unlock(&g_render_mutex);
         if (g_gyro_fd >= 0) {
             struct input_event ev[16];
@@ -400,17 +439,7 @@ void fb_set_blank(bool blank) {
                         g_battery_info.voltage_mv, g_battery_info.percent,
                         g_battery_info.powersource, g_battery_info.charging);
     }
-    int lfd = open(BTN_LED_SYSFS, O_WRONLY);
-    if (lfd >= 0) {
-        bool turn_on = !blank;
-        if (turn_on) {
-            if (g_btn_backlight_mode == 0) turn_on = false;
-            else if (g_btn_backlight_mode == 1) turn_on = true;
-            else if (g_btn_backlight_mode == 2) turn_on = is_night_time();
-        }
-        write(lfd, turn_on ? "255\n" : "0\n", turn_on ? 4 : 2);
-        close(lfd);
-    }
+    update_btn_backlight(!blank);
 }
 
 bool fb_fade_out_and_blank(void) {
@@ -639,10 +668,11 @@ bool remote_deep_standby_due(uint64_t standby_s) {
 __attribute__((weak)) bool remote_picture_active(void) { return false; }
 
 /* The stock firmware also holds the screen on while pairing is open or an activity starts: a
- * remote that sleeps stops its pairing requests, and wakes into a locked switch overlay */
+ * remote that sleeps stops its pairing requests (and its question to the Hub before an unpair),
+ * and wakes into a locked switch overlay */
 bool remote_suspend_blocked(void) {
-    return g_pairing_state == 1 || g_is_switching_activity || g_is_syncing_config || g_is_ota_updating ||
-           remote_key_held() || gestures_key_held() || screen_btn_keeps_awake() || remote_ir_busy() ||
+    return g_pairing_state == 1 || g_unpair_step == UNPAIR_ASKING || g_is_switching_activity || g_is_syncing_config ||
+           g_is_ota_updating || remote_key_held() || gestures_key_held() || screen_btn_keeps_awake() || remote_ir_busy() ||
            remote_picture_active();
 }
 

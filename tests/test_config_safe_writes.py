@@ -96,7 +96,7 @@ def full_flash_saves(hub_bin):
 
         act_path = os.path.join(hub.data_dir, "config", "activities.json")
         act_before = read(act_path)
-        steps = [{"type": "Command", "deviceId": "1", "command": "PowerOn"} for _ in range(80)]
+        steps = [{"type": "Command", "deviceId": "1", "command": "PowerOn" + ("x" * 70)} for _ in range(60)]
         st, r = hub.http_post("/api/activity-save", {"id": "1", "name": "Too big", "startSequence": steps})
         check(st == 500 and isinstance(r, dict) and r.get("ok") is False,
               "activity save answers 500 when activities.json does not fit", "%s %s" % (st, r))
