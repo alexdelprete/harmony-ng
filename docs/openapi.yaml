@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Harmony Hub Control API
-  version: 4.1.0
+  version: 4.9.0
   description: |
     REST and WebSocket API for the open-source **Harmony Hub** firmware and **Harmony remote** RF daemon.
     
@@ -253,7 +253,7 @@ paths:
             description: First frame after the upgrade and the reply to get_snapshot
             example:
               type: snapshot
-              hub: {hub_id: "20140101120000-000001", hub_name: Living Room Hub, version: 2.2.0, api_version: 2, capabilities: [events, snapshot, ws_auth, ws_keepalive, ir_raw, ir_capture, mdns, legacy, mqtt_v2, rf_wake, update_state, sleep_timer, device_state, device_state_reports, input_switching, plugin_reply, plugin_state, bt_ack, device_inputs, device_power, activity_help_fix, activity_keys, favorites, ha_bridge, sleep_timer_actions, device_command, device_state_media, fsm, step_conditions, ha_light_color, ha_climate, plugin_events, linked_devices, activity_target, ha_value_by, activity_pages, global_sequences, open_app_key, plugin_controls], ir_outputs: 3, auth_enabled: false, uptime_sec: 34821, boot_time: 1762352379, legacy_enabled: false, mdns_enabled: false, ir_capture: false, updating: false, update_state: idle, update_available: false, remote_version: v2.2.0, last_check: 1762380000}
+              hub: {hub_id: "20140101120000-000001", hub_name: Living Room Hub, version: 2.2.0, api_version: 2, capabilities: [events, snapshot, ws_auth, ws_keepalive, ir_raw, ir_capture, mdns, legacy, mqtt_v2, rf_wake, update_state, sleep_timer, device_state, device_state_reports, input_switching, plugin_reply, plugin_state, bt_ack, device_inputs, device_power, activity_help_fix, activity_keys, favorites, ha_bridge, sleep_timer_actions, device_command, device_state_media, fsm, step_conditions, ha_light_color, ha_climate, plugin_events, linked_devices, activity_target, ha_value_by, activity_pages, global_sequences, open_app_key, plugin_controls, plugin_light_color], ir_outputs: 3, auth_enabled: false, uptime_sec: 34821, boot_time: 1762352379, legacy_enabled: false, mdns_enabled: false, ir_capture: false, updating: false, update_state: idle, update_available: false, remote_version: v2.2.0, last_check: 1762380000}
               activity_state: {type: activity_state, activity: "-1", state: 0, stateName: idle, busy: false, sending: false, queued: null, seq: 3, ts: 1762387100}
               bt_status: null
               rf_status: null
@@ -294,7 +294,7 @@ paths:
                 version: 2.2.0
                 commit: abc1234
                 api_version: 2
-                capabilities: [events, snapshot, ws_auth, ws_keepalive, ir_raw, ir_capture, mdns, legacy, mqtt_v2, rf_wake, update_state, sleep_timer, device_state, device_state_reports, input_switching, plugin_reply, plugin_state, bt_ack, device_inputs, device_power, activity_help_fix, activity_keys, favorites, ha_bridge, sleep_timer_actions, device_command, device_state_media, fsm, step_conditions, ha_light_color, ha_climate, plugin_events, linked_devices, activity_target, ha_value_by, activity_pages, global_sequences, open_app_key, plugin_controls]
+                capabilities: [events, snapshot, ws_auth, ws_keepalive, ir_raw, ir_capture, mdns, legacy, mqtt_v2, rf_wake, update_state, sleep_timer, device_state, device_state_reports, input_switching, plugin_reply, plugin_state, bt_ack, device_inputs, device_power, activity_help_fix, activity_keys, favorites, ha_bridge, sleep_timer_actions, device_command, device_state_media, fsm, step_conditions, ha_light_color, ha_climate, plugin_events, linked_devices, activity_target, ha_value_by, activity_pages, global_sequences, open_app_key, plugin_controls, plugin_light_color]
                 legacy_enabled: false
                 mdns_enabled: true
                 ir_capture: false
@@ -1825,6 +1825,7 @@ paths:
                 btVendorId: {oneOf: [{type: integer, minimum: 0, maximum: 65535}, {type: string, description: "\"0x000D\" (hex) or decimal digits, 0 to 65535"}, {type: "null"}], description: "Vendor id of the Device ID SDP record advertised to this Bluetooth host (docs/API.md 3.2): 0 to 65535, as a number or a string. null, \"\" or left out with no stored value: the Hub default 0x046D; left out, the stored value is kept; a value that cannot be used answers 400"}
                 btProductId: {oneOf: [{type: integer, minimum: 0, maximum: 65535}, {type: string, description: "\"0xC52B\" (hex) or decimal digits, 0 to 65535"}, {type: "null"}], description: "Product id of the Device ID SDP record advertised to this Bluetooth host (docs/API.md 3.2): as btVendorId; default 0xC52B"}
                 btName: {oneOf: [{type: string}, {type: "null"}], description: "Bluetooth name advertised to this host in the GAP name and HID SDP record (docs/API.md 3.2): 1 to 63 bytes of printable text, outer spaces trimmed. null, \"\" or left out with no stored value: the Hub default (\"Harmony Keyboard\", or the name the last pairing used); left out, the stored value is kept; a value that cannot be used answers 400"}
+                btKeyHoldMs: {oneOf: [{type: integer, minimum: 10, maximum: 1000}, {type: string, description: "Numeric string 10 to 1000"}, {type: "null"}], description: "Per-device Bluetooth HID tap hold duration in milliseconds (docs/API.md 3.2): applies to keyboard, consumer, PS3, mouse click, and raw pipe taps (not explicit holds). null, \"\" or left out with no stored value: default 40 ms; left out, the stored value is kept; invalid or out of range answers 400"}
                 plugin: {type: string, description: "Id of the plugin this device belongs to (a safe id: letters, digits, - and _; 400 otherwise). Only this field or a type plugin:<id> makes a device a plugin device; it then has no controlPort."}
                 plugins: {oneOf: [{type: object}, {type: "null"}], description: "Combined devices: object mapping <plugin_id> to its config object for multiple plugins on one device."}
                 config: {oneOf: [{type: object}, {type: string}], description: "Plugin device settings (the plugin's config_fields), an object or that object as a JSON string. A top-level key is copied into config only for a plugin device and only when its config_fields declare it."}
@@ -3519,7 +3520,7 @@ paths:
                     - type: integer
                     - type: number
                     - type: string
-                  description: Numeric argument of a plugin command (a slider, a level), sent as the datagram's value; an integer, or a string holding one. A command with a range refuses a value outside it with 400. For a plugin's slider (kind, capability plugin_controls) a number in its own unit, 21.5 for 21.5 °C, moved to the nearest step; for a plugin's select one of its options (a string), sent as the datagram's option; without a value, or with one the manifest does not allow, 400. For a HomeAssistant command (API.md 12.4) a number from 0 to 1 for a slider, one of the options (a string) for a select, ignored for a button or switch.
+                  description: Numeric argument of a plugin command (a slider, a level), sent as the datagram's value; an integer, or a string holding one. A command with a range refuses a value outside it with 400. For a plugin's slider (kind, capability plugin_controls) a number in its own unit, 21.5 for 21.5 °C, moved to the nearest step (whole kelvin for a light's white, whole degrees for its colour); for a plugin's select one of its options (a string), sent as the datagram's option; without a value, or with one the manifest does not allow, 400. For a HomeAssistant command (API.md 12.4) a number from 0 to 1 for a slider, one of the options (a string) for a select, ignored for a button or switch.
                 by:
                   type: number
                   minimum: -65535
@@ -5560,7 +5561,8 @@ paths:
         '409':
           description: >-
             Update or download already in progress, a config push is running (status
-            config_push_running), the remote cannot run the Hub's remote image (status
+            config_push_running), a Hub update runs or waits for the restart (status
+            hub_updating), the remote cannot run the Hub's remote image (status
             needs_kernel6: a v4-time64 image and the remote does not report RF_CAP_TIME64_KERNEL;
             switch it with tools/install_remote_kernel6.py, or, already on Linux 6.18, install once
             with remote/deploy_remote.py), or the remote runs a version older than 2.4.0 and needs
@@ -5615,7 +5617,7 @@ paths:
           description: Companion remotes do not support OTA
         '409':
           description: >-
-            Update or download already in progress, a config push is running, or the remote needs a
+            Update or download already in progress, a config push or a Hub update is running, or the remote needs a
             USB install first (statuses as for /api/rf/ota-start).
   /api/ui-remote-layout:
     get:
@@ -5931,16 +5933,17 @@ paths:
     post:
       tags:
         - Devices & Commands
-      summary: Publish the MQTT pulse of a device once
+      summary: Publish an MQTT command or pulse once
       description: |
-        "1" on the resolved topic, then "0" after the pulse, the way a command to an MQTT-type
-        device does (docs/API.md 3.8 and 8.1). topic overrides the device's mqttTopic; without
-        both, the template {root}/button/{device}/{command} is used. The pulse is pulseMs,
-        1000 ms when left out: the device's mqttPulseMs is not used on this route. command
-        defaults to PowerToggle. In the template {base_topic}, {baseTopic}, {base} and {root}
-        stand for the base topic, {device}, {device_id}, {deviceId} and {deviceName} for the
-        device name, {command} and {button} for the command; a topic that starts with "/" and
-        names no base is put under the base topic.
+        Publishes a single message when mode is "publish" (or when payload is provided without
+        mode), or pulses payload (default "1") then offPayload (default "0") after pulseMs,
+        the way a command to an MQTT-type device does (docs/API.md 3.8 and 8.1). Omitted fields
+        inherit from the matching saved command on deviceId (by commandId, else command), then
+        from the device's mqttTopic and a 1000 ms default pulse. command defaults to PowerToggle.
+        In topic and payload templates {base_topic}, {baseTopic}, {base} and {root} stand for
+        the base topic, {device}, {device_id}, {deviceId} and {deviceName} for the device name,
+        {command} and {button} for the command; only a topic starting with "/" is prefixed with
+        the base topic.
       requestBody:
         required: true
         content:
@@ -5949,10 +5952,16 @@ paths:
               type: object
               properties:
                 deviceId: {type: string, description: "Also accepted as id"}
-                device: {type: string, description: "device name, used for {device} in the template"}
+                commandId: {type: string, description: "Optional saved command id to inherit defaults from"}
+                device: {type: string, description: "device name, used for {device} in templates"}
                 command: {type: string, default: PowerToggle}
                 topic: {type: string, description: "template with {base_topic}, {device}, {command} (also accepted as mqttTopic)"}
-                pulseMs: {type: integer, default: 1000, description: "Also accepted as mqttPulse"}
+                payload: {type: string, description: "payload template (also accepted as mqttPayload); empty string is valid"}
+                offPayload: {type: string, description: "release payload for pulse mode (also accepted as mqttOffPayload)"}
+                mode: {type: string, enum: [publish, pulse], description: "Also accepted as mqttMode"}
+                pulseMs: {type: integer, minimum: 1, maximum: 60000, default: 1000, description: "Also accepted as mqttPulseMs or mqttPulse"}
+                qos: {type: integer, enum: [0, 1], default: 0, description: "Also accepted as mqttQos"}
+                retain: {type: boolean, default: false, description: "Also accepted as mqttRetain"}
             example:
               deviceId: "3"
               device: Plug
@@ -6384,7 +6393,13 @@ paths:
                         description: The service that was not up, restarts (one kept restarting), starts (the Hub was started again too often before the version had worked for 2 minutes) or files (not every new file could be put in place)
                   ota_installable:
                     type: boolean
-                    description: false when remote_version is shown but installed with the release bundle only (another major version, or published so; docs/API.md 2.1)
+                    description: false when remote_version is shown but installed with the release bundle only (another major version, or published so), or when needs_uboot_ng is true (docs/API.md 2.1)
+                  uboot_ng:
+                    type: [boolean, "null"]
+                    description: The Hub has U-Boot-NG (USB recovery); null on a system it does not go on
+                  needs_uboot_ng:
+                    type: boolean
+                    description: remote_version brings a new Linux 6.18 system, which installs online only on a Hub with U-Boot-NG; false on a Hub that follows or runs development builds, which is only warned
                   release_url:
                     type: string
                     description: The release page of remote_version on GitHub (built from the version)
@@ -6528,6 +6543,8 @@ paths:
                 has_update: false
                 update_available: false
                 ota_installable: true
+                uboot_ng: true
+                needs_uboot_ng: false
                 release_url: "https://github.com/Harmony-NG/harmony-ng/releases/tag/v2.1.1"
                 next_major_version: ""
                 channel: stable
@@ -6554,6 +6571,8 @@ paths:
                 has_update: false
                 update_available: false
                 ota_installable: true
+                uboot_ng: true
+                needs_uboot_ng: false
                 release_url: "https://github.com/Harmony-NG/harmony-ng/releases/tag/v2.1.1"
                 next_major_version: ""
                 channel: stable
@@ -6593,6 +6612,8 @@ paths:
                 has_update: false
                 update_available: false
                 ota_installable: true
+                uboot_ng: true
+                needs_uboot_ng: false
                 release_url: "https://github.com/Harmony-NG/harmony-ng/releases/tag/v2.1.1"
                 next_major_version: ""
                 channel: stable
@@ -6619,6 +6640,8 @@ paths:
                 has_update: false
                 update_available: false
                 ota_installable: true
+                uboot_ng: true
+                needs_uboot_ng: false
                 release_url: "https://github.com/Harmony-NG/harmony-ng/releases/tag/v2.1.1"
                 next_major_version: ""
                 channel: stable
@@ -6633,7 +6656,8 @@ paths:
         activity switch runs, a request is queued behind it, or its last steps are still being
         sent: the update ends with a services restart, which must not cut a switch in the
         middle. Refused with 409 and status busy while an update runs or the services restart
-        after one (update_state running or restarting).
+        after one (update_state running or restarting), and with status remote_updating while a
+        remote update downloads or transfers.
       responses:
         '200':
           description: Update started in background
@@ -7611,6 +7635,64 @@ paths:
           description: Plugin not installed
         '409':
           description: A start, stop, restart or install of this plugin is already running
+  /api/plugins/{id}/setup-page:
+    get:
+      tags:
+        - Plugins
+      summary: The setup page a plugin brings with it
+      description: Admin only, or with a ticket. The HTML file its manifest names in setup.page, with a Content-Security-Policy that sandboxes it (docs/PLUGINS.md, Setup Pages).
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: ticket, in: query, required: false, schema: {type: string}, description: "From the POST: lets one request in without a sign-in, within 30 seconds"}
+      responses:
+        '200': {description: "The page (text/html), compressed for a client that accepts gzip"}
+        '400': {description: Invalid plugin id}
+        '403': {description: The file is outside the plugin's folder}
+        '404': {description: "No such plugin, or it brings no setup page"}
+        '406': {description: "The page is only there compressed, and the client does not accept gzip"}
+    post:
+      tags:
+        - Plugins
+      summary: An address of the setup page for a frame
+      description: Admin only. The address works once, within 30 seconds, without a sign-in (docs/PLUGINS.md, Setup Pages).
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The address, on this Hub
+          content:
+            application/json:
+              example: {ok: true, url: "/api/plugins/demo/setup-page?ticket=0123456789abcdef0123456789abcdef"}
+        '400': {description: Invalid plugin id}
+        '403': {description: The file is outside the plugin's folder}
+        '404': {description: "No such plugin, or it brings no setup page"}
+        '406': {description: "The page is only there compressed, and the client does not accept gzip"}
+  /api/plugins/{id}/setup:
+    post:
+      tags:
+        - Plugins
+      summary: Send a setup action to a running plugin and wait for its answer
+      description: Admin only. Two calls wait at a time, over all plugins (docs/PLUGINS.md, Setup Pages).
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: {type: string, maxLength: 63}
+                params: {type: object, description: Passed to the plugin as it is}
+                timeout_ms: {type: integer, minimum: 500, maximum: 15000, default: 10000}
+            example: {action: scan}
+      responses:
+        '200': {description: "The plugin's answer: ok, and its data when it gave some"}
+        '400': {description: "Invalid request, the plugin does not run or takes no setup commands, or it answered ok false (with its reason)"}
+        '409': {description: Two other setup calls are waiting (try again)}
+        '413': {description: The request is larger than a plugin reads (8192 bytes)}
+        '504': {description: No answer in time}
 
 components:
   securitySchemes:

@@ -23,6 +23,7 @@
  * A fourth push: which activities are music (RF_ACT_FLAG_MUSIC), with and without a map.
  * Then the pages the user named (RF_MSG_ACT_PAGE), only to a remote with RF_CAP9_ACT_PAGES.
  * Then the app each activity opens with (RF_MSG_ACT_APP), only to a remote with RF_CAP9_ACT_APPS.
+ * Then the touch keys (RF_MSG_TOUCH_KEY_BIND), only to a remote with RF_CAP13_TOUCH_KEYS.
  * Same harness as test_rf_push_button_icons.c: the real hub_rf sources, /dev/rfspi a socket pair,
  * a radio thread that ACKs every frame. */
 #undef main
@@ -36,6 +37,7 @@
 #include "rf_state.h"
 #include "rf_spi.h"
 #include "rf_config_push.h"
+#include "rf_keymap.h"
 
 #define MAX_FRAMES 2048
 
@@ -130,6 +132,15 @@ static int confirm_key_flags(int slot, const char *ctx, uint16_t code) {
 /* whether a CONFIRM_KEY frame to slot asks a confirm for code in context ctx */
 static int confirm_key_sent(int slot, const char *ctx, uint16_t code) {
     return confirm_key_flags(slot, ctx, code) == 0;
+}
+
+/* the action of the RF_MSG_TOUCH_KEY_BIND entry to slot for ctx and the key and flags byte, -1 when none */
+static int touch_bind(int slot, uint8_t ctx, uint8_t key) {
+    for (int i = 0; i < s_frame_count[slot]; i++) {
+        const frame_t *fr = &s_frames[slot][i];
+        if (fr->type == RF_MSG_TOUCH_KEY_BIND && fr->p[0] == ctx && fr->p[1] == key) return fr->p[2];
+    }
+    return -1;
 }
 
 static int s_fail;
@@ -498,6 +509,31 @@ int main(void) {
         CHECK(b && memcmp(b->p, longest, 17) == 0, "an id of 16 letters is whole");
         CHECK(act_flags_of(1, "10") == RF_ACT_START_NUMPAD, "beside the page it opens on");
         CHECK(count_type(2, RF_MSG_ACT_APP) == 0, "the older remote gets none");
+    }
+
+    /* touch keys: the fallback entry, an activity's own layer and a named one, a slot without a map */
+    {
+        write_file("/data/harmony/config/activities.json", "{\"activities\": [{\"id\": \"7\", \"name\": \"A\"}, {\"id\": \"10\", \"name\": \"B\"}]}");
+        write_file("/data/harmony/remote_slot1_map.json",
+                   "{\"activities\": {\"default\": {\"Star\": {\"action\": \"open_page\", \"page\": \"menu\"}}, \"7\": {}},"
+                   " \"layers\": {\"10\": {\"Star\": {\"action\": \"open_page\", \"page\": \"numpad\"}},"
+                   " \"night\": {\"Home\": {\"action\": \"open_page\", \"page\": \"devices\"}}}}");
+        g_remote_versions[0].caps13 = RF_CAP13_TOUCH_KEYS;
+        g_config_version = 16;
+        run_push();
+        const uint8_t star = RF_TOUCH_KEY_STAR, home = RF_TOUCH_KEY_HOME;
+        CHECK(touch_bind(1, RF_TOUCH_CTX_OFF, star) == RF_TK_PAGE, "the \"default\" entry is the fallback, as for the Hub's key lookup");
+        CHECK(touch_bind(1, 1, star | RF_TOUCH_FLAG_HUB) == RF_TK_HUB && touch_bind(1, 0, star | RF_TOUCH_FLAG_HUB) == -1,
+              "a key of an activity's own layer goes to the Hub in that activity, without an entry of its own");
+        CHECK(touch_bind(1, 0, home | RF_TOUCH_FLAG_HUB) == RF_TK_HUB && touch_bind(1, 1, home | RF_TOUCH_FLAG_HUB) == RF_TK_HUB,
+              "a key of a named layer goes to the Hub in every activity");
+        CHECK(touch_bind(1, RF_TOUCH_CTX_OFF, home | RF_TOUCH_FLAG_HUB) == -1, "and not with no activity running");
+        CHECK(count_type(2, RF_MSG_TOUCH_KEY_BIND) == 0, "a remote that does not know them gets none");
+        unlink("/data/harmony/remote_slot1_map.json");
+        rf_keymap_invalidate_map(1);
+        g_config_version = 17;
+        run_push();
+        CHECK(count_type(1, RF_MSG_TOUCH_KEY_BIND) == 2, "without a map begin and commit clear the bindings");
     }
 
     if (s_fail) {

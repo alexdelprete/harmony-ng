@@ -207,9 +207,18 @@ static int append(char *buf, size_t sz, size_t *len, const char *fmt, const char
     return 0;
 }
 
+/* Retry-After in seconds, at most 999999999; -1 for a date or anything else that is no number */
+static int retry_seconds(const char *v)
+{
+    size_t n = strspn(v, "0123456789");
+    if (!n || v[n + strspn(v + n, " \t")]) return -1;
+    return n > 9 ? 999999999 : atoi(v);
+}
+
 int http_request(const char *url_in, const http_req *req, http_resp *resp)
 {
     memset(resp, 0, sizeof *resp);
+    resp->retry_after = -1;
     char url[HTTP_URL_MAX];
     char first_host[256] = "";
     const char *method = req->method ? req->method : "GET";
@@ -337,6 +346,7 @@ int http_request(const char *url_in, const http_req *req, http_resp *resp)
         int chunked = 0;
         char location[HTTP_URL_MAX] = "";
         int location_too_long = 0;
+        resp->retry_after = -1;
         for (int lines = 0;; lines++) {
             int n = rd_line(r, line, sizeof line);
             if (n < 0 || lines > 200) {
@@ -352,6 +362,7 @@ int http_request(const char *url_in, const http_req *req, http_resp *resp)
             while (*v == ' ' || *v == '\t') v++;
             if (header_is(line, "Content-Length")) content_length = strtoll(v, NULL, 10);
             else if (header_is(line, "Transfer-Encoding") && strcasestr(v, "chunked")) chunked = 1;
+            else if (header_is(line, "Retry-After")) resp->retry_after = retry_seconds(v);
             else if (header_is(line, "Location")) {
                 /* a line that filled the buffer was cut by rd_line */
                 size_t w = (size_t)snprintf(location, sizeof location, "%s", v);

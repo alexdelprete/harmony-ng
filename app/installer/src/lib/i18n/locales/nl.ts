@@ -26,9 +26,9 @@ const nl: InstallerCatalog = {
     fresh: 'Tweedehands Hub: beginnen zonder apparaten of activiteiten',
     fresh_hint:
       'Laat de Logitech-instellingen van de vorige eigenaar buiten Harmony-NG. Kies dit vóór de eerste installatie: in deze app kan het niet ongedaan worden gemaakt.',
-    uboot_ng: 'Installeer ook USB-herstel (U-Boot-NG)',
+    uboot_ng: 'USB-herstel installeren (U-Boot-NG)',
     uboot_ng_hint:
-      'Voegt een bootloader toe waarmee een Hub die niet meer start via USB, of via het netwerk bij een Hub Pro 2400, hersteld kan worden, zonder seriële kabel. Optioneel: de Hub werkt zonder net zo. Daarmee start Pair ingedrukt bij het aanzetten het USB-herstel in plaats van de fabrieksreset.',
+      'Aanbevolen. Een bootloader waarmee een Hub die niet meer start via USB, of via het netwerk bij een Hub Pro 2400, hersteld kan worden, zonder seriële kabel. Online updates met een nieuw Linux-systeem hebben hem nodig. Daarmee start Pair ingedrukt bij het aanzetten het USB-herstel in plaats van de fabrieksreset. Een Hub die deze versie al heeft, blijft zoals hij is.',
     stopped: 'De installatie is gestopt.',
     network: 'Hubs op uw netwerk',
     searching: 'Hubs op uw netwerk zoeken…',
@@ -176,6 +176,8 @@ const nl: InstallerCatalog = {
       'Een afstandsbediening met de originele firmware, eenmalig: geeft deze computer toegang en bewaart de originele bestanden.',
     kernel6_hint:
       'Het systeem waarop de Harmony-NG-interface draait: de eerste keer 10 tot 40 minuten, met de back-up; bijgewerkt bij elke nieuwe versie.',
+    uboot_ng_hint:
+      'Aanbevolen. Een bootloader waarmee een afstandsbediening die niet meer start via USB hersteld kan worden. Systeemupdates via de Hub hebben hem nodig. Er komt ook meer ruimte voor gegevens. De eerste keer duurt het langer en start de afstandsbediening een paar keer opnieuw op: houd hem aan de USB-kabel.',
     deploy_hint: 'De interface van de afstandsbediening, bijgewerkt bij elke nieuwe versie.',
     next_remote:
       'Nog een afstandsbediening: koppel deze los, sluit de volgende aan en begin opnieuw. Installeer bij elke nieuwe Harmony-NG-versie elke afstandsbediening opnieuw: stappen die al gedaan zijn, worden overgeslagen.',
@@ -396,6 +398,12 @@ const nl: InstallerCatalog = {
       remote_preparing: 'Installeren wat de overstap nodig heeft op de originele kernel',
       remote_done: 'De afstandsbediening draait het Linux 6.18-systeem',
       remote_unchanged: 'De afstandsbediening heeft deze kernel en dit root-bestandssysteem al',
+      remote_uboot_ng:
+        'De afstandsbediening draait het Linux 6.18-systeem, met USB-herstel (U-Boot-NG)',
+      remote_uboot_ng_refused:
+        'De afstandsbediening draait het Linux 6.18-systeem; USB-herstel (U-Boot-NG) is niet geïnstalleerd',
+      remote_uboot_ng_installing:
+        'USB-herstel (U-Boot-NG) wordt geïnstalleerd: houd de afstandsbediening aan de kabel',
     },
     deploy: {
       deploying: 'Harmony-NG wordt geïnstalleerd',
@@ -453,7 +461,7 @@ const nl: InstallerCatalog = {
       remote_driver:
         'Het USB-netwerkstuurprogramma voor de afstandsbediening nu installeren? Windows vraagt om beheerdersrechten.',
       remote_switch:
-        'De afstandsbediening start opnieuw op met het Linux 6.18-systeem. Houd hem opgeladen en aan de USB-kabel tot hij terug is (10 tot 40 minuten met de back-up). Doorgaan?',
+        'De afstandsbediening start opnieuw op met het Linux 6.18-systeem, een paar keer met USB-herstel (U-Boot-NG). Houd hem opgeladen en aan de USB-kabel tot hij terug is (10 tot 40 minuten met de back-up, langer met USB-herstel). Doorgaan?',
     },
     error: {
       recovery_not_found: 'Binnen {limit} s is geen Hub in USB-herstel gevonden.',

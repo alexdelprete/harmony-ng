@@ -125,7 +125,7 @@ def main():
               "c-checks.yml %s for %s" % ("runs" if want else "does not run", file))
 
     for workflow in ("ci.yml", "host-tools.yml", "app-ui.yml", "app-rust.yml", "app-mcp.yml", "c-checks.yml",
-                     "installer.yml", "installer-app.yml"):
+                     "installer.yml", "installer-app.yml", "container.yml"):
         head, jobs = (WORKFLOWS / workflow).read_text(encoding="utf-8").split("\njobs:\n")
         check(re.search(r"^  pull_request:\n(?:    .*\n)*?    branches: \[ '\*\*' \]$", head, re.M),
               workflow + ": pull requests to every branch")

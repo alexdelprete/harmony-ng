@@ -9,7 +9,7 @@ import {
 } from '../../lib/components/snackbar.svelte.js';
 import type { RouteParams } from '../../lib/router/match';
 import { routerContext } from '../../lib/router/context';
-import { createRouter } from '../../lib/router/router.svelte';
+import { createRouter } from '../../test/harness/router';
 import type { ActivitySaveRequest } from '../../lib/services/activities';
 import { HubError, type HubHttpClient } from '../../lib/services/http';
 import { InventoryStore } from '../../lib/services/inventory.svelte';
@@ -78,10 +78,12 @@ function fakeHub(
   const posts: string[] = [];
   const slotOf = (path: string) => Number(new URLSearchParams(path.split('?')[1]).get('slot'));
   const http = {
+    baseUrl: '',
     get: vi.fn(async (path: string) => {
       if (path === '/api/inventory') return inventory;
       if (path === '/api/rf/status') return rfStatusFixture;
-      if (path === '/api/icons' || path === '/api/custom-icons') return [];
+      if (path === '/api/icons') return ['212.png'];
+      if (path === '/api/custom-icons') return [];
       if (path.startsWith('/api/rf-mapping')) {
         return structuredClone(options.maps?.[slotOf(path)] ?? { activities: {} });
       }

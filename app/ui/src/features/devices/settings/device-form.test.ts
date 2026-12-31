@@ -88,6 +88,31 @@ describe('deviceForm', () => {
     });
   });
 
+  it('reads and sends the Bluetooth key tap hold time', () => {
+    expect(deviceForm(player).btKeyHoldMs).toBe(40);
+    expect(deviceForm({ ...player, btKeyHoldMs: 120 }).btKeyHoldMs).toBe(120);
+    expect(
+      edited(player, (form) => {
+        form.btKeyHoldMs = 120;
+      }),
+    ).toEqual({ btKeyHoldMs: 120 });
+    expect(
+      edited({ ...player, btKeyHoldMs: 120 }, (form) => {
+        form.btKeyHoldMs = 40;
+      }),
+    ).toEqual({ btKeyHoldMs: null });
+    expect(formProblem(player, { ...deviceForm(player), btKeyHoldMs: 9 })).toBe(
+      'device_settings.bt_key_hold_invalid',
+    );
+    expect(formProblem(player, { ...deviceForm(player), btKeyHoldMs: 1001 })).toBe(
+      'device_settings.bt_key_hold_invalid',
+    );
+    expect(formProblem(player, { ...deviceForm(player), btKeyHoldMs: 40.5 })).toBe(
+      'device_settings.bt_key_hold_invalid',
+    );
+    expect(formProblem(tv, { ...deviceForm(tv), btKeyHoldMs: 5 })).toBeNull();
+  });
+
   it('reads and sends the Bluetooth identity of a host', () => {
     expect(deviceForm(player)).toMatchObject({ btName: '', btVendorId: '', btProductId: '' });
     const identified = deviceForm({

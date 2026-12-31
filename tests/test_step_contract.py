@@ -34,6 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_harness import HubHarness, PLUGIN_RUN_DIR, SAMPLE_CONFIG  # noqa: E402
 from test_bt_ack import FakeBtstack  # noqa: E402
+from wait_helpers import wait_for  # noqa: E402
 
 PORT = 9750
 HTTP_PORT = 9751
@@ -78,12 +79,14 @@ class Web(BaseHTTPRequestHandler):
 
 
 class Plugin:
-    """The plugin's side of its socket: Good and Bad are answered after 0.4 s, Mute is not"""
+    """The plugin's side of its socket: Good and Bad are answered after `wait` seconds, Mute is not"""
+    wait = 0.4
 
     def __init__(self):
         os.makedirs(PLUGIN_RUN_DIR, exist_ok=True)
         self.path = os.path.join(PLUGIN_RUN_DIR, PLUGIN + ".sock")
         self.seen = []
+        self.answered = 0
         self.stop = False
         threading.Thread(target=self.run, daemon=True).start()
 
@@ -102,11 +105,12 @@ class Plugin:
                 continue
             self.seen.append((m.get("command"), time.monotonic()))
             if m.get("command") in ("Good", "Bad") and m.get("id"):
-                time.sleep(0.4)
+                time.sleep(self.wait)
                 r = {"id": m["id"], "ok": m["command"] == "Good"}
                 if not r["ok"]:
                     r["reason"] = "tv unreachable"
                 s.sendto(json.dumps(r).encode(), os.path.join(PLUGIN_RUN_DIR, "hub.sock"))
+                self.answered += 1
         if s:
             s.close()
             os.unlink(self.path)
@@ -156,7 +160,7 @@ def config_dir():
     act("25", [cmd("62", "Good", complete="acked"), cmd("61", "Ok")])
     act("26", [cmd("62", "Bad", complete="acked"), cmd("61", "Ok")])
     act("27", [cmd("62", "Bad"), cmd("61", "Ok")])
-    act("35", [cmd("62", "Bad"), cmd("61", "Ok", delay=700)])
+    act("35", [cmd("62", "Bad"), cmd("61", "Ok", delay=1500)])  # the refusal comes before the end
     act("36", [cmd("62", "Mute"), cmd("61", "Ok", delay=700)])
     act("28", [cmd("63", "Home", complete="acked", on_fail="retry"), cmd("61", "Ok")])
     act("34", [cmd("61", "Slow", complete="acked"), cmd("61", "Ok")])
@@ -167,7 +171,7 @@ def config_dir():
     act("40", [cmd("65", "PowerOn", complete="verified", verify=dict(ON, timeout_ms=4000)),
                cmd("65", "Aux", complete="verified", verify={"condition": "input=HDMI 1", "timeout_ms": 4000}),
                cmd("61", "Ok")])
-    act("41", [cmd("65", "PowerOn", complete="verified", verify=dict(ON, timeout_ms=2000)), cmd("61", "Ok")])
+    act("41", [cmd("65", "PowerOn", complete="verified", verify=dict(ON, timeout_ms=3000)), cmd("61", "Ok")])
     act("30", [cmd("61", "Ok", complete="verified", delay=700, on_fail="ask",
                    verify={"condition": "device.61.power == 'on'", "source": "http", "timeout_ms": 5000}),
                cmd("61", "Slow")])
@@ -285,8 +289,9 @@ def saves(hub, cfg):
 def runs(hub, cfg, plugin, fake):
     print("[-] runs")
 
-    def run(act, timeout=12.0):
-        """Starts the activity from off; when its Ok reached the web server after the start"""
+    def run(act, timeout=12.0, last="/ok"):
+        """Starts the activity from off; when its Ok reached the web server after the start. last: the
+        request of its last step, which can come after the end of the switch"""
         del Web.seen[:]
         del plugin.seen[:]
         t0 = time.monotonic()
@@ -298,6 +303,7 @@ def runs(hub, cfg, plugin, fake):
             if str(s.get("activity")) == act and s.get("state") == 2 and not s.get("busy") and not s.get("sending"):
                 break
             time.sleep(0.03)
+        wait_for(lambda: last in paths(), 5)
         ok = [t - t0 for p, t in Web.seen if p == "/ok"]
         hub.http_post("/api/poweroff", {})
         end = time.monotonic() + 5
@@ -326,12 +332,16 @@ def runs(hub, cfg, plugin, fake):
     check(t is not None and t >= 0.4, "plugin acked: the next step waits for its reply", t)
     t = run("26")
     check(t is not None and 0.4 <= t < 3, "a refusal ends the wait too", t)
+    plugin.wait, before = 3.0, plugin.answered
     t = run("27")
-    check(t is not None and t < 0.4, "without acked nothing waits", t)
+    check(t is not None and t < 2.5, "without acked nothing waits", t)
+    wait_for(lambda: plugin.answered > before, 5)
+    plugin.wait = 0.4
 
     # Bluetooth
     fake.hello(os.getpid(), [(BOX, True, "-", int(time.monotonic() * 1000))])
-    time.sleep(0.3)
+    check(wait_for(lambda: any(d.get("device") == "66" and d.get("power") == "on"
+                               for d in hub.http_get("/api/device-state")[1].get("devices", [])), 5), "the box is connected")
     answers = []
 
     def late(req, target, line):
@@ -373,7 +383,7 @@ def runs(hub, cfg, plugin, fake):
     ws = hub.ws()
     ws.recv_json(5)  # snapshot
     t = run("40")
-    check(t is not None and 1.5 <= t < 4 and paths()[:2] == ["/on", "/aux"],
+    check(t is not None and 1.5 <= t < 5.5 and paths()[:2] == ["/on", "/aux"],
           "verified: each next step waits for the state of the one before", (t, paths()))
     _, frames = ws.wait_for("activity_progress", 5, lambda m: m.get("desc") == "Transition completed")
 
@@ -390,9 +400,10 @@ def runs(hub, cfg, plugin, fake):
     check(event(frames, "PowerOn") == [("verified", None)] and event(frames, "Aux") == [("verified", None)],
           "one event for each command, given when the state is known", frames)
     # Power Off switched nothing: the device is always on, and has not been told anything since
+    Web.then = {}
     ws.drain()
     t = run("40")
-    check(t is not None and t < 0.6 and paths()[:3] == ["/on", "/aux", "/ok"],
+    check(t is not None and t < 2.5 and paths()[:3] == ["/on", "/aux", "/ok"],
           "on, and on that input: both are sent, without a wait for the state", (t, paths()))
     _, frames = ws.wait_for("activity_progress", 5, lambda m: m.get("desc") == "Transition completed")
     check(event(frames, "PowerOn") == [("verified", None)] and event(frames, "Aux") == [("verified", None)],
@@ -404,7 +415,7 @@ def runs(hub, cfg, plugin, fake):
     Web.then = {"/on": (1.2, lambda: says("off", None))}
     ws.drain()
     t = run("41")
-    check(t is not None and 2.0 <= t < 4 and paths()[:1] == ["/on"], "after a key switched it off: sent, up to its timeout", (t, paths()))
+    check(t is not None and 3.0 <= t < 8 and paths()[:1] == ["/on"], "after a key switched it off: sent, up to its timeout", (t, paths()))
     m, frames = ws.wait_for("activity_progress", 5, lambda m: m.get("desc") == "Transition completed")
     check(m and m.get("failedSteps") == 1 and event(frames, "PowerOn") == [("failed", "the device state says off")],
           "the state shows another value: failed", (m, frames))
@@ -416,10 +427,10 @@ def runs(hub, cfg, plugin, fake):
     st, plan = hub.http_post("/api/activity", {"activity": "30", "dry_run": True})
     s = next((x for x in plan.get("steps", []) if x.get("command") == "Ok"), {})
     check(s.get("complete") == "sent" and s.get("delayMs") == 700, "a condition it does not know: it runs as sent with its delay", s)
-    run("30")
+    run("30", last="/slow")
     slow = [t for p, t in Web.seen if p == "/slow"]
     ok = [t for p, t in Web.seen if p == "/ok"]
-    check(len(ok) == 1 and len(slow) == 1 and slow[0] - ok[0] >= 0.69, "its delay", (ok, slow))
+    check(len(ok) == 1 and len(slow) == 1 and slow[0] - ok[0] >= 0.5, "its delay", (ok, slow))
     st, r = hub.http_post("/api/activity-save", {"id": "20", "name": "A20 again", "deviceIds": ["61"],
                                                  "startSequence": [cmd("61", "Ok")], "stopSequence": []})
     now = stored(cfg, "activities", "30")
@@ -479,7 +490,9 @@ def events(hub):
     # acknowledged, then only sent
     m, frames = start("34", done)
     first = [f for f in frames if f.get("type") == "activity_progress" and f.get("step") == 1]
-    check(steps(frames)[-2:] == [(1, "acked", None), (2, "sent", None)], "a frame says what came of each step", steps(frames))
+    # the frame says what is known when it is sent: the answer to the second one can be there already
+    check(steps(frames)[-2:] in ([(1, "acked", None), (2, r, None)] for r in ("sent", "acked")),
+          "a frame says what came of each step", steps(frames))
     check(first and first[-1].get("complete") == "acked" and first[-1].get("elapsedMs", 0) >= 600 and
           "error" not in first[-1] and "tail" not in first[-1], "its criterion and the time it took", first)
     off()

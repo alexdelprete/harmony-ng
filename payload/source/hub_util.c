@@ -236,6 +236,21 @@ static int mtd_mounted(int num) {
 static long long mtd_offset(int n);
 static int mtd_by_name(const char *want);
 
+static long fd_read_at(void *ctx, void *buf, uint32_t len, uint32_t off) {
+    int fd = *(int *)ctx;
+    uint32_t done = 0;
+    while (done < len) {
+        ssize_t n = pread(fd, (uint8_t *)buf + done, len - done, (off_t)off + done);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) break;
+        done += (uint32_t)n;
+    }
+    return (long)done;
+}
+
 /* Kernel: a uImage over "kernel" (and "kernel2"). Root file system: an XZ squashfs over "root",
  * which may not be mounted (the Linux 6.18 system writes a new root from its fallback boot:
  * build/kernel6/init.c). Back to the stock system: hub_util restore.
@@ -265,34 +280,40 @@ static int run_flash_image(int argc, char **argv) {
         return 3;
     }
 
-    FILE *f = fopen(image, "rb");
-    if (!f) { perror(image); return 3; }
-    uint8_t *img = malloc(4u << 20);
-    size_t len = img ? fread(img, 1, 4u << 20, f) : 0;
-    int more = fgetc(f) != EOF;
-    fclose(f);
-    char err[160];
-    if (!img || len == 0 || more) {
+    int img_fd = open(image, O_RDONLY);
+    if (img_fd < 0) { perror(image); return 3; }
+    struct stat ist;
+    if (fstat(img_fd, &ist) != 0 || ist.st_size <= 0 || ist.st_size > (off_t)(4u << 20)) {
         fprintf(stderr, "flash-image: %s is empty or over 4 MB\n", image);
-        free(img);
+        close(img_fd);
         return 3;
     }
-    int root = memcmp(img, "hsqs", 4) == 0;
-    if (root ? squashfs_check(img, len, SQUASHFS_XZ, err, sizeof(err))
-             : uimage_check(img, len, err, sizeof(err))) {
+    size_t len = (size_t)ist.st_size;
+    uint8_t img_hdr[64];
+    memset(img_hdr, 0, sizeof(img_hdr));
+    uint32_t htake = len < sizeof(img_hdr) ? (uint32_t)len : (uint32_t)sizeof(img_hdr);
+    if (fd_read_at(&img_fd, img_hdr, htake, 0) != (long)htake) {
+        fprintf(stderr, "flash-image: cannot read %s\n", image);
+        close(img_fd);
+        return 3;
+    }
+    char err[160];
+    int root = len >= 4 && memcmp(img_hdr, "hsqs", 4) == 0;
+    if (root ? squashfs_check_stream(fd_read_at, &img_fd, len, SQUASHFS_XZ, err, sizeof(err))
+             : uimage_check_stream(fd_read_at, &img_fd, len, err, sizeof(err))) {
         fprintf(stderr, "flash-image: %s: %s\n", image, err);
-        free(img);
+        close(img_fd);
         return 3;
     }
     if (root && nparts != 1) {
         fprintf(stderr, "flash-image: a root file system goes to one partition\n");
-        free(img);
+        close(img_fd);
         return 3;
     }
 
     if (root && keep) {
         fprintf(stderr, "flash-image: --keep-ubootng is for a kernel\n");
-        free(img);
+        close(img_fd);
         return 3;
     }
 
@@ -300,14 +321,14 @@ static int run_flash_image(int argc, char **argv) {
      * stock partitions, and its own next update would write over U-Boot-NG). --keep-ubootng is for
      * the stock kernel (no "harmony" in its name); a Linux 6.18 kernel there needs the mark too */
     char kname[33];
-    snprintf(kname, sizeof(kname), "%.32s", (const char *)img + 32);
+    snprintf(kname, sizeof(kname), "%.32s", (const char *)img_hdr + 32);
     if (!root && (keep ? strstr(kname, "harmony") != NULL : mtd_by_name("u-boot-ng") >= 0) &&
-        !ubootng_kernel_marked(img)) {
+        !ubootng_kernel_marked(img_hdr)) {
         fprintf(stderr, "flash-image: %s does not know the U-Boot-NG layout (its uImage name \"%.32s\" does "
                         "not end with \"%s\": a kernel of an older release). Nothing written. With U-Boot-NG "
                         "installed, take a release that has it, or the way back to stock first "
-                        "(tools/rollback_kernel6.py)\n", image, (const char *)img + 32, UBOOTNG_KERNEL_MARK);
-        free(img);
+                        "(tools/rollback_kernel6.py)\n", image, (const char *)img_hdr + 32, UBOOTNG_KERNEL_MARK);
+        close(img_fd);
         return 3;
     }
 
@@ -394,8 +415,8 @@ static int run_flash_image(int argc, char **argv) {
     }
     const struct flash_ops ops = flash_mtd_ops;
     int written;
-    int fr = keep ? ubootng_write_at(parts, nparts, koff, &ops, img, len, &written, err, sizeof(err))
-                  : flash_write_image(parts, nparts, &ops, img, len, &written, err, sizeof(err));
+    int fr = keep ? ubootng_write_at_stream(parts, nparts, koff, &ops, fd_read_at, &img_fd, len, &written, err, sizeof(err))
+                  : flash_write_image_stream(parts, nparts, &ops, fd_read_at, &img_fd, len, &written, err, sizeof(err));
     if (fr != 0) {
         fprintf(stderr, "flash-image: %s (%d blocks were rewritten%s)\n", err, written,
                 fr == -2 ? ", nothing erased or written" : "");
@@ -408,7 +429,7 @@ static int run_flash_image(int argc, char **argv) {
 out:
     for (int i = 0; i < nparts; i++)
         if (parts[i].fd >= 0) close(parts[i].fd);
-    free(img);
+    close(img_fd);
     return rc;
 }
 

@@ -6,10 +6,8 @@ import { activityIconPaths } from '../../lib/icons/item-icons';
 import { customIconsFixture, iconNamesFixture } from '../../test/fixtures/icons';
 import ActivityIconPicker from './ActivityIconPicker.svelte';
 
-function open(value: string) {
-  const get = vi.fn(async (path: string) =>
-    path === '/api/icons' ? iconNamesFixture : customIconsFixture,
-  );
+function open(value: string, names: readonly string[] = iconNamesFixture) {
+  const get = vi.fn(async (path: string) => (path === '/api/icons' ? names : customIconsFixture));
   const http = { baseUrl: '', get, post: vi.fn(), request: vi.fn(), getBlob: vi.fn() };
   const onchange = vi.fn();
   render(ActivityIconPicker, {
@@ -26,7 +24,7 @@ function open(value: string) {
 const tiles = () => within(screen.getByRole('radiogroup', { name: 'Icon' })).getAllByRole('radio');
 
 describe('ActivityIconPicker', () => {
-  it('offers the 28 activity icons first, then the Hub’s and the stock icons', async () => {
+  it('offers the 28 activity icons first, then only the icons the Hub serves', async () => {
     open('music.png');
     await screen.findByRole('radio', { name: /^Kodi / });
 
@@ -36,7 +34,9 @@ describe('ActivityIconPicker', () => {
         .slice(0, 28)
         .map((tile) => tile.getAttribute('value')),
     ).toContain('night.png');
-    expect(screen.getByText(/^6\d\d icons$/)).toBeInTheDocument();
+    // 28 activity icons + 2 uploaded + 2 served stock (bulb_on, tv; receiver is an activity icon, custom_kodi is uploaded).
+    expect(screen.getByText('32 icons')).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /^Window Blinds/ })).toBeNull();
   });
 
   it('selects an icon stored without `.png`, or in capitals, on its choice', async () => {
@@ -53,8 +53,8 @@ describe('ActivityIconPicker', () => {
     expect(custom?.querySelector('path')?.getAttribute('d')).toBe(drawn[0]);
   });
 
-  it('gives back a stock icon by its file', async () => {
-    const { onchange } = open('music.png');
+  it('gives back a stock icon the Hub serves by its file', async () => {
+    const { onchange } = open('music.png', [...iconNamesFixture, '212.png']);
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search icons' }), '212.png');
     await userEvent.click(await screen.findByRole('radio', { name: /^Window Blinds/ }));
 

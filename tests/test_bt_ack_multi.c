@@ -193,13 +193,18 @@ int main(void) {
 
     printf("[-] an instance taken out of the configuration\n");
     bt_ack_set_instances(NULL, 0);
-    /* sync_due() decides under s_lock and calls send_sync() after releasing it; let any
-     * link_sync decided before bt_ack_set_instances() land before draining cmd_usb1. */
-    usleep(200 * 1000);
+    /* sync_due() decides under s_lock and calls send_sync() after releasing it. Since the reader
+     * thread handles slot 0 (default) before slot 1 (usb1), draining cmd_def and waiting for a
+     * fresh link_sync on cmd_def proves any usb1 send decided before bt_ack_set_instances() has
+     * finished; draining cmd_usb1 then waiting for one more default link_sync verifies a full
+     * no-HELLO period passes without asking usb1 again. */
     char buf[64];
+    while (recv(cmd_def, buf, sizeof(buf), MSG_DONTWAIT) > 0) {
+    }
+    CHECK(got_sync(cmd_def), "the default is still asked after usb1 is removed");
     while (recv(cmd_usb1, buf, sizeof(buf), MSG_DONTWAIT) > 0) {
     }
-    usleep(2500 * 1000); /* the default asks again within its no-HELLO period; usb1 must not be asked */
+    CHECK(got_sync(cmd_def), "the default asks again within its no-HELLO period");
     CHECK(recv(cmd_usb1, buf, sizeof(buf), MSG_DONTWAIT) <= 0, "usb1 is no longer asked");
 
     close(cmd_def);

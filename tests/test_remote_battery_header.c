@@ -278,7 +278,7 @@ int main(void) {
     checking_number = false;
     static const char *expected[7][6] = {
         { "Battery Level", "Battery display", "Icon", "Percent", "Filled + %", "Icon + %" },
-        { "Akkustand", "Batterieanzeige", "Symbol", "Prozent", "Gefuellt + %", "Symbol + %" },
+        { "Akkustand", "Batterieanzeige", "Symbol", "Prozent", "Gefüllt + %", "Symbol + %" },
         { "Niveau batterie", "Affichage pile", "Icone", "Pourcent", "Remplie + %", "Icone + %" },
         { "Batterijniveau", "Batterijweergave", "Icoon", "Procent", "Gevuld + %", "Icoon + %" },
         { "Nivel de bateria", "Vista bateria", "Icono", "Porcentaje", "Rellena + %", "Icono + %" },

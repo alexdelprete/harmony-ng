@@ -332,7 +332,7 @@ class DevChannel(unittest.TestCase):
         self.assertIn('"update_available":false', c.stdout, c.stdout + c.stderr)
         self.assertIn('"message":"v2.9.10.58 is a development build, and the Stable channel has no release of v2.9.10 '
                       'or newer yet: nothing is offered. While v2.9.10 is a pre-release, choose the Beta channel; '
-                      'otherwise install a release with the release bundle (deploy_hub.py)."', c.stdout)
+                      'otherwise install v2.9.10 or newer with the release bundle (deploy_hub.py)."', c.stdout)
         self.channel("beta")
         self.publish("gh/ota-beta", "2.9.9", key="release")
         c = self.run_cmd("check")

@@ -21,7 +21,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hub_harness import HubHarness, WsClient, WsHandshakeError, _http  # noqa: E402
+from hub_harness import HTTP_TIMEOUT_S, HubHarness, WsClient, WsHandshakeError, _http  # noqa: E402
 
 PORT = 8957
 HUB_USER_SH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "payload", "scripts", "hub_user.sh")
@@ -51,7 +51,7 @@ def call(method, path, body=None, headers=None):
     hdrs = {"Content-Type": "application/json"}
     hdrs.update(headers or {})
     data = json.dumps(body).encode("utf-8") if body is not None else None
-    return _http(HOST, PORT, method, path, data, hdrs, 5.0)
+    return _http(HOST, PORT, method, path, data, hdrs, HTTP_TIMEOUT_S)
 
 
 def bearer(tok):
@@ -75,7 +75,7 @@ def make_pat(session, name, role="admin"):
 def open_ws(tok=None, host=HOST, headers=None):
     path = "/ws?token=%s" % tok if tok else "/ws"
     try:
-        c = WsClient(host, PORT, path, headers=headers, timeout=3.0)
+        c = WsClient(host, PORT, path, headers=headers, timeout=10.0)
     except WsHandshakeError as e:
         check(False, "upgrade (%s)" % e.status)
         return None
@@ -86,7 +86,7 @@ def open_ws(tok=None, host=HOST, headers=None):
 _msg_id = [100]
 
 
-def answer(c, action, timeout=2.0):
+def answer(c, action, timeout=5.0):
     """Sends an action on c at once and returns its reply, "closed" when the Hub closed the
     socket instead of answering, or None when nothing came in time."""
     if c is None:
@@ -116,7 +116,7 @@ def works(c):
 
 
 def closed(c):
-    """True when the next command gets no answer and the socket is closed (within 2 s)."""
+    """True when the next command gets no answer and the socket is closed (within 5 s)."""
     r = answer(c, "ping")
     if r == "closed":
         return True
@@ -124,7 +124,7 @@ def closed(c):
         return False
     # no answer: closed only if the socket ends too
     try:
-        c.sock.settimeout(2.0)
+        c.sock.settimeout(5.0)
         return c.sock.recv(1) == b""
     except socket.timeout:
         return False
@@ -137,7 +137,7 @@ def close_code(c):
     answered or nothing comes, 0 when the socket ends without a close frame."""
     try:
         c.send_json({"action": "ping", "msgId": 1})
-        deadline = time.time() + 2.0
+        deadline = time.time() + 5.0
         while time.time() < deadline:
             fr = c.recv_frame(deadline - time.time())
             if fr is None:
@@ -152,7 +152,7 @@ def close_code(c):
     return None
 
 
-def listen_frames(c, timeout=1.0):
+def listen_frames(c, timeout=5.0):
     """Reads without sending: (number of text frames, close code) within timeout; the close code
     is None when no close frame came, 0 when the socket ended without one."""
     texts = 0
@@ -172,10 +172,11 @@ def listen_frames(c, timeout=1.0):
     return texts, None
 
 
-def listen_close_code(c, timeout=1.0):
+def listen_close_code(c, timeout=5.0):
     """Reads without sending anything (a client that only listens for events): the status code
     of the close frame that comes within timeout, None when none comes, 0 when the socket ends
-    without one. Event frames on the way are skipped."""
+    without one. Event frames on the way are skipped. The 5 s are far below the minute after which
+    the periodic check would close the socket anyway."""
     deadline = time.time() + timeout
     try:
         while time.time() < deadline:
@@ -225,7 +226,7 @@ def main():
         st, _ = call("POST", "/api/auth/logout", None, bearer(s1))
         check(st == 200, "logout (%s)" % st)
         code = listen_close_code(c_listen)
-        check(code == 1008, "a socket of that session that only listens gets the 1008 close within 1 s (%s)" % code)
+        check(code == 1008, "a socket of that session that only listens gets the 1008 close at once (%s)" % code)
         check(closed(c), "socket of a logged out session is closed, the next command not run")
         check(works(keep), "an unrelated token socket keeps working")
 
@@ -237,7 +238,7 @@ def main():
         st, _ = call("DELETE", "/api/auth/tokens?id=%s" % tid, None, A)
         check(st == 200, "token deleted (%s)" % st)
         code = listen_close_code(c_listen)
-        check(code == 1008, "a socket of that token that only listens gets the 1008 close within 1 s (%s)" % code)
+        check(code == 1008, "a socket of that token that only listens gets the 1008 close at once (%s)" % code)
         code = close_code(c)
         check(code == 1008, "socket of a deleted token is closed with code 1008 (%s)" % code)
 
@@ -449,14 +450,14 @@ def main():
           "the log says which credential of each closed client ended")
     check("hht_" not in log_text and "pat_" not in log_text, "and has no token in it")
 
-    print("[-] 14 the periodic check alone (sessions of 1 s, every client checked every 2 s)")
+    print("[-] 14 the periodic check alone (sessions of 3 s, every client checked every 2 s)")
     PORT = 8965
-    with HubHarness(port=PORT, host=HOST, env={"HARMONY_TEST_SESSION_TTL_S": "1", "HARMONY_TEST_WS_RECHECK_S": "2"},
+    with HubHarness(port=PORT, host=HOST, env={"HARMONY_TEST_SESSION_TTL_S": "3", "HARMONY_TEST_WS_RECHECK_S": "2"},
                     extra_config_files={"users.json": USERS}):
         c = open_ws(login("admin", "secret123"))
         # nothing moves the generation (no frame, no login, no file write): only the pass that
         # checks every client every period sees the session ran out
-        code = listen_close_code(c, 4.5)
+        code = listen_close_code(c, 12)
         check(code == 1008, "a socket that only listens is closed by the periodic check once its session ran out (%s)" % code)
 
     print("[-] 15 hub_user.sh run while the daemon runs (authentication off, then on from the shell)")
@@ -488,50 +489,50 @@ def main():
         check(st == 401, "and the session is refused over REST (%s)" % st)
         check(closed(c_basic), "the Basic socket with the old password is closed")
 
-    print("[-] 11 credential ended while the upgrade is under way (test build waits 1 s in it)")
+    print("[-] 11 credential ended while the upgrade is under way (test build waits 3 s in it)")
     PORT = 8961
-    with HubHarness(port=PORT, host=HOST, env={"HARMONY_TEST_WS_UPGRADE_DELAY_MS": "1000"},
+    with HubHarness(port=PORT, host=HOST, env={"HARMONY_TEST_WS_UPGRADE_DELAY_MS": "3000"},
                     extra_config_files={"users.json": USERS}):
         s11 = login("admin", "secret123")
         res = {}
 
         def upgrade():
             try:
-                res["c"] = WsClient(HOST, PORT, "/ws?token=%s" % s11, timeout=3.0)
+                res["c"] = WsClient(HOST, PORT, "/ws?token=%s" % s11, timeout=10.0)
             except (WsHandshakeError, OSError) as e:
                 res["e"] = e
 
         th = threading.Thread(target=upgrade)
         th.start()
-        time.sleep(0.15)  # inside the wait: the role was given, the client is not registered yet
+        time.sleep(1.0)  # inside the wait: the role was given, the client is not registered yet
         st, _ = call("POST", "/api/auth/logout", None, bearer(s11))
         check(st == 200, "logout during the upgrade (%s)" % st)
-        th.join(5.0)
+        th.join(15.0)
         c = res.get("c")
         check(c is not None, "the upgrade was answered (the check had passed)", str(res.get("e")))
         if c is not None:
-            texts, code = listen_frames(c, 1.5)
+            texts, code = listen_frames(c)
             check(texts == 0, "no snapshot and no event for it (%d text frame(s))" % texts)
             check(code == 1008, "it is closed with 1008 right after the registration (%s)" % code)
         ok = open_ws(login("admin", "secret123"))
         check(works(ok), "an upgrade whose credential stays valid works")
 
-    print("[-] 13 sessions that run out (test build: sessions last 1 s)")
+    print("[-] 13 sessions that run out (test build: sessions last 3 s)")
     PORT = 8963
-    # expiry is checked in whole seconds: a 1 s session has run out at most 2 s after the login
-    with HubHarness(port=PORT, host=HOST, env={"HARMONY_TEST_SESSION_TTL_S": "1"},
+    # expiry is checked in whole seconds: a 3 s session has run out at most 4 s after the login
+    with HubHarness(port=PORT, host=HOST, env={"HARMONY_TEST_SESSION_TTL_S": "3"},
                     extra_config_files={"users.json": USERS}):
         # the first login of this daemon takes slot 0; once it ran out the next login reuses it
         s_old = login("admin", "secret123")
         c_old = open_ws(s_old)
-        time.sleep(2.2)
+        time.sleep(4.2)
         login("admin", "secret123")
         code = listen_close_code(c_old)
         check(code == 1008, "a socket that only listens is closed when its expired session's slot is reused (%s)" % code)
         s13 = login("admin", "secret123")
         c = open_ws(s13)
         check(works(c), "session socket works while the session runs")
-        time.sleep(2.2)
+        time.sleep(4.2)
         # no REST call with it first: that would end the session and move the generation
         check(closed(c), "a command after the session ran out is not run and the socket closes")
 

@@ -235,6 +235,7 @@ The `manifest.json` file defines the plugin identity and how it appears in the W
 | `on_demand` | `boolean` | *(Optional)* When `true`, the plugin is not started at boot or restarted by the watchdog; it is started on demand when a command or pairing request arrives and exits when done. Not together with `events`. See [On-Demand Lifecycle](#on-demand-lifecycle-on_demand-true). |
 | `files` | `array` | *(Dev installs)* Relative paths the dev install downloads next to `manifest.json`. |
 | `pairing` | `object` | *(Optional)* Pairing: `supported`, `type` (`pin_display`, the default, `confirm` or `listen`), `requires_host` (default true; false for `listen`), `timeout_s` (default 15, at most 60) and the dialog texts (`title`, `button_label`, `description`, `instructions`, `host_label`, `prompt`, `pin_length`). See [Pairing Protocol](#pairing-protocol). |
+| `setup` | `object` | *(Optional)* Custom setup page in the web app (`/settings/plugins/:id/setup`): `mode` (`"schema"` or `"page"`), `title`, inline `schema`, browser-fetched `schema_url` (+ optional `schema_sha256` integrity pin), or plugin-bundled `page` (`setup.html` / `setup.html.gz`). See [Setup Pages](#setup-pages). |
 | `device_definition` | `object` | *(Optional)* Schema for devices created using this plugin. `config_fields`, when present, is an array of objects, each with a string `key`. `default_commands` are added to newly created devices and shown in the web app's command picker; `optional_commands` are selectable in the web app's command picker without being added to new devices by default. Firmware older than this feature ignores `optional_commands`, so they do not appear there; also note `manifest.json` is capped at 32 KB (a larger one is refused with "manifest.json is larger than 32 KB"; a development install downloads at most 256 KB of it, and a larger download fails with "Failed to download manifest.json from URL"). Entries in either list may have `"range": [min, max]` (see `value` below), describe a slider or a select (see [Sliders and selects](#sliders-and-selects-kind)), and have an infrared alternative, `irKeyCode` and `irWhen` (see [Infrared alternative of a command](#infrared-alternative-of-a-command-irkeycode-irwhen)). |
 | `requires_libs` | `array` | *(Optional)* File names of the Hub's shared libraries the binary links, e.g. `["libbearssl.so.0"]` (see "Using TLS: the shared BearSSL" below). |
 | `needs` | `array` | *(Optional)* Parts of the Hub that are off until a plugin needs them. `"ipv6"`: IPv6 is not loaded on a Hub until a plugin that needs it starts. The start then writes `/data/harmony/ipv6`, so IPv6 loads at every boot, and loads it at once (addresses come with the next router advertisement). Its addresses are random and new at each boot (and when a USB network adapter is plugged in again), not built from the MAC: do not count on a fixed address. When no enabled plugin needs it any more (the last one is disabled, uninstalled, or updated to a version without the need), the marker goes and IPv6 is off from the next boot. A Hub Pro 2400 gets IPv6 only from the next boot after the first start (its Ethernet bridge loads the module disabled). Harmony-NG itself stays on IPv4, but once IPv6 is on any installed plugin that listens on `[::]` is reachable over it too, also one that does not need it (see [Security](#security)). A Hub that cannot load IPv6 (stock or older firmware, or programs newer than its kernel) refuses the plugin at install, as it does any other value. A Hub from before this field ignores it and starts the plugin without IPv6, so set `min_harmony_version` to the first release with `needs`. |
@@ -489,6 +490,33 @@ When the Hub is built with capability `now_playing` (`HARMONY_NOW_PLAYING_V2=1`,
 
 **The reported `input` is checked against the device's inputs** (`docs/API.md` 3.2, capability `device_inputs`). When the device has an input list, `input` must be one of its names, compared without case for ASCII letters, and it is stored as the list spells it. Any other name is dropped: the entry is applied with `input` null, `power` and the display fields as reported (the Hub logs the device and the reason, `"input is not one of the device's inputs"`; a datagram gets no answer). An `input` that is empty, longer than 63 bytes or not UTF-8 text still rejects that device's whole entry: the device goes to `unknown` until a report the Hub takes. A device without a list takes any name of 1 to 63 bytes. The user sets the names, so a plugin reads them instead of assuming its own: `GET http://127.0.0.1:8089/api/inventory` gives each device with its `inputs` (`[{"name", "command"}]`). A request from `127.0.0.1` needs no token, with or without authentication. Map the device's own input to one of those names (for example by the command the entry names), and send `"input": null` when none of them matches; read the list at each plugin start, and again when the configuration changes (the WebSocket event `config_changed`, `docs/API.md` 10.10, or the [plugin event](#events-from-the-hub) of that name).
 
+#### Optional MQTT Publish Datagram (to `HARMONY_HUB_SOCKET`)
+A running device plugin can publish arbitrary MQTT messages through the Hub's broker connection by sending a JSON datagram to `HARMONY_HUB_SOCKET` (`/tmp/plugins/hub.sock`):
+
+```json
+{
+  "action": "mqtt_publish",
+  "reporter": "my-plugin",
+  "topic": "homeassistant/button/pc/sleep/set",
+  "payload": "PRESS",
+  "mode": "publish",
+  "offPayload": "0",
+  "pulseMs": 1000,
+  "qos": 0,
+  "retain": false
+}
+```
+
+- `reporter` (required): the plugin's own ID (safe characters only).
+- `topic` (required): 1 to 255 bytes, no control characters, no `+`/`#` wildcards. Topics the Hub itself subscribes to (e.g., `<base>/cmd`, `harmony/ir/pronto`) are refused to avoid feedback loops.
+- `payload` / `offPayload` (optional): strings up to 2048 bytes (`\t`, `\r`, `\n` allowed; `""` is a valid zero-byte payload). Sent literally without `{base_topic}`/`{device}`/`{command}` expansion.
+- `mode` (optional): `"publish"` (default on IPC) or `"pulse"`.
+- `pulseMs` (optional): 1 to 60000 ms (default `1000`, pulse mode only).
+- `qos` (optional): `0` (default) or `1`.
+- `retain` (optional): boolean (default `false`).
+
+Plugins may also declare `transport: "mqtt"` commands in `device_definition.default_commands` / `optional_commands` with the `mqttTopic`, `mqttPayload`, `mqttOffPayload`, `mqttMode`, `mqttPulseMs`, `mqttQos`, and `mqttRetain` fields documented in `docs/API.md` section 8.1.
+
 #### Events from the Hub
 A plugin that needs to know what happens on the Hub names the events in its manifest, and the Hub sends them to the plugin's own socket. There is nothing to subscribe to and nothing to renew. Capability `plugin_events` (`docs/API.md` 1.2).
 
@@ -653,11 +681,19 @@ A command of `default_commands` or `optional_commands` may describe a control in
 ]
 ```
 
+A light can also have its white and its colour as sliders (capability `plugin_light_color`):
+
+```json
+{ "name": "Brightness", "keyCode": "PLUGIN:my-light:Brightness", "kind": "slider", "stateField": "level" },
+{ "name": "White", "keyCode": "PLUGIN:my-light:White", "kind": "slider", "stateField": "color_temp", "range": [2000, 6500] },
+{ "name": "Color", "keyCode": "PLUGIN:my-light:Color", "kind": "slider", "stateField": "hue" }
+```
+
 | Field | For | Values |
 | :--- | :--- | :--- |
 | `kind` | both | `slider` or `select`. A command without `kind` is a plain button and works as before. |
-| `stateField` | both | The field of the [state datagram](#optional-device-state-datagram-to-harmony_hub_socket) the control shows. `slider`: `level` (default), `volume` or `none`. `select`: `mode`, `fan_mode` or `none` (default). A control with `none` is drawn without a state, like `Vane` above. Each field other than `none` may appear only once in `default_commands` and `optional_commands` together, else the install is refused: give a second slider, such as a timer or the bass, `"stateField": "none"`. |
-| `range`, `step`, `unit` | `slider` | All three or none. `range` is two numbers from -999 to 9999, the lower one first; `step` is what one press of "+" adds, from a thousandth of the range to all of it; `unit` is 1 to 15 bytes of text. Fractions are allowed in `range` and `step`. A slider without them is a percentage: whole numbers from 0 to 100. A percentage, whatever its `stateField`, may have exactly `"range": [0, 100]` without `step` and `unit`. It means the same, and an older Hub then still checks the value. Any other `range`, and every `step` or `unit`, is refused on a slider with `volume`. |
+| `stateField` | both | The field of the [state datagram](#optional-device-state-datagram-to-harmony_hub_socket) the control shows. `slider`: `level` (default), `volume`, `color_temp` (a light's white), `hue` (its colour) or `none`. `select`: `mode`, `fan_mode` or `none` (default). A control with `none` is drawn without a state, like `Vane` above. Each field other than `none` may appear only once in `default_commands` and `optional_commands` together, else the install is refused: give a second slider, such as a timer or the bass, `"stateField": "none"`. |
+| `range`, `step`, `unit` | `slider` | All three or none. `range` is two numbers from -999 to 9999, the lower one first; `step` is what one press of "+" adds, from a thousandth of the range to all of it; `unit` is 1 to 15 bytes of text. Fractions are allowed in `range` and `step`. A slider without them is a percentage: whole numbers from 0 to 100. A percentage, with `level`, `volume` or `none`, may have exactly `"range": [0, 100]` without `step` and `unit`. It means the same, and an older Hub then still checks the value. Any other `range`, and every `step` or `unit`, is refused on a slider with `volume`. With `color_temp` the `range` is required and stands alone: the warmest and the coldest white in kelvin, two whole numbers from 1 to 65535. It is the same for every device of the plugin, so for lights that differ take one that all of them reach: with a wider one, a key on a touchscreen remote stops at the coldest white of a light that ends earlier, instead of starting again at the warmest. With `hue` all three are refused: a colour is always 0 to 360 degrees. |
 | `options` | `select` | **Required.** 1 to 16 distinct texts of 1 to 31 bytes. |
 
 Texts have no `<`, `>` or control characters. The Hub refuses the install of a manifest that breaks one of these rules. It also refuses a `kind` on a sequence (`macroSteps`) and together with `irKeyCode`, since an infrared code cannot carry the value.
@@ -676,7 +712,7 @@ A slider sends `value`, a select sends `option`:
 { "command": "Mode", "action": "tap", "value": 0, "option": "Cool", "...": "..." }
 ```
 
-- `value` is in the slider's **own unit**, 21.5 for 21.5 °C, not 0 to 1. The Hub has moved it to the nearest step, counted from the start of the range. The end of the range is always allowed, also when it is no whole step away, and the Hub never goes past it: with the `range` `[16, 30]` and the `step` 4 the values are 16, 20, 24, 28 and 30. It can have a fraction, so read it as a decimal number. A percentage is always a whole number: 35.4 arrives as 35.
+- `value` is in the slider's **own unit**, 21.5 for 21.5 °C, not 0 to 1. The Hub has moved it to the nearest step, counted from the start of the range. The end of the range is always allowed, also when it is no whole step away, and the Hub never goes past it: with the `range` `[16, 30]` and the `step` 4 the values are 16, 20, 24, 28 and 30. It can have a fraction, so read it as a decimal number. A percentage is always a whole number: 35.4 arrives as 35. So are a white, in kelvin, and a colour, at full saturation, in degrees from 0 to 360 (0 and 360 are red, 120 green, 240 blue).
 - `option` is the text exactly as in `options`.
 - `action` is always `tap`: a command with a `kind` arrives once, without a `release`, also from a key that is held.
 - The Hub refuses a value outside the range, an option that is not in the list, and a send without a value. The plugin gets no datagram then.
@@ -689,6 +725,8 @@ In both cases the Hub refuses a value outside the `range`. What differs:
 | without `kind` | two integers | an integer |
 | `slider` with a unit | two numbers, with `step` and `unit` | a number in the slider's unit, on its steps |
 | `slider`, a percentage | none, or `[0, 100]` | a whole number from 0 to 100 |
+| `slider` with `color_temp` | two whole numbers of kelvin | a whole number of kelvin |
+| `slider` with `hue` | none | a whole number of degrees from 0 to 360 |
 
 For a Home Assistant slider, `range` only says what 0 and 1 stand for, and 0 to 1 is sent (`docs/API.md` 12.2). A plugin gets the number itself.
 
@@ -697,10 +735,11 @@ The device needs `"stateSource": "plugin"`, and the plugin reports the fields th
 
 - **`level` is 0 to 1, not the value itself:** `level = (value - min) / (max - min)`. With the `range` `[16, 30]`, 22 °C is (22 - 16) / (30 - 16) = 0.4286. The Hub shows the nearest step, so four decimals are enough.
 - `volume` is 0 to 1 as well: 35 % is 0.35.
+- `color_temp` is 0 to 1 over the `range`, 0 the warmest: with `[2000, 6500]`, 2700 K is (2700 - 2000) / (6500 - 2000) = 0.1556. `hue` is the degrees divided by 360. Report a white outside the `range` as 0 or 1: a number below 0 or above 1 makes the Hub reject the whole entry, and the device goes to `unknown`. A light shows one of them: report the other one as null, and both as null when neither fits.
 - `mode` and `fan_mode` are one of the `options` of their select.
 - **A state expires.** After 90 s without a report every device of the plugin is `unknown` and its controls are drawn without a state (`docs/API.md` 13.4, rule 3). So report at least every 30 s, also when nothing changed.
 - After a restart of the Hub the state is `unknown` until the first report. A plugin that keeps its last values in `HARMONY_PLUGIN_DATA` reports them at its start.
-- An [on-demand](#on-demand-lifecycle-on_demand-true) plugin exits after each command and cannot keep a state shown. Its controls work without a state, except two kinds of slider that do nothing on a touchscreen remote then: one with a `unit` whose `stateField` is `level` (the default), because "-" and "+" need the current value, and one with the `stateField` `volume`. Give a slider with a `unit` the `stateField` `none`: it then has a track to drag. For the volume add plain commands, such as `VolumeUp` and `VolumeDown`.
+- An [on-demand](#on-demand-lifecycle-on_demand-true) plugin exits after each command and cannot keep a state shown. Its controls work without a state, except two kinds of slider that do nothing on a touchscreen remote then: one with a `unit` whose `stateField` is `level` (the default), because "-" and "+" need the current value, and one with the `stateField` `volume`. Give a slider with a `unit` the `stateField` `none`: it then has a track to drag. A light's white and colour can be dragged too, but the white has no kelvin beside it: they come with the state. For the volume add plain commands, such as `VolumeUp` and `VolumeDown`.
 
 ##### A device that never confirms
 An infrared device tells nobody what it did. Its plugin may still report what it last sent, when it marks the entry with `"assumed": true`:
@@ -712,13 +751,48 @@ An infrared device tells nobody what it did. Its plugin may still report what it
 `power` stays `unknown`, because the activity engine is meant to rely on it: somebody may have used the device's own remote. The rules are in `docs/API.md` 13.4.
 
 ##### Where the controls appear
-- **Touchscreen remote:** the device page draws them like those of a Home Assistant device: a slider with a unit as "- 21.5 °C +", or with a track when its `stateField` is `none`, a percentage with a track, a select as a list. The device stays at its place in the device list and does not depend on the Home Assistant bridge. An assumed value has a "~" in front of it. While the state is unknown, "-" and "+" send nothing, and neither does a slider with `volume`: these two need regular reports.
+- **Touchscreen remote:** the device page draws them like those of a Home Assistant device: a slider with a unit as "- 21.5 °C +", or with a track when its `stateField` is `none`, a percentage with a track, a light's white and colour with a track in their colours, a select as a list. The device stays at its place in the device list and does not depend on the Home Assistant bridge. An assumed value has a "~" in front of it. While the state is unknown, "-" and "+" send nothing, and neither does a slider with `volume`: these two need regular reports.
+  - "+" stops at the last whole step. With the `range` `[16, 30]` and the `step` 4 that is 28: the 30 can only be sent from a key, an activity step or the web app. Choose a `step` that divides the range evenly to avoid this.
+  - The remote shows at most two decimals. With a `step` below 0.01 the number can look the same after a press, although the value changed.
+  - The remote shows a light's white to the nearest 10 K within its `range`, but sends the exact number: with `[2000, 6500]` one position shows 3130 K and sends 3134.
 - **Keys, screen buttons and activity steps** send a fixed value, chosen in the web app (`docs/API.md` 12.4, "Fixed values in bindings"). A held key sends it once. When an update of the plugin no longer allows a saved value, the binding keeps it, but a press sends nothing.
 - **Web app:** its fields for that value and its web remote take the number in the slider's unit or one of the options.
 - **On a remote with older firmware,** the device page shows plain buttons. It has no value to send, so a slider or a select does nothing there. Keep plain commands for what matters most, such as `TempUp` and `TempDown` above.
-- **An older Hub** refuses a manifest whose `range` has fractions, and treats other controls as plain commands. Set `min_harmony_version` when the plugin needs its controls.
+- **An older Hub** refuses a manifest whose `range` has fractions, and treats other controls as plain commands. One with `plugin_controls` but without `plugin_light_color` refuses a manifest with `color_temp` or `hue`. Set `min_harmony_version` when the plugin needs its controls.
 
 ---
+
+### Setup Pages
+
+Plugins may declare an optional top-level `setup` object in `manifest.json` to expose a lightweight setup screen at `/settings/plugins/:id/setup` in the web app:
+
+- **Declarative JSON schema** (`schema` inline or `schema_url` fetched directly by the browser with optional `schema_sha256` hex digest): rendered natively by `app/ui` with zero extra JS/HTML shipped or cached on the Hub.
+  - Supports `version`, `title`, `description`, `init_action`, and `sections[]` with `fields[]` (`text`, `number`, `password`, `boolean`, `select`) and `actions[]` (`id`, `label`, `primary`).
+- **Plugin-bundled static page** (`page`, e.g. `"setup.html"` or `"setup.html.gz"`): streamed straight from `/data/harmony/plugins/<id>/` via `GET /api/plugins/:id/setup-page` (never kept in the Hub's static RAM cache, admin-only). With only the `.gz` there, a client that does not send `Accept-Encoding: gzip` gets `406`; every browser sends it.
+  - Rendered inside `<iframe sandbox="allow-scripts">` (opaque origin; Hub auth tokens are never exposed to plugin JS), with the `Content-Security-Policy` the Hub sends with it: inline scripts and styles and `data:` images only, no requests of its own.
+  - The frame's address comes from `POST /api/plugins/:id/setup-page` (admin-only), which answers `{ "ok": true, "url": "/api/plugins/<id>/setup-page?ticket=..." }`. The ticket replaces the sign-in for one `GET` within 30 seconds, so a page cannot reload itself.
+  - Communicates with `app/ui` via `postMessage`:
+    - `{ id, type: "rpc", action, params?, timeoutMs? }` → replies `{ id, ok, reason?, data? }`
+    - `{ id, type: "save_device_config", config }` → filters to declared `device_definition.config_fields`
+    - `{ id, type: "resize", height }` → adjusts iframe height (200–2000 px)
+
+#### Setup RPC Endpoint (`POST /api/plugins/:id/setup`)
+
+Requires the **admin role**. Accepts `{ "action": "<name>", "params": { ... }, "timeout_ms": 10000 }` (clamped to `500..15000` ms) and forwards a JSON datagram to `/tmp/plugins/<id>.sock`:
+
+```json
+{
+  "plugin_id": "<id>",
+  "command": "setup",
+  "action": "<name>",
+  "request_id": "<req_id>",
+  "params": { ... }
+}
+```
+
+Two setup calls can wait for an answer at a time, over all plugins: a further one is refused with `409`, so that setup pages cannot take every HTTP worker of the Hub. `413`: the datagram would be larger than 8192 bytes. `504`: no answer in time. `400`: the plugin does not run, takes no setup commands, or answered `"ok": false` (then with its `reason`).
+
+The plugin replies on `HARMONY_HUB_SOCKET` (`/tmp/plugins/hub.sock`) with `{ "id": "<req_id>", "ok": true|false, "reason": "...", "data": { ... } }` (within the 8192-byte datagram limit). When `data.values` is returned to a declarative schema, form fields update automatically; when `data.device_config` is returned, keys matching `device_definition.config_fields` are kept for the plugin's next "Add device": its settings are filled in with them, once. The same goes for `save_device_config` of a bundled page. They stay in the app's memory only.
 
 ### Pairing Protocol
 

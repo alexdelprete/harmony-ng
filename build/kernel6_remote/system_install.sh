@@ -20,7 +20,7 @@ REBOOT="${SYS_REBOOT:-reboot}"
 D="$2"
 PATH="$PATH:/data"
 
-ERR_BUNDLE=1 ERR_SYSTEM=2 ERR_UBOOTNG=3 ERR_UNCONFIRMED=4 ERR_VOLUME=5 ERR_SPACE=6
+ERR_BUNDLE=1 ERR_SYSTEM=2 ERR_UBOOTNG=3 ERR_UNCONFIRMED=4 ERR_VOLUME=5 ERR_SPACE=6 ERR_NO_UBOOTNG=7
 
 say() { echo "system: $*"; }
 refuse() { say "$2"; exit "$1"; }
@@ -49,8 +49,11 @@ check() {
     (cd "$D" && $B md5sum -c MD5SUMS >/dev/null 2>&1) || refuse $ERR_BUNDLE "a file is damaged"
     case "$(uimage_name "$D/uImage")" in Linux-6.*) ;; *) refuse $ERR_BUNDLE "uImage is not a Linux 6 kernel" ;; esac
     [ -f "$K/init" ] && [ -f "$K/rootfs.sqfs" ] || refuse $ERR_SYSTEM "not a Linux 6.18 remote"
+    # a cut kernel write, or a kernel that does not start, is repaired over USB with U-Boot-NG only;
+    # the USB installer (tools/install_remote_kernel6.py) does not run this script
+    [ $NG = 1 ] || refuse $ERR_NO_UBOOTNG "this remote has no U-Boot-NG: run the installer app on it once"
     # an init that does not know the U-Boot-NG volumes would write the stock kernel over U-Boot-NG
-    if [ $NG = 1 ] && { [ ! -s "$D/layout.sh" ] || ! $B grep -q ubootng "$D/init"; }; then
+    if [ ! -s "$D/layout.sh" ] || ! $B grep -q ubootng "$D/init"; then
         refuse $ERR_UBOOTNG "this remote has U-Boot-NG, the bundle does not support it"
     fi
     [ ! -f "$K/rootfs.unconfirmed" ] || refuse $ERR_UNCONFIRMED "the running system is not confirmed yet"

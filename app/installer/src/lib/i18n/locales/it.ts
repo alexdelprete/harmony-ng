@@ -26,9 +26,9 @@ const it: InstallerCatalog = {
     fresh: 'Hub usato: inizia senza dispositivi né attività',
     fresh_hint:
       'Lascia fuori da Harmony-NG la configurazione Logitech del proprietario precedente. Sceglilo prima della prima installazione: da questa app non si può annullare.',
-    uboot_ng: 'Installa anche il ripristino via USB (U-Boot-NG)',
+    uboot_ng: 'Installa il ripristino via USB (U-Boot-NG)',
     uboot_ng_hint:
-      'Aggiunge un bootloader che permette di riparare via USB, o via rete per un Hub Pro 2400, un Hub che non si avvia più, senza cavo seriale. Facoltativo: l’Hub funziona allo stesso modo anche senza. Con esso, tenere premuto Pair all’accensione avvia il ripristino via USB invece del ripristino di fabbrica.',
+      'Consigliato. Un bootloader che permette di riparare via USB, o via rete per un Hub Pro 2400, un Hub che non si avvia più, senza cavo seriale. Gli aggiornamenti online con un nuovo sistema Linux ne hanno bisogno. Con esso, tenere premuto Pair all’accensione avvia il ripristino via USB invece del ripristino di fabbrica. Un Hub che ha già questa versione resta com’è.',
     stopped: 'L’installazione è stata interrotta.',
     network: 'Hub sulla tua rete',
     searching: 'Ricerca degli Hub sulla tua rete…',
@@ -175,6 +175,8 @@ const it: InstallerCatalog = {
       'Un telecomando con il firmware originale, una volta: dà accesso a questo computer e salva i suoi file originali.',
     kernel6_hint:
       'Il sistema su cui gira l’interfaccia di Harmony-NG: da 10 a 40 minuti la prima volta, con il backup; aggiornato a ogni nuova versione.',
+    uboot_ng_hint:
+      'Consigliato. Un bootloader che permette di riparare via USB un telecomando che non si avvia più. Gli aggiornamenti di sistema tramite l’Hub ne hanno bisogno. Lascia anche più spazio per i dati. La prima volta richiede più tempo e il telecomando si riavvia alcune volte: tienilo collegato al cavo USB.',
     deploy_hint: 'L’interfaccia del telecomando, aggiornata a ogni nuova versione.',
     next_remote:
       'Un altro telecomando: scollega questo, collega il successivo e ricomincia. A ogni nuova versione di Harmony-NG, reinstalla ogni telecomando: i passaggi già fatti vengono saltati.',
@@ -393,6 +395,12 @@ const it: InstallerCatalog = {
       remote_preparing: 'Installazione di ciò che serve al passaggio sul kernel originale',
       remote_done: 'Il telecomando usa il sistema Linux 6.18',
       remote_unchanged: 'Il telecomando ha già questo kernel e questo file system root',
+      remote_uboot_ng:
+        'Il telecomando usa il sistema Linux 6.18, con il ripristino via USB (U-Boot-NG)',
+      remote_uboot_ng_refused:
+        'Il telecomando usa il sistema Linux 6.18; il ripristino via USB (U-Boot-NG) non è stato installato',
+      remote_uboot_ng_installing:
+        'Installazione del ripristino via USB (U-Boot-NG): tieni il telecomando collegato al cavo',
     },
     deploy: {
       deploying: 'Installazione di Harmony-NG',
@@ -450,7 +458,7 @@ const it: InstallerCatalog = {
       remote_driver:
         'Installare ora il driver di rete USB del telecomando? Windows chiede i diritti di amministratore.',
       remote_switch:
-        'Il telecomando si riavvia con il sistema Linux 6.18. Tienilo carico e collegato al cavo USB finché non torna (da 10 a 40 minuti con il backup). Continuare?',
+        'Il telecomando si riavvia con il sistema Linux 6.18, alcune volte con il ripristino via USB (U-Boot-NG). Tienilo carico e collegato al cavo USB finché non torna (da 10 a 40 minuti con il backup, di più con il ripristino via USB). Continuare?',
     },
     error: {
       recovery_not_found: 'Nessun Hub in ripristino USB trovato entro {limit} s.',

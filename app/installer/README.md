@@ -5,7 +5,7 @@ A small desktop app that installs Harmony-NG on a Harmony Hub, one step per scre
 (as sheets), how the install ended, and a debug log of what it sends and what the Hub answers. Tauri 2 for the shell, Svelte 5 for the window, in the web
 app's theme.
 
-It also repairs a Hub with USB recovery (U-Boot-NG, the opt-in "Also install USB recovery" switch)
+It also repairs a Hub with USB recovery (U-Boot-NG, which the "Install USB recovery" switch installs by default)
 that no longer starts: "A Hub that no longer starts", then Repair, writes the release's Linux 6.18
 system again over USB fastboot (a Hub Pro 2400: over the network), with no Python and no serial
 cable. The Hub keeps its settings.

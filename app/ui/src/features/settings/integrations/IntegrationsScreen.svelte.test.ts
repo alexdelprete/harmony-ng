@@ -11,7 +11,7 @@ import type {
   MqttStatusResponse,
 } from '../../../lib/services/types';
 import { routerContext } from '../../../lib/router/context';
-import { createRouter } from '../../../lib/router/router.svelte';
+import { createRouter } from '../../../test/harness/router';
 import { haBridgeConnectedFixture, haBridgeStateFixture } from '../../../test/fixtures/haBridge';
 import { mqttStatusFixture, mqttStatusResponseFixture } from '../../../test/fixtures/mqttStatus';
 import { hubSettingsFixture } from '../../../test/fixtures/settings';

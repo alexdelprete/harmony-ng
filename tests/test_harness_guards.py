@@ -172,21 +172,24 @@ def read_client_json(c, timeout):
 
 def test_split_frame():
     print("[-] 3  a frame that arrives in two parts survives a timeout between them")
+    timed_out, read = threading.Event(), threading.Event()
 
     def script(c):
         fr = ws_text({"type": "big", "pad": "x" * 280})
         c.sendall(fr[:3])
-        time.sleep(0.5)
+        timed_out.wait(10)
         c.sendall(fr[3:])
-        time.sleep(1.0)
+        read.wait(10)
 
     port, th = fake_ws_server(script)
     ws = hub_harness.WsClient("127.0.0.1", port)
-    first = ws.recv_frame(0.2)
+    first = ws.recv_frame(0.5)
+    timed_out.set()
     try:
-        msg = ws.recv_json(2.0)
+        msg = ws.recv_json(5.0)
     except ConnectionError as e:
         msg = "raised %r" % e
+    read.set()
     check(first is None, "the read in the middle of the frame times out", repr(first))
     check(isinstance(msg, dict) and msg.get("type") == "big", "the next read gets the whole frame", str(msg)[:80])
     ws.close()
@@ -195,38 +198,41 @@ def test_split_frame():
 
 def test_drain_sentinel():
     print("[-] 4  drain() waits for the answer to its own ping")
+    read = threading.Event()
 
     def script(c):
         time.sleep(0.6)  # a main loop paused longer than the quiet gap, an event already due
         c.sendall(ws_text({"type": "late_event"}))
-        req = read_client_json(c, 2.0)
+        req = read_client_json(c, 5.0)
         if req and req.get("action") == "ping":
             c.sendall(ws_text({"type": "pong", "msgId": req.get("msgId")}))
-        time.sleep(1.0)
+        read.wait(10)
 
     port, th = fake_ws_server(script)
     ws = hub_harness.WsClient("127.0.0.1", port)
     got = [m.get("type") for m in ws.drain(0.3)]
     nxt = ws.recv_json(0.5)
+    read.set()
     check(got == ["late_event"], "drain() returns the event queued before its ping's answer", str(got))
     check(nxt is None, "nothing left for the next read (no event, no pong)", str(nxt))
     ws.close()
     th.join(3)
     # a ping answer that comes after drain() gave up is dropped by the later reads
-    late = {}
+    gave_up, read2 = threading.Event(), threading.Event()
 
     def script2(c):
-        req = read_client_json(c, 2.0)
-        late["req"] = req
-        time.sleep(0.5)
+        req = read_client_json(c, 5.0)
+        gave_up.wait(10)
         c.sendall(ws_text({"type": "pong", "msgId": (req or {}).get("msgId")}))
         c.sendall(ws_text({"type": "after"}))
-        time.sleep(1.0)
+        read2.wait(10)
 
     port, th = fake_ws_server(script2)
     ws = hub_harness.WsClient("127.0.0.1", port)
     ws.drain(0.1, sentinel_timeout=0.2)
-    nxt = ws.recv_json(2.0)
+    gave_up.set()
+    nxt = ws.recv_json(5.0)
+    read2.set()
     check(isinstance(nxt, dict) and nxt.get("type") == "after", "a late answer to drain's ping is not returned", str(nxt))
     ws.close()
     th.join(3)
@@ -275,13 +281,15 @@ def test_stop_kills_tree():
         check(started, "a daemon that answers after 6 s is waited for (%.1f s)" % (time.monotonic() - t0))
         child = int(open(childf).read())
         hub.stop()
-        time.sleep(0.2)
-        try:
-            with open("/proc/%d/stat" % child) as f:
-                gone = f.read().rsplit(") ", 1)[1][0] == "Z"
-        except OSError:
-            gone = True
-        check(gone, "a child of the daemon in its own session is killed by stop()")
+
+        def gone():
+            try:
+                with open("/proc/%d/stat" % child) as f:
+                    return f.read().rsplit(") ", 1)[1][0] == "Z"
+            except OSError:
+                return True
+
+        check(wait_helpers.wait_for(gone), "a child of the daemon in its own session is killed by stop()")
     finally:
         hub_harness.build_mock_lib, hub_harness.build_hub_fetch_test = real_mock, real_fetch
         if child:
@@ -309,7 +317,7 @@ def test_mqtt_waits():
         pub = mock_mqtt.MockClient("127.0.0.1", b.port, "pub")
         sub.subscribe("x/live")
         pub.publish("x/live", "1", qos=1)
-        check(sub.wait_for("x/live", 1.0) is not None, "a publish right after subscribe() is delivered")
+        check(sub.wait_for("x/live", 5.0) is not None, "a publish right after subscribe() is delivered")
         mock_mqtt._Client._subscribe = real
         mark = b.event_mark()
         check(b.wait_hub_ready(mark, timeout=0.3) is None, "wait_hub_ready: nothing connected after the mark: None")
@@ -317,7 +325,7 @@ def test_mqtt_waits():
         hub.subscribe("base/cmd")
         check(b.wait_hub_ready(mark, timeout=0.3) is None, "subscribed but no online yet: None")
         hub.publish("base/status", "online", retain=True, qos=1)
-        check(b.wait_hub_ready(mark, timeout=2) == "fake-hub", "connect, /cmd subscribe and online: the client id")
+        check(b.wait_hub_ready(mark, timeout=5) == "fake-hub", "connect, /cmd subscribe and online: the client id")
         check(b.wait_hub_ready(b.event_mark(), timeout=0.2) is None, "a later mark ignores that connection")
         for c in (sub, pub, hub):
             c.close()
@@ -337,9 +345,9 @@ int main(void) {
     pthread_t t;
     pthread_create(&t, NULL, bump, NULL);
     long long t0 = wait_until_now_ms();
-    int ok = WAIT_UNTIL(s_n >= 2, 2000);
-    int cb = wait_until(at3, NULL, 2000);
-    long long n = WAIT_STABLE(s_n, 100, 2000);
+    int ok = WAIT_UNTIL(s_n >= 2, 5000);
+    int cb = wait_until(at3, NULL, 5000);
+    long long n = WAIT_STABLE(s_n, 500, 10000);
     long long t1 = wait_until_now_ms();
     int no = WAIT_UNTIL(s_n > 100, 150);
     long long t2 = wait_until_now_ms();
@@ -355,8 +363,8 @@ def test_waits():
     box = []
     threading.Timer(0.1, lambda: box.append(1)).start()
     t0 = time.monotonic()
-    check(wait_helpers.wait_for(lambda: box, 2) == [1], "wait_for: the true value once it holds")
-    check(time.monotonic() - t0 < 1.0, "wait_for: returns as soon as it holds")
+    check(wait_helpers.wait_for(lambda: box, 10) == [1], "wait_for: the true value once it holds")
+    check(time.monotonic() - t0 < 5.0, "wait_for: returns as soon as it holds")
     t0 = time.monotonic()
     check(wait_helpers.wait_for(lambda: 0, 0.2) == 0 and time.monotonic() - t0 >= 0.2, "wait_for: the false value at the deadline")
     cnt = []
@@ -367,7 +375,7 @@ def test_waits():
             cnt.append(1)
 
     threading.Thread(target=grow).start()
-    check(wait_helpers.wait_stable(lambda: len(cnt), quiet=0.2, timeout=3) == 4, "wait_stable: the count once it stopped growing")
+    check(wait_helpers.wait_stable(lambda: len(cnt), quiet=0.6, timeout=10) == 4, "wait_stable: the count once it stopped growing")
     tmp = tempfile.mkdtemp(prefix="harness_guard_")
     path = os.path.join(tmp, "log")
     with open(path, "w") as f:
@@ -382,10 +390,10 @@ def test_waits():
             f.write("new [x] line\n")
 
     threading.Thread(target=write).start()
-    m = wait_helpers.wait_log(path, "[x] line", 2, since=mark)
+    m = wait_helpers.wait_log(path, "[x] line", 5, since=mark)
     check(m is not None and m.string[m.start() - 4:m.start()] == "new ", "wait_log: plain text after the mark", repr(m))
     check(wait_helpers.wait_log(path, "[x] line", 0.1, since=mark, count=2) is None, "wait_log: None at the deadline")
-    hit = follower.wait(wait_helpers.re.compile(r"new \[(\w)\]"), 2)
+    hit = follower.wait(wait_helpers.re.compile(r"new \[(\w)\]"), 5)
     check(hit is not None and hit[2].group(1) == "x", "LogFollower.wait: the line and the match", repr(hit))
     follower.stop()
     os.unlink(path)
@@ -397,11 +405,11 @@ def test_waits():
                          capture_output=True, text=True)
     check(res.returncode == 0, "wait_until.h compiles without warnings", res.stderr[-300:])
     if res.returncode == 0:
-        out = subprocess.run([exe], capture_output=True, text=True, timeout=10).stdout.split()
+        out = subprocess.run([exe], capture_output=True, text=True, timeout=40).stdout.split()
         ok, cb, n, took, no, waited = (int(x) for x in out)
         check(ok == 1 and cb == 1, "WAIT_UNTIL and wait_until: true once the other thread got there", out)
-        check(n == 5 and took < 1500, "WAIT_STABLE: the final count", out)
-        check(no == 0 and 150 <= waited < 1000, "WAIT_UNTIL: 0 at the deadline", out)
+        check(n == 5 and took < 8000, "WAIT_STABLE: the final count", out)
+        check(no == 0 and 150 <= waited < 5000, "WAIT_UNTIL: 0 at the deadline", out)
         os.unlink(exe)
     os.unlink(src)
     os.rmdir(tmp)

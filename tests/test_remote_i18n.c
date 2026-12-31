@@ -206,7 +206,7 @@ int main(void) {
     assert(strcmp(tr(STR_LANGUAGE), "Language") == 0);
 
     g_language = REMOTE_LANG_DE;
-    assert(strcmp(tr(STR_ACTIVITIES), "Aktivitaeten") == 0);
+    assert(strcmp(tr(STR_ACTIVITIES), "Aktivitäten") == 0);
     assert(strcmp(tr(STR_LANGUAGE), "Sprache") == 0);
 
     g_language = REMOTE_LANG_FR;

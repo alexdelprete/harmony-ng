@@ -230,7 +230,7 @@ test.describe('on a phone, by touch', () => {
     await finger('touchMove', await middle(free));
     await expect(free).toHaveAttribute('data-over', '');
     await finger('touchEnd');
-    expect(await places(page)).toEqual(['Home', 'Back', 'Rewind']);
+    await expect.poll(() => places(page)).toEqual(['Home', 'Back', 'Rewind']);
     await expect(rewind).toBeFocused();
 
     await editor(page).getByRole('button', { name: 'Save' }).tap();
@@ -294,9 +294,12 @@ test.describe('on a phone, by touch', () => {
     const { x, y } = await start();
     const before = await scrolled();
 
-    await finger('touchStart', { x, y });
-    for (const by of [20, 60, 100, 140]) await finger('touchMove', { x, y: y - by });
-    await finger('touchEnd');
+    // Sent in one go: a wait for each answer may last longer than the hold that starts a drag.
+    await Promise.all([
+      finger('touchStart', { x, y }),
+      ...[20, 60, 100, 140].map((by) => finger('touchMove', { x, y: y - by })),
+      finger('touchEnd'),
+    ]);
     await expect.poll(scrolled).toBeGreaterThan(before + 50);
     await expect(editor(page).getByRole('button', { name: 'Undo' })).toBeDisabled();
     // Until the page stands still, a touch only stops it.
@@ -319,7 +322,7 @@ test.describe('on a phone, by touch', () => {
     await finger('touchMove', end);
     await expect(free).toHaveAttribute('data-over', '');
     await finger('touchEnd');
-    expect((await slots(page, 'On-screen buttons'))[1]).toBe('Rewind');
+    await expect.poll(async () => (await slots(page, 'On-screen buttons'))[1]).toBe('Rewind');
     expect((await slots(page, 'Playback'))[0]).toBe('Empty slot');
     await expect(rewind).toBeFocused();
     await expect(page.getByRole('dialog')).toHaveCount(0);

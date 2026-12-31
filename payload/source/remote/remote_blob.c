@@ -166,6 +166,11 @@ static bool blob_write(uint32_t idx, const uint8_t *data, uint32_t len) {
     if (s_blob.k && s_blob.k->kind == RF_BLOB_KIND_CONFIG) {
         pthread_mutex_lock(&g_sync_lock);
         g_sync_last_packet_ms = s_blob.last_ms;
+        if (s_blob.chunks > 0 && g_sync_total > 0) {
+            int est = (int)((uint64_t)blob_contig() * (uint64_t)g_sync_total / s_blob.chunks);
+            if (est >= g_sync_total) est = g_sync_total - 1;
+            if (est > g_sync_chunk_count) g_sync_chunk_count = est;
+        }
         pthread_mutex_unlock(&g_sync_lock);
     }
     return blob_flush(false);

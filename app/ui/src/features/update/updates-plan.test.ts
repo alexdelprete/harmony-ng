@@ -58,6 +58,17 @@ describe('updates plan', () => {
     expect(hubPending(bundle.offer)).toBe(true);
   });
 
+  it('skips a release with a new Linux system on a Hub without U-Boot-NG, also a development build', () => {
+    const blocked = { ota_installable: false, needs_uboot_ng: true };
+    for (const remote_version of [offered.remote_version, 'v4.1.0.24', offered.current_version]) {
+      const item = hubItem({ ...offered, ...blocked, remote_version })!;
+      expect(item.state).toEqual({ kind: 'skipped', reason: 'uboot_ng' });
+      expect(runOrder([item])).toEqual([]);
+    }
+    // A kernel partition left incomplete must be written before the next restart.
+    expect(hubItem({ ...offered, ...blocked, kernel_incomplete: true })!.state.kind).toBe('ready');
+  });
+
   it('offers a touchscreen remote the Hub’s release, locked while the Hub has an update', () => {
     const rf = remote({ sw_version: '4.0.0', ota_available: true });
     expect(remoteItems(rf, '4.1.0', false)).toEqual([

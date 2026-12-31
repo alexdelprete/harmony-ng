@@ -52,6 +52,7 @@ mdns-sd = { version = "0.23", default-features = false }
 # crypto provider, as for russh (no aws-lc), and Mozilla's root certificates;
 # the signature, not TLS, is what the release check relies on.
 flate2 = "1.1"
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std"] }
 ring = "0.17.14"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tar = { version = "0.4.45", default-features = false }

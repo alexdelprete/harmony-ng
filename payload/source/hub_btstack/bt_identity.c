@@ -2,6 +2,7 @@
 #include "bt_identity.h"
 #include "../harmony_limits.h"
 #include "../bt_identity_fields.h"
+#include "../bt_hold_fields.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -15,8 +16,8 @@
 typedef struct {
     bool used;
     uint8_t addr[6];
-    bool has_vendor, has_product, has_name;
-    uint16_t vendor_id, product_id;
+    bool has_vendor, has_product, has_name, has_key_hold_ms;
+    uint16_t vendor_id, product_id, key_hold_ms;
     char name[64];
 } bt_identity_entry_t;
 
@@ -101,11 +102,12 @@ static void read_devices_file(void) {
             if (!cJSON_IsString(ja) || !ja->valuestring) continue;
             uint8_t addr[6];
             if (!parse_addr(ja->valuestring, addr)) continue;
-            uint16_t vid = 0, pid = 0;
+            uint16_t vid = 0, pid = 0, hold_ms = 0;
             char name[64] = "";
             int rv = hub_bt_identity_json_id(cJSON_GetObjectItemCaseSensitive(item, "btVendorId"), &vid);
             int rp = hub_bt_identity_json_id(cJSON_GetObjectItemCaseSensitive(item, "btProductId"), &pid);
             int rn = hub_bt_identity_json_name(cJSON_GetObjectItemCaseSensitive(item, "btName"), name, sizeof(name));
+            int rh = hub_bt_key_hold_json(cJSON_GetObjectItemCaseSensitive(item, "btKeyHoldMs"), &hold_ms);
             bt_identity_entry_t *e = NULL;
             for (int i = 0; i < BT_IDENTITY_MAX; i++) {
                 if (s_entries[i].used && memcmp(s_entries[i].addr, addr, 6) == 0) {
@@ -136,6 +138,10 @@ static void read_devices_file(void) {
             if (rn > 0) {
                 e->has_name = true;
                 snprintf(e->name, sizeof(e->name), "%s", name);
+            }
+            if (rh > 0) {
+                e->has_key_hold_ms = true;
+                e->key_hold_ms = hold_ms;
             }
         }
     }
@@ -189,4 +195,17 @@ bool bt_identity_for(const char *addr, const bt_identity_t *in, bt_identity_t *o
         return true;
     }
     return false;
+}
+
+uint32_t bt_identity_key_hold_ms(const char *addr) {
+    if (!s_path[0]) bt_identity_load(BT_IDENTITY_DEVICES_FILE);
+    else refresh();
+    uint8_t a[6];
+    if (!addr || !parse_addr(addr, a)) return HUB_BT_KEY_HOLD_MS_DEFAULT;
+    for (int i = 0; i < BT_IDENTITY_MAX; i++) {
+        const bt_identity_entry_t *e = &s_entries[i];
+        if (!e->used || memcmp(e->addr, a, 6) != 0) continue;
+        return e->has_key_hold_ms ? (uint32_t)e->key_hold_ms : HUB_BT_KEY_HOLD_MS_DEFAULT;
+    }
+    return HUB_BT_KEY_HOLD_MS_DEFAULT;
 }

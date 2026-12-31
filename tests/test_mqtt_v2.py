@@ -369,7 +369,7 @@ def main():
                 want = ("red", "green")[i % 2]
                 cmd.publish(BASE + "/led/set", want, qos=1)
                 hub.http_post("/api/settings", {"ntp_server": "ntp%d.example" % i})
-                deadline = time.time() + 3
+                deadline = time.time() + 10
                 while time.time() < deadline:
                     st, cfg = hub.http_get("/api/settings")
                     if (cfg.get("led_mode"), cfg.get("ntp_server")) == (want, "ntp%d.example" % i):
@@ -378,12 +378,14 @@ def main():
                 else:
                     lost.append((i, cfg.get("led_mode"), cfg.get("ntp_server")))
             check(not lost, "led/set and POST /api/settings at once: neither change is lost", str(lost))
+            sub.drain()
             cmd.publish(BASE + "/led/set", "amber", qos=1)
             sub.wait_for(BASE + "/led", 5, lambda p: (jload(p) or {}).get("mode") == "amber")
             cmd.publish(BASE + "/led/set", "blue", qos=1)
             time.sleep(0.5)
             st, cfg = hub.http_get("/api/settings")
             check((cfg or {}).get("led_mode") == "amber", "led/set blue: refused, led_mode stays", str(cfg)[:200])
+            sub.drain()
             cmd.publish(BASE + "/led/set", "green", qos=1)
             m = sub.wait_for(BASE + "/led", 5, lambda p: (jload(p) or {}).get("mode") == "green")
             check(m is not None, "led/set green: back")
@@ -423,6 +425,173 @@ def main():
             mb = sub.wait_for(BASE + "/button", 5)
             check(m is not None and m0 is not None, "a command to an MQTT device pulses its own topic", str((st, r)))
             check(mb is not None and jload(mb[1]).get("deviceId") == "3", "and raises the button event", str(mb))
+
+            print("[-] 5.6b Per-command MQTT topic, payload, mode, retain, qos and plugin IPC")
+            sub_ext = MockClient("127.0.0.1", broker.port, "observer_ext")
+            sub_ext.subscribe("decky/#")
+            sub_ext.subscribe("custom/#")
+            sub_ext.subscribe("plugins/#")
+            # Single publish (auto mode because mqttPayload is set), QoS 1, retain True
+            st, r = hub.http_post("/api/command-save", {
+                "deviceId": "3", "name": "Suspend",
+                "mqttTopic": "decky/steam/power/set", "mqttPayload": "suspend",
+                "mqttQos": 1, "mqttRetain": True,
+            })
+            check(st == 200 and r.get("ok") is True, "save MQTT command with custom topic/payload/qos/retain", str((st, r)))
+            sub_ext.drain()
+            broker.log.clear()
+            st, r = hub.http_post("/api/ir-send", {"deviceId": "3", "command": "Suspend"})
+            m = sub_ext.wait_for("decky/steam/power/set", 5, lambda p: p == b"suspend")
+            check(st == 200 and m is not None, "custom payload published to custom topic", str((st, r, m)))
+            time.sleep(0.35)
+            pubs = [(rt, q, pl) for (tp, pl, rt, q) in broker.log if tp == "decky/steam/power/set"]
+            check(len(pubs) == 1 and pubs[0] == (True, 1, b"suspend"),
+                  "single publish with retain=True qos=1 and no trailing 0", str(pubs))
+
+            # Zero-byte payload (explicit empty string)
+            st, r = hub.http_post("/api/command-save", {
+                "deviceId": "3", "name": "Clear",
+                "mqttTopic": "decky/steam/clear", "mqttPayload": "",
+            })
+            check(st == 200 and r.get("ok") is True, "save zero-byte MQTT payload command", str((st, r)))
+            broker.log.clear()
+            st, r = hub.http_post("/api/ir-send", {"deviceId": "3", "command": "Clear"})
+            m = sub_ext.wait_for("decky/steam/clear", 5, lambda p: p == b"")
+            check(st == 200 and m is not None, "zero-byte payload published", str((st, r, m)))
+
+            # Custom pulse mode (ON -> OFF after 200 ms, QoS 1)
+            st, r = hub.http_post("/api/command-save", {
+                "deviceId": "3", "name": "PulseCustom",
+                "mqttTopic": "custom/pulse/{command}", "mqttPayload": "ON",
+                "mqttOffPayload": "OFF", "mqttMode": "pulse",
+                "mqttPulseMs": 200, "mqttQos": 1, "mqttRetain": False,
+            })
+            check(st == 200 and r.get("ok") is True, "save custom pulse command", str((st, r)))
+            broker.log.clear()
+            st, r = hub.http_post("/api/ir-send", {"deviceId": "3", "command": "PulseCustom"})
+            m_on = sub_ext.wait_for("custom/pulse/PulseCustom", 5, lambda p: p == b"ON")
+            m_off = sub_ext.wait_for("custom/pulse/PulseCustom", 5, lambda p: p == b"OFF")
+            pubs = [(rt, q, pl) for (tp, pl, rt, q) in broker.log if tp == "custom/pulse/PulseCustom"]
+            check(m_on is not None and m_off is not None and len(pubs) == 2 and pubs[0] == (False, 1, b"ON") and pubs[1] == (False, 1, b"OFF"),
+                  "custom pulse sends ON then OFF with matching qos/retain", str(pubs))
+
+            # Leading '/' prefixed for topic, NOT for payload; payload > 256 bytes expands cleanly
+            long_pad = "A" * 300
+            st, r = hub.http_post("/api/command-save", {
+                "deviceId": "3", "name": "LongCmd",
+                "mqttTopic": "/long/{command}",
+                "mqttPayload": "/" + long_pad + ":{device}:{command}",
+                "mqttMode": "publish",
+            })
+            check(st == 200 and r.get("ok") is True, "save long payload command", str((st, r)))
+            broker.log.clear()
+            st, r = hub.http_post("/api/ir-send", {"deviceId": "3", "command": "LongCmd"})
+            want_pl = ("/" + long_pad + ":Plug:LongCmd").encode("utf-8")
+            m = sub.wait_for(BASE + "/long/LongCmd", 5, lambda p: p == want_pl)
+            check(m is not None, "leading / topic prefixed, leading / payload untouched, >256B expanded", str(m)[:80])
+
+            # device-mqtt-test inherits stored command overrides
+            broker.log.clear()
+            sub_ext.drain()
+            st, r = hub.http_post("/api/device-mqtt-test", {"deviceId": "3", "command": "Suspend"})
+            m = sub_ext.wait_for("decky/steam/power/set", 5, lambda p: p == b"suspend")
+            check(st == 200 and r.get("mode") == "publish" and r.get("qos") == 1 and r.get("retain") is True and m is not None,
+                  "device-mqtt-test inherits stored command fields", str(r))
+
+            # Clearing fields with null reverts to device template and default 1/0 pulse
+            st, r = hub.http_post("/api/command-save", {
+                "deviceId": "3", "name": "Suspend",
+                "mqttTopic": None, "mqttPayload": None, "mqttMode": None,
+                "mqttOffPayload": None, "mqttPulseMs": None, "mqttQos": None, "mqttRetain": None,
+            })
+            check(st == 200 and r.get("ok") is True, "clear command MQTT overrides with null", str((st, r)))
+            broker.log.clear()
+            st, r = hub.http_post("/api/ir-send", {"deviceId": "3", "command": "Suspend"})
+            m1 = sub.wait_for(BASE + "/plug/Suspend", 5, lambda p: p == b"1")
+            m0 = sub.wait_for(BASE + "/plug/Suspend", 5, lambda p: p == b"0")
+            check(m1 is not None and m0 is not None, "cleared command reverts to device topic and 1/0 pulse", str((m1, m0)))
+
+            # Validation refusals (400)
+            for label, bad in [
+                ("wildcard +", {"mqttTopic": "a/+/b"}),
+                ("wildcard #", {"mqttTopic": "a/#"}),
+                ("topic too long", {"mqttTopic": "x" * 256}),
+                ("payload too long", {"mqttPayload": "y" * 2049}),
+                ("bad mode", {"mqttMode": "burst"}),
+                ("qos 2", {"mqttQos": 2}),
+                ("pulseMs -1", {"mqttPulseMs": -1}),
+                ("pulseMs too high", {"mqttPulseMs": 60001}),
+                ("retain not bool", {"mqttRetain": "yes"}),
+            ]:
+                st, r = hub.http_post("/api/command-save", {"deviceId": "3", "name": "Bad", **bad})
+                check(st == 400, "command-save refuses " + label, str((st, r)))
+            st, r = hub.http_post("/api/command-save", {"deviceId": "3", "name": "PulseCustom", "mqttPulseMs": 0})
+            check(st == 200 and r.get("ok") is True, "pulseMs 0 clears override", str((st, r)))
+
+            # Combined device with plugin + mqtt
+            st, r = hub.http_post("/api/device-save", {
+                "deviceId": "4", "name": "Steam Box", "type": "Combined",
+                "transports": ["plugin", "mqtt"], "plugin": "wol",
+                "commands": [
+                    {"name": "PowerOn", "transport": "plugin", "keyCode": "PLUGIN:wol:AA:BB:CC:DD:EE:FF"},
+                    {"name": "PowerOff", "transport": "mqtt",
+                     "mqttTopic": "homeassistant/button/steam/sleep/set", "mqttPayload": "PRESS"},
+                ],
+            })
+            check(st == 200 and r.get("ok") is True, "Combined plugin+mqtt device saved", str((st, r)))
+            broker.log.clear()
+            st, r = hub.http_post("/api/ir-send", {"deviceId": "4", "command": "PowerOff"})
+            m = sub.wait_for("homeassistant/button/steam/sleep/set", 5, lambda p: p == b"PRESS")
+            check(st == 200 and m is not None, "Combined device mqtt command publishes arbitrary payload", str((st, r, m)))
+
+            # Device plugin IPC mqtt_publish datagram on hub.sock
+            import socket
+            from hub_harness import PLUGIN_RUN_DIR
+            ipc_sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            hub_sock = os.path.join(PLUGIN_RUN_DIR, "hub.sock")
+            broker.log.clear()
+            ipc_sock.sendto(json.dumps({
+                "action": "mqtt_publish",
+                "reporter": "test-plugin",
+                "topic": "plugins/test/literal",
+                "payload": "{device}:{command}",
+                "mode": "publish",
+                "qos": 1,
+                "retain": True,
+            }).encode("utf-8"), hub_sock)
+            m = sub_ext.wait_for("plugins/test/literal", 5, lambda p: p == b"{device}:{command}")
+            pubs = [(rt, q, pl) for (tp, pl, rt, q) in broker.log if tp == "plugins/test/literal"]
+            check(m is not None and pubs == [(True, 1, b"{device}:{command}")],
+                  "plugin IPC mqtt_publish sends literal payload with qos=1 retain=True", str((m, pubs)))
+
+            # Plugin IPC mqtt_publish pulse mode
+            broker.log.clear()
+            ipc_sock.sendto(json.dumps({
+                "action": "mqtt_publish",
+                "reporter": "test-plugin",
+                "topic": "plugins/test/pulse",
+                "payload": "HIGH",
+                "offPayload": "LOW",
+                "mode": "pulse",
+                "pulseMs": 150,
+            }).encode("utf-8"), hub_sock)
+            mp1 = sub_ext.wait_for("plugins/test/pulse", 5, lambda p: p == b"HIGH")
+            mp0 = sub_ext.wait_for("plugins/test/pulse", 5, lambda p: p == b"LOW")
+            check(mp1 is not None and mp0 is not None, "plugin IPC mqtt_publish supports pulse mode", str((mp1, mp0)))
+
+            # Plugin IPC refuses Hub-subscribed topic
+            broker.log.clear()
+            ipc_sock.sendto(json.dumps({
+                "action": "mqtt_publish",
+                "reporter": "test-plugin",
+                "topic": BASE + "/cmd",
+                "payload": '{"action":"ping"}',
+            }).encode("utf-8"), hub_sock)
+            time.sleep(0.3)
+            bad_pubs = [tp for (tp, pl, rt, q) in broker.log if tp == BASE + "/cmd"]
+            check(not bad_pubs, "plugin IPC refuses Hub-subscribed topic", str(bad_pubs))
+            ipc_sock.close()
+            sub_ext.close()
 
             print("[-] 5.3 ir/raw")
             st, a = hub.http_get("/api/test/ir-raw-last")
@@ -612,10 +781,17 @@ def main():
                 while time.time() < deadline and not broker3.connects:
                     time.sleep(0.05)
                 t0 = broker3.connects[0][0] if broker3.connects else time.time()
+                # the Hub itself has seen its first connection before the rival takes it: a loss it
+                # did not see is not counted, and the next try after that comes 20 s later
+                while time.time() < deadline:
+                    with open(log_path, "rb") as f:
+                        if b"Connected to MQTT broker" in f.read():
+                            break
+                    time.sleep(0.05)
                 rt = threading.Thread(target=rival, daemon=True)
                 rt.start()
                 warned = False
-                deadline = time.monotonic() + 40
+                deadline = time.monotonic() + 70
                 while time.monotonic() < deadline and not warned:
                     time.sleep(0.2)
                     with open(log_path, "rb") as f:

@@ -14,6 +14,7 @@
 #include "cmd_range.h"
 #include "cmd_ir_alt.h"
 #include "cmd_icon.h"
+#include "cmd_mqtt.h"
 #include "cJSON.h"
 #include "json_number.h"
 
@@ -294,6 +295,13 @@ int http_api_commands_handle(int client_fd, const char *method, const char *clea
         if (p && !cmd_icon_request_ok(p)) {
             cJSON_Delete(p);
             send_json_error(client_fd, 400, "icon must be a valid icon name (1-63 chars: letters, digits, _, -, .), or null / \"\" to remove it");
+            close(client_fd);
+            return 1;
+        }
+        char mqtt_err[160] = "";
+        if (p && !cmd_mqtt_request_ok(p, mqtt_err, sizeof(mqtt_err))) {
+            cJSON_Delete(p);
+            send_json_error(client_fd, 400, mqtt_err);
             close(client_fd);
             return 1;
         }
@@ -582,6 +590,19 @@ int http_api_commands_handle(int client_fd, const char *method, const char *clea
                                         cmd_set_plugin(cmd_match, cmd_tr, target_pid);
                                         if (dev_is_plugin) cmd_ir_alt_copy(cmd_match, p);
                                         if (dev_net) copy_net_cmd_fields(p, cmd_match);
+                                        if (is_mqtt_cmd) {
+                                            const char *cur_kc = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cmd_match, "keyCode"));
+                                            const char *cur_raw = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cmd_match, "raw"));
+                                            if (!raw_data[0] && (!cur_kc || !cur_kc[0]) && (!cur_raw || !cur_raw[0])) {
+                                                char mkc[160];
+                                                snprintf(mkc, sizeof(mkc), "G:MQTT:%s", name);
+                                                cJSON_DeleteItemFromObjectCaseSensitive(cmd_match, "keyCode");
+                                                cJSON_AddStringToObject(cmd_match, "keyCode", mkc);
+                                                cJSON_DeleteItemFromObjectCaseSensitive(cmd_match, "raw");
+                                                cJSON_AddStringToObject(cmd_match, "raw", mkc);
+                                            }
+                                            cmd_mqtt_copy(cmd_match, p);
+                                        }
                                         if (dev_is_plugin && cmd_has_ir_alt(cmd_match)) {
                                             /* a plugin command with an infrared alternative keeps its IR fields */
                                             cmd_set_ir_fields(cmd_match, j_rep, j_port, 0);
@@ -627,6 +648,17 @@ int http_api_commands_handle(int client_fd, const char *method, const char *clea
                                         cmd_set_transport(new_cmd, cmd_tr);
                                         cmd_set_plugin(new_cmd, cmd_tr, target_pid);
                                         if (dev_net) copy_net_cmd_fields(p, new_cmd);
+                                        if (is_mqtt_cmd) {
+                                            if (!raw_data[0]) {
+                                                char mkc[160];
+                                                snprintf(mkc, sizeof(mkc), "G:MQTT:%s", name);
+                                                cJSON_DeleteItemFromObjectCaseSensitive(new_cmd, "keyCode");
+                                                cJSON_AddStringToObject(new_cmd, "keyCode", mkc);
+                                                cJSON_DeleteItemFromObjectCaseSensitive(new_cmd, "raw");
+                                                cJSON_AddStringToObject(new_cmd, "raw", mkc);
+                                            }
+                                            cmd_mqtt_copy(new_cmd, p);
+                                        }
                                         if ((dev_is_plugin && cmd_has_ir_alt(new_cmd)) ||
                                             (!is_bt_cmd && !is_mqtt_cmd && !is_ble_cmd && !is_plugin_cmd && !dev_net)) {
                                             cmd_set_ir_fields(new_cmd, j_rep, j_port, 1);
@@ -707,6 +739,13 @@ int http_api_commands_handle(int client_fd, const char *method, const char *clea
             if (cJSON_IsObject(rc_in) && !cmd_icon_request_ok(rc_in)) {
                 cJSON_Delete(p);
                 send_json_error(client_fd, 400, "icon must be a valid icon name (1-63 chars: letters, digits, _, -, .), or null / \"\" to remove it");
+                close(client_fd);
+                return 1;
+            }
+            char mqtt_err[160] = "";
+            if (cJSON_IsObject(rc_in) && !cmd_mqtt_request_ok(rc_in, mqtt_err, sizeof(mqtt_err))) {
+                cJSON_Delete(p);
+                send_json_error(client_fd, 400, mqtt_err);
                 close(client_fd);
                 return 1;
             }
@@ -814,8 +853,8 @@ int http_api_commands_handle(int client_fd, const char *method, const char *clea
                                         }
                                         is_plugin_cmd = cmd_tr != DEV_TR_IR;
                                         if (cmd_tr == DEV_TR_IR) is_ble_cmd = 0;
-                                        /* only an HTTP, TCP or Home Assistant command goes without a code */
-                                        if (!raw_data[0] && cmd_tr != DEV_TR_HTTP && cmd_tr != DEV_TR_TCP && cmd_tr != DEV_TR_HA) continue;
+                                        /* only an HTTP, TCP, MQTT or Home Assistant command goes without a code */
+                                        if (!raw_data[0] && cmd_tr != DEV_TR_HTTP && cmd_tr != DEV_TR_TCP && cmd_tr != DEV_TR_MQTT && cmd_tr != DEV_TR_HA) continue;
                                     } else if (!cmd_match && !(in_cid && in_cid[0])) {
                                         cJSON_ArrayForEach(ci, cmds) {
                                             cJSON *cn = cJSON_GetObjectItemCaseSensitive(ci, "name");
@@ -858,6 +897,17 @@ int http_api_commands_handle(int client_fd, const char *method, const char *clea
                                         cmd_set_transport(cmd_match, cmd_tr);
                                         cmd_set_plugin(cmd_match, cmd_tr, target_pid);
                                         if (cmd_tr == DEV_TR_HTTP || cmd_tr == DEV_TR_TCP) copy_net_cmd_fields(cmd_in, cmd_match);
+                                        if (cmd_tr == DEV_TR_MQTT || strncmp(raw_data, "G:MQTT", 6) == 0) {
+                                            if (!raw_data[0]) {
+                                                char mkc[160];
+                                                snprintf(mkc, sizeof(mkc), "G:MQTT:%s", name);
+                                                cJSON_DeleteItemFromObjectCaseSensitive(cmd_match, "keyCode");
+                                                cJSON_AddStringToObject(cmd_match, "keyCode", mkc);
+                                                cJSON_DeleteItemFromObjectCaseSensitive(cmd_match, "raw");
+                                                cJSON_AddStringToObject(cmd_match, "raw", mkc);
+                                            }
+                                            cmd_mqtt_copy(cmd_match, cmd_in);
+                                        }
                                         if (cmd_tr == DEV_TR_HA) ha_command_shape(cmd_match, cmd_in);
                                     } else {
                                         cJSON *new_cmd = cJSON_CreateObject();
@@ -873,6 +923,17 @@ int http_api_commands_handle(int client_fd, const char *method, const char *clea
                                         cmd_set_transport(new_cmd, cmd_tr);
                                         cmd_set_plugin(new_cmd, cmd_tr, target_pid);
                                         if (cmd_tr == DEV_TR_HTTP || cmd_tr == DEV_TR_TCP) copy_net_cmd_fields(cmd_in, new_cmd);
+                                        if (cmd_tr == DEV_TR_MQTT || strncmp(raw_data, "G:MQTT", 6) == 0) {
+                                            if (!raw_data[0]) {
+                                                char mkc[160];
+                                                snprintf(mkc, sizeof(mkc), "G:MQTT:%s", name);
+                                                cJSON_DeleteItemFromObjectCaseSensitive(new_cmd, "keyCode");
+                                                cJSON_AddStringToObject(new_cmd, "keyCode", mkc);
+                                                cJSON_DeleteItemFromObjectCaseSensitive(new_cmd, "raw");
+                                                cJSON_AddStringToObject(new_cmd, "raw", mkc);
+                                            }
+                                            cmd_mqtt_copy(new_cmd, cmd_in);
+                                        }
                                         if (dev_is_plugin) cmd_ir_alt_copy(new_cmd, cmd_in);
                                         if (dev_is_plugin && (!cJSON_GetObjectItemCaseSensitive(cmd_in, "range") ||
                                                               !cmd_ir_alt_in_request(cmd_in))) {

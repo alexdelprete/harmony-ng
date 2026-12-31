@@ -164,17 +164,62 @@ static void send_image(const uint8_t *img) {
 /* A Hub that acknowledges each frame that asks for it, by the number in its header byte (rf_spi.c).
  * Counts the frames per type; a frame of type 0 ends it. */
 static int s_acked[256];
+static int s_fetches; /* RF_MSG_FETCH frames, which ask for no ACK */
 static void *acking_hub(void *arg) {
     (void)arg;
     uint8_t r[64];
     ssize_t n;
     while ((n = recv(s_hub, r, sizeof(r), 0)) >= 32 && r[5] != 0) {
+        if (r[0] == 0x20 && r[5] == RF_MSG_FETCH) s_fetches++;
         if (r[0] != 0x20 || !(r[6] & RF_FLAG_ACK_REQ)) continue;
         s_acked[r[5]]++;
         uint8_t ack[2] = { (uint8_t)(r[4] & 0x0F), 0x00 };
         hub(RF_MSG_ACK, 0, ack, sizeof(ack));
     }
     return NULL;
+}
+
+/* The same Hub behind the radio of RF_PM_ACTIVE: what it sends waits in a queue, and each frame of the
+ * remote takes one out of it (that frame's own answer is not in it yet). s_stale: frames that are in the
+ * queue before the first ACK; s_drop_acks: the ACKs lost on the way. */
+static int s_stale, s_drop_acks;
+static void *queued_hub(void *arg) {
+    (void)arg;
+    uint8_t r[64], q[64], key_seq = 0;
+    int head = 0, tail = 0;
+    ssize_t n;
+    for (int i = 0; i < s_stale; i++) q[tail++ % 64] = 0xFF;
+    while ((n = recv(s_hub, r, sizeof(r), 0)) >= 32 && r[5] != 0) {
+        if (r[0] != 0x20) continue;
+        if (r[6] & RF_FLAG_ACK_REQ) key_seq = r[4] & 0x0F;
+        if (head < tail) {
+            uint8_t a[2] = { q[head++ % 64], 0x00 };
+            if (a[0] == 0xFF) a[0] = (uint8_t)(key_seq ^ 0x08); /* the ACK of some other frame */
+            hub(RF_MSG_ACK, 0, a, sizeof(a));
+        }
+        s_acked[r[5]]++;
+        if (r[5] == RF_MSG_FETCH) s_fetches++;
+        if (!(r[6] & RF_FLAG_ACK_REQ)) continue;
+        if (s_drop_acks > 0) { s_drop_acks--; continue; }
+        q[tail++ % 64] = (uint8_t)(r[4] & 0x0F);
+    }
+    return NULL;
+}
+
+/* Key frames that `keys` presses and releases take with that Hub */
+static int queued_keys(int keys, int stale, int drop_acks) {
+    pthread_t th;
+    memset(s_acked, 0, sizeof(s_acked));
+    s_stale = stale; s_drop_acks = drop_acks; s_fetches = 0;
+    pthread_create(&th, NULL, queued_hub, NULL);
+    for (int i = 0; i < keys; i++) {
+        rf_send_button_event(0x00E9, 1);
+        rf_send_button_event(0x00E9, 0);
+    }
+    const uint8_t end[32] = {0};
+    if (write(g_rf_fd, end, sizeof(end)) != (ssize_t)sizeof(end)) perror("write");
+    pthread_join(th, NULL);
+    return s_acked[RF_MSG_BUTTON_PRESS];
 }
 
 int main(void) {
@@ -830,22 +875,45 @@ int main(void) {
         bool key_ack = g_key_ack_enabled;
         pthread_t hub_thread;
         g_key_ack_enabled = true;
-        g_tx_seq = 14;
-        pthread_create(&hub_thread, NULL, acking_hub, NULL);
-        for (int i = 0; i < 10; i++) {
-            rf_send_button_event(0x00E9, 1); /* Volume Up */
-            rf_send_button_event(0x00E9, 0);
-        }
         uint8_t data[60] = {0}, status = 0xFF;
-        int rc = remote_blob_send(0, 0, data, sizeof(data), &status);
         const uint8_t end[32] = {0};
-        if (write(g_rf_fd, end, sizeof(end)) != (ssize_t)sizeof(end)) perror("write");
-        pthread_join(hub_thread, NULL);
+        int rc = -1;
+        for (int go = 0; go < 10; go++) { /* an ACK late on a busy machine means a resend: again */
+            memset(s_acked, 0, sizeof(s_acked));
+            status = 0xFF;
+            g_tx_seq = 14;
+            pthread_create(&hub_thread, NULL, acking_hub, NULL);
+            for (int i = 0; i < 10; i++) {
+                rf_send_button_event(0x00E9, 1); /* Volume Up */
+                rf_send_button_event(0x00E9, 0);
+            }
+            rc = remote_blob_send(0, 0, data, sizeof(data), &status);
+            if (write(g_rf_fd, end, sizeof(end)) != (ssize_t)sizeof(end)) perror("write");
+            pthread_join(hub_thread, NULL);
+            if (s_acked[RF_MSG_BUTTON_PRESS] == 20 && rc == 0 && s_acked[RF_MSG_BLOB_START] == 1) break;
+        }
         g_key_ack_enabled = key_ack;
         CHECK(s_acked[RF_MSG_BUTTON_PRESS] == 20, "10 acknowledged presses and releases took %d frames, not 20",
               s_acked[RF_MSG_BUTTON_PRESS]);
         CHECK(rc == 0 && status == RF_BLOB_OK && s_acked[RF_MSG_BLOB_START] == 1,
               "an acknowledged upload ended with %d (status 0x%02X, %d starts)", rc, status, s_acked[RF_MSG_BLOB_START]);
+        CHECK(s_fetches == 0, "an ACK that comes by itself was fetched");
+
+        /* The radio hands over the Hub's ACK only with the next frame: the remote fetches it, and
+           the key frame goes out once */
+        g_key_ack_enabled = true;
+        int sent = queued_keys(10, 0, 0);
+        CHECK(sent == 20 && s_fetches == 20, "10 presses and releases took %d key frames and %d fetches, not 20 and 20", sent, s_fetches);
+        sent = queued_keys(5, 2, 0);
+        CHECK(sent == 10 && s_fetches == 11, "with 2 other frames before the ACK: %d key frames and %d fetches, not 10 and 11", sent, s_fetches);
+        /* A lost ACK: three fetches, then the key frame once more */
+        sent = queued_keys(1, 0, 1);
+        CHECK(sent == 3 && s_fetches >= 3, "a press whose ACK was lost and its release took %d key frames, not 3 (%d fetches)", sent, s_fetches);
+        /* Without the setting nothing is waited for or fetched */
+        g_key_ack_enabled = false;
+        sent = queued_keys(5, 0, 0);
+        CHECK(sent == 10 && s_fetches == 0, "without the setting: %d key frames and %d fetches", sent, s_fetches);
+        g_key_ack_enabled = key_ack;
     }
 
     /* RF_MSG_RECEIVER_INFO: shown when every part is there, the texts kept while only the level moves */

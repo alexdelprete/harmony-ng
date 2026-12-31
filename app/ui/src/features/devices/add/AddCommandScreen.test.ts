@@ -2,10 +2,10 @@ import { fireEvent, cleanup, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { appSnackbar } from '../../../lib/components/snackbar.svelte.js';
-import { createRouter } from '../../../lib/router/router.svelte';
+import { createRouter } from '../../../test/harness/router';
 import { CommandsPartlySaved } from '../../../lib/services/commands';
 import { HubError } from '../../../lib/services/http';
-import type { BtStatusEvent, Device, HubAck } from '../../../lib/services/types';
+import type { BtStatusEvent, Device, HubAck, RfStatusEvent } from '../../../lib/services/types';
 import { btRefusedFixture, btSocket } from '../../../test/fixtures/btAck';
 import { learnedCodeFixture } from '../../../test/fixtures/ir';
 import { HarmonyArchive } from '../../../lib/services/harmony-archive';
@@ -140,7 +140,11 @@ function renderScreen(
     ...pluginsFixture,
     plugins: [...pluginsFixture.plugins, cataloguePlugin],
   }),
-  { btStatus = btStatusFixture as BtStatusEvent | null, extra = [] as Device[] } = {},
+  {
+    btStatus = btStatusFixture as BtStatusEvent | null,
+    extra = [] as Device[],
+    rfStatus = null as RfStatusEvent | null,
+  } = {},
 ) {
   const devices: Device[] = [
     ...inventoryFixture.devices,
@@ -168,7 +172,7 @@ function renderScreen(
       return { ok: true, commandId: 'c_9' };
     },
   );
-  const hub = { ...btSocket(undefined, btStatus), mqttStatus: mqttStatusFixture };
+  const hub = { ...btSocket(undefined, btStatus), mqttStatus: mqttStatusFixture, rfStatus };
   window.history.replaceState(null, '', `#/devices/${id}/commands/add/${transport}`);
   const router = createRouter();
   const props = {
@@ -340,6 +344,62 @@ describe('AddCommandScreen', () => {
       answer = 500;
       await userEvent.click(screen.getByRole('button', { name: 'Learn' }));
       expect(status()).toHaveTextContent('Timeout');
+    });
+
+    it('says where a remote learns codes while its list is empty, and lists them once read again', async () => {
+      const codes = [
+        { id: 'l1', slot: 2, learnedAt: 1766400000, code: 'F9470P0156S00ABP0015S9C40' },
+      ];
+      const get = vi.fn().mockResolvedValueOnce({ codes: [] }).mockResolvedValue({ codes });
+      const rfStatus = { slots: [{ slot: 2, active: true, ir_rx: true }] } as RfStatusEvent;
+      renderScreen('2001', 'ir', undefined, get, { rfStatus });
+      const list = await screen.findByRole('region', { name: 'Learned on a remote' });
+      expect(list).toHaveTextContent('Learn infrared');
+      await userEvent.click(within(list).getByRole('button', { name: 'Refresh' }));
+      expect(await within(list).findByRole('button', { name: 'Use' })).toBeInTheDocument();
+      expect(list).not.toHaveTextContent('Learn infrared');
+    });
+
+    it('keeps the list and says so when it cannot be read again', async () => {
+      const codes = [
+        { id: 'l1', slot: 2, learnedAt: 1766400000, code: 'F9470P0156S00ABP0015S9C40' },
+      ];
+      const get = vi
+        .fn()
+        .mockResolvedValueOnce({ codes })
+        .mockRejectedValueOnce(new HubError('network', 'No answer'))
+        .mockResolvedValue({ codes });
+      const rfStatus = { slots: [{ slot: 2, active: true, ir_rx: true }] } as RfStatusEvent;
+      renderScreen('2001', 'ir', undefined, get, { rfStatus });
+      const list = await screen.findByRole('region', { name: 'Learned on a remote' });
+      const refresh = within(list).getByRole('button', { name: 'Refresh' });
+      await userEvent.click(refresh);
+      expect(await within(list).findByText(/could not be read again/)).toBeVisible();
+      expect(within(list).getByRole('button', { name: 'Use' })).toBeVisible();
+      expect(list).not.toHaveTextContent('None yet');
+      await userEvent.click(refresh);
+      await waitFor(() => expect(list).not.toHaveTextContent('could not be read again'));
+    });
+
+    it.each([
+      ['no remote', [], async () => ({ codes: [] })],
+      ['a remote that cannot learn', [{ active: true, ir_rx: false }], async () => ({ codes: [] })],
+      ['an unpaired slot', [{ active: false, ir_rx: true }], async () => ({ codes: [] })],
+      [
+        'a refused read',
+        [{ active: true, ir_rx: true }],
+        async () => {
+          throw new HubError('http', 'Forbidden', { status: 403 });
+        },
+      ],
+    ])('shows no list with %s', async (_, slots, answer) => {
+      const get = vi.fn(answer);
+      const rfStatus = { slots } as unknown as RfStatusEvent;
+      renderScreen('2001', 'ir', undefined, get, { rfStatus });
+      await screen.findByRole('tab', { name: 'Learn' });
+      await waitFor(() => expect(get).toHaveBeenCalledWith('/api/ir-learned'));
+      await new Promise((done) => setTimeout(done)); // the answer is drawn
+      expect(screen.queryByRole('region', { name: 'Learned on a remote' })).toBeNull();
     });
 
     it('saves a learned code over a combined device’s infrared', async () => {

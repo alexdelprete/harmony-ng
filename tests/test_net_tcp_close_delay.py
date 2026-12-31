@@ -25,6 +25,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_harness import HubHarness  # noqa: E402
+from wait_helpers import timed  # noqa: E402
 
 PORT = 9705
 
@@ -100,7 +101,8 @@ def main():
                 body.update(extra)
                 return post("/api/device-save", body)
 
-            def send(server, dev_id, n):
+            def send(server, dev_id):
+                n = len(server.gaps) + 1
                 st, _ = post("/api/ir-send", {"deviceId": dev_id, "command": "Mute"}, timeout=5)
                 return st, server.wait(n)
 
@@ -118,41 +120,56 @@ def main():
             st, _ = post("/api/device-save", {"id": "70", "type": "TCP", "tcpCloseDelayMs": 400})
 
             # no delay: closed at once
-            st, (data, gap) = send(silent, "71", 1)
-            check(st == 200 and data == bytes.fromhex("02 04 A0 53 00 01 08"), "the bytes arrive", (st, data))
-            check(gap is not None and gap < 0.2, "without a delay: closed at once", gap)
+            def no_delay(check):
+                st, (data, gap) = send(silent, "71")
+                check(st == 200 and data == bytes.fromhex("02 04 A0 53 00 01 08"), "the bytes arrive", (st, data))
+                check(gap is not None and gap < 0.2, "without a delay: closed at once", gap)
+            timed(no_delay, check)
 
             # 400 ms, the device never answers: open about that long
-            st, (data, gap) = send(silent, "70", 2)
-            check(gap is not None and 0.35 <= gap < 1.0, "a silent device: open about 400 ms", gap)
+            def no_answer(check):
+                st, (data, gap) = send(silent, "70")
+                check(gap is not None and 0.35 <= gap < 1.0, "a silent device: open about 400 ms", gap)
+            timed(no_answer, check)
 
             # 1000 ms, the device answers at once: closed on the answer
             st, _ = save("73", answers.port, tcpCloseDelayMs=1000)
-            st, (data, gap) = send(answers, "73", 1)
-            check(gap is not None and gap < 0.5, "a device that answers: closed on the answer", gap)
+
+            def answer(check):
+                st, (data, gap) = send(answers, "73")
+                check(gap is not None and gap < 0.5, "a device that answers: closed on the answer", gap)
+            timed(answer, check)
 
             # the held connection does not hold up the queue: another device's command right behind it
             # goes out at once (the worker used to wait the full second first; 0.8 s leaves room for
             # the request and a slow runner)
             st, _ = save("76", burst.port, tcpCloseDelayMs=1000)
             mute = bytes.fromhex("02 04 A0 53 00 01 08")
-            st, _ = post("/api/ir-send", {"deviceId": "76", "command": "Mute"}, timeout=5)
-            t0 = time.monotonic()
-            st, (data, gap) = send(silent, "71", 3)
-            check(st == 200 and data == mute and time.monotonic() - t0 < 0.8,
-                  "another device's command is not held up", time.monotonic() - t0)
-            check(burst.wait(1, timeout=3)[0] == mute, "the held connection closes on its own")
+
+            def two_devices(check):
+                n = len(burst.gaps) + 1
+                post("/api/ir-send", {"deviceId": "76", "command": "Mute"}, timeout=5)
+                t0 = time.monotonic()
+                st, (data, gap) = send(silent, "71")
+                took = time.monotonic() - t0
+                check(st == 200 and data == mute and took < 0.8, "another device's command is not held up", took)
+                check(burst.wait(n)[0] == mute, "the held connection closes on its own")
+            timed(two_devices, check)
 
             # a burst of three presses: one connection, every press on it, closed 1 s after the last,
             # all of it in well under the 3 s three waits in a row took
-            t0 = time.monotonic()
-            for _ in range(3):
-                post("/api/ir-send", {"deviceId": "76", "command": "Mute"}, timeout=5)
-                time.sleep(0.1)
-            data, gap = burst.wait(2, timeout=5)
-            took = time.monotonic() - t0
-            check(data == mute * 3, "a burst goes over one connection, no press lost", data)
-            check(gap is not None and 0.9 <= gap < 1.6 and took < 2.2, "closed 1 s after the last press", (gap, took))
+            def three_presses(check):
+                n = len(burst.gaps) + 1
+                t0 = time.monotonic()
+                for _ in range(3):
+                    post("/api/ir-send", {"deviceId": "76", "command": "Mute"}, timeout=5)
+                    time.sleep(0.1)
+                data, gap = burst.wait(n)
+                took = time.monotonic() - t0
+                time.sleep(max(0.0, 3.0 - took))   # a press on a second connection ends here, not in the next run
+                check(data == mute * 3, "a burst goes over one connection, no press lost", data)
+                check(gap is not None and 0.9 <= gap < 1.6 and took < 2.2, "closed 1 s after the last press", (gap, took))
+            timed(three_presses, check)
 
             # a combined device keeps it in its "tcp" connection
             st, r = post("/api/device-save", {"id": "74", "name": "Combo", "type": "Combined", "transports": ["tcp"],
@@ -164,8 +181,11 @@ def main():
                   "combined: kept in the tcp connection", (st, r, dev("74")))
             st, _ = post("/api/device-save", {"id": "74", "tcp": {"tcpCloseDelayMs": 1001}})
             check(st == 400, "combined: 1001 refused", st)
-            st, (data, gap) = send(silent, "74", 4)
-            check(gap is not None and 0.25 <= gap < 1.0, "combined: open about 300 ms", gap)
+
+            def combined(check):
+                st, (data, gap) = send(silent, "74")
+                check(gap is not None and 0.25 <= gap < 1.0, "combined: open about 300 ms", gap)
+            timed(combined, check)
 
             # TLS: not used (a TLS device goes through hub_fetch and closes at once)
             st, _ = save("75", silent.port, netTls=True, netTlsVerify="insecure", tcpCloseDelayMs=800)

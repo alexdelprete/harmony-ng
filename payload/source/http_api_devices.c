@@ -21,6 +21,7 @@
 #include "cmd_range.h"
 #include "cmd_ir_alt.h"
 #include "cmd_icon.h"
+#include "cmd_mqtt.h"
 #include "plugin_command.h"
 #include "plugin_mgr.h"
 #include "plugin_ipc.h"
@@ -32,6 +33,7 @@
 #include "bt_common.h"
 #include "bt_route.h"
 #include "bt_identity_fields.h"
+#include "bt_hold_fields.h"
 #include "bt_ack.h"
 #include "state_watch.h"
 #include "remote_slots.h"
@@ -250,7 +252,7 @@ static int device_key_reserved(const char *key) {
         "commands", "controlPort", "interDeviceDelay", "interKeyDelay", "holdInterKeyDelay",
         "defaultInterDeviceDelay", "powerOnDelay", "pressMinRepeats", "repeatPerHold", "isPowerAlwaysOn", "mqttEnabled", "mqttTopic", "mqttPulseMs",
         "bdaddr", "btHost", "btAutoReconnect", "btReconnectDurationSec", "btReconnectDelaySec",
-        "btTriggerDeviceId", "btTriggerCommandName", "btVendorId", "btProductId", "btName", "btAdapter",
+        "btTriggerDeviceId", "btTriggerCommandName", "btVendorId", "btProductId", "btName", "btAdapter", "btKeyHoldMs",
         "powerOnSequence", "powerOffSequence",
         "netHost", "netPort", "netTls", "netTlsVerify", "netTimeoutMs", "tcpCloseDelayMs", "httpHeaders",
         "httpAuthType", "httpUser", "httpPassword", "httpToken", "stateSource", "stateProbe", "inputs",
@@ -324,6 +326,8 @@ static int device_bt_identity_fields_valid(const cJSON *p) {
     if (hub_bt_identity_json_id(cJSON_GetObjectItemCaseSensitive(p, "btVendorId"), &id) < 0) return 0;
     if (hub_bt_identity_json_id(cJSON_GetObjectItemCaseSensitive(p, "btProductId"), &id) < 0) return 0;
     if (hub_bt_identity_json_name(cJSON_GetObjectItemCaseSensitive(p, "btName"), name, sizeof(name)) < 0) return 0;
+    uint16_t hold_ms = 0;
+    if (hub_bt_key_hold_json(cJSON_GetObjectItemCaseSensitive(p, "btKeyHoldMs"), &hold_ms) < 0) return 0;
     return 1;
 }
 
@@ -1996,14 +2000,22 @@ int http_api_devices_handle(int client_fd, const char *method, const char *clean
         return 1;
     }
 
-    /* Route: POST /api/device-mqtt-test: publish the device's MQTT pulse once (the topic
-     * template and pulse of the request, else the device's) */
+    /* Route: POST /api/device-mqtt-test: publish a command's MQTT message once or as a pulse
+     * (explicit request fields override the stored command's, which override the device's) */
     if (strcmp(clean_path, "/api/device-mqtt-test") == 0 && strcmp(method, "POST") == 0) {
         char dev_id[64] = {0};
         char dev_name[128] = {0};
         char cmd_name[128] = "PowerToggle";
-        char req_topic[256] = {0};
-        int req_pulse_ms = 1000;
+        char cmd_id[32] = {0};
+        char req_topic[CMD_MQTT_TOPIC_MAX + 1] = {0};
+        char req_payload[CMD_MQTT_PAYLOAD_MAX + 1] = {0};
+        char req_off_payload[CMD_MQTT_PAYLOAD_MAX + 1] = {0};
+        int has_req_topic = 0, has_req_payload = 0, has_req_off = 0;
+        int has_req_mode = 0, req_mode = CMD_MQTT_MODE_AUTO;
+        int has_req_pulse = 0, req_pulse_ms = 1000;
+        int has_req_qos = 0, req_qos = 0;
+        int has_req_retain = 0, req_retain = 0;
+        char mqtt_err[160] = {0};
 
         cJSON *req_j = body ? parse_request_params(body) : NULL;
         if (req_j) {
@@ -2015,32 +2027,156 @@ int http_api_devices_handle(int client_fd, const char *method, const char *clean
             cJSON *jdev = cJSON_GetObjectItemCaseSensitive(req_j, "device");
             if (jdev && cJSON_IsString(jdev)) strncpy(dev_name, jdev->valuestring, sizeof(dev_name) - 1);
 
+            cJSON *jcid = cJSON_GetObjectItemCaseSensitive(req_j, "commandId");
+            if (jcid && cJSON_IsString(jcid) && jcid->valuestring[0]) strncpy(cmd_id, jcid->valuestring, sizeof(cmd_id) - 1);
+
             cJSON *jcmd = cJSON_GetObjectItemCaseSensitive(req_j, "command");
             if (jcmd && cJSON_IsString(jcmd) && jcmd->valuestring[0]) strncpy(cmd_name, jcmd->valuestring, sizeof(cmd_name) - 1);
 
             cJSON *jtop = cJSON_GetObjectItemCaseSensitive(req_j, "topic");
             if (!jtop) jtop = cJSON_GetObjectItemCaseSensitive(req_j, "mqttTopic");
-            if (jtop && cJSON_IsString(jtop) && jtop->valuestring[0]) strncpy(req_topic, jtop->valuestring, sizeof(req_topic) - 1);
+            if (jtop && !cJSON_IsNull(jtop) && !(cJSON_IsString(jtop) && !jtop->valuestring[0])) {
+                if (!cmd_mqtt_topic_ok(jtop)) snprintf(mqtt_err, sizeof(mqtt_err), "topic must be 1..%d bytes without control characters or MQTT wildcards (+, #)", CMD_MQTT_TOPIC_MAX);
+                else { strncpy(req_topic, jtop->valuestring, sizeof(req_topic) - 1); has_req_topic = 1; }
+            }
+
+            cJSON *jpl = cJSON_GetObjectItemCaseSensitive(req_j, "payload");
+            if (!jpl) jpl = cJSON_GetObjectItemCaseSensitive(req_j, "mqttPayload");
+            if (!mqtt_err[0] && jpl && !cJSON_IsNull(jpl)) {
+                if (!cmd_mqtt_payload_ok(jpl)) snprintf(mqtt_err, sizeof(mqtt_err), "payload must be a string up to %d bytes without control characters", CMD_MQTT_PAYLOAD_MAX);
+                else { snprintf(req_payload, sizeof(req_payload), "%s", jpl->valuestring); has_req_payload = 1; }
+            }
+
+            cJSON *joff = cJSON_GetObjectItemCaseSensitive(req_j, "offPayload");
+            if (!joff) joff = cJSON_GetObjectItemCaseSensitive(req_j, "mqttOffPayload");
+            if (!mqtt_err[0] && joff && !cJSON_IsNull(joff)) {
+                if (!cmd_mqtt_payload_ok(joff)) snprintf(mqtt_err, sizeof(mqtt_err), "offPayload must be a string up to %d bytes without control characters", CMD_MQTT_PAYLOAD_MAX);
+                else { snprintf(req_off_payload, sizeof(req_off_payload), "%s", joff->valuestring); has_req_off = 1; }
+            }
+
+            cJSON *jmode = cJSON_GetObjectItemCaseSensitive(req_j, "mode");
+            if (!jmode) jmode = cJSON_GetObjectItemCaseSensitive(req_j, "mqttMode");
+            if (!mqtt_err[0] && jmode && !cJSON_IsNull(jmode) && !(cJSON_IsString(jmode) && !jmode->valuestring[0])) {
+                int m = cJSON_IsString(jmode) ? cmd_mqtt_mode_from_name(jmode->valuestring) : -1;
+                if (m < 0) snprintf(mqtt_err, sizeof(mqtt_err), "mode must be publish or pulse");
+                else { req_mode = m; has_req_mode = 1; }
+            }
 
             cJSON *jp = cJSON_GetObjectItemCaseSensitive(req_j, "pulseMs");
+            if (!jp) jp = cJSON_GetObjectItemCaseSensitive(req_j, "mqttPulseMs");
             if (!jp) jp = cJSON_GetObjectItemCaseSensitive(req_j, "mqttPulse");
-            if (jp && cJSON_IsNumber(jp) && jp->valueint > 0) req_pulse_ms = jp->valueint;
+            if (!mqtt_err[0] && jp && !cJSON_IsNull(jp)) {
+                int v = 0;
+                if (cJSON_IsNumber(jp) && jp->valuedouble == 0) {
+                    /* default */
+                } else if (!cmd_mqtt_pulse_ok(jp, &v)) {
+                    snprintf(mqtt_err, sizeof(mqtt_err), "pulseMs must be an integer between %d and %d", CMD_MQTT_PULSE_MIN_MS, CMD_MQTT_PULSE_MAX_MS);
+                } else { req_pulse_ms = v; has_req_pulse = 1; }
+            }
+
+            cJSON *jq = cJSON_GetObjectItemCaseSensitive(req_j, "qos");
+            if (!jq) jq = cJSON_GetObjectItemCaseSensitive(req_j, "mqttQos");
+            if (!mqtt_err[0] && jq && !cJSON_IsNull(jq)) {
+                int v = 0;
+                if (!cmd_mqtt_qos_ok(jq, &v)) snprintf(mqtt_err, sizeof(mqtt_err), "qos must be 0 or 1");
+                else { req_qos = v; has_req_qos = 1; }
+            }
+
+            cJSON *jret = cJSON_GetObjectItemCaseSensitive(req_j, "retain");
+            if (!jret) jret = cJSON_GetObjectItemCaseSensitive(req_j, "mqttRetain");
+            if (!mqtt_err[0] && jret && !cJSON_IsNull(jret)) {
+                if (!cJSON_IsBool(jret)) snprintf(mqtt_err, sizeof(mqtt_err), "retain must be a boolean");
+                else { req_retain = cJSON_IsTrue(jret) ? 1 : 0; has_req_retain = 1; }
+            }
             cJSON_Delete(req_j);
         }
+
+        if (mqtt_err[0]) {
+            send_json_error(client_fd, 400, mqtt_err);
+            close(client_fd);
+            return 1;
+        }
+
+        /* Fill omitted fields from the stored command when one matches deviceId + commandId/command */
+        cmd_mqtt_opts_t opts;
+        memset(&opts, 0, sizeof(opts));
+        opts.expand = 1;
+        opts.pulse_ms = 1000;
+        char stored_topic[CMD_MQTT_TOPIC_MAX + 1] = {0};
+        char stored_payload[CMD_MQTT_PAYLOAD_MAX + 1] = {0};
+        char stored_off[CMD_MQTT_PAYLOAD_MAX + 1] = {0};
+        int has_stored_topic = 0, has_stored_payload = 0, has_stored_off = 0;
+        if (dev_id[0] && (cmd_id[0] || cmd_name[0])) {
+            cfg_snap_t *dsnap = NULL;
+            const cJSON *droot = config_store_devices_acquire(&dsnap);
+            const cJSON *darr = droot ? cJSON_GetObjectItemCaseSensitive(droot, "devices") : NULL;
+            const cJSON *di = NULL;
+            cJSON_ArrayForEach(di, darr) {
+                char d_id_str[64] = {0};
+                const cJSON *jid = cJSON_GetObjectItemCaseSensitive(di, "id");
+                if (jid && cJSON_IsString(jid) && jid->valuestring) strncpy(d_id_str, jid->valuestring, sizeof(d_id_str) - 1);
+                else if (jid && cJSON_IsNumber(jid)) snprintf(d_id_str, sizeof(d_id_str), "%ld", (long)jid->valuedouble);
+                const char *dn = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(di, "name"));
+                if (strcmp(d_id_str, dev_id) != 0 && (!dn || strcmp(dn, dev_id) != 0)) continue;
+                const cJSON *cmds = cJSON_GetObjectItemCaseSensitive(di, "commands");
+                const cJSON *ci = NULL;
+                cJSON_ArrayForEach(ci, cmds) {
+                    const char *cid_s = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(ci, "id"));
+                    const char *cn_s = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(ci, "name"));
+                    int matched = cmd_id[0] ? (cid_s && strcmp(cid_s, cmd_id) == 0)
+                                            : (cn_s && strcasecmp(cn_s, cmd_name) == 0);
+                    if (!matched) continue;
+                    cmd_mqtt_opts_t sopts;
+                    cmd_mqtt_read_opts(ci, &sopts);
+                    if (!has_req_topic && sopts.topic) { snprintf(stored_topic, sizeof(stored_topic), "%s", sopts.topic); has_stored_topic = 1; }
+                    if (!has_req_payload && sopts.payload) { snprintf(stored_payload, sizeof(stored_payload), "%s", sopts.payload); has_stored_payload = 1; }
+                    if (!has_req_off && sopts.off_payload) { snprintf(stored_off, sizeof(stored_off), "%s", sopts.off_payload); has_stored_off = 1; }
+                    if (!has_req_mode && sopts.mode) opts.mode = sopts.mode;
+                    if (!has_req_pulse && sopts.pulse_ms > 0) opts.pulse_ms = sopts.pulse_ms;
+                    if (!has_req_qos) opts.qos = sopts.qos;
+                    if (!has_req_retain) opts.retain = sopts.retain;
+                    break;
+                }
+                break;
+            }
+            config_store_release(&dsnap);
+        }
+
+        if (has_req_topic) opts.topic = req_topic;
+        else if (has_stored_topic) opts.topic = stored_topic;
+        if (has_req_payload) opts.payload = req_payload;
+        else if (has_stored_payload) opts.payload = stored_payload;
+        if (has_req_off) opts.off_payload = req_off_payload;
+        else if (has_stored_off) opts.off_payload = stored_off;
+        if (has_req_mode) opts.mode = req_mode;
+        if (has_req_pulse) opts.pulse_ms = req_pulse_ms;
+        if (has_req_qos) opts.qos = req_qos;
+        if (has_req_retain) opts.retain = req_retain;
 
         if (!dev_name[0] && dev_id[0]) {
             strncpy(dev_name, dev_id, sizeof(dev_name) - 1);
         }
 
-        char final_topic[256] = {0};
+        char final_topic[CMD_MQTT_TOPIC_MAX + 1] = {0};
+        char final_payload[CMD_MQTT_PAYLOAD_MAX + 1] = {0};
+        char final_off[CMD_MQTT_PAYLOAD_MAX + 1] = {0};
+        int final_mode = CMD_MQTT_MODE_PULSE;
         int final_pulse_ms = 0;
-        int mrc = mqtt_dispatch_button_pulse_topic(dev_id, dev_name, cmd_name, req_topic[0] ? req_topic : NULL, req_pulse_ms,
-                                                  final_topic, sizeof(final_topic), &final_pulse_ms);
+        int mrc = mqtt_dispatch_command(dev_id, dev_name, cmd_name, &opts,
+                                        final_topic, sizeof(final_topic),
+                                        final_payload, sizeof(final_payload),
+                                        final_off, sizeof(final_off),
+                                        &final_mode, &final_pulse_ms);
         if (mrc == 0) {
             cJSON *resp_j = cJSON_CreateObject();
             cJSON_AddBoolToObject(resp_j, "ok", 1);
             cJSON_AddNumberToObject(resp_j, "pulseMs", final_pulse_ms);
             cJSON_AddStringToObject(resp_j, "topic", final_topic);
+            cJSON_AddStringToObject(resp_j, "mode", final_mode == CMD_MQTT_MODE_PUBLISH ? "publish" : "pulse");
+            cJSON_AddStringToObject(resp_j, "payload", final_payload);
+            if (final_mode == CMD_MQTT_MODE_PULSE) cJSON_AddStringToObject(resp_j, "offPayload", final_off);
+            cJSON_AddNumberToObject(resp_j, "qos", opts.qos);
+            cJSON_AddBoolToObject(resp_j, "retain", opts.retain);
             cJSON_AddStringToObject(resp_j, "message", "MQTT test publish sent");
             send_cjson_resp(client_fd, 200, resp_j);
             cJSON_Delete(resp_j);
@@ -2479,6 +2615,13 @@ int http_api_devices_handle(int client_fd, const char *method, const char *clean
                     cJSON_DeleteItemFromObjectCaseSensitive(found_dev, "btName");
                     if (rc > 0) cJSON_AddStringToObject(found_dev, "btName", name);
                 }
+                cJSON *j_bthold = cJSON_GetObjectItemCaseSensitive(p, "btKeyHoldMs");
+                if (j_bthold) {
+                    uint16_t val = 0;
+                    int rc = hub_bt_key_hold_json(j_bthold, &val);
+                    cJSON_DeleteItemFromObjectCaseSensitive(found_dev, "btKeyHoldMs");
+                    if (rc > 0) cJSON_AddNumberToObject(found_dev, "btKeyHoldMs", val);
+                }
 
                 /* The adapter of the device (docs/API.md 6.10): null or "" goes back to the role's.
                  * A link key belongs to one adapter's address: a paired host that moves to
@@ -2691,12 +2834,16 @@ int http_api_devices_handle(int client_fd, const char *method, const char *clean
                                     snprintf(bad_msg, sizeof(bad_msg), "icon must be a valid icon name (1-63 chars: letters, digits, _, -, .), or null / \"\" to remove it");
                                     break;
                                 }
+                                if (cJSON_IsObject(ci_chk) && !cmd_mqtt_request_ok(ci_chk, bad_msg, sizeof(bad_msg))) {
+                                    break;
+                                }
                             }
                         }
                         cmd_ids_keep_stored(found_dev, arr, stored_cmds);
                         cmd_ranges_keep_stored(arr, stored_cmds);
                         cmd_ir_alt_keep_stored(arr, stored_cmds);
                         cmd_icons_keep_stored(arr, stored_cmds);
+                        cmd_mqtt_keep_stored(arr, stored_cmds);
                         cJSON_DeleteItemFromObjectCaseSensitive(found_dev, "commands");
                         cJSON_AddItemToObject(found_dev, "commands", arr);
                     }
@@ -2742,7 +2889,9 @@ int http_api_devices_handle(int client_fd, const char *method, const char *clean
                                     if (!raw && kc && cJSON_IsString(kc)) cJSON_AddStringToObject(clone, "raw", kc->valuestring);
                                     if (!cJSON_GetObjectItemCaseSensitive(clone, "transport"))
                                         cJSON_AddStringToObject(clone, "transport", "plugin");
-                                    if (!cJSON_GetObjectItemCaseSensitive(clone, "plugin"))
+                                    const char *ct = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(clone, "transport"));
+                                    int is_cloned_mqtt = ct && strcasecmp(ct, "mqtt") == 0;
+                                    if (!is_cloned_mqtt && !cJSON_GetObjectItemCaseSensitive(clone, "plugin"))
                                         cJSON_AddStringToObject(clone, "plugin", pc->string);
                                     /* a sequence's steps are this plugin's commands, also when
                                      * another plugin of the device has one of that name */

@@ -322,7 +322,7 @@ class ApplyCrossing(unittest.TestCase):
         self.assertFalse(pathlib.Path(f"{self.stage}.new").exists())
         log = (r / "flash_calls").read_text() if (r / "flash_calls").exists() else ""
         self.assertNotIn("flash-image", log)
-        self.assertNotIn("safe_reboot.sh", self.u.restarted())
+        self.assertNotIn("safe_reboot.sh", self.u.restarted(5))
 
     def test_replaced_crossing_keeps_the_version_to_go_back_to(self):
         """Two crossings before the restart: the stage of the second records the programs that
@@ -691,7 +691,11 @@ class ApplyCrossing(unittest.TestCase):
         crossing's stage not marked and no retry mark"""
         self.pending_crossing()
         self.serve_fallback()
-        self.u.stock_layout()
+        mtd, script = self.root / "proc/mtd", self.u.script
+        kept = mtd.read_text(), script.read_text()
+        self.u.stock_layout()   # its df only: the partitions stay those of a Hub with U-Boot-NG
+        mtd.write_text(kept[0])
+        script.write_text(kept[1])
         before = self.u.installed()
         (self.root / "tmp/restarted").unlink(missing_ok=True)
         a = self.u.run_apply(data_budget=self.u.data_used() + 1024, cache_budget=64 * 1024 * 1024)

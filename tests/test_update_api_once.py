@@ -19,6 +19,8 @@
   they change: repeating the same check leaves both files untouched (flash writes);
 - another major version is not installable online, its page is the project's release (never a
   URL from update_state.conf), and next_major= of the conf (VERSION_V4) is reported;
+- needs_uboot_ng= of the conf keeps a release from an online install only while the Hub has no
+  U-Boot-NG;
 - POST /api/update-channel writes or removes the channel file, clears the stored latest version,
   and refuses any value but stable and beta.
 """
@@ -60,12 +62,15 @@ def main():
     flag = os.path.join(flag_dir, "hub_updating.flag")
     state = os.path.join(flag_dir, "hub_update.state")
     log = os.path.join(flag_dir, "update_apply.log")
+    remote_ota = os.path.join(flag_dir, "remote_ota_active")
     uptime = os.path.join(flag_dir, "uptime")
     channel = os.path.join(flag_dir, "update_channel")
     conf = os.path.join(flag_dir, "update_state.conf")
+    mtd = os.path.join(flag_dir, "mtd")
     env = {"HARMONY_TEST_UPDATING_FLAG": flag, "HARMONY_TEST_UPDATE_STATE": state, "HARMONY_TEST_UPDATE_LOG": log,
            "HARMONY_TEST_UPTIME_FILE": uptime, "HARMONY_TEST_UPDATE_CHANNEL": channel,
-           "HARMONY_TEST_UPDATE_CONF": conf}
+           "HARMONY_TEST_UPDATE_CONF": conf, "HARMONY_TEST_REMOTE_OTA_FLAG": remote_ota,
+            "HARMONY_TEST_PROC_MTD": mtd}
 
     def write(path, text):
         with open(path, "w") as f:
@@ -81,8 +86,14 @@ def main():
             st, r = hub.http_get("/api/update-status")
             check(st == 200 and r.get("update_state") == "idle" and r.get("updating") is False,
                   "status before any update: idle", (st, r))
+            write(remote_ota, "%d\n" % os.getpid())  # hub_rf updates a remote
             st, r = hub.http_post("/api/update-apply", {})
-            check(st == 200 and r.get("status") == "applying", "first apply starts", (st, r))
+            check(st == 409 and r.get("status") == "remote_updating" and not os.path.exists(flag),
+                  "no apply while a remote is updated", (st, r))
+            write(remote_ota, "99999999\n")  # above any pid: left by an hub_rf that is gone
+            st, r = hub.http_post("/api/update-apply", {})
+            check(st == 200 and r.get("status") == "applying", "first apply starts, a left remote mark does not block", (st, r))
+            check(not os.path.exists(remote_ota), "the left remote mark is removed")
             check(os.path.exists(flag), "the updating flag is set")
             with open(state) as f:
                 text = f.read()
@@ -207,6 +218,20 @@ def main():
             st, r = hub.http_get("/api/update-status")
             check(r.get("next_major_version") == "99.0.0" and r.get("channel") == "stable", "status: next major", r)
 
+            # a new Linux system on a Hub without U-Boot-NG; once it has it, the release installs
+            check(r.get("uboot_ng") is None and r.get("needs_uboot_ng") is False, "no Hub on 6.18: uboot_ng null", r)
+            ver = "%s.99.0" % cur.split(".")[0]
+            write(conf, "remote_version=%s\nota_installable=0\nneeds_uboot_ng=1\n" % ver)
+            write(mtd, 'mtd0: 000f0000 00010000 "kernel"\n')
+            st, r = hub.http_post("/api/update-check", {"remote_version": ver})
+            check(r.get("uboot_ng") is False and r.get("needs_uboot_ng") is True and r.get("ota_installable") is False
+                  and "U-Boot-NG" in r.get("message", ""), "a new system waits for U-Boot-NG", r)
+            write(mtd, 'mtd0: 00050000 00010000 "u-boot-ng"\n')
+            st, r = hub.http_get("/api/update-status")
+            check(r.get("uboot_ng") is True and r.get("needs_uboot_ng") is False and r.get("ota_installable") is True,
+                  "U-Boot-NG installed since the check: the release installs", r)
+            hub.http_post("/api/update-check", {"remote_version": "v0.0.1"})
+
             # the update channel
             st, r = hub.http_post("/api/update-channel", {"channel": "beta"})
             check(st == 200 and r.get("channel") == "beta" and os.path.exists(channel)
@@ -253,7 +278,7 @@ def main():
                                          for rid, c in zip(runs, cmds)),
                   "%s: the command passes the id to update.sh" % how, cmds)
     finally:
-        for pth in (flag, state, log, uptime, channel, conf, os.path.join(flag_dir, "daemon.log")):
+        for pth in (flag, state, log, uptime, channel, conf, remote_ota, mtd, os.path.join(flag_dir, "daemon.log")):
             if os.path.exists(pth):
                 os.unlink(pth)
         os.rmdir(flag_dir)

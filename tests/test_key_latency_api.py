@@ -31,6 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_harness import HubHarness, SAMPLE_CONFIG, _http  # noqa: E402
+from wait_helpers import wait_for  # noqa: E402
 
 PORT = 9817
 HTTP_PORT = 9818
@@ -116,7 +117,7 @@ def counts(lat):
     return {(g["path"], g["transport"]): g["count"] for g in lat.get("groups", [])}
 
 
-def wait_count(hub, path, transport, want, timeout=3.0):
+def wait_count(hub, path, transport, want, timeout=10.0):
     end = time.time() + timeout
     while True:
         st, lat = latency(hub)
@@ -126,10 +127,12 @@ def wait_count(hub, path, transport, want, timeout=3.0):
         time.sleep(0.05)
 
 
-def tx_starts_ms(hub):
+def tx_frames_ms(hub):
+    """(start, end) of each frame on the mock bus"""
     try:
         with open(os.path.join(hub.mock_dir, "i2s_tx_log")) as f:
-            return [int(line.split()[0]) // 1000 for line in f if line.strip()]
+            rows = [[int(x) for x in line.split()] for line in f if line.strip()]
+        return [(start // 1000, (start + length) // 1000) for start, _, length in rows]
     except OSError:
         return []
 
@@ -165,18 +168,21 @@ def main():
             st, lat = latency(hub)
             g = group(lat, "fast", "ir")
             check(g and g["count"] == 1, "fast press: one key in fast/ir (hold and release add none)", g)
-            starts = tx_starts_ms(hub)
-            if g and g["count"] == 1 and starts:
+            frames = tx_frames_ms(hub)
+            if g and g["count"] == 1 and frames:
                 tot = g["total"]["min"]
+                start, end = (x - (t - 40) for x in frames[0])
                 check(g["rf"]["min"] == 15 and g["rf"]["p50"] == 15, "fast press: rf = dts - ts", g["rf"])
-                check(abs((starts[0] - (t - 40)) - tot) <= 3, "fast press: total ends at the first frame on the bus",
-                      (tot, starts[0] - (t - 40)))
+                # the daemon takes its time right after the start, a little later on a busy machine: well
+                # before the frame ends, which a time taken after the send would be
+                check(start <= tot < (start + end) / 2, "fast press: total ends at the first frame on the bus",
+                      (tot, start, end))
                 check(abs(g["send"]["min"] - (tot - 15)) <= 1, "fast press: send = total - rf", g["send"])
                 r = g["recent"][0] if g["recent"] else {}
                 check(r.get("button") == "VolumeUp" and r.get("channel") is not None and r.get("ageMs", -1) >= 0,
                       "fast press: listed in recent", r)
             else:
-                check(False, "fast press: a frame went out", (g, starts))
+                check(False, "fast press: a frame went out", (g, frames))
             check(group(lat, "disambiguated", "ir")["count"] == 0, "fast press: nothing in disambiguated/ir")
 
             # 3. a long press decided 600 ms after its key-down
@@ -204,7 +210,7 @@ def main():
             keys.send("Power", "release", dev="63")
             check(g and g["count"] == 1 and g["rf"]["min"] == 6 and g["total"]["min"] >= 12,
                   "HTTP device press: fast/ip", g)
-            end = time.time() + 3
+            end = time.time() + 10
             while "/power" not in GOT and time.time() < end:
                 time.sleep(0.05)
             check("/power" in GOT, "HTTP device press: the request went out", GOT)
@@ -213,7 +219,7 @@ def main():
             before = counts(latency(hub)[1])
             t = now_ms()
             keys.send("VolumeUp", "press", ts=t - 1500, dts=t - 1490)
-            time.sleep(0.3)
+            wait_for(lambda: latency(hub)[1].get("stale"))
             keys.send("VolumeUp", "release")
             time.sleep(0.3)
             st, lat = latency(hub)

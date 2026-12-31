@@ -43,6 +43,8 @@ def function_text(text: str, name: str) -> str:
 
 
 class UpdateCheck(unittest.TestCase):
+    stubs = ""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         r = self.root = pathlib.Path(self.tmp.name)
@@ -74,11 +76,14 @@ class UpdateCheck(unittest.TestCase):
         text = SCRIPT.read_text()
         head = text[text.index('OTA_STABLE="'):text.index("TIMESTAMP=")]
         names = ("get_local_version", "is_version_newer", "version_fields", "offer_rule", "source_version",
-                 "pick_official_branch", "write_if_changed", "do_check")
+                 "pick_official_branch", "write_if_changed", "kpkg_manifest_sha", "flash_holds", "kernel6_in_flash",
+                 "kernel6_in_release", "has_uboot_ng", "kernel6_needs_uboot_ng", "tests_dev_builds",
+                 "check_uboot_ng", "do_check")
         if real_fetch:
             names = ("fetch_usable", "download_retry") + names
         funcs = "".join(function_text(text, n) for n in names)
-        body = re.sub(r"(?<![\w/.-])/data/", lambda m: f"{r}{m.group(0)}", head + funcs)
+        body = re.sub(r"(?<![\w/.-])/(data|proc)/", lambda m: f"{r}{m.group(0)}", head + funcs)
+        body = body.replace(" /dev/$_fh_m", f" {r}/dev/$_fh_m").replace("/tmp/harmony_kernel", f"{r}/harmony_kernel")
         if real_fetch:
             serve_cases = "\n".join(f'    {url}/*) _s="{path}/${{_u#{url}/}}" ;;' for url, path in self.serve.items())
             fetch = f"""
@@ -126,12 +131,59 @@ CMD={cmd}
 REPO_ARG='{repo_arg}'
 {fetch}
 {body}
+{self.stubs}
 pick_official_branch
 {tail}
 """
         out = subprocess.run(["sh", "-c", harness], capture_output=True, text=True, timeout=60)
         self.assertEqual(out.stderr, "")
         return out.stdout
+
+    def test_a_new_system_is_not_installable_without_uboot_ng(self):
+        """A 6.18 Hub: ota_installable false and needs_uboot_ng true only when the release's image is not
+        in flash and the Hub has no U-Boot-NG; a manifest that cannot be read keeps the last answer"""
+        r = self.root
+        (r / "data/harmony/VERSION").write_text("4.1.3\n")
+        self.stubs = f"""
+uname() {{ echo 6.18.65-harmony; }}
+fetch_signed_manifest() {{ [ -f "{r}/manifest.json" ] && cp "{r}/manifest.json" "$1/" && echo "4.2.0 release"; }}
+"""
+        (r / "proc").mkdir()
+        (r / "dev").mkdir()
+        old = 'dev:    size   erasesize  name\nmtd1: 000f0000 00010000 "kernel"\nmtd3: 00400000 00010000 "root"\n'
+        (r / "proc/mtd").write_text(old)
+        kernel, root = b"K" * 500, b"R" * 700
+        (r / "dev/mtd1").write_bytes(kernel + b"\xff" * 100)
+        (r / "dev/mtd3").write_bytes(root + b"\xff" * 100)
+
+        def manifest(root: bytes):
+            files = {f"kernel6/harmony-hub-{n}": {"size": len(d), "sha256": hashlib.sha256(d).hexdigest()}
+                     for n, d in (("flash.uImage", kernel), ("rootfs.sqfs", root))}
+            (r / "manifest.json").write_text(json.dumps({"version": "4.2.0", "files": files}, indent=2))
+
+        def answer() -> tuple:
+            st = self.check()
+            conf = (r / "data/harmony/update_state.conf").read_text()
+            self.assertIn(f"needs_uboot_ng={int(st['needs_uboot_ng'])}\n", conf)
+            return st["update_available"], st["ota_installable"], st["needs_uboot_ng"]
+        self.publish(STABLE, "4.2.0", installable=True)
+        (self.serve[STABLE] / "VERSION").write_text("4.2.0\n")
+        manifest(root)
+        self.assertEqual(answer(), (True, True, False), "the image it runs")
+        manifest(b"N" * 700)
+        self.assertEqual(answer(), (True, False, True), "another image")
+        (r / "data/harmony/VERSION").write_text("4.1.3.57\n")
+        self.assertEqual(answer(), (True, True, False), "back from a development build: not held back")
+        (r / "data/harmony/VERSION").write_text("4.1.3\n")
+        self.assertEqual(answer(), (True, False, True), "a release again")
+        (r / "manifest.json").unlink()
+        self.assertEqual(answer(), (True, False, True), "not read: as before")
+        (self.serve[STABLE] / "v2/release.json").unlink()
+        self.assertEqual(answer(), (True, False, True), "nor its release.json")
+        (r / "proc/mtd").write_text(old + 'mtd0: 00050000 00010000 "u-boot-ng"\n')
+        self.assertEqual(answer(), (True, True, False), "U-Boot-NG installed since")
+        manifest(b"N" * 700)
+        self.assertEqual(answer(), (True, True, False), "with U-Boot-NG")
 
     def check(self, repo_arg: str = "") -> dict:
         stdout = self.run_sh(repo_arg, "check", "do_check")
@@ -837,7 +889,8 @@ class PublishOta(unittest.TestCase):
     def test_release_uses_the_project_name(self):
         # the official name is "Harmony-NG": release title and the heading of the release notes
         text = (REPO_DIR / ".github" / "workflows" / "release.yml").read_text()
-        self.assertIn('--title "Harmony-NG v${VERSION}"', text)
+        self.assertIn('TITLE="Harmony-NG v${VERSION}"', text)
+        self.assertIn('--title "$TITLE"', text)
         self.assertNotIn("HarmonyNG", text)
         sys.path.insert(0, str(REPO_DIR / "scripts"))
         import generate_release_notes

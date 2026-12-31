@@ -70,7 +70,7 @@ class ConfigHub(ShHub):
         if "init.sh start" in cmd and self.path(f"{sci.HUB_DIR}/init.sh").exists():
             # the tool starts it in the background: wait for it, so the folder can go after the test
             log = self.root / "init.log"
-            for _ in range(200):
+            for _ in range(2000):
                 if log.exists() and "start" in log.read_text():
                     break
                 time.sleep(0.01)
@@ -242,7 +242,7 @@ class StockConfigTest(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
                 after = {str(p.relative_to(hub.root)): p.read_bytes() for p in hub.root.rglob("*.json")}
                 self.assertEqual(after, before)
-                for _ in range(200):
+                for _ in range(2000):
                     if "start" in (hub.root / "init.log").read_text():
                         break
                     time.sleep(0.01)

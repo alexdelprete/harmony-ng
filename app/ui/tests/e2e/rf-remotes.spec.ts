@@ -77,12 +77,14 @@ test('pairs, updates and unpairs the remotes of the Hub', async ({ page }) => {
   await page.getByRole('button', { name: 'Unpair all' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Unpair all' }).click();
 
-  expect(hub.posts.map((post) => post.path)).toEqual([
-    '/api/rf/pair?slot=3',
-    '/api/rf/stop-pair',
-    '/api/rf/ota-start?slot=1',
-    '/api/rf/unpair?slot=0',
-  ]);
+  await expect
+    .poll(() => hub.posts.map((post) => post.path))
+    .toEqual([
+      '/api/rf/pair?slot=3',
+      '/api/rf/stop-pair',
+      '/api/rf/ota-start?slot=1',
+      '/api/rf/unpair?slot=0',
+    ]);
 });
 
 test('saves the settings of a remote, headless only after two confirmations', async ({ page }) => {

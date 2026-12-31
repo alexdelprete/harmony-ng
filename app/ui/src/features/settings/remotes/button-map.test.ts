@@ -187,6 +187,21 @@ describe('button-map', () => {
     });
   });
 
+  it('builds and summarizes an open_page binding', () => {
+    const page = { type: 'open_page', action: 'open_page', page: 'favorites' };
+    expect(
+      buildAction(form({ action: 'open_page', page: 'favorites' }), { devices, existing: null }),
+    ).toEqual(page);
+    expect(
+      buildAction(form({ action: 'open_page', page: '' }), { devices, existing: null }),
+    ).toBeNull();
+    expect(summarizeBinding(page, names)).toBe('Open a page: Favorites');
+    expect(formFor(page, 'short', devices, activities)).toMatchObject({
+      action: 'open_page',
+      page: 'favorites',
+    });
+  });
+
   it('binds a press to its event only, without the command it had', () => {
     const eventOnly = { type: 'event_only', action: 'event_only' };
     const slider = { type: 'command', action: 'device_cmd', deviceId: '1', command: 'Dim', by: 5 };

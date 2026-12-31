@@ -9,6 +9,7 @@
 #include "cmd_control.h"
 #include "cmd_range.h"
 #include "cmd_ir_alt.h"
+#include "cmd_mqtt.h"
 #include "config_sanitize.h"
 #include "net_device.h"
 #include "cJSON.h"
@@ -2899,6 +2900,12 @@ static int validate_manifest(const cJSON *m, const char *src_dir, char *err_msg,
             const cJSON *iw = cJSON_GetObjectItemCaseSensitive(c, "irWhen");
             if (iw && !cmd_ir_when_ok(iw)) {
                 if (err_msg) snprintf(err_msg, err_msg_sz, "An entry in %s has an irWhen that must be a config key (letters, digits, _ or -, at most 63)", cmd_keys[i]);
+                return -1;
+            }
+            char mqtt_err[160] = "";
+            if (!cmd_mqtt_request_ok(c, mqtt_err, sizeof(mqtt_err))) {
+                const char *name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(c, "name"));
+                if (err_msg) snprintf(err_msg, err_msg_sz, "Command '%.40s' in %s: %s", name ? name : "", cmd_keys[i], mqtt_err);
                 return -1;
             }
             if (device_command_is_macro(c) &&

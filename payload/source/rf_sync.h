@@ -49,6 +49,7 @@ void rf_send_hub_time_sync_slot_if_due(uint8_t slot);
 /* A long press of slot fired: tell its remote (RF_MSG_KEY_FEEDBACK) when it understands the message.
  * button: the key's name, NULL for an on-screen button. */
 void rf_send_long_press_feedback(uint8_t slot, const char *button);
+void rf_send_open_page(uint8_t slot, uint8_t page);
 void rf_sync_cache_invalidate(void);
 /* A new config version: every remote that reports another one asks for the push */
 void rf_config_version_bump(void);

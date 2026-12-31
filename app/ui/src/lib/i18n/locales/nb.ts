@@ -775,6 +775,32 @@ const nb: Catalog = {
     mqtt_actions: 'Vanlige kommandoer',
     mqtt_topic: 'Emne',
     mqtt_payload: 'Nyttelast 1, deretter 0 etter {ms} ms',
+    mqtt_topic_override: 'Overstyr emne (valgfritt)',
+    mqtt_topic_override_hint:
+      'La stå tom for å bruke enhetens emne. Støtter {base_topic}, {device}, {command}.',
+    mqtt_mode: 'Leveringsmodus',
+    mqtt_mode_auto: 'Automatisk',
+    mqtt_mode_publish: 'Publiser én gang',
+    mqtt_mode_pulse: 'Puls',
+    mqtt_payload_custom: 'Bruk egendefinert nyttelast',
+    mqtt_payload_label: 'Nyttelast',
+    mqtt_payload_hint:
+      'La stå tom for en tom MQTT-nyttelast. Støtter {base_topic}, {device}, {command}.',
+    mqtt_off_payload_label: 'Av-nyttelast (valgfritt)',
+    mqtt_off_payload_hint: 'Sendes etter pulsvarigheten. La stå tom for å sende 0.',
+    mqtt_pulse_ms: 'Pulsvarighet (ms, valgfritt)',
+    mqtt_pulse_ms_hint: 'La stå tom for å bruke enhetsinnstillingen ({ms} ms).',
+    mqtt_qos: 'QoS',
+    mqtt_retain: 'Behold melding',
+    mqtt_preview_publish: 'Publiserer «{payload}» én gang (QoS {qos}{retain})',
+    mqtt_preview_pulse:
+      'Publiserer «{payload}», deretter «{off}» etter {ms} ms (QoS {qos}{retain})',
+    mqtt_preview_retain: ', beholdt',
+    mqtt_topic_too_long: 'Emnet må være 255 byte eller mindre.',
+    mqtt_topic_wildcard: 'Publiseringsemne kan ikke inneholde + eller # jokertegn.',
+    mqtt_payload_too_long: 'Nyttelasten må være 2048 byte eller mindre.',
+    mqtt_bad_chars: 'Inneholder kontrolltegn som ikke støttes.',
+    mqtt_pulse_range: 'Pulsvarighet må være et heltall mellom 1 og 60000 ms.',
     test_publish: 'Test publisering',
     published: 'Publisert på {topic}.',
     added_command: '{command} er lagt til.',
@@ -856,6 +882,8 @@ const nb: Catalog = {
     remote_learned_item: 'Fjernkontroll {slot}, {time}',
     remote_learned_use: 'Bruk',
     remote_learned_refresh: 'Oppdater',
+    remote_learned_none:
+      'Ingen ennå. En fjernkontroll med skjerm kan lære koder: Åpne Settings > System > Learn infrared på den.',
     learn_hint:
       'Hold fjernkontrollen 5 til 8 cm fra huben, trykk på Lær inn og trykk deretter én gang på tasten.',
     learn_start: 'Lær inn',
@@ -1126,6 +1154,16 @@ const nb: Catalog = {
     start_app_none: 'Ingen',
     start_app_missing: '{app} (ikke på denne fjernkontrollen)',
     action_open_app: 'Åpne en app',
+    action_open_page: 'Åpne en side',
+    open_page_label: 'Side',
+    page_activities: 'Aktiviteter',
+    page_devices: 'Enheter',
+    page_favorites: 'Favoritter',
+    page_numpad: 'Talltastatur',
+    page_menu: 'Meny',
+    touch_keys: 'Berøringstaster',
+    touch_keys_hint:
+      'Stjerne / Aktiviteter og Hjem / Enheter under skjermen. Å holde inne Stjerne åpner alltid menyen.',
     numpad_device: 'Talltastene går til',
     numpad_device_hint:
       'En tast som er tilordnet her, vinner; de andre sender enhetens kommando med samme navn.',
@@ -1346,6 +1384,7 @@ const nb: Catalog = {
     swipe_left: 'Sveip til venstre',
     swipe_right: 'Sveip til høyre',
     tap: 'Trykk',
+    star: 'Stjerne / Aktiviteter',
     media: 'Medier',
     home: 'Hjem',
     search: 'Søk',
@@ -1481,6 +1520,13 @@ const nb: Catalog = {
     pull: 'Hent filer',
     pull_hint: 'Installer filene på nytt fra kodelageret den kom fra',
     pair: 'Par',
+    setup: 'Oppsett',
+    setup_title: 'Utvidelsesoppsett',
+    setup_not_found: 'Denne utvidelsen er ikke installert.',
+    setup_not_supported: 'Denne utvidelsen tilbyr ingen oppsettside.',
+    setup_not_running: 'Start denne utvidelsen for å kjøre oppsetthandlinger.',
+    setup_action_failed: 'Oppsetthandlingen mislyktes.',
+    setup_device_ready: 'Konfigurasjonen er klar til bruk når du legger til en enhet.',
     add_device: 'Legg til enhet',
     uninstall: 'Avinstaller',
     uninstall_title: 'Avinstallere {name}?',
@@ -2453,6 +2499,10 @@ const nb: Catalog = {
     bt_duration: 'Fortsett å prøve i (s)',
     bt_duration_hint:
       '0: så lenge aktiviteten kjører, men høyst 120 s for tilkoblingen når aktiviteten starter.',
+    bt_key_hold: 'Varighet for tastetrykk (ms)',
+    bt_key_hold_hint:
+      'Hvor lenge hvert Bluetooth-trykk holdes inne før det slippes (10–1000 ms, standard 40 ms). Påvirker ikke eksplisitte lange trykk.',
+    bt_key_hold_invalid: 'Skriv inn et heltall mellom 10 og 1000 ms.',
     calibrate: 'Mål forsinkelsen',
     calibrate_intro:
       'Slå av enheten, og start så: huben sender kommandoen nedenfor og måler hvor lang tid verten bruker på å koble til.',
@@ -2886,6 +2936,8 @@ const nb: Catalog = {
     build_nightly: 'nattlig versjon',
     available: 'Versjon {version} er tilgjengelig.',
     bundle_only: 'Versjon {version} er ute: den installeres bare med utgivelsespakken.',
+    needs_uboot_ng:
+      'Versjon {version} har et nytt Linux-system: den installeres på nett bare på en Hub med USB-gjenoppretting (U-Boot-NG). Kjør installasjonsappen én gang.',
     next_major: 'Versjon {version} er ute: den installeres bare med utgivelsespakken.',
     repair: 'Den siste oppdateringen skrev ikke systemet: installer den på nytt.',
     repair_incomplete:
@@ -2927,7 +2979,7 @@ const nb: Catalog = {
     nightly_title: 'Følge de nattlige versjonene?',
     dev_title: 'Følge denne utviklingsversjonen?',
     dev_warning:
-      'Utviklingsversjoner er ikke testet og kjører som root på huben. Ta vare på en sikkerhetskopi; veien tilbake er den stabile kanalen.',
+      'Bare for testere: ikke en utgivelse og ikke en beta. Disse versjonene er ikke testet, kjører som root og kan erstatte Linux-systemet på huben. Går det galt, må du kanskje åpne huben og bruke en seriekabel, og det finnes kanskje ingen vei tilbake på nett til den siste utgivelsen. Ta vare på en sikkerhetskopi, og ikke bruk en hub du er avhengig av.',
     builds: 'Publiserte versjoner',
     builds_none: 'Ingen versjon fra en pull request eller gren er publisert for denne huben.',
     builds_failed: 'Versjonslisten kunne ikke leses: {error}',
@@ -2986,6 +3038,13 @@ const nb: Catalog = {
     skipped_usb: 'Trenger først én oppdatering over USB',
     skipped_kernel6: 'Trenger først Linux 6.18 over USB',
     skipped_bundle: 'Installeres bare med utgivelsespakken',
+    skipped_uboot_ng: 'Trenger USB-gjenoppretting (U-Boot-NG): kjør installasjonsappen én gang',
+    uboot_ng_title: 'Denne Huben har ikke USB-gjenoppretting (U-Boot-NG)',
+    uboot_ng_hint:
+      'Uten den kan en mislykket systemoppdatering bare repareres med en seriekabel. Derfor installeres ikke oppdateringer med et nytt Linux-system på nett. Kjør installasjonsappen én gang på en datamaskin: den legger til USB-gjenoppretting og beholder innstillingene dine.',
+    uboot_ng_dev_hint:
+      'Uten den kan en mislykket systemoppdatering bare repareres med en seriekabel. Denne Huben tester utviklingsversjoner, så de installeres likevel. Kjør installasjonsappen én gang på en datamaskin før neste oppdatering: den legger til USB-gjenoppretting og beholder innstillingene dine.',
+    uboot_ng_installer: 'Hent installasjonsappen',
     skipped_sign_in: 'Slå på innlogging for å installere programtillegg',
     skipped_rolled_back: 'Fungerte ikke forrige gang',
     rebuild: 'Bygg på nytt for denne huben',

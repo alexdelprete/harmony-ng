@@ -426,7 +426,8 @@ int run_argv_limited(char *const argv[], const char *watch_path, long max_bytes,
             }
             return verdict;
         }
-        usleep(50000);
+        /* a device command over TLS takes 40 ms: look often at first, so little is added to it */
+        usleep(run_ms_now() - start < 1000 ? 5000 : 50000);
     }
 }
 

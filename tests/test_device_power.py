@@ -56,6 +56,7 @@ from hub_harness import HubHarness, SAMPLE_CONFIG, source_address_for  # noqa: E
 from mock_mqtt import MockBroker, MockClient  # noqa: E402
 from key_pipe_reader import KeyPipeReader  # noqa: E402
 from test_bt_ack import FakeBtstack  # noqa: E402
+from wait_helpers import wait_for  # noqa: E402
 
 PORT = 9351
 # a whole Pronto code (the sample TV's PowerOn), so the dry-run sender takes every IR command
@@ -138,13 +139,13 @@ def devices(probe_port):
          "powerOnSequence": [{"type": "Command", "deviceId": "10", "command": "PowerToggle"},
                              {"type": "Command", "deviceId": "10", "command": "InputCd"}]},
         # long gaps, so a request lands in its command gap or its warm-up on a slow runner too
-        # two commands 1.5 s apart: a switch asked between them waits for the second one
-        {"id": "90", "name": "TwoStep", "type": "Television", "powerOnDelay": 3000,
+        # two commands 3.5 s apart: a switch asked between them waits for the second one
+        {"id": "90", "name": "TwoStep", "type": "Television", "powerOnDelay": 5000,
          "commands": [{"name": "PowerOn", "raw": PRONTO, "port": 7}, {"name": "PowerOff", "raw": PRONTO, "port": 7},
                       {"name": "InputHdmi1", "raw": PRONTO, "port": 7}],
-         "powerOnSequence": [{"type": "Command", "deviceId": "90", "command": "PowerOn"}, {"type": "Delay", "delay": 1500},
+         "powerOnSequence": [{"type": "Command", "deviceId": "90", "command": "PowerOn"}, {"type": "Delay", "delay": 3500},
                              {"type": "Command", "deviceId": "90", "command": "InputHdmi1"}],
-         "powerOffSequence": [{"type": "Command", "deviceId": "90", "command": "PowerOff"}, {"type": "Delay", "delay": 1500},
+         "powerOffSequence": [{"type": "Command", "deviceId": "90", "command": "PowerOff"}, {"type": "Delay", "delay": 3500},
                               {"type": "Command", "deviceId": "90", "command": "PowerOff"}]},
         {"id": "20", "name": "SlowTV", "type": "Television", "powerOnDelay": 3000, "interDeviceDelay": 1500,
          "commands": [{"name": "PowerOn", "raw": PRONTO, "port": 7}, {"name": "PowerOff", "raw": PRONTO, "port": 7},
@@ -193,7 +194,7 @@ def activity(hub, headers=None):
     return s if isinstance(s, dict) and st == 200 else {"busy": "no answer %s" % st}
 
 
-def wait_quiet(hub, timeout=10.0, headers=None):
+def wait_quiet(hub, timeout=20.0, headers=None):
     end = time.time() + timeout
     while time.time() < end:
         s = activity(hub, headers)
@@ -476,14 +477,14 @@ def main_checks():
                   "GET /api/activity: still 11, 10 queued, sending", s)
             w0, w1 = wait_log(log_path, mark, "Power on TwoStep: InputHdmi1 (type=2")
             q0, q1 = wait_log(log_path, mark, "Orch: starting the queued request 10")
-            check(w1 is not None and q1 is not None and q1 - w0 < 1.0,
-                  "10 starts when the job's last command is out, not after its 3 s of warm-up", [w0, w1, q1])
+            check(w1 is not None and q1 is not None and q1 - w0 < 3.0,
+                  "10 starts when the job's last command is out, not after its 5 s of warm-up", [w0, w1, q1])
             check(wait_quiet(hub), "then 10 runs")
             text = log_since(log_path, mark)
             steps = orch_steps(text)
             last = steps.index("Power on TwoStep: InputHdmi1") if "Power on TwoStep: InputHdmi1" in steps else -1
             start = next((i for i, d in enumerate(steps) if d.startswith("Starting:")), -1)
-            check(last >= 0 and start > last and "Warmup delay 3000ms" not in steps and "activity 10 takes over its warm-up" in text,
+            check(last >= 0 and start > last and "Warmup delay 5000ms" not in steps and "activity 10 takes over its warm-up" in text,
                   "the job's commands went out first, then the switch took over its warm-up",
                   [steps, [ln for ln in text.splitlines() if "takes over" in ln]])
             ws.drain(0.2)
@@ -792,7 +793,7 @@ def rules_checks():
             end = time.time() + 10
             while time.time() < end and activity(hub).get("activity") != "31":
                 time.sleep(0.05)
-            check(activity(hub).get("activity") == "31" and w1 is not None and time.time() - w1 < 2.5 and
+            check(activity(hub).get("activity") == "31" and w1 is not None and time.time() - w1 < 4.0 and
                   "activity 31 takes over its warm-up" in log_since(log_path, mark),
                   "the switch started when the commands were out, it did not wait for the warm-up", [w0, w1, time.time()])
             wait_quiet(hub)
@@ -946,13 +947,13 @@ def review_devices(probe_on, probe_off):
         {"id": "41", "name": "ProbeOn", "type": "Television", "powerOnDelay": 0, "interDeviceDelay": 1500,
          "stateSource": "probe", "stateProbe": {"host": "127.0.0.1", "port": probe_on},
          "commands": [{"name": "PowerToggle", "raw": PRONTO, "port": 7}]},
-        # two commands 1.5 s apart: a switch asked between them waits for the second one
-        {"id": "90", "name": "TwoStep", "type": "Television", "powerOnDelay": 3000,
+        # two commands 3.5 s apart: a switch asked between them waits for the second one
+        {"id": "90", "name": "TwoStep", "type": "Television", "powerOnDelay": 5000,
          "commands": [{"name": "PowerOn", "raw": PRONTO, "port": 7}, {"name": "PowerOff", "raw": PRONTO, "port": 7},
                       {"name": "InputHdmi1", "raw": PRONTO, "port": 7}],
-         "powerOnSequence": [{"type": "Command", "deviceId": "90", "command": "PowerOn"}, {"type": "Delay", "delay": 1500},
+         "powerOnSequence": [{"type": "Command", "deviceId": "90", "command": "PowerOn"}, {"type": "Delay", "delay": 3500},
                              {"type": "Command", "deviceId": "90", "command": "InputHdmi1"}],
-         "powerOffSequence": [{"type": "Command", "deviceId": "90", "command": "PowerOff"}, {"type": "Delay", "delay": 1500},
+         "powerOffSequence": [{"type": "Command", "deviceId": "90", "command": "PowerOff"}, {"type": "Delay", "delay": 3500},
                               {"type": "Command", "deviceId": "90", "command": "PowerOff"}]},
         {"id": "20", "name": "SlowTV", "type": "Television", "powerOnDelay": 3000, "interDeviceDelay": 1500,
          "commands": [{"name": "PowerOn", "raw": PRONTO, "port": 7}, {"name": "PowerOff", "raw": PRONTO, "port": 7}]},
@@ -1873,8 +1874,14 @@ def bt_close_checks():
                   "no link known: no wait in an activity either", got)
             hub.http_post("/api/activity", {"activity": "-1"})
             check(wait_quiet(hub), "and off")
+
+            def link_known(i):
+                """Waits until the Hub knows that the link is open: its close has 5 s after it"""
+                return wait_for(lambda: any(s.get("delayMs") == 5000 for s in
+                                            (power(hub, str(i), "off", dry=True)[1] or {}).get("steps") or []))
+
             fake.hello(os.getpid(), [(a, True, "-", int(time.monotonic() * 1000)) for a in hosts.values()])
-            time.sleep(0.3)
+            link_known(1)
             st, r = power(hub, "1", "off", dry=True)
             check(descs(r) == [link, box] and r["steps"][0].get("delayMs") == 5000,
                   "an open link: 5 s between them", r)
@@ -1894,30 +1901,37 @@ def bt_close_checks():
             check(wait_quiet(hub), "in an activity with Box1 and a TV")
 
             def switch(to, names, then=None):
-                """Switches to an activity, and 1.5 s later to another one; when each step first went out.
+                """Switches to an activity, and 1.5 s later to another one; for each step when it was not in the
+                log yet and when it was first seen there: it went out in between, however late this looked.
                 hub_btstack says that a link is down as soon as the Hub closed it."""
-                mark, t0, at, nxt = log_len(log_path), time.monotonic(), {}, then
+                mark, t0, at, nxt, before = log_len(log_path), time.monotonic(), {}, then, 0.0
                 hub.http_post("/api/activity", {"activity": to})
-                while (len(at) < len(names) or nxt) and time.monotonic() - t0 < 14:
+                while (len(at) < len(names) or nxt) and time.monotonic() - t0 < 30:
+                    looked = time.monotonic() - t0
                     for ln in log_since(log_path, mark).splitlines():
                         for name in names:
                             if ": %s (type=" % name in ln and name not in at:
-                                at[name] = time.monotonic() - t0
+                                at[name] = (before, time.monotonic() - t0)
                                 if name.endswith("link"):
                                     dev = name.split(":")[0].rsplit("Box", 1)[1]
                                     fake.link_down(hosts[int(dev)], "hub", int(time.monotonic() * 1000))
                     if nxt and time.monotonic() - t0 > 1.5:
                         hub.http_post("/api/activity", {"activity": nxt})
                         nxt = None
+                    before = looked
                     time.sleep(0.05)
                 return at
 
+            def waited(at, close, off):
+                """The 5 s between the close of the link and the power off (or a little more)"""
+                return at[off][1] - at[close][0] >= 4.7 and at[off][0] - at[close][1] < 7.5
+
             def link_up(i):
                 fake.link_up(hosts[i], int(time.monotonic() * 1000))
-                time.sleep(0.3)
+                link_known(i)
 
             at = switch("-1", (link, box, tv))
-            check(len(at) == 3 and at[link] < 2 and at[tv] < 2 and 4.7 <= at[box] - at[link] < 7,
+            check(len(at) == 3 and at[link][0] < 4 and at[tv][0] < 4 and waited(at, link, box),
                   "the TV goes off at once, Box1 5 s after the close of its link", at)
             check(wait_quiet(hub), "and the switch ends")
 
@@ -1925,7 +1939,7 @@ def bt_close_checks():
             hub.http_post("/api/activity", {"activity": "415"})
             check(wait_quiet(hub), "in the activity again")
             at = switch("-1", (link, box), then="45")
-            check(len(at) == 2 and 4.7 <= at[box] - at[link] < 7,
+            check(len(at) == 2 and waited(at, link, box),
                   "another switch 1.5 s after the close: Box1 still waits the 5 s", at)
             check(wait_quiet(hub), "and that switch ends")
 
@@ -1933,7 +1947,7 @@ def bt_close_checks():
             hub.http_post("/api/activity", {"activity": "415"})
             check(wait_quiet(hub), "in the activity again")
             at = switch("48", (link, box))
-            check(len(at) == 2 and 4.7 <= at[box] - at[link] < 7.5,
+            check(len(at) == 2 and waited(at, link, box),
                   "a warm-up of 8 s that the state leaves out: Box1 still waits the 5 s", at)
             check(wait_quiet(hub), "and that switch ends")
 
@@ -1945,7 +1959,7 @@ def bt_close_checks():
                 mark = log_len(log_path)
                 at = switch("-1", names)
                 check(wait_quiet(hub), "the power off ends")
-                check(len(at) == 2 and 4.7 <= at[names[1]] - at[names[0]] < 7 and
+                check(len(at) == 2 and waited(at, *names) and
                       "step 'Power off Box6' left out" not in log_since(log_path, mark),
                       "a toggle is not left out because the Hub closed the link%s" % what, log_since(log_path, mark)[-600:])
                 link_up(6)

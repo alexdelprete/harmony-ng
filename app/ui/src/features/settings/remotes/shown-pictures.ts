@@ -5,6 +5,7 @@ import {
   GESTURE_PAD,
   KEYBOARD,
   NUMBER_PAD,
+  TOUCH_KEYS_PAD,
   type RemoteDrawing,
   type RemoteModel,
 } from './remote-drawings';
@@ -14,6 +15,8 @@ export interface ShownPictures {
   numpad: boolean;
   /** The section of the gesture screen, which says so when the remote has none. */
   gestures: boolean;
+  /** The capacitive touch keys below the screen (Star / Home). */
+  touchKeys: boolean;
   /** Every picture with keys the page shows now. */
   drawings: RemoteDrawing[];
 }
@@ -27,15 +30,19 @@ export function shownPictures(
   headless: boolean,
   at: MapContext,
   gesturesMissing: boolean,
+  touchKeysAvailable = false,
 ): ShownPictures {
   const touch = model === 'touch' && !headless;
   const gestures = touch && at.scope === 'activity' && at.activityId !== OFF_ID;
   const numpad = gestures || (touch && at.scope === 'layer' && at.layer !== '');
+  const touchKeys = touch && touchKeysAvailable && at.scope !== 'device';
   return {
     numpad,
     gestures,
+    touchKeys,
     drawings: [
       DRAWINGS[model],
+      ...(touchKeys ? [TOUCH_KEYS_PAD] : []),
       ...(numpad ? [NUMBER_PAD] : []),
       ...(gestures && !gesturesMissing ? [GESTURE_PAD] : []),
       ...(model === 'smart_keyboard' ? [KEYBOARD] : []),

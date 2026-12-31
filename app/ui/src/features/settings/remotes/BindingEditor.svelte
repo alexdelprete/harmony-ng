@@ -62,6 +62,12 @@
     layerNames: string[];
     /** The apps a key can open, null when the Hub does not say or its keys open none. */
     apps?: readonly RemoteApp[] | null;
+    /** Whether the Hub and remote support `open_page` on hard keys (docs/API.md 7.6). */
+    opensPages?: boolean;
+    /** True when this key has an active navigation role (Guard 15: never hide nav with open_app/open_page). */
+    isNavKey?: boolean;
+    /** True for the Star/Activities touch key (Guard 2: holding it always opens the menu). */
+    noLongPress?: boolean;
     /**
      * The device whose page the key is on: its keys are given that device's commands only; a
      * binding from elsewhere is shown as it is until it is changed.
@@ -91,6 +97,9 @@
     sequences = [],
     layerNames,
     apps = null,
+    opensPages = false,
+    isNavKey = false,
+    noLongPress = false,
     fixedDevice,
     anyDevice = false,
     inherited,
@@ -112,7 +121,7 @@
   const startable = $derived(startableActivities(activities));
   const stages = $derived<SegmentItem[]>([
     ...(screenItem ? [] : [{ id: 'short', label: t('remotes.stage_short') }]),
-    { id: 'longPress', label: t('remotes.stage_long') },
+    ...(noLongPress ? [] : [{ id: 'longPress', label: t('remotes.stage_long') }]),
     { id: 'doublePress', label: t('remotes.stage_double') },
   ]);
   const commands = $derived(commandsOf(deviceById(devices, form.deviceId) ?? devices[0]));
@@ -144,8 +153,11 @@
             { value: 'sleep_timer', label: t('remotes.action_sleep_timer') },
             { value: 'layer_toggle', label: t('remotes.action_layer_toggle') },
           ]),
-      ...(!screenItem && (apps?.length || form.action === 'open_app')
+      ...(!screenItem && !isNavKey && (apps?.length || form.action === 'open_app')
         ? [{ value: 'open_app', label: t('remote_map.action_open_app') }]
+        : []),
+      ...(!screenItem && !isNavKey && (opensPages || form.action === 'open_page')
+        ? [{ value: 'open_page', label: t('remote_map.action_open_page') }]
         : []),
       ...(form.action === 'script'
         ? [{ value: 'script', label: t('remote_map.action_script') }]
@@ -158,6 +170,7 @@
     const fields = {
       ...read,
       app: read.action === 'open_app' ? read.app : (apps?.[0]?.id ?? ''),
+      page: read.action === 'open_page' ? read.page : 'activities',
     };
     if (fixedDevice === null || stageTarget(of, at)?.command) return fields;
     const first = firstOffered(deviceById(devices, fixedDevice));
@@ -341,6 +354,15 @@
         label={t('remote_map.start_app')}
         bind:value={form.app}
         options={appOptions(apps, form.app)}
+      />
+    {:else if form.action === 'open_page'}
+      <SelectField
+        label={t('remote_map.open_page_label')}
+        bind:value={form.page}
+        options={['activities', 'devices', 'favorites', 'numpad', 'menu'].map((page) => ({
+          value: page,
+          label: t(`remote_map.page_${page}` as never),
+        }))}
       />
     {:else if form.action === 'layer_toggle'}
       <SelectField

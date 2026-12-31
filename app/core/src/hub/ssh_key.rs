@@ -211,8 +211,8 @@ mod tests {
         Client::with_timeouts(
             hub,
             Timeouts {
-                open_and_read: Duration::from_millis(20),
-                close: Duration::from_millis(20),
+                open_and_read: Duration::from_secs(1),
+                close: Duration::from_secs(1),
                 drain: Duration::from_millis(1),
             },
         )

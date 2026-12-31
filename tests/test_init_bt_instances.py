@@ -17,8 +17,9 @@ import re
 import shutil
 import subprocess
 import tempfile
-import time
 import unittest
+
+from wait_helpers import wait_for
 
 REPO_DIR = pathlib.Path(__file__).resolve().parent.parent
 INIT = REPO_DIR / "payload" / "scripts" / "init.sh"
@@ -38,6 +39,26 @@ def functions(root: pathlib.Path) -> str:
     end = text.index("\n    }\n", text.index("    bt_named_tick() {")) + len("\n    }\n")
     body = text[start:end]
     return re.sub(r"(?<![\w./$-])/tmp/", f"{root}/tmp/", body)
+
+
+def runs(pid: int) -> bool:
+    """The process has a command line: it is not gone and no zombie"""
+    try:
+        return bool(pathlib.Path(f"/proc/{pid}/cmdline").read_bytes())
+    except OSError:
+        return False
+
+
+# Shell: `ended <pid>` waits (10 s at most) until the process is gone or a zombie; `settled <pid>` until a
+# hub_btstack that was just started has written its pid file, or has ended
+WAITS = """
+ended() { _w=0; while [ -n "$(tr -d '\\0' 2>/dev/null < "/proc/$1/cmdline")" ] && [ $_w -lt 500 ]; do /bin/sleep 0.02; _w=$((_w + 1)); done; }
+settled() {
+  _w=0
+  while [ -n "$1" ] && [ $_w -lt 500 ] && ! grep -qx "$1" "@ROOT@"/tmp/hub_btstack*.pid 2>/dev/null \\
+        && [ -n "$(tr -d '\\0' 2>/dev/null < "/proc/$1/cmdline")" ]; do /bin/sleep 0.02; _w=$((_w + 1)); done
+}
+"""
 
 
 class NamedInstances(unittest.TestCase):
@@ -80,11 +101,13 @@ class NamedInstances(unittest.TestCase):
             f'echo "_pid_bt_usb1=\'$_pid_bt_usb1\'; _started_bt_usb1=$_started_bt_usb1; '
             f'_delay_bt_usb1=$_delay_bt_usb1; _backoff_bt_usb1=$_backoff_bt_usb1" > "{self.state}"\n')
         subprocess.run(["sh", "-c", script], check=True, timeout=10)
-        time.sleep(0.3)  # the started script writes its pid file
         st = {}
         for part in self.state.read_text().strip().split("; "):
             k, v = part.split("=", 1)
             st[k] = v.strip("'")
+        if st["_pid_bt_usb1"]:  # the started script writes its pid file, or ends
+            pid, pid_file = int(st["_pid_bt_usb1"]), self.root / "tmp" / "hub_btstack-usb1.pid"
+            wait_for(lambda: not runs(pid) or (pid_file.exists() and pid_file.read_text().strip() == str(pid)), 10)
         return st
 
     def start_count(self) -> int:
@@ -93,7 +116,7 @@ class NamedInstances(unittest.TestCase):
     def kill_instance(self):
         pid = int((self.root / "tmp" / "hub_btstack-usb1.pid").read_text())
         os.kill(pid, 9)
-        time.sleep(0.2)
+        self.assertTrue(wait_for(lambda: not runs(pid), 10), "the killed instance ends")
 
     def test_start_keep_restart(self):
         st = self.tick(100)
@@ -232,9 +255,10 @@ for f in "@ROOT@"/tmp/hub_btstack*.pid; do
   found=0
   [ $sig = TERM ] && [ "$(cat "@ROOT@/deaf" 2>/dev/null)" = "$f" ] && continue
   kill -9 "$p"
+  ended "$p"
 done
 exit $found
-"""
+""".replace("sig=TERM;", WAITS + "sig=TERM;", 1)
 PIDOF = """#!/bin/sh
 [ "$1" = hciattach ] && { [ -e "@ROOT@/sys/class/bluetooth/hci1" ]; exit $?; }
 [ "$1" = hub_btstack ] || exit 1
@@ -300,8 +324,9 @@ class Section(unittest.TestCase):
         """script: shell, with "pass <uptime>" for a pass of the supervisor"""
         r = self.root
         text = (f'LOG="{r}/log"; _pid_btstack=""; _started_btstack=0; _delay_btstack=0; _backoff_btstack=5; _lock_wait=0\n'
-                f'pass() {{\n_now=$1; echo "$1.00 1.00" > "{r}/proc/uptime"\n{section(r)}\n/bin/sleep 0.15\n}}\n'
-                f'cd "{r}"\n{script}\n')
+                f'pass() {{\n_now=$1; echo "$1.00 1.00" > "{r}/proc/uptime"\n{section(r)}\n'
+                f'settled "$_pid_btstack"; for _i in $_bt_named; do eval "settled \\"\\$_pid_bt_$_i\\""; done\n}}\n'
+                f'{WAITS.replace("@ROOT@", str(r))}\ncd "{r}"\n{script}\n')
         res = subprocess.run(["sh", "-c", text], capture_output=True, text=True, timeout=50,
                              env=dict(os.environ, PATH=f"{r}/bin:{os.environ['PATH']}"))
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -334,7 +359,7 @@ class Section(unittest.TestCase):
         self.adapters("default", "usb1")
         self.dongle()
         self.radio()
-        out = self.run_steps("pass 100; cat tmp/hub_btstack-usb1.pid; kill -9 $(cat tmp/hub_btstack.pid); /bin/sleep 0.1\n"
+        out = self.run_steps("pass 100; cat tmp/hub_btstack-usb1.pid; p=$(cat tmp/hub_btstack.pid); kill -9 $p; ended $p\n"
                              "rm -rf sys/class/bluetooth/hci1; pass 105; pass 110; pass 115; cat tmp/hub_btstack-usb1.pid")
         self.assertEqual(out[0], out[1])
         self.assertTrue((self.root / "attached").exists())
@@ -377,7 +402,7 @@ class Section(unittest.TestCase):
         self.radio()
         (self.root / "no_dongle").touch()
         n = "; ".join(f"pass {t}" for t in range(100, 260, 5))
-        self.run_steps(f"{n}; rm no_dongle; pass 400; pass 405; kill -9 $(cat tmp/hub_btstack-usb1.pid); /bin/sleep 0.1; pass 410")
+        self.run_steps(f"{n}; rm no_dongle; pass 400; pass 405; p=$(cat tmp/hub_btstack-usb1.pid); kill -9 $p; ended $p; pass 410")
         self.assertGreaterEqual(self.starts().count("usb1"), 5)
         log = (self.root / "log").read_text()
         self.assertEqual(log.count("not plugged in"), 1, log)
@@ -406,9 +431,9 @@ class Section(unittest.TestCase):
         (self.root / "no_dongle").touch()
         self.program(self.root / "data/harmony/bin/hub_btstack", BTSTACK.replace(
             'exec "@ROOT@/hub_btstack_real" 60',
-            '[ -n "$2" ] && [ -e "@ROOT@/quit3" ] && { "@ROOT@/hub_btstack_real" 1; exit 3; }\n'
+            '[ -n "$2" ] && [ -e "@ROOT@/quit3" ] && { while [ ! -e "@ROOT@/unplugged" ]; do /bin/sleep 0.05; done; exit 3; }\n'
             'exec "@ROOT@/hub_btstack_real" 60'))
-        self.run_steps("pass 100; pass 105; rm no_dongle; touch quit3; pass 110; pass 175; /bin/sleep 1.2; pass 180")
+        self.run_steps("pass 100; pass 105; rm no_dongle; touch quit3; pass 110; pass 175; touch unplugged; ended $_pid_bt_usb1; pass 180")
         log = (self.root / "log").read_text()
         self.assertEqual(log.count("not plugged in"), 2, log)
         self.assertEqual(log.count("plugged in now"), 1, log)

@@ -17,6 +17,7 @@ int hubside_fixes(void); /* fixes the daemon was asked to send */
 void hubside_no_answer(bool on); /* it takes a fix and does not answer in time */
 void hubside_request(const rf_frame_t *f);
 int hubside_frames(void);
+bool hubside_busy(void); /* its worker of the single fixes still runs */
 int hubside_take(rf_frame_t *out, int max);
 
 #endif

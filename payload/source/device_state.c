@@ -89,8 +89,6 @@ enum {
 enum { DS_DIRTY = 1, DS_DIRTY_OWN = 2 };
 enum { DS_PLAY_PLAYING = 1, DS_PLAY_PAUSED, DS_PLAY_IDLE };
 #if HARMONY_NOW_PLAYING_V2
-#define DS_COVER_URL_MAX 512
-#define DS_COVER_HASH_LEN 16
 enum { DS_REPEAT_OFF = 1, DS_REPEAT_ONE, DS_REPEAT_ALL };
 #endif
 
@@ -1743,7 +1741,7 @@ static char *ds_cmd_file_text_locked(void) {
     buf[0] = '\0';
     for (int i = 0; i < g_n; i++) {
         const ds_entry_t *e = &g_ent[i];
-        if (!e->cmds || (e->rep.set & DS_F_ASSUMED)) continue; /* the remotes cannot mark them yet */
+        if (!e->cmds || (e->rep.set & DS_F_ASSUMED)) continue; /* the state marks have no "assumed" */
         for (int k = 0; k < e->cmds->n; k++) {
             const ds_cmd_t *c = &e->cmds->c[k];
             int code = c->power == DS_P_ON ? 2 : c->power == DS_P_OFF ? 1 : 0;
@@ -1820,7 +1818,7 @@ static cJSON *ds_audio_locked(void) {
         const ds_entry_t *e = &g_ent[i];
         const ds_fields_t *f = &e->rep;
         if ((e->source != STATE_SRC_HA && e->source != STATE_SRC_PLUGIN) || !e->available || e->power == DS_P_OFF) continue;
-        if (f->set & DS_F_ASSUMED) continue; /* the remotes cannot mark it as assumed yet */
+        if (f->set & DS_F_ASSUMED) continue; /* the volume line has no "assumed" mark */
         if (!(f->set & (DS_F_VOLUME | DS_F_MUTED | DS_F_VOLUME_TEXT | DS_F_SOUND_MODE | DS_F_SIGNAL))) continue;
         cJSON *o = cJSON_CreateObject();
         if (!o) break;
@@ -2582,6 +2580,38 @@ int device_state_set_cover_hash(const char *device, const char *cover_url, const
     }
     pthread_mutex_unlock(&g_lock);
     return 0;
+}
+
+int device_state_copy_cover_url(const char *device, char *out, size_t out_sz) {
+    if (!out || out_sz == 0) return -1;
+    out[0] = '\0';
+    if (!device || !device[0]) return -1;
+    pthread_mutex_lock(&g_lock);
+    ds_entry_t *e = find_entry(device);
+    if (!e || !(e->rep.set & DS_F_COVER) || !e->media || !e->media->cover[0]) {
+        pthread_mutex_unlock(&g_lock);
+        return -1;
+    }
+    snprintf(out, out_sz, "%s", e->media->cover);
+    pthread_mutex_unlock(&g_lock);
+    return 0;
+}
+
+int device_state_cover_hashes_in_use(char hashes[][DS_COVER_HASH_LEN + 1], int max_hashes) {
+    if (!hashes || max_hashes <= 0) return 0;
+    int n = 0;
+    pthread_mutex_lock(&g_lock);
+    for (int i = 0; i < g_n && n < max_hashes; i++) {
+        ds_entry_t *e = &g_ent[i];
+        if (!e->media || !e->media->cover_hash[0]) continue;
+        int dup = 0;
+        for (int j = 0; j < n; j++) {
+            if (strcmp(hashes[j], e->media->cover_hash) == 0) { dup = 1; break; }
+        }
+        if (!dup) snprintf(hashes[n++], DS_COVER_HASH_LEN + 1, "%s", e->media->cover_hash);
+    }
+    pthread_mutex_unlock(&g_lock);
+    return n;
 }
 
 int device_state_get_media_view(const char *device, ds_media_view_t *out) {

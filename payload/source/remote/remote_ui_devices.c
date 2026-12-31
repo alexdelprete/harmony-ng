@@ -338,7 +338,8 @@ void screen_btn_touch_tick(uint64_t now_ms) {
             }
             g_screen_dirty = true;
         }
-    } else if (now_ms >= s_touch_btn.last_repeat_ms + KEY_HOLD_INTERVAL_MS) {
+    } else if (now_ms >= s_touch_btn.last_repeat_ms +
+                          (s_touch_btn.pulse ? KEY_HOLD_REPEAT_MS : KEY_HOLD_FIRST_MS)) {
         s_touch_btn.last_repeat_ms = now_ms;
         s_touch_btn.pulse++;
         if (s_touch_btn.is_browser) {
@@ -1962,12 +1963,15 @@ static void render_device_page(bool preview) {
             int flag = remote_ha_flag(dev, c->cmd_idx);
             if (flag >= 0) opt = tr(flag ? STR_THEME_ON : STR_THEME_OFF);
             char in_unit[REMOTE_HA_UNIT_SIZE + 16];
+            uint8_t field = remote_ha_field(dev, c->cmd_idx);
+            int kelvin = field == RF_HA_FIELD_COLOR_TEMP ? remote_ha_kelvin(dev, value) : -1;
             if (kind == RF_HA_KIND_SLIDER && !temp && value >= 0) {
-                /* beside the name: left of the track there is no room for a unit or "~100%" */
+                /* beside the name: left of the track there is no room for a unit, "~100%" or "~2700 K" */
                 if (remote_ha_unit_text(dev, c->cmd_idx, value, in_unit, sizeof(in_unit))) {
                     opt = in_unit;
-                } else if (remote_ha_assumed(dev)) {
-                    snprintf(in_unit, sizeof(in_unit), "%d%%", slider_percent(value));
+                } else if (remote_ha_assumed(dev) && field != RF_HA_FIELD_HUE) {
+                    if (kelvin > 0) snprintf(in_unit, sizeof(in_unit), "%d K", kelvin);
+                    else snprintf(in_unit, sizeof(in_unit), "%d%%", slider_percent(value));
                     opt = in_unit;
                 }
             }
@@ -1985,15 +1989,14 @@ static void render_device_page(bool preview) {
                  * value in percent left of the track, over the edge that is the page's; the whole
                  * row takes the touch. A light's white has its kelvin there, or its name while the
                  * light shows a colour, and its colour "RGB" */
-                uint8_t field = remote_ha_field(dev, c->cmd_idx);
                 bool band = field == RF_HA_FIELD_COLOR_TEMP || field == RF_HA_FIELD_HUE;
-                bool titled = confirming || !band; /* a light's white and colour: named beside the track */
+                /* a light's white and colour: named beside the track, but for an assumed white */
+                bool titled = confirming || !band || opt == in_unit;
                 int th = HA_TRACK_H, ty = y + (titled ? row_h * 3 / 5 : row_h / 2) - th / 2;
-                int kelvin = field == RF_HA_FIELD_COLOR_TEMP ? remote_ha_kelvin(dev, value) : -1;
                 char side[REMOTE_HA_LABEL_SIZE] = {0};
-                if (field == RF_HA_FIELD_HUE) snprintf(side, sizeof(side), "RGB");
-                else if (kelvin > 0) snprintf(side, sizeof(side), "%d K", kelvin);
-                else if (band && !confirming)
+                if (field == RF_HA_FIELD_HUE) snprintf(side, sizeof(side), "%sRGB", value >= 0 && !confirming ? assumed_mark(dev) : "");
+                else if (kelvin > 0 && (confirming || opt != in_unit)) snprintf(side, sizeof(side), "%d K", kelvin);
+                else if (!titled)
                     snprintf(side, sizeof(side), "%s", ha_command_label(dev, c, command_label, sizeof(command_label)));
                 else if (value >= 0 && !band && opt != in_unit)
                     snprintf(side, sizeof(side), "%d%%", slider_percent(value));

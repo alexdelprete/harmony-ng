@@ -188,6 +188,7 @@ def main():
     parser.add_argument("--scenario", choices=SCENARIOS, default=os.environ.get("FAKE_INSTALL_REMOTE_SCENARIO", "ok"))
     parser.add_argument("--skip-file")
     parser.add_argument("--no-backup", action="store_true")
+    parser.add_argument("--uboot-ng", action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args()
     if args.usb_state:
         send("usb", hub=os.environ.get("FAKE_INSTALL_REMOTE_HUB") == "1")

@@ -26,6 +26,7 @@
 #include "http_api_ota.h"
 #include "hub_cmd.h"
 #include "hub_log.h"
+#include "state_watch.h"
 #include "utf8_cut.h"
 
 #include <stdio.h>
@@ -519,6 +520,8 @@ int http_api_system_handle(int client_fd, const char *method, const char *clean_
         invalidate_device_list_cache();
         config_store_init();
         notify_rf_push_config();
+        state_watch_notify_config_changed("devices");
+        state_watch_notify_config_changed("activities");
         cJSON *resp = cJSON_CreateObject();
         cJSON_AddBoolToObject(resp, "ok", 1);
         cJSON_AddStringToObject(resp, "message", "Configuration reloaded and synchronized");

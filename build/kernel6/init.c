@@ -311,12 +311,26 @@ static int pending_root_matches(const char *tagfile) {
     return kernel_tag_matches(tag, hdr, n);
 }
 
+static long fd_read_at(void *ctx, void *buf, uint32_t len, uint32_t off) {
+    int fd = *(int *)ctx;
+    uint32_t done = 0;
+    while (done < len) {
+        ssize_t n = pread(fd, (uint8_t *)buf + done, len - done, (off_t)off + done);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) break;
+        done += (uint32_t)n;
+    }
+    return (long)done;
+}
+
 static void write_pending_root(const char *pending) {
     char dev[32], err[128] = "";
     struct mtd_info_user mi;
     struct flash_part part;
     struct stat st;
-    uint8_t *img = NULL;
     int n = mtd_num("root"), fd = -1, mfd = -1, written = 0, ok = 0, flash_error = 0;
 
     char tagfile[96];
@@ -336,19 +350,19 @@ static void write_pending_root(const char *pending) {
     snprintf(dev, sizeof(dev), "/dev/mtd%d", n);
     if (n < 0 || (mfd = open(dev, O_RDWR)) < 0 || ioctl(mfd, MEMGETINFO, &mi) != 0) {
         snprintf(err, sizeof(err), "no root partition");
-    } else if ((uint32_t)st.st_size > mi.size) {
+    } else if (st.st_size <= 0 || (uint64_t)st.st_size > mi.size) {
         snprintf(err, sizeof(err), "larger than the root partition");
-    } else if (!(img = malloc(st.st_size)) || (fd = open(pending, O_RDONLY)) < 0 ||
-               read(fd, img, st.st_size) != st.st_size) {
+    } else if ((fd = open(pending, O_RDONLY)) < 0) {
         snprintf(err, sizeof(err), "cannot read it");
-    } else if (squashfs_check(img, st.st_size, SQUASHFS_XZ, err, sizeof(err)) == 0) {
+    } else if (squashfs_check_stream(fd_read_at, &fd, (size_t)st.st_size, SQUASHFS_XZ, err, sizeof(err)) == 0) {
         part.fd = mfd;
         part.size = mi.size;
         part.erasesize = mi.erasesize;
         /* a flash error may pass (blocks that match are skipped): three tries in this boot */
         int total = 0;
         for (int t = 0; t < 3 && !ok; t++) {
-            ok = flash_write_image(&part, 1, &flash_mtd_ops, img, st.st_size, &written, err, sizeof(err)) == 0;
+            ok = flash_write_image_stream(&part, 1, &flash_mtd_ops, fd_read_at, &fd, (size_t)st.st_size,
+                                          &written, err, sizeof(err)) == 0;
             total += written;
         }
         written = total;
@@ -356,7 +370,6 @@ static void write_pending_root(const char *pending) {
     }
     if (fd >= 0) close(fd);
     if (mfd >= 0) close(mfd);
-    free(img);
     if (ok) {
         unlink(pending);
         unlink(tagfile);

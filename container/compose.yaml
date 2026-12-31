@@ -1,0 +1,14 @@
+# docker compose run --rm hub-tools python tools/install_hub.py --method lan --hub-ip <YOUR_HUB_IP>
+# (docs/FIRST_INSTALL_HUB.md, "In a container")
+services:
+  hub-tools:
+    build:
+      context: .
+      args:
+        VERSION: ${VERSION:?the release to install, such as 4.1.3}
+    image: harmony-ng-tools:${VERSION}
+    network_mode: host
+    user: "${HNG_USER:-1000:1000}"   # the owner of ./harmony-ng: id -u and id -g
+    stop_grace_period: 10m
+    volumes:
+      - ./harmony-ng:/data

@@ -31,5 +31,7 @@ export default defineConfig({
     globals: true,
     include: ['src/**/*.test.ts'],
     setupFiles: ['./src/test/setup.ts'],
+    // Several findBy limits (5 s each, src/test/setup.ts) fit in one test.
+    testTimeout: 20_000,
   },
 });

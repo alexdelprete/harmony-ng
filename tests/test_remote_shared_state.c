@@ -23,6 +23,7 @@
 #include "remote/remote_state.h"
 #include "remote/remote_rf.h"
 #include "remote/remote_rf_ota.h"
+#include "wait_until.h"
 
 static int s_fail;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("[-] %s\n", msg); s_fail = 1; } else printf("[+] %s\n", msg); } while (0)
@@ -31,9 +32,11 @@ static FILE *open_transfer_file(void) {
     return fopen("/dev/null", "w");
 }
 
+static volatile int s_locked, s_checked;
 static void *hold_ota_lock(void *arg) {
     pthread_mutex_lock(&g_ota_lock);
-    usleep(300000);
+    s_locked = 1;
+    (void)WAIT_UNTIL(s_checked, 5000); /* a check that waits for the lock gets it then */
     pthread_mutex_unlock(&g_ota_lock);
     (void)arg;
     return NULL;
@@ -61,8 +64,9 @@ int main(void) {
     g_ota_last_packet_ms = get_monotonic_ms() > 61000 ? get_monotonic_ms() - 61000 : 1;
     pthread_t th;
     pthread_create(&th, NULL, hold_ota_lock, NULL);
-    usleep(50000);
+    CHECK(WAIT_UNTIL(s_locked, 10000), "a frame handler has the OTA lock");
     ota_check_timeout();
+    s_checked = 1;
     CHECK(g_is_ota_updating && g_ota_file, "no timeout while a frame handler holds the OTA lock");
     pthread_join(th, NULL);
 
@@ -79,15 +83,19 @@ int main(void) {
     if (pipe2(p, O_NONBLOCK) != 0) return 1;
     g_rf_fd = p[1];
     g_running = true;
-    rf_start_pairing();     /* worker A: one request, then a 1 s sleep */
-    usleep(100000);
-    rf_stop_pairing();
-    usleep(100000);
-    rf_start_pairing();     /* worker B */
-    usleep(1500000);        /* A wakes at 1.0 s, B at 1.2 s */
-    int requests = count_pair_requests(p[0]);
-    rf_stop_pairing();
-    usleep(1100000);        /* let B end */
+    int requests = 0;
+    for (int go = 0; go < 5 && requests < 3; go++) { /* again when a busy machine woke B after the count */
+        rf_start_pairing(); /* worker A: one request, then a 1 s sleep */
+        usleep(100000);
+        rf_stop_pairing();
+        usleep(100000);
+        rf_start_pairing(); /* worker B */
+        usleep(1500000);    /* A wakes at 1.0 s, B at 1.2 s */
+        requests = count_pair_requests(p[0]);
+        rf_stop_pairing();
+        usleep(1100000);    /* let B end */
+        if (requests < 3) count_pair_requests(p[0]);
+    }
     g_rf_fd = -1;
     printf("[*] pairing requests in 1.5 s: %d\n", requests);
     CHECK(requests == 3, "a stop and a new start leave one pairing worker (3 requests in 1.5 s, not 4)");

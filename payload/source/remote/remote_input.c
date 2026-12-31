@@ -295,13 +295,12 @@ void *key_repeat_thread(void *arg) {
         uint64_t since = s_held_rf_since_ms;
         pthread_mutex_unlock(&g_repeat_mutex);
 
-        /* The hold is the Hub's sign that the key is still down: sent KEY_HOLD_INTERVAL_MS
-         * after the press and then at that rate, as the stock remote does. The Hub repeats a
-         * held infrared command by itself and only needs these to go on; they were sent after
-         * 450 ms and then every 150 ms, when each one was one more send of the command.
+        /* The hold is the Hub's sign that the key is still down: the first KEY_HOLD_FIRST_MS after
+         * the press, then every KEY_HOLD_REPEAT_MS. The Hub repeats a held infrared command by itself
+         * and only needs these to go on; a command that runs once per hold runs at this rate.
          * Counted from this press: the thread may still have slept through the one before it. */
         uint64_t slept = get_monotonic_ms() - since;
-        if (slept < KEY_HOLD_INTERVAL_MS) usleep((useconds_t)(KEY_HOLD_INTERVAL_MS - slept) * 1000);
+        if (slept < KEY_HOLD_FIRST_MS) usleep((useconds_t)(KEY_HOLD_FIRST_MS - slept) * 1000);
 
         uint64_t held_since = get_monotonic_ms();
         while (g_running && same_press_held(key, since, false)) {
@@ -315,7 +314,7 @@ void *key_repeat_thread(void *arg) {
             if (!same_press_held(key, since, true)) break;
             g_screen_dirty = true;
             rf_send_button_event(key, 2);
-            usleep(KEY_HOLD_INTERVAL_MS * 1000);
+            usleep(KEY_HOLD_REPEAT_MS * 1000);
         }
     }
     return NULL;
@@ -402,6 +401,8 @@ static bool stock_power_hit(int idx, int x, int y) {
     return x >= STOCK_ICON_X && x < STOCK_ICON_X + STOCK_ICON_SIZE &&
            y >= UI_CONTENT_Y && y < STOCK_FOOTER_Y && y >= top && y < top + STOCK_ICON_SIZE;
 }
+
+static void touch_key_fire(uint8_t key_idx, uint8_t stage);
 
 void handle_screen_touch_tap(int x, int y) {
     reset_idle_timer();
@@ -574,21 +575,12 @@ void handle_screen_touch_tap(int x, int y) {
         remote_haptic_tap();
         g_confirm_pending_rf_code = 0;
         if (!is_remote_paired()) {
-            show_notice(tr(STR_NOTICE_NOT_PAIRED_FIRST), 2500);
+            /* Guard 7: unpaired touch key opens Not paired page (which names pairing keys). */
+            g_current_view = VIEW_NOT_PAIRED;
+            render_screen();
             return;
         }
-        if ((x < FB_WIDTH / 2 || home_opens_activities()) && has_configured_activities()) {
-            printf("[*] Capacitive tap: Activities (x=%d, y=%d)\n", x, y);
-            if (g_theme.footer_navigation) stock_go_home();
-            else {
-                home_select_running();
-                g_current_view = VIEW_ACTIVITIES;
-            }
-        } else {
-            printf("[*] Capacitive tap: Devices (x=%d, y=%d)\n", x, y);
-            open_device_browser();
-        }
-        render_screen();
+        touch_key_fire(x < FB_WIDTH / 2 ? RF_TOUCH_KEY_STAR : RF_TOUCH_KEY_HOME, RF_TOUCH_STAGE_SHORT);
         return;
     }
 
@@ -710,6 +702,22 @@ void handle_screen_touch_tap(int x, int y) {
 }
 
 static void nav_step(int code);
+static void touch_key_default(uint8_t key_idx);
+static void home_hub_release(void);
+static uint64_t s_home_down_ms = 0;
+/* Home is down and the Hub handles it: the Hub gets its holds and its release, and times the press */
+static uint64_t s_home_hub_down_ms = 0;
+static uint64_t s_home_hub_hold_ms = 0; /* the next hold frame */
+static uint64_t s_tk_fetch_ms = 0;      /* the next RF_MSG_FETCH for the answer to a touch key */
+static bool s_home_long_fired = false;
+static uint64_t s_tk_dbl_deadline_ms[RF_TOUCH_KEY_COUNT] = { 0, 0 };
+static bool s_tk_dbl_pending[RF_TOUCH_KEY_COUNT] = { false, false };
+static pthread_mutex_t s_tk_wait_lock = PTHREAD_MUTEX_INITIALIZER;
+static bool s_tk_hub_waiting = false;
+static uint8_t s_tk_hub_key = 0;
+static uint8_t s_tk_hub_seq = 0;
+static uint64_t s_tk_hub_deadline_ms = 0;
+static uint64_t s_tk_late_drop_until_ms = 0;
 
 void handle_navigation_key(int code, int value) {
     if (value == 1 && g_cap_buttons_enabled && (code == 102 || code == 364)) remote_haptic_tap();
@@ -726,17 +734,53 @@ void handle_navigation_key(int code, int value) {
         if (!short_press || !g_cap_buttons_enabled) return;
         if (g_is_switching_activity || g_is_syncing_config || g_is_ota_updating) return;
         if (!is_remote_paired()) {
-            show_notice(tr(STR_NOTICE_NOT_PAIRED_FIRST), 2500);
+            /* Guard 7: unpaired touch key opens Not paired page (which names pairing keys). */
+            ui_menu_close();
+            g_current_view = VIEW_NOT_PAIRED;
+            render_screen();
             return;
         }
-        printf("[*] Capacitive key pressed: Activities (code=364)\n");
-        ui_menu_close();
-        if (has_configured_activities()) {
-            g_current_view = VIEW_ACTIVITIES;
-            home_select_running();
+        printf("[*] Capacitive key pressed: Star/Activities (code=364)\n");
+        touch_key_entry_t e;
+        if (remote_touch_keys_lookup(RF_TOUCH_KEY_STAR, g_active_activity_id, &e) &&
+            !e.hub_handled && e.stages[RF_TOUCH_STAGE_DOUBLE].action != RF_TK_NONE) {
+            uint64_t now = get_monotonic_ms();
+            if (s_tk_dbl_pending[RF_TOUCH_KEY_STAR] && now <= s_tk_dbl_deadline_ms[RF_TOUCH_KEY_STAR]) {
+                s_tk_dbl_pending[RF_TOUCH_KEY_STAR] = false;
+                touch_key_fire(RF_TOUCH_KEY_STAR, RF_TOUCH_STAGE_DOUBLE);
+            } else {
+                uint16_t dms = e.double_ms ? e.double_ms : TOUCH_KEY_DEFAULT_DOUBLE_MS;
+                s_tk_dbl_pending[RF_TOUCH_KEY_STAR] = true;
+                s_tk_dbl_deadline_ms[RF_TOUCH_KEY_STAR] = now + dms;
+            }
+            return;
         }
-        else open_device_browser();
-        render_screen();
+        touch_key_fire(RF_TOUCH_KEY_STAR, RF_TOUCH_STAGE_SHORT);
+        return;
+    }
+    if (code == 102 && value == 0) {
+        home_hub_release();
+        if (s_home_down_ms == 0) return;
+        bool short_press = !s_home_long_fired;
+        s_home_down_ms = 0;
+        s_home_long_fired = false;
+        if (!short_press || !g_cap_buttons_enabled) return;
+        if (g_is_switching_activity || g_is_syncing_config || g_is_ota_updating) return;
+        touch_key_entry_t e;
+        if (remote_touch_keys_lookup(RF_TOUCH_KEY_HOME, g_active_activity_id, &e) &&
+            !e.hub_handled && e.stages[RF_TOUCH_STAGE_DOUBLE].action != RF_TK_NONE) {
+            uint64_t now = get_monotonic_ms();
+            if (s_tk_dbl_pending[RF_TOUCH_KEY_HOME] && now <= s_tk_dbl_deadline_ms[RF_TOUCH_KEY_HOME]) {
+                s_tk_dbl_pending[RF_TOUCH_KEY_HOME] = false;
+                touch_key_fire(RF_TOUCH_KEY_HOME, RF_TOUCH_STAGE_DOUBLE);
+            } else {
+                uint16_t dms = e.double_ms ? e.double_ms : TOUCH_KEY_DEFAULT_DOUBLE_MS;
+                s_tk_dbl_pending[RF_TOUCH_KEY_HOME] = true;
+                s_tk_dbl_deadline_ms[RF_TOUCH_KEY_HOME] = now + dms;
+            }
+            return;
+        }
+        touch_key_fire(RF_TOUCH_KEY_HOME, RF_TOUCH_STAGE_SHORT);
         return;
     }
     if (value != 1 && value != 2) return;
@@ -779,21 +823,23 @@ void handle_navigation_key(int code, int value) {
         if (ui_charging_page_dismiss() || ui_key_hint_dismiss()) return;
         if (g_is_switching_activity || g_is_syncing_config || g_is_ota_updating) return;
         if (!is_remote_paired()) {
-            show_notice(tr(STR_NOTICE_NOT_PAIRED_FIRST), 2500);
+            ui_menu_close();
+            g_current_view = VIEW_NOT_PAIRED;
+            render_screen();
             return;
         }
-        ui_menu_close();
-        bool activities = home_opens_activities() && has_configured_activities();
-        printf("[*] Capacitive key pressed: %s (code=102)\n", activities ? "Activities" : "Devices");
-        if (activities && g_theme.footer_navigation) {
-            stock_go_home();
-        } else if (activities) {
-            g_current_view = VIEW_ACTIVITIES;
-            home_select_running();
-        } else {
-            open_device_browser();
+        touch_key_entry_t e;
+        bool bound = remote_touch_keys_lookup(RF_TOUCH_KEY_HOME, g_active_activity_id, &e);
+        if (bound && e.hub_handled) {
+            s_home_hub_down_ms = get_monotonic_ms();
+            s_home_hub_hold_ms = s_home_hub_down_ms + KEY_HOLD_FIRST_MS;
+        } else if (bound && (e.stages[RF_TOUCH_STAGE_LONG].action != RF_TK_NONE ||
+                             e.stages[RF_TOUCH_STAGE_DOUBLE].action != RF_TK_NONE)) {
+            s_home_down_ms = get_monotonic_ms();
+            s_home_long_fired = false;
+            return;
         }
-        render_screen();
+        touch_key_fire(RF_TOUCH_KEY_HOME, RF_TOUCH_STAGE_SHORT);
         return;
     }
 
@@ -1226,4 +1272,263 @@ bool pair_combo_check(uint64_t now_ms) {
     rf_start_pairing();
     render_screen();
     return true;
+}
+
+static int s_pending_open_page = -1;
+
+void remote_request_open_page(uint8_t page) {
+    __atomic_store_n(&s_pending_open_page, (int)page, __ATOMIC_RELEASE);
+}
+
+void remote_process_pending_open_page(void) {
+    if (g_is_switching_activity || g_is_syncing_config || g_is_ota_updating) return;
+    int page = __atomic_exchange_n(&s_pending_open_page, -1, __ATOMIC_ACQ_REL);
+    if (page < 0) return;
+    if (page == RF_PAGE_STAR_DEFAULT || page == RF_PAGE_HOME_DEFAULT)
+        touch_key_default(page == RF_PAGE_STAR_DEFAULT ? RF_TOUCH_KEY_STAR : RF_TOUCH_KEY_HOME);
+    else remote_open_page((uint8_t)page);
+}
+
+bool remote_open_page(uint8_t page) {
+    reset_idle_timer();
+    if (!g_screen_on) fb_set_blank(false);
+    ui_charging_page_dismiss();
+    ui_key_hint_dismiss();
+    ui_link_panel_dismiss();
+    ui_help_close();
+    ui_sleep_close();
+    ui_apps_close();
+    remote_picture_close();
+    remote_plugin_app_leave();
+    ui_menu_close();
+
+    if (!is_remote_paired()) {
+        g_current_view = VIEW_NOT_PAIRED;
+        g_screen_dirty = true;
+        render_screen();
+        return false;
+    }
+
+    bool opened = false;
+    switch (page) {
+        case RF_PAGE_ACTIVITIES:
+            if (has_configured_activities()) {
+                if (g_theme.footer_navigation) stock_go_home();
+                else {
+                    home_select_running();
+                    g_current_view = VIEW_ACTIVITIES;
+                }
+                opened = true;
+            }
+            break;
+        case RF_PAGE_DEVICES:
+            open_device_browser();
+            opened = true;
+            break;
+        case RF_PAGE_FAVORITES:
+            if (get_active_btn_count(RF_CTYPE_FAVORITE) > 0 && favorites_open()) opened = true;
+            break;
+        case RF_PAGE_NUMPAD:
+            if (numpad_open()) opened = true;
+            break;
+        case RF_PAGE_MENU:
+            ui_menu_open();
+            opened = true;
+            break;
+        default:
+            break;
+    }
+    if (!opened) {
+        /* Guard 8: missing, disabled or unknown page falls back to Activities, or Devices without activities. */
+        if (has_configured_activities()) {
+            if (g_theme.footer_navigation) stock_go_home();
+            else {
+                home_select_running();
+                g_current_view = VIEW_ACTIVITIES;
+            }
+        } else {
+            open_device_browser();
+        }
+    }
+    g_screen_dirty = true;
+    render_screen();
+    return opened;
+}
+
+static void touch_key_default(uint8_t key_idx) {
+    ui_menu_close();
+    if (!is_remote_paired()) {
+        g_current_view = VIEW_NOT_PAIRED;
+        g_screen_dirty = true;
+        render_screen();
+        return;
+    }
+    bool want_acts = (key_idx == RF_TOUCH_KEY_STAR)
+        ? has_configured_activities()
+        : (home_opens_activities() && has_configured_activities());
+    if (want_acts) {
+        if (g_theme.footer_navigation) stock_go_home();
+        else {
+            home_select_running();
+            g_current_view = VIEW_ACTIVITIES;
+        }
+    } else {
+        open_device_browser();
+    }
+    g_screen_dirty = true;
+    render_screen();
+}
+
+static void touch_key_run_local(uint8_t key_idx, const touch_key_stage_t *st) {
+    if (!st || st->action == RF_TK_NONE) {
+        touch_key_default(key_idx);
+        return;
+    }
+    if (st->action == RF_TK_PAGE) {
+        if (!remote_open_page(st->page)) touch_key_default(key_idx);
+        return;
+    }
+    if (st->action == RF_TK_APP) {
+        ui_charging_page_dismiss();
+        ui_key_hint_dismiss();
+        ui_link_panel_dismiss();
+        ui_help_close();
+        ui_sleep_close();
+        ui_apps_close();
+        remote_picture_close();
+        ui_menu_close();
+        if (st->app[0] && remote_plugin_app_launch(st->app, 0, NULL, false) == 0) {
+            g_screen_dirty = true;
+            render_screen();
+            return;
+        }
+        /* Guard 8: missing/removed app falls back to default (never silent). */
+        touch_key_default(key_idx);
+        return;
+    }
+    touch_key_default(key_idx);
+}
+
+/* Ends the press of a Home key the Hub handles; does nothing when none is down */
+static void home_hub_release(void) {
+    if (!s_home_hub_down_ms) return;
+    s_home_hub_down_ms = 0;
+    rf_send_touch_key(RF_KEY_HOME, 0, NULL);
+}
+
+static void touch_key_fire(uint8_t key_idx, uint8_t stage) {
+    if (!is_remote_paired()) {
+        ui_menu_close();
+        g_current_view = VIEW_NOT_PAIRED;
+        g_screen_dirty = true;
+        render_screen();
+        return;
+    }
+    touch_key_entry_t e;
+    if (!remote_touch_keys_lookup(key_idx, g_active_activity_id, &e)) {
+        touch_key_default(key_idx);
+        return;
+    }
+    if (e.hub_handled) {
+        /* Guard 6: link known lost -> default immediately; else wait up to TOUCH_KEY_HUB_TIMEOUT_MS. */
+        uint16_t code = (key_idx == RF_TOUCH_KEY_STAR) ? RF_KEY_STAR : RF_KEY_HOME;
+        uint8_t seq = 0;
+        /* The lock is held while the press goes out: the ACK can arrive on the radio thread at
+         * once, and remote_touch_key_note_ack() then waits for the number. */
+        pthread_mutex_lock(&s_tk_wait_lock);
+        s_tk_late_drop_until_ms = 0;
+        s_tk_hub_waiting = rf_send_touch_key(code, 1, &seq);
+        s_tk_hub_seq = seq;
+        s_tk_hub_key = key_idx;
+        s_tk_hub_deadline_ms = get_monotonic_ms() + TOUCH_KEY_HUB_TIMEOUT_MS;
+        bool sent = s_tk_hub_waiting;
+        pthread_mutex_unlock(&s_tk_wait_lock);
+        bool held = key_idx == RF_TOUCH_KEY_HOME && s_home_hub_down_ms;
+        if (!sent) {
+            if (held) s_home_hub_down_ms = 0;
+            touch_key_default(key_idx);
+            return;
+        }
+        s_tk_fetch_ms = get_monotonic_ms() + TOUCH_KEY_FETCH_MS;
+        if (!held) rf_send_touch_key(code, 0, NULL); /* Star's hold is the menu, a tap has no hold */
+        return;
+    }
+    if (stage >= RF_TOUCH_STAGE_COUNT) stage = RF_TOUCH_STAGE_SHORT;
+    touch_key_run_local(key_idx, &e.stages[stage]);
+}
+
+void remote_touch_key_note_ack(uint8_t seq) {
+    pthread_mutex_lock(&s_tk_wait_lock);
+    if (s_tk_hub_waiting && ((seq ^ s_tk_hub_seq) & 0x0F) == 0) { /* a frame carries 4 bits of it */
+        s_tk_hub_waiting = false;
+    }
+    pthread_mutex_unlock(&s_tk_wait_lock);
+}
+
+bool remote_touch_key_consume_late_reply(void) {
+    bool drop = false;
+    pthread_mutex_lock(&s_tk_wait_lock);
+    if (s_tk_late_drop_until_ms) {
+        drop = (get_monotonic_ms() <= s_tk_late_drop_until_ms);
+        s_tk_late_drop_until_ms = 0;
+    }
+    pthread_mutex_unlock(&s_tk_wait_lock);
+    return drop;
+}
+
+void remote_touch_keys_tick(uint64_t now_ms) {
+    if (s_home_down_ms > 0 && !s_home_long_fired && now_ms - s_home_down_ms >= TOUCH_KEY_LONG_MS) {
+        s_home_long_fired = true;
+        touch_key_fire(RF_TOUCH_KEY_HOME, RF_TOUCH_STAGE_LONG);
+    }
+    for (int k = 0; k < RF_TOUCH_KEY_COUNT; k++) {
+        if (s_tk_dbl_pending[k] && now_ms >= s_tk_dbl_deadline_ms[k]) {
+            s_tk_dbl_pending[k] = false;
+            touch_key_fire((uint8_t)k, RF_TOUCH_STAGE_SHORT);
+        }
+    }
+    remote_rf_fetch_tick(now_ms);
+    if (s_home_hub_down_ms && now_ms >= s_home_hub_hold_ms) {
+        /* the kernel's key state ends it too: a release that was never read would hold the key */
+        if ((!fd_keys_down(g_touch_fd, 102, 102) && !remote_hard_key_down(102)) ||
+            now_ms - s_home_hub_down_ms > KEY_REPEAT_MAX_MS) {
+            home_hub_release();
+        } else {
+            rf_send_touch_key(RF_KEY_HOME, 2, NULL);
+            s_home_hub_hold_ms = now_ms + KEY_HOLD_REPEAT_MS;
+        }
+    }
+    bool timed_out = false;
+    uint8_t key_idx = 0;
+    pthread_mutex_lock(&s_tk_wait_lock);
+    if (s_tk_hub_waiting && now_ms >= s_tk_hub_deadline_ms) {
+        key_idx = s_tk_hub_key;
+        s_tk_hub_waiting = false;
+        s_tk_late_drop_until_ms = now_ms + 2000;
+        timed_out = true;
+    }
+    bool waiting = s_tk_hub_waiting;
+    pthread_mutex_unlock(&s_tk_wait_lock);
+    if (timed_out) {
+        s_tk_fetch_ms = 0;
+        /* the default ran for this press: a hold would make the Hub run the key as well */
+        if (key_idx == RF_TOUCH_KEY_HOME) home_hub_release();
+        touch_key_default(key_idx);
+    } else if (s_tk_fetch_ms && now_ms >= s_tk_fetch_ms) {
+        /* The radio hands over the Hub's ACK only with a frame the remote sends (RF_PM_ACTIVE,
+         * docs/HARMONY_RF_PROTOCOL.md 4.2). One more after the ACK: a page can follow it. */
+        s_tk_fetch_ms = waiting ? now_ms + TOUCH_KEY_FETCH_MS : 0;
+        rf_send_fetch();
+    }
+}
+
+int remote_touch_keys_wait_ms(uint64_t now_ms) {
+    uint64_t due[] = { remote_rf_fetch_next_ms(), s_tk_fetch_ms, s_home_hub_down_ms ? s_home_hub_hold_ms : 0 };
+    int wait = -1;
+    for (size_t i = 0; i < sizeof(due) / sizeof(due[0]); i++) {
+        if (!due[i]) continue;
+        int ms = due[i] > now_ms ? (int)(due[i] - now_ms) : 0;
+        if (wait < 0 || ms < wait) wait = ms;
+    }
+    return wait;
 }

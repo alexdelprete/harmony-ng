@@ -48,7 +48,7 @@
   import BtPairingForm from '../../settings/bluetooth/BtPairingForm.svelte';
   import BtPinPrompt from '../../settings/bluetooth/BtPinPrompt.svelte';
   import BtCalibrationSheet from './BtCalibrationSheet.svelte';
-  import { BT_DELAY_S, BT_DURATION_S, type DeviceForm } from './device-form';
+  import { BT_DELAY_S, BT_DURATION_S, BT_KEY_HOLD_MS, type DeviceForm } from './device-form';
 
   /**
    * The Bluetooth host of the device (docs/UI_INVENTORY.md 7.2.10, 7.2.11, 7.2.13, 7.2.16): its
@@ -340,6 +340,16 @@
         />
       </li>
     {/if}
+    <li class="field">
+      <Stepper
+        label={t('device_settings.bt_key_hold')}
+        hint={t('device_settings.bt_key_hold_hint')}
+        min={BT_KEY_HOLD_MS.min}
+        max={BT_KEY_HOLD_MS.max}
+        step={10}
+        bind:value={form.btKeyHoldMs}
+      />
+    </li>
     <ListRow
       title={t('device_settings.hid_codes')}
       subtitle={t('device_settings.hid_codes_detail')}

@@ -8,7 +8,7 @@ This document defines the canonical lifecycle of a key press, hold, release, tap
 |---|---|---|
 | `tap` | Discrete single actuation (synthetic press + release, e.g. UI tap, `POST /api/ir-send` default, numpad tap, short disambiguated tap) | Fires once. For IR, sends `pressMinRepeats` frames; for BT HID, sends atomic key/consumer tap (`40 ms` release); for one-shot transports, executes once. |
 | `press` | Key-down event from a physical key, touch button, or explicit `action: "press"` | Starts the output action immediately (`repeatable`) or fires once (`fire_once`). |
-| `hold` / `repeat` | Periodic heartbeat while key remains down (`300 ms` on Touch RF & `hw_hold`; `140 ms` after `350 ms` on Companion RF & BLE remotes) | For `repeatable` commands: extends IR hold (`HW_IR_HOLD_DEADLINE_MS = 600 ms`) or sends plugin `"repeat"` (`BT HID` repeats natively on host). For `fire_once` commands: **ignored (no-op)**. |
+| `hold` / `repeat` | Periodic heartbeat while key remains down (`140 ms` after `300 ms` on Touch RF; `140 ms` after `350 ms` on Companion RF & BLE remotes; `300 ms` for `hw_hold`) | For `repeatable` commands: extends IR hold (`HW_IR_HOLD_DEADLINE_MS = 600 ms`) or sends plugin `"repeat"` (`BT HID` repeats natively on host). For `fire_once` commands: **ignored (no-op)**. |
 | `release` | Key-up event | Ends active IR hold (`IR_BLOB_FINISH`), releases held BT HID key (`RELEASE` / `CONSUMER_UP` / `KEYUP`), forwards `"release"` to plugins, and emits `button` release event. Ignored for `fire_once` outputs (other than emitting `button` release for physical keys). |
 | `long_press` | Triggered when a key with a `longPress` binding is held >= `longPressMs` (default `500 ms`) | Executes the `longPress` binding. If the `longPress` target is a `repeatable` device command, subsequent `hold` frames repeat it and `release` ends it. |
 | `double_press` | Triggered when a key with a `doublePress` binding receives a second `press` within `doublePressMs` (default `280 ms`) of the first `release` | Cancels the pending short tap and executes the `doublePress` binding (`press` -> `hold` -> `release` if held on second press, or `tap`). |
@@ -44,7 +44,7 @@ stateDiagram-v2
 
 | Parameter | Default | Range | Notes |
 |---|---|---|---|
-| `HW_HOLD_BEAT_MS` | `300 ms` | fixed | Repeat heartbeat from touch remotes and `hw_hold`. |
+| `HW_HOLD_BEAT_MS` | `300 ms` | fixed | Repeat heartbeat of `hw_hold`. Touch remotes send `140 ms` holds after `300 ms`. |
 | Companion / BLE hold synth | `350 ms` start, `140 ms` repeat | fixed | Synthesized by `rf_keymap.c` / `bt_remote.c` while packet remains active. |
 | `longPressMs` | `500 ms` | `200..2000 ms` | Configurable per key binding or slot config. |
 | `doublePressMs` | `280 ms` | `150..800 ms` | Window after first `release` waiting for second `press`. |
@@ -90,7 +90,7 @@ Every device command has an effective command class that governs how `PRESS`, `R
     command ticks while held, at most every 300 ms; any other is sent once on the press, and a
     hold or release sends nothing). An explicit `"commandClass"` still counts.
 
-Users can override `"commandClass"` to `"repeatable"` or `"fire_once"` per command in the device editor (`devices.json`). Marking a **macro** `"repeatable"` re-runs the entire macro on each hold tick (every `300 ms` on touchscreen remotes), and marking an **HTTP/TCP** command `"repeatable"` queues one network request per hold tick. With `holdRepeatMs` on that HTTP/TCP command
+Users can override `"commandClass"` to `"repeatable"` or `"fire_once"` per command in the device editor (`devices.json`). Marking a **macro** `"repeatable"` re-runs the entire macro on each hold tick (every `140 ms` on touchscreen remotes, after a first `300 ms`), and marking an **HTTP/TCP** command `"repeatable"` queues one network request per hold tick. With `holdRepeatMs` on that HTTP/TCP command
 (docs/API.md 3.9), the Hub sends the requests at that interval instead, whatever the rate of the ticks.
 
 **Timed holds.** The class is about a key somebody keeps pressed, on a remote or in a live client. A
@@ -101,7 +101,7 @@ of `PowerToggle` in a sequence puts an Apple TV to sleep, while the same key hel
 fires once. The exceptions:
 - A command that cannot be held (HTTP, TCP, an MQTT pulse, a `BLE_ADV:` broadcast, a macro, a
   Bluetooth script, `Connect` / `Disconnect`) is sent once, on the press. An explicit `"repeatable"`
-  on an HTTP or TCP command, an MQTT pulse or a macro sends it again on every beat (300 ms); an
+  on an HTTP or TCP command, an MQTT pulse or a macro sends it again on every beat (140 ms on a touch remote); an
   HTTP or TCP command with `holdRepeatMs` is sent at that interval instead, at most `holdMaxSteps`
   times when that is set.
 - A Home Assistant command follows its own class (above); with an explicit `"fire_once"` it is sent
@@ -114,7 +114,7 @@ fires once. The exceptions:
 | Output Transport | `TAP` | `PRESS` (`repeatable`) | `REPEAT` (`repeatable`) | `RELEASE` (`repeatable`) | `PRESS`/`REPEAT`/`RELEASE` (`fire_once`) |
 |---|---|---|---|---|---|
 | **Infrared (`ir`)** | `pressMinRepeats` frames | Start `ir_hold_thread` (`START` + `min_parts`) | Extend deadline (`+600 ms`); with `repeatPerHold`, also send one step once a step's length of silence has passed | Stop loop + `IR_BLOB_FINISH` | `TAP` on `PRESS`; no-op on `REPEAT`/`RELEASE` |
-| **Bluetooth HID (`bt`)** | `KEY`/`KBD`/`CONSUMER`/`PS3` (`40 ms` auto-release) | `*_DOWN` (host repeats natively up to `10 s`) | No-op (host repeats) | `RELEASE`/`CONSUMER_UP`/`KEYUP` | `TAP` on `PRESS`; no-op on `REPEAT`/`RELEASE` |
+| **Bluetooth HID (`bt`)** | `KEY`/`KBD`/`CONSUMER`/`PS3` (`40 ms` default auto-release, per-device `btKeyHoldMs` `10`–`1000 ms`) | `*_DOWN` (host repeats natively up to `10 s`) | No-op (host repeats) | `RELEASE`/`CONSUMER_UP`/`KEYUP` | `TAP` on `PRESS`; no-op on `REPEAT`/`RELEASE` |
 | **Plugins (`plugin`)** | `"action": "tap"` datagram | `"action": "press"` datagram | `"action": "repeat"` datagram | `"action": "release"` datagram | `"action": "tap"` on `PRESS`; no-op on `REPEAT`/`RELEASE` |
 | **HTTP / TCP (`http`, `tcp`)** | Single async request | Single async request | Another async request; with `holdRepeatMs`, extend the deadline (`+600 ms`) of the hold, whose requests the Hub paces | Nothing sent; with `holdRepeatMs`, the paced hold ends | `TAP` on `PRESS`; no-op on `REPEAT`/`RELEASE` |
 | **BLE Adv (`BLE_ADV:`)** | Single `adv <hex>` | Single `adv <hex>` | No-op | No-op | Same (always one-shot) |
@@ -132,8 +132,8 @@ A held infrared key streams its repeat frames back to back until the release. On
 length of one step since the last frame; one that comes sooner is dropped (it still extends the
 deadline). So there is always at least a step's length of silence between steps, and a receiver
 counts one press per step rather than a held key: for most codes (steps of 100 to 140 ms) that is
-one step per heartbeat of a touch remote (300 ms), and one every other heartbeat of Companion and
-BLE remotes (140 ms, "Default Timings" above) and of the web UI (180 ms). A code with a toggle bit
+one step every other heartbeat of touch, Companion and BLE remotes (140 ms, "Default Timings"
+above) and of the web UI (180 ms). A code with a toggle bit
 flips it at every step.
 
 ## 6. Device Command Macros (`macroSteps`)

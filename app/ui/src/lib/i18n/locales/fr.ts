@@ -786,6 +786,31 @@ const fr: Catalog = {
     mqtt_actions: 'Commandes courantes',
     mqtt_topic: 'Topic',
     mqtt_payload: 'Contenu 1, puis 0 après {ms} ms',
+    mqtt_topic_override: 'Remplacer le topic (optionnel)',
+    mqtt_topic_override_hint:
+      'Laisser vide pour utiliser le topic de l’appareil. Accepte {base_topic}, {device}, {command}.',
+    mqtt_mode: 'Mode d’envoi',
+    mqtt_mode_auto: 'Automatique',
+    mqtt_mode_publish: 'Publier une fois',
+    mqtt_mode_pulse: 'Impulsion',
+    mqtt_payload_custom: 'Utiliser un contenu personnalisé',
+    mqtt_payload_label: 'Contenu',
+    mqtt_payload_hint:
+      'Laisser vide pour un message MQTT vide. Accepte {base_topic}, {device}, {command}.',
+    mqtt_off_payload_label: 'Contenu d’arrêt (optionnel)',
+    mqtt_off_payload_hint: 'Envoyé après la durée de l’impulsion. Laisser vide pour envoyer 0.',
+    mqtt_pulse_ms: 'Durée de l’impulsion (ms, optionnel)',
+    mqtt_pulse_ms_hint: 'Laisser vide pour utiliser le réglage de l’appareil ({ms} ms).',
+    mqtt_qos: 'QoS',
+    mqtt_retain: 'Conserver le message',
+    mqtt_preview_publish: 'Publie « {payload} » une fois (QoS {qos}{retain})',
+    mqtt_preview_pulse: 'Publie « {payload} », puis « {off} » après {ms} ms (QoS {qos}{retain})',
+    mqtt_preview_retain: ', conservé',
+    mqtt_topic_too_long: 'Le topic doit faire 255 octets ou moins.',
+    mqtt_topic_wildcard: 'Le topic ne peut pas contenir les jokers + ou #.',
+    mqtt_payload_too_long: 'Le contenu doit faire 2048 octets ou moins.',
+    mqtt_bad_chars: 'Contient des caractères de contrôle non pris en charge.',
+    mqtt_pulse_range: 'La durée d’impulsion doit être un entier entre 1 et 60000 ms.',
     test_publish: 'Tester la publication',
     published: 'Publiée sur {topic}.',
     added_command: '{command} ajoutée.',
@@ -869,6 +894,8 @@ const fr: Catalog = {
     remote_learned_item: 'Télécommande {slot}, {time}',
     remote_learned_use: 'Utiliser',
     remote_learned_refresh: 'Actualiser',
+    remote_learned_none:
+      'Aucun pour l’instant. Une télécommande à écran peut apprendre des codes : ouvrez-y Paramètres > Système > Apprendre infrarouge.',
     learn_hint:
       'Tenez la télécommande à 5 à 8 cm du Hub, appuyez sur Apprendre, puis une fois sur la touche.',
     learn_start: 'Apprendre',
@@ -1143,6 +1170,16 @@ const fr: Catalog = {
     start_app_none: 'Aucune',
     start_app_missing: '{app} (absente de cette télécommande)',
     action_open_app: 'Ouvrir une app',
+    action_open_page: 'Ouvrir une page',
+    open_page_label: 'Page',
+    page_activities: 'Activités',
+    page_devices: 'Appareils',
+    page_favorites: 'Favoris',
+    page_numpad: 'Pavé numérique',
+    page_menu: 'Menu',
+    touch_keys: 'Touches tactiles',
+    touch_keys_hint:
+      'Étoile / Activités et Accueil / Appareils sous l’écran. Maintenir Étoile ouvre toujours le menu.',
     numpad_device: 'Les touches numériques vont à',
     numpad_device_hint:
       'Une touche affectée ici l’emporte ; les autres envoient la commande du même nom de l’appareil.',
@@ -1366,6 +1403,7 @@ const fr: Catalog = {
     swipe_left: 'Balayer vers la gauche',
     swipe_right: 'Balayer vers la droite',
     tap: 'Toucher',
+    star: 'Étoile / Activités',
     media: 'Média',
     home: 'Accueil',
     search: 'Rechercher',
@@ -1502,6 +1540,13 @@ const fr: Catalog = {
     pull: 'Réinstaller les fichiers',
     pull_hint: 'Réinstaller ses fichiers depuis le dépôt d’où il vient',
     pair: 'Appairer',
+    setup: 'Configurer',
+    setup_title: 'Configuration du plugin',
+    setup_not_found: 'Ce plugin n’est pas installé.',
+    setup_not_supported: 'Ce plugin ne fournit pas de page de configuration.',
+    setup_not_running: 'Démarrez ce plugin pour exécuter les actions de configuration.',
+    setup_action_failed: 'L’action de configuration a échoué.',
+    setup_device_ready: 'La configuration est prête à être utilisée lors de l’ajout d’un appareil.',
     add_device: 'Ajouter un appareil',
     uninstall: 'Désinstaller',
     uninstall_title: 'Désinstaller {name} ?',
@@ -2498,6 +2543,10 @@ const fr: Catalog = {
     bt_duration: 'Essayer pendant (s)',
     bt_duration_hint:
       '0 : tant que l’activité est en cours, mais au plus 120 s pour la connexion au démarrage de l’activité.',
+    bt_key_hold: 'Maintien d’appui court (ms)',
+    bt_key_hold_hint:
+      'Durée pendant laquelle chaque appui Bluetooth reste enfoncé avant relâchement (10–1000 ms, 40 ms par défaut). Ne modifie pas les appuis longs explicites.',
+    bt_key_hold_invalid: 'Saisissez un nombre entier entre 10 et 1000 ms.',
     calibrate: 'Mesurer le délai',
     calibrate_intro:
       'Éteignez l’appareil puis lancez : le Hub envoie la commande ci-dessous et mesure le temps que l’hôte met à se connecter.',
@@ -2941,6 +2990,8 @@ const fr: Catalog = {
     available: 'La version {version} est disponible.',
     bundle_only:
       'La version {version} est sortie : elle s’installe uniquement avec le paquet de la version.',
+    needs_uboot_ng:
+      'La version {version} apporte un nouveau système Linux : elle s’installe en ligne uniquement sur un Hub avec la récupération USB (U-Boot-NG). Lancez une fois l’application d’installation.',
     next_major:
       'La version {version} est sortie : elle s’installe uniquement avec le paquet de la version.',
     repair: 'La dernière mise à jour n’a pas écrit le système : installez-la de nouveau.',
@@ -2983,7 +3034,7 @@ const fr: Catalog = {
     nightly_title: 'Suivre les builds nightly ?',
     dev_title: 'Suivre ce build de développement ?',
     dev_warning:
-      'Les builds de développement ne sont pas testés et tournent en root sur le Hub. Gardez une sauvegarde ; le retour passe par le canal stable.',
+      'Réservé aux testeurs : ni une version finale, ni une bêta. Ces builds ne sont pas testés, tournent en root et peuvent remplacer le système Linux du Hub. En cas de problème, vous devrez peut-être ouvrir le Hub et utiliser un câble série, et il n’y aura peut-être pas de retour en ligne à la dernière version. Gardez une sauvegarde et n’utilisez pas un Hub dont vous dépendez.',
     builds: 'Builds publiés',
     builds_none: 'Aucun build de pull request ou de branche n’est publié pour ce Hub.',
     builds_failed: 'La liste des builds n’a pas pu être lue : {error}',
@@ -3043,6 +3094,14 @@ const fr: Catalog = {
     skipped_usb: 'Demande d’abord une mise à jour par USB',
     skipped_kernel6: 'Demande d’abord Linux 6.18 par USB',
     skipped_bundle: 'S’installe uniquement avec le paquet de la version',
+    skipped_uboot_ng:
+      'Récupération USB (U-Boot-NG) requise : lancez une fois l’application d’installation',
+    uboot_ng_title: 'Ce Hub n’a pas la récupération USB (U-Boot-NG)',
+    uboot_ng_hint:
+      'Sans elle, une mise à jour du système qui échoue ne se répare qu’avec un câble série. Les mises à jour avec un nouveau système Linux ne s’installent donc pas en ligne. Lancez une fois l’application d’installation sur un ordinateur : elle ajoute la récupération USB et garde vos réglages.',
+    uboot_ng_dev_hint:
+      'Sans elle, une mise à jour du système qui échoue ne se répare qu’avec un câble série. Ce Hub teste des builds de développement : ils s’installent donc quand même. Lancez une fois l’application d’installation sur un ordinateur avant la prochaine mise à jour : elle ajoute la récupération USB et garde vos réglages.',
+    uboot_ng_installer: 'Obtenir l’application d’installation',
     skipped_sign_in: 'Activez la connexion pour installer des plugins',
     skipped_rolled_back: 'N’a pas fonctionné la dernière fois',
     rebuild: 'Recompiler pour ce Hub',

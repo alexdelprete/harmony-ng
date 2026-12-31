@@ -28,6 +28,11 @@ void handle_navigation_key(int code, int value);
 bool __wrap_fb_can_animate(void) { return true; }
 bool __wrap_fb_present(const uint16_t *frame, bool pace) { (void)frame; (void)pace; return true; }
 
+/* The clock, held at a time of the test's own while s_held_ms is set */
+static uint64_t s_held_ms;
+uint64_t __real_get_monotonic_ms(void);
+uint64_t __wrap_get_monotonic_ms(void) { return s_held_ms ? s_held_ms : __real_get_monotonic_ms(); }
+
 static bool s_app; /* an app of a remote plugin is in front */
 bool __wrap_remote_plugin_app_foreground(void) { return s_app; }
 
@@ -696,7 +701,9 @@ int main(void) {
     g_home_layout = HOME_LAYOUT_LIST;
     g_theme.footer_navigation = false;
 
-    /* A drag that is let go carries on from where the finger left it */
+    /* A drag that is let go carries on from where the finger left it. A frame each 10 ms of the
+     * test's own clock: a slow machine draws as many. */
+    s_held_ms = get_monotonic_ms();
     static uint16_t shown[FB_WIDTH * FB_HEIGHT], next[FB_WIDTH * FB_HEIGHT];
     home(6);
     render_frame();
@@ -727,7 +734,7 @@ int main(void) {
         }
         if (best < worst) worst = best;
         frames++;
-        usleep(10000);
+        s_held_ms += 10;
         transition_t t2 = transition_prepare(screen_place());
         render_frame();
         transition_play(t2);
@@ -735,6 +742,7 @@ int main(void) {
     CHECK(frames > 3 && frames < 200, "the slide takes some frames (%d)", frames);
     CHECK(worst > 240 * 140 * 99 / 100, "every frame after the release goes on from where the drag was (%d)", worst);
     transition_reset();
+    s_held_ms = 0;
 
     /* Starting an activity from Music takes its icon along, as from Watch */
     FILE *icon = fopen("/data/icon.png", "wb");

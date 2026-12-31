@@ -66,6 +66,14 @@ export interface CommandFields {
   readonly httpHeaders?: readonly HttpHeader[];
   readonly tcpPayload?: string;
   readonly tcpFormat?: 'text' | 'hex';
+  /** Per-command MQTT overrides (docs/API.md 3.5, 8.1); null clears back to default. */
+  readonly mqttTopic?: string | null;
+  readonly mqttPayload?: string | null;
+  readonly mqttOffPayload?: string | null;
+  readonly mqttMode?: 'publish' | 'pulse' | null;
+  readonly mqttPulseMs?: number | null;
+  readonly mqttQos?: 0 | 1 | null;
+  readonly mqttRetain?: boolean | null;
   /** A plugin command's value range and infrared alternative, from its manifest (3.5). */
   readonly range?: readonly number[];
   readonly irKeyCode?: string;

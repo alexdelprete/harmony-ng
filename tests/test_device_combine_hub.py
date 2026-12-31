@@ -22,7 +22,6 @@ import os
 import shutil
 import sys
 import tempfile
-import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -190,7 +189,7 @@ def main():
             {"type": "delay", "delay": 10},
             {"type": "command", "deviceId": "1", "command": "VolumeUp", "holdMs": 0, "stopOnError": False}]},
         {"id": "seq_2", "name": "Wait", "steps": [{"type": "delay", "delay": 10}]}]}
-    with HubHarness(port=PORT, config_dir=cfg,
+    with HubHarness(port=PORT, config_dir=cfg, env={"HARMONY_MOCK_SAVE_AFTER": "1"},
                     extra_data_files={"bt_remote_map.json": bt_map, "web_remote_layouts.json": layouts,
                                       "sequences.json": sequences}) as hub:
         before = snapshot(hub)
@@ -261,22 +260,12 @@ def main():
         layouts_file = os.path.join(hub.data_dir, "web_remote_layouts.json")
         seq_file = os.path.join(hub.data_dir, "sequences.json")
         seq_mtime = os.stat(seq_file).st_mtime_ns
-        stop = threading.Event()
-
-        def editor():
-            at = 1000000000
-            while not stop.is_set():
-                at += 10
-                os.utime(layouts_file, (at, at))
-                time.sleep(0.0005)
-
-        toucher = threading.Thread(target=editor)
-        toucher.start()
-        try:
-            st, r = hub.http_post("/api/devices/combine", body)
-        finally:
-            stop.set()
-            toucher.join()
+        # the save comes right after the Hub put sequences.json in place, before it looks at this file
+        mark = seq_file + ".save_after"
+        with open(mark, "w") as f:
+            f.write(layouts_file)
+        st, r = hub.http_post("/api/devices/combine", body)
+        check(not os.path.exists(mark), "the editor saved in the middle of the combine")
         check(st == 409 and "nothing was changed" in str(r.get("error")), "409", "%s %s" % (st, r))
         check(os.stat(seq_file).st_mtime_ns != seq_mtime, "sequences.json was written")
         after = snapshot(hub)

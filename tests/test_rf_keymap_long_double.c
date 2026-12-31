@@ -111,7 +111,7 @@ static void clear_posts(void) {
 }
 
 static int wait_posts(int want) {
-    for (int i = 0; i < 100; i++) {
+    for (int i = 0; i < 2000; i++) { /* 10 s, for a busy machine */
         drain_key_sock();
         pthread_mutex_lock(&s_post_lock);
         int c = s_post_count;

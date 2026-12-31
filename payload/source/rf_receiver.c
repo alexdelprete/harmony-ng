@@ -18,6 +18,7 @@
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 static const char *s_path = RF_RECEIVER_STATE_FILE;
 static cJSON *s_state;                                    /* the file as last read; NULL: none */
+static cJSON *s_volume;                                   /* the devices that reported a volume since hub_rf started: id -> true */
 static struct { bool have; ino_t ino; time_t mtime; off_t size; } s_stat;
 static rf_receiver_info_t s_want[MAX_PAIRED_REMOTES + 1]; /* what each slot should show */
 static rf_receiver_info_t s_sent[MAX_PAIRED_REMOTES + 1]; /* what each slot acknowledged */
@@ -33,6 +34,8 @@ static bool s_polled;
 static void forget_locked(void) {
     cJSON_Delete(s_state);
     s_state = NULL;
+    cJSON_Delete(s_volume);
+    s_volume = NULL;
     memset(&s_stat, 0, sizeof(s_stat));
     memset(s_want, 0, sizeof(s_want));
     memset(s_sent, 0, sizeof(s_sent));
@@ -53,6 +56,21 @@ void rf_receiver_set_state_file(const char *path) {
  * waits in the file. The same checks as rf_ha.c has for its frames. */
 static bool radio_taken(void) {
     return is_ota_busy() || g_rf_ota.status_code == 3 || rf_plugin_busy() || rf_blob_busy() || rf_config_push_active();
+}
+
+static const char *entry_id(const cJSON *e) {
+    return cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(e, "device"));
+}
+
+static void note_volume_devices_locked(void) {
+    const cJSON *e = NULL;
+    if (!s_volume) s_volume = cJSON_CreateObject();
+    cJSON_ArrayForEach(e, s_state) {
+        const char *id = entry_id(e);
+        if (!id || (!cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(e, "volume")) &&
+                    !cJSON_IsString(cJSON_GetObjectItemCaseSensitive(e, "volumeText")))) continue;
+        if (!cJSON_GetObjectItemCaseSensitive(s_volume, id)) cJSON_AddTrueToObject(s_volume, id);
+    }
 }
 
 /* hub_daemon replaces the file by rename: another inode, time or size is a new state */
@@ -82,6 +100,7 @@ static void read_state_locked(void) {
     s_stat.have = have;
     cJSON_Delete(s_state);
     s_state = next;
+    note_volume_devices_locked();
 }
 
 /* A text cut to max bytes on a UTF-8 character boundary */
@@ -96,17 +115,40 @@ static void copy_text(char *out, size_t max, const cJSON *entry, const char *key
     out[n] = '\0';
 }
 
+static const cJSON *state_entry(const char *dev_id) {
+    const cJSON *e = NULL;
+    cJSON_ArrayForEach(e, s_state) {
+        const char *id = entry_id(e);
+        if (id && strcmp(id, dev_id) == 0) return e;
+    }
+    return NULL;
+}
+
+/* The entry of the device the slot shows: the one its VolumeUp key reaches (vol_dev). When nothing
+ * reports that device's state, such as an infrared TV that passes the volume on to a soundbar, the
+ * only device of the activity that is linked to it (docs/API.md 3.12) and reports a volume; with
+ * several of them none. A device that is off or whose reporter restarts keeps its place: another
+ * one's volume does not stand in for it. */
+static const cJSON *shown_entry(const char *act_id, const char *vol_dev) {
+    const cJSON *e = state_entry(vol_dev), *v = NULL;
+    const char *only = NULL;
+    if (e || rf_device_reports_state(vol_dev)) return e;
+    cJSON_ArrayForEach(v, s_volume) {
+        if (!rf_devices_linked(vol_dev, v->string) || !rf_device_reports_state(v->string) ||
+            !rf_activity_has_device(act_id, v->string)) continue;
+        if (only) return NULL;
+        only = v->string;
+    }
+    return only ? state_entry(only) : NULL;
+}
+
 /* What the slot should show; all zero: nothing. Every byte of *out is set (compared with memcmp). */
 static void wanted_locked(uint8_t slot, const char *act_id, rf_receiver_info_t *out) {
     memset(out, 0, sizeof(*out));
     char dev[64];
     if (!s_state || !act_id[0] || strcmp(act_id, "-1") == 0) return;
     if (!rf_keymap_volume_device(slot, act_id, dev, sizeof(dev))) return;
-    const cJSON *e = NULL;
-    cJSON_ArrayForEach(e, s_state) {
-        const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(e, "device"));
-        if (id && strcmp(id, dev) == 0) break;
-    }
+    const cJSON *e = shown_entry(act_id, dev);
     if (!e) return;
     out->flags = RF_RCV_SHOWN;
     if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(e, "muted"))) out->flags |= RF_RCV_MUTED;
@@ -114,7 +156,7 @@ static void wanted_locked(uint8_t slot, const char *act_id, rf_receiver_info_t *
     out->percent = RF_RCV_NO_VOLUME;
     if (cJSON_IsNumber(vol) && vol->valuedouble >= 0.0 && vol->valuedouble <= 1.0)
         out->percent = (uint8_t)(vol->valuedouble * 100.0 + 0.5);
-    snprintf(out->id, sizeof(out->id), "%.*s", RF_RCV_ID_LEN, dev);
+    snprintf(out->id, sizeof(out->id), "%.*s", RF_RCV_ID_LEN, entry_id(e));
     copy_text(out->level, RF_RCV_LEVEL_LEN, e, "volumeText");
     copy_text(out->mode, RF_RCV_TEXT_LEN, e, "soundMode");
     copy_text(out->signal, RF_RCV_TEXT_LEN, e, "signal");
@@ -222,7 +264,12 @@ static void dispatch_locked(void) {
 void rf_receiver_poll(void) {
     if (radio_taken()) return;
     char act[32] = "-1";
+    bool shows = false;
     get_current_activity(act, sizeof(act));
+    for (int slot = 1; slot <= MAX_PAIRED_REMOTES; slot++) shows = shows || slot_shows_receiver(slot);
+    /* before the lock: rf_receiver_remote_heard() takes it for every frame a remote sends, and a file
+     * that was just saved takes a while to parse */
+    if (shows) rf_keymap_read_config();
     pthread_mutex_lock(&s_lock);
     read_state_locked();
     for (int slot = 1; slot <= MAX_PAIRED_REMOTES; slot++) {

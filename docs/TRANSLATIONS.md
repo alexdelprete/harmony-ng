@@ -36,7 +36,7 @@ Rules for texts:
   `VolumeUp`), key legends printed on a remote ("DEVICES", "Menu" on the Harmony remote), units
   (MB, KB, ms), code samples, and names that are stored on the Hub (a default token or activity
   name).
-- German uses "Sie", French "vous", Dutch "u", Spanish "usted", Italian the informal imperative
+- German uses "Sie", French "vous", Dutch "u", Spanish "tú", Italian the informal imperative
   ("Seleziona"), Bokmål and Nynorsk "du" and the imperative ("Velg", "Vel"). Use the terms the
   file already uses for the same thing (device, activity, remote, slot).
 

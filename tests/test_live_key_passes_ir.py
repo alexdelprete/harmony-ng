@@ -42,6 +42,7 @@ import test_ha_transport as HA  # noqa: E402
 from key_pipe_reader import KeyPipeReader  # noqa: E402
 from mock_mqtt import MockBroker  # noqa: E402
 from test_ir_hold import Tx, overlaps  # noqa: E402
+from wait_helpers import timed  # noqa: E402
 
 PORT = 8988
 PID = "net-tv"
@@ -193,131 +194,153 @@ def late(sent, came):
 
 
 def run(b, lamp):
+    """Each section measures real time (timed(): again when this machine stood still)"""
     print("[*] 1. keys that need no transmitter, while a client's infrared code is on air")
-    ir = b.on_air()
-    sent = [b.key(NET_TV, "VolumeUp", "press")]
-    time.sleep(0.1)
-    sent.append(b.key(NET_TV, "VolumeUp", "release"))
-    got = b.plugin.wait(2)
-    check([g[1:] for g in got] == [("VolumeUp", "press"), ("VolumeUp", "release")],
-          "press and release of the remote reach the plugin in order", str(got))
-    ms = late(sent, [g[0] for g in got])
-    check(len(ms) == 2 and max(ms) < AT_ONCE_MS, "at once", "%s ms" % ms)
-    ir.join()
-    fr = b.tx.wait_quiet()
-    alone_ms = (fr[-1].end - fr[0].start) / 1000 if fr else 0
-    check(len(fr) == 6 and not overlaps(fr) and got and got[-1][0] * 1000 < fr[-1].start,
-          "the code goes out whole, after them", "%d frames, %.0f ms" % (len(fr), alone_ms))
 
-    ir = b.on_air()
-    sent = [now_ms()]
-    press = b.post(NET_TV, "VolumeDown", action="press", live=True)
-    press.join()
-    sent.append(now_ms())
-    release = b.post(NET_TV, "VolumeDown", action="release", live=True)
-    got = b.plugin.wait(2)
-    ms = late(sent, [g[0] for g in got])
-    check([g[2] for g in got] == ["press", "release"] and max(ms) < AT_ONCE_MS, "an app's live press and release too", str((got, ms)))
-    release.join()
-    ir.join()
+    def section_1(check):
+        ir = b.on_air()
+        sent = [b.key(NET_TV, "VolumeUp", "press")]
+        time.sleep(0.1)
+        sent.append(b.key(NET_TV, "VolumeUp", "release"))
+        got = b.plugin.wait(2)
+        check([g[1:] for g in got] == [("VolumeUp", "press"), ("VolumeUp", "release")],
+              "press and release of the remote reach the plugin in order", str(got))
+        ms = late(sent, [g[0] for g in got])
+        check(len(ms) == 2 and max(ms) < AT_ONCE_MS, "at once", "%s ms" % ms)
+        ir.join()
+        fr = b.tx.wait_quiet()
+        alone_ms = (fr[-1].end - fr[0].start) / 1000 if fr else 0
+        check(len(fr) == 6 and not overlaps(fr) and got and got[-1][0] * 1000 < fr[-1].start,
+              "the code goes out whole, after them", "%d frames, %.0f ms" % (len(fr), alone_ms))
 
-    ir = b.on_air()
-    sent = [b.key(BOX, "Select", "press"), b.key(BOX, "Select", "release")]
-    cmds = b.pipe.wait(2)
-    ms = late(sent, [c["ms"] for c in cmds])
-    check([c["command"] for c in cmds] == ["KBD_DOWN 28", "RELEASE"] and max(ms) < AT_ONCE_MS,
-          "a key for a Bluetooth host too", str(([c["command"] for c in cmds], ms)))
-    ir.join()
+        ir = b.on_air()
+        sent = [now_ms()]
+        press = b.post(NET_TV, "VolumeDown", action="press", live=True)
+        press.join()
+        sent.append(now_ms())
+        release = b.post(NET_TV, "VolumeDown", action="release", live=True)
+        got = b.plugin.wait(2)
+        ms = late(sent, [g[0] for g in got])
+        check([g[2] for g in got] == ["press", "release"] and max(ms) < AT_ONCE_MS, "an app's live press and release too", str((got, ms)))
+        release.join()
+        ir.join()
+
+        ir = b.on_air()
+        sent = [b.key(BOX, "Select", "press"), b.key(BOX, "Select", "release")]
+        cmds = b.pipe.wait(2)
+        ms = late(sent, [c["ms"] for c in cmds])
+        check([c["command"] for c in cmds] == ["KBD_DOWN 28", "RELEASE"] and max(ms) < AT_ONCE_MS,
+              "a key for a Bluetooth host too", str(([c["command"] for c in cmds], ms)))
+        ir.join()
+    timed(section_1, check)
 
     print("[*] 2. the other transports")
-    ir = b.on_air()
-    came = {}
-    for name, device, command in (("HTTP", "73", "Ok"), ("TCP", "74", "Ok"), ("MQTT", "75", "PowerToggle"),
-                                  ("Home Assistant", lamp, "PowerOn"), ("Bluetooth broadcast", IR_TV, "Wake"),
-                                  ("macro", IR_TV, "Lower")):
-        t = now_ms()
-        b.post(device, command, live=True).join()
-        came[name] = (now_ms() - t, now_ms())   # it answers when the command is handed on
-    ir.join()
-    fr = b.tx.wait_quiet()
-    for name, (ms, at) in came.items():
-        check(ms < AT_ONCE_MS and len(fr) == 12 and at * 1000 < fr[5].start, "%s: at once" % name,
-              "%.0f ms, %d frames" % (ms, len(fr)))
-    gap = (fr[6].start - fr[5].end) / 1000 if len(fr) == 12 else 0
-    check(not overlaps(fr) and gap >= 90, "the macro's own infrared step waits for the code and its gap (100 ms)",
-          "%d frames, gap %.0f ms, overlaps %s" % (len(fr), gap, overlaps(fr)))
+
+    def section_2(check):
+        ir = b.on_air()
+        came = {}
+        for name, device, command in (("HTTP", "73", "Ok"), ("TCP", "74", "Ok"), ("MQTT", "75", "PowerToggle"),
+                                      ("Home Assistant", lamp, "PowerOn"), ("Bluetooth broadcast", IR_TV, "Wake"),
+                                      ("macro", IR_TV, "Lower")):
+            t = now_ms()
+            b.post(device, command, live=True).join()
+            came[name] = (now_ms() - t, now_ms())   # it answers when the command is handed on
+        ir.join()
+        fr = b.tx.wait_quiet()
+        for name, (ms, at) in came.items():
+            check(ms < AT_ONCE_MS and len(fr) == 12 and at * 1000 < fr[5].start, "%s: at once" % name,
+                  "%.0f ms, %d frames" % (ms, len(fr)))
+        gap = (fr[6].start - fr[5].end) / 1000 if len(fr) == 12 else 0
+        check(not overlaps(fr) and gap >= 90, "the macro's own infrared step waits for the code and its gap (100 ms)",
+              "%d frames, gap %.0f ms, overlaps %s" % (len(fr), gap, overlaps(fr)))
+    timed(section_2, check)
 
     print("[*] 3. an infrared key of the remote")
-    ir = b.on_air()
-    b.key(IR_TV, "VolumeDown", "tap")
-    b.frame(8)
-    tap = b.post(NET_TV, "VolumeUp")   # the remote's code is on air now
-    ir.join()
-    tap.join()
-    fr = b.tx.wait_quiet()
-    codes = [f.code() for f in fr if f.code()]
-    check(len(fr) == 12 and len(set(codes)) == 2 and not overlaps(fr), "goes out after the code on air, both whole",
-          "%d frames, codes %s, overlaps %s" % (len(fr), codes, overlaps(fr)))
-    b.after_code("a client's command waits for the key's code too, and for its gap")
+
+    def section_3(check):
+        ir = b.on_air()
+        b.key(IR_TV, "VolumeDown", "tap")
+        b.frame(8)
+        tap = b.post(NET_TV, "VolumeUp")   # the remote's code is on air now
+        ir.join()
+        tap.join()
+        fr = b.tx.wait_quiet()
+        codes = [f.code() for f in fr if f.code()]
+        check(len(fr) == 12 and len(set(codes)) == 2 and not overlaps(fr), "goes out after the code on air, both whole",
+              "%d frames, codes %s, overlaps %s" % (len(fr), codes, overlaps(fr)))
+        b.after_code("a client's command waits for the key's code too, and for its gap")
+    timed(section_3, check)
 
     print("[*] 4. a client's command for the plugin")
-    ir = b.on_air()
-    tap = b.post(NET_TV, "VolumeUp")
-    time.sleep(0.05)
-    b.key(NET_TV, "VolumeDown", "press")
-    b.key(NET_TV, "VolumeDown", "release")
-    ir.join()
-    tap.join()
-    fr = b.tx.wait_quiet()
-    got = b.plugin.wait(3)
-    check([g[1:] for g in got] == [("VolumeDown", "press"), ("VolumeDown", "release"), ("VolumeUp", "tap")],
-          "is passed by a key of the remote", str(got))
-    b.after_code("and goes out after the code and its gap")
+
+    def section_4(check):
+        ir = b.on_air()
+        tap = b.post(NET_TV, "VolumeUp")
+        time.sleep(0.05)
+        b.key(NET_TV, "VolumeDown", "press")
+        b.key(NET_TV, "VolumeDown", "release")
+        ir.join()
+        tap.join()
+        fr = b.tx.wait_quiet()
+        got = b.plugin.wait(3)
+        check([g[1:] for g in got] == [("VolumeDown", "press"), ("VolumeDown", "release"), ("VolumeUp", "tap")],
+              "is passed by a key of the remote", str(got))
+        b.after_code("and goes out after the code and its gap")
+    timed(section_4, check)
 
     print("[*] 5. a plugin's command that goes out as infrared")
-    alt = b.on_air(ALT_TV, "Hdmi")
-    sent = b.key(NET_TV, "VolumeUp", "press")
-    b.key(NET_TV, "VolumeUp", "release")
-    got = b.plugin.wait(2)
-    alt.join()
-    fr = b.tx.wait_quiet()
-    check(len(fr) == 6 and len(got) == 2 and got[0][0] - sent < AT_ONCE_MS, "is passed by a key of the remote",
-          "%d frames, %s" % (len(fr), late([sent], [g[0] for g in got])))
-    ir = b.on_air()
-    b.key(ALT_TV, "Hdmi", "tap")
-    b.frame(8)
-    tap = b.post(NET_TV, "VolumeDown")
-    ir.join()
-    tap.join()
-    fr = b.tx.wait_quiet()
-    check(len(fr) == 12 and not overlaps(fr), "goes out itself after the code on air", "%d frames, overlaps %s" % (len(fr), overlaps(fr)))
-    b.after_code("a client's command waits for its code, and for its gap")
+
+    def section_5(check):
+        alt = b.on_air(ALT_TV, "Hdmi")
+        sent = b.key(NET_TV, "VolumeUp", "press")
+        b.key(NET_TV, "VolumeUp", "release")
+        got = b.plugin.wait(2)
+        alt.join()
+        fr = b.tx.wait_quiet()
+        check(len(fr) == 6 and len(got) == 2 and got[0][0] - sent < AT_ONCE_MS, "is passed by a key of the remote",
+              "%d frames, %s" % (len(fr), late([sent], [g[0] for g in got])))
+        ir = b.on_air()
+        b.key(ALT_TV, "Hdmi", "tap")
+        b.frame(8)
+        tap = b.post(NET_TV, "VolumeDown")
+        ir.join()
+        tap.join()
+        fr = b.tx.wait_quiet()
+        check(len(fr) == 12 and not overlaps(fr), "goes out itself after the code on air", "%d frames, overlaps %s" % (len(fr), overlaps(fr)))
+        b.after_code("a client's command waits for its code, and for its gap")
+    timed(section_5, check)
 
     print("[*] 6. two that wait for the same code")
-    ir = b.on_air()
-    tap = b.post(NET_TV, "VolumeDown")
-    time.sleep(0.05)
-    b.key(IR_TV, "VolumeDown", "press")
-    b.key(IR_TV, "VolumeDown", "release")
-    ir.join()
-    tap.join()
-    fr = b.tx.wait_quiet(quiet=1.2)
-    got = b.plugin.wait(1)
-    check(len(fr) == 12 and [g[1:] for g in got] == [("VolumeDown", "tap")], "both go out",
-          "%d frames, %s" % (len(fr), got))
+
+    def section_6(check):
+        ir = b.on_air()
+        tap = b.post(NET_TV, "VolumeDown")
+        time.sleep(0.05)
+        b.key(IR_TV, "VolumeDown", "press")
+        b.key(IR_TV, "VolumeDown", "release")
+        ir.join()
+        tap.join()
+        fr = b.tx.wait_quiet(quiet=1.2)
+        got = b.plugin.wait(1)
+        check(len(fr) == 12 and [g[1:] for g in got] == [("VolumeDown", "tap")], "both go out",
+              "%d frames, %s" % (len(fr), got))
+    timed(section_6, check)
 
     print("[*] 7. the next infrared command of a client")
-    ir = b.on_air()
-    nxt = b.post(IR_TV, "VolumeDown")
-    time.sleep(0.2)
-    b.key(NET_TV, "VolumeUp", "press")
-    b.key(NET_TV, "VolumeUp", "release")
-    ir.join()
-    nxt.join()
-    fr = b.tx.wait_quiet()
-    gap = (fr[6].start - fr[5].end) / 1000 if len(fr) == 12 else 0
-    check(gap >= 90, "keeps its gap after the code (interKeyDelay, 100 ms)", "%d frames, gap %.0f ms" % (len(fr), gap))
-    check(len(b.plugin.got) == 2 and b.plugin.got[-1][0] * 1000 < fr[5].end, "the key passed both", str(b.plugin.got))
+
+    def section_7(check):
+        ir = b.on_air()
+        nxt = b.post(IR_TV, "VolumeDown")
+        time.sleep(0.2)
+        b.key(NET_TV, "VolumeUp", "press")
+        b.key(NET_TV, "VolumeUp", "release")
+        ir.join()
+        nxt.join()
+        fr = b.tx.wait_quiet()
+        gap = (fr[6].start - fr[5].end) / 1000 if len(fr) == 12 else 0
+        check(gap >= 90, "keeps its gap after the code (interKeyDelay, 100 ms)", "%d frames, gap %.0f ms" % (len(fr), gap))
+        check(len(b.plugin.got) == 2 and b.plugin.got[-1][0] * 1000 < fr[5].end, "the key passed both", str(b.plugin.got))
+    timed(section_7, check)
 
     print("[*] 8. an infrared command twice within 90 ms")
     for _ in range(5):

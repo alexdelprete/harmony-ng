@@ -390,8 +390,8 @@ ip_address,192.168.1.20\nerror_code,none\nlast_attempt,none\nfirmware,harmony-ng
         Client::with_timeouts(
             hub,
             Timeouts {
-                open_and_read: Duration::from_millis(20),
-                close: Duration::from_millis(20),
+                open_and_read: Duration::from_secs(1),
+                close: Duration::from_secs(1),
                 drain: Duration::from_millis(1),
             },
         )

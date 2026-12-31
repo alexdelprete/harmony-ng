@@ -32,7 +32,14 @@ static uint8_t s_mode = RF_PM_ACTIVE, s_mode_during = 0;
 
 int rf_set_power_mode(uint8_t mode) { s_mode = mode; return 0; }
 bool is_ota_busy(void) { return false; }
-int rf_send_frame_acked(rf_frame_t *frame, int timeout_ms) { (void)frame; (void)timeout_ms; return 0; }
+static int s_last_clear_total = -1;
+int rf_send_frame_acked(rf_frame_t *frame, int timeout_ms) {
+    (void)timeout_ms;
+    if (frame->msg_type == RF_MSG_CONFIG_END && frame->payload[0] == 0x00) {
+        s_last_clear_total = frame->payload[2] | (frame->payload[3] << 8);
+    }
+    return 0;
+}
 
 int rf_send_frame(rf_frame_t *f) {
     s_sent++;
@@ -125,8 +132,42 @@ static void run(const char *name, int frames, int drop_every, int drop_acks) {
     free(q.frames);
 }
 
+static void run_chunk_total(void) {
+    printf("[-] CONFIG_END clear chunk total matches remote sync_touch_chunk types\n");
+    static const uint8_t chunk_types[] = {
+        RF_MSG_ACTIVITY_LIST_CHUNK, RF_MSG_ACT_PAGE, RF_MSG_ACT_APP, RF_MSG_DEVICE_LIST_CHUNK,
+        RF_MSG_ACT_DEVICES_CHUNK, RF_MSG_BUTTON_ICON, RF_MSG_NAME_TAIL_CHUNK, RF_MSG_DEVICE_CMD_CHUNK,
+        RF_MSG_DEVICE_CMD_ICONS, RF_MSG_BUTTON_LIST_CHUNK, RF_MSG_ACT_FLAGS, RF_MSG_TOUCH_KEY_BIND,
+        RF_MSG_CONFIRM_KEY, RF_MSG_STEP_LIST_CHUNK, RF_MSG_HA_DEVICE, RF_MSG_HA_TEXT,
+    };
+    const int n_chunks = (int)(sizeof(chunk_types) / sizeof(chunk_types[0]));
+    s_large = false;
+    s_drop_every = s_drop_acks = s_sent = s_acks = 0;
+    s_contig = 0;
+    s_last_clear_total = -1;
+    push_queue_t q = {0};
+    for (int i = 0; i < n_chunks; i++) {
+        rf_frame_t f;
+        uint8_t p[2] = { (uint8_t)(i & 0xFF), (uint8_t)(i >> 8) };
+        rf_build_frame(&f, 1, chunk_types[i], 0, RF_FLAG_ACK_REQ, p, sizeof(p));
+        push_queue_add(&q, &f);
+    }
+    /* Non-chunk trailing frames must not be counted in total */
+    rf_frame_t f;
+    uint8_t sp[2] = { (uint8_t)n_chunks, 0 };
+    rf_build_frame(&f, 1, RF_MSG_SETTINGS_PUSH, 0, RF_FLAG_ACK_REQ, sp, sizeof(sp));
+    push_queue_add(&q, &f);
+    uint8_t ep[2] = { (uint8_t)(n_chunks + 1), 0 };
+    rf_build_frame(&f, 1, RF_MSG_CONFIG_END, 0, RF_FLAG_ACK_REQ, ep, sizeof(ep));
+    push_queue_add(&q, &f);
+    CHECK(push_queue_send(1, 7, &q) == 1, "push succeeds");
+    CHECK(s_last_clear_total == n_chunks, "clear total counts all 16 chunk types and excludes settings/end");
+    free(q.frames);
+}
+
 int main(void) {
     g_remote_versions[0].caps = RF_CAP_STREAM_PUSH | RF_CAP_DEVICE_CMDS;
+    run_chunk_total();
     run("no loss", 300, 0, 0);
     run("every 7th frame lost", 300, 7, 0);
     run("every 5th ACK lost", 300, 0, 5);

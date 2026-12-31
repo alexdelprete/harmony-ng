@@ -46,12 +46,12 @@ def config_dir():
                          {"type": "Command", "deviceId": "1", "command": "PowerOff"}],
     })
     json.dump(acts, open(os.path.join(d, "activities.json"), "w"))
-    # a device whose power sequence takes 1.5 s: an activity asked meanwhile waits behind it
+    # a device whose power sequence takes 4 s: an activity asked meanwhile waits behind it
     devs = json.load(open(os.path.join(SAMPLE_CONFIG, "devices.json")))
     tv = next(x for x in devs["devices"] if x["id"] == "1")
     devs["devices"].append(dict(tv, id="20", name="Projector", powerOnDelay=0, powerOnSequence=[
         {"type": "Command", "deviceId": "20", "command": "PowerOn"},
-        {"type": "Delay", "delay": 1500},
+        {"type": "Delay", "delay": 4000},
         {"type": "Command", "deviceId": "20", "command": "InputHdmi1"}]))
     json.dump(devs, open(os.path.join(d, "devices.json"), "w"))
     for name in ("settings.json", "remote_slot1_map.json"):
@@ -138,7 +138,7 @@ def main():
 
             def job():
                 st, r = hub.http_post("/api/device-power", {"device": "20", "power": "on"})
-                check(st == 200 and r.get("state") == "started", "device 20 powers on (1.5 s)", "%s %s" % (st, r))
+                check(st == 200 and r.get("state") == "started", "device 20 powers on (4 s)", "%s %s" % (st, r))
 
             ev.drain(0.3)
             job()

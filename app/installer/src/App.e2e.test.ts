@@ -614,7 +614,7 @@ describe('the installer window', () => {
     expect(commands(ipc, 'start').at(-1)).toEqual(
       expect.objectContaining({
         script: READY.script,
-        options: { device: 'remote', skipBackup: false },
+        options: { device: 'remote', skipBackup: false, ubootNg: true },
       }),
     );
     // The remote's steps, by the remote's names: no Wi-Fi.

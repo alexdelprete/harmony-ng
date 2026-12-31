@@ -49,9 +49,9 @@
 
   /**
    * The full icon picker (docs/UI_INVENTORY.md 18.03 and 18.04): the app's own icons first, then
-   * every icon of the Hub and of the stock set, by category and by search, shown in batches, and
-   * the custom icons, which can be added and deleted here. The stock set and the Hub's lists are
-   * read when the picker opens, never in the first load.
+   * every icon the Hub serves (named from the stock set when known), by category and by search,
+   * shown in batches, and the custom icons, which can be added and deleted here. The stock
+   * metadata and the Hub's lists are read when the picker opens, never in the first load.
    */
   interface Props {
     /** Accessible name of the icons. */
@@ -181,9 +181,8 @@
   });
 
   /**
-   * Reads the stock set and the Hub's two lists, each on its own. A list the Hub cannot give
-   * keeps the one read before (none at first), and the stock icons are still offered (drawn by
-   * the app).
+   * Reads the stock metadata and the Hub's two lists, each on its own. A list the Hub cannot give
+   * keeps the one read before (none at first); stock icons the Hub does not list are omitted.
    */
   async function load(): Promise<void> {
     const run = ++reads;

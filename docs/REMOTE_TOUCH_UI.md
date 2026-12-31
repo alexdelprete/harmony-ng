@@ -8,6 +8,12 @@ The LCD is 240 × 320 in RGB565. Judge a screen at arm's length on its handset. 
 
 *Host renders using the example below. Activities, the running activity and receiver use Colourful. Settings uses Light. All use Large text.*
 
+| Devices | Number pad | Favorites |
+| :---: | :---: | :---: |
+| <img src="images/remote_touch_devices.png" width="170" alt="Devices"> | <img src="images/remote_touch_numpad.png" width="170" alt="Number pad of the running activity"> | <img src="images/remote_touch_favorites.png" width="170" alt="Favorites of the running activity"> |
+
+*Colourful, Large text.*
+
 | Aurora | Dusk | Tide | Theme schedule |
 | :---: | :---: | :---: | :---: |
 | <img src="images/remote_touch_aurora.png" width="170" alt="Aurora activities"> | <img src="images/remote_touch_dusk.png" width="170" alt="Dusk activities"> | <img src="images/remote_touch_tide.png" width="170" alt="Tide activities"> | <img src="images/remote_touch_colour.png" width="170" alt="Colour and automatic switching in Light"> |
@@ -16,7 +22,7 @@ The three palettes adapt colours from [@taylormadearmy’s Aurora, Dusk and Tide
 
 | Display | Colour | Remote update |
 | :---: | :---: | :---: |
-| <img src="images/remote_touch_display.png" width="170" alt="Six Display controls"> | <img src="images/remote_touch_picker.png" width="170" alt="Seven installed themes with Light selected"> | <img src="images/remote_touch_ota.png" width="170" alt="Remote receiving an update over RF"> |
+| <img src="images/remote_touch_display.png" width="170" alt="Display controls"> | <img src="images/remote_touch_picker.png" width="170" alt="Seven installed themes with Light selected"> | <img src="images/remote_touch_ota.png" width="170" alt="Remote receiving an update over RF"> |
 
 ## What should stand out
 
@@ -26,7 +32,7 @@ The three palettes adapt colours from [@taylormadearmy’s Aurora, Dusk and Tide
 - **Running activity** shows its configured keys. Without keys, the activity name and icon sit above its equipment. The overview shows up to four devices and a count for any others. Use Devices to reach the full list of equipment.
 - **Settings** uses a symbol and a short description for each group. Values align on the opposite edge from their names. The unpair prompt puts Cancel under the original button and gives it keyboard focus. `Unpair anyway`, offered when the Hub did not answer, asks again with Cancel in its place.
 
-The Settings lists fit four to six rows below the back heading. Each target is at least 38 px high. Thin dividers separate related groups. In Display, light and timeout controls sit above text size, layout and theme. Power groups the wake controls together. In System, the divider separates pairing and logging from restart and reset. The two actions on a confirmation screen have a 10 px gap.
+The Settings lists fit five to eight rows below the back heading. The more rows, the lower each one: 29 px with eight. Thin dividers separate related groups. In Display, light and timeout controls sit above text size, layout and theme. Power groups the wake controls together. In System, the divider separates pairing and logging from restart and reset. The two actions on a confirmation screen have a 10 px gap.
 
 Colour, Day theme and Night theme open the same two-column picker. Each 54 px target previews the installed theme’s own background, text and accent. Moving focus or leaving the page preserves the saved choices. Picking a manual colour turns off automatic switching.
 
@@ -34,7 +40,7 @@ Colour, Day theme and Night theme open the same two-column picker. Each 54 px ta
 
 ![The receiver's level, sound mode, input and signal on four pages, and the panel in other themes](images/remote_receiver_info.png)
 
-What the device on the volume keys reports (`RF_MSG_RECEIVER_INFO`) is in the device's own row on the running activity. A page of keys, the number pad and the device's own page have a panel instead: the level over a thin meter at the left, the sound mode over the input and the signal at the right. The meter shows the volume in percent. A panel of one line has no meter, nor has a device that reports no percentage. Mute turns the level red and empties the meter. When a line is too long, the input goes first, then the signal. While an activity runs, the device's own page also opens with the panel's room once a strip has shown the receiver, and keeps it while it is open, so its commands stay where they are when the receiver is switched off there; with everything off it opens without an empty gap. Render it with `--receiver "45.5/A.F.D. Multi/Dolby D+ 5.1/TV/42"`.
+What the device on the volume keys reports (`RF_MSG_RECEIVER_INFO`; when nothing reports that device's state, the one device of the activity linked to it that reports a volume, also while that one is off) is in the device's own row on the running activity. A page of keys, the number pad and the device's own page have a panel instead: the level over a thin meter at the left, the sound mode over the input and the signal at the right. The meter shows the volume in percent. A panel of one line has no meter, nor has a device that reports no percentage. Mute turns the level red and empties the meter. When a line is too long, the input goes first, then the signal. While an activity runs, the device's own page also opens with the panel's room once a strip has shown the receiver, and keeps it while it is open, so its commands stay where they are when the receiver is switched off there; with everything off it opens without an empty gap. Render it with `--receiver "45.5/A.F.D. Multi/Dolby D+ 5.1/TV/42"`.
 
 ### Type and artwork
 
@@ -80,7 +86,7 @@ cat >"$root/data/remote_rf_config.json" <<'EOF'
   "activities": [
     {"id":"1","name":"Apple TV","icon":"apple","devs":[0,1,2]},
     {"id":"2","name":"Shield TV","icon":"shield"},
-    {"id":"3","name":"DVR","icon":"watchtv"},
+    {"id":"3","name":"DVR","icon":"watchtv","ui_flags":2},
     {"id":"4","name":"Sonos Lounge","icon":"sonos"},
     {"id":"5","name":"DAB Radio","icon":"music"}
   ],
@@ -88,6 +94,16 @@ cat >"$root/data/remote_rf_config.json" <<'EOF'
     {"id":"1","name":"Apple TV","icon":"apple"},
     {"id":"2","name":"Denon AVR-X1800H","icon":"receiver","commands":["QuickSelect1","QuickSelect2","MultiChannelStereo","DolbySurround","InputMediaPlayer","CinemaEQ"]},
     {"id":"3","name":"Projector","icon":"projector"}
+  ],
+  "buttons": [
+    {"ctx":"3","ctype":2,"label":"News"},
+    {"ctx":"3","ctype":2,"label":"Sports"},
+    {"ctx":"3","ctype":2,"label":"Movies"},
+    {"ctx":"3","ctype":2,"label":"Kids"},
+    {"ctx":"3","ctype":2,"label":"Nature"},
+    {"ctx":"3","ctype":2,"label":"Music"},
+    {"ctx":"3","ctype":2,"label":"History"},
+    {"ctx":"3","ctype":2,"label":"Cooking"}
   ]
 }
 EOF
@@ -101,6 +117,9 @@ render() {
 render home colourful --view activities
 render overview colourful --view commands --active 1
 render receiver colourful --view device --select 1
+render devices colourful --view devices
+render numpad colourful --view numpad --active 3
+render favorites colourful --view favorites --active 3
 render settings light --view settings
 render display light --view settings --settings-page 2
 render colour light --view settings --settings-page 10

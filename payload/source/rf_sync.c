@@ -585,6 +585,15 @@ void rf_send_long_press_feedback(uint8_t slot, const char *button) {
     rf_send_frame(&f);
 }
 
+void rf_send_open_page(uint8_t slot, uint8_t page) {
+    if (slot < 1 || slot > MAX_PAIRED_REMOTES) return;
+    if (!(g_remote_versions[slot - 1].caps13 & RF_CAP13_OPEN_PAGE) || is_ota_busy()) return;
+    uint8_t payload[1] = { page };
+    rf_frame_t f;
+    rf_build_frame(&f, slot, RF_MSG_OPEN_PAGE, ++g_tx_seq, 0, payload, sizeof(payload));
+    rf_send_frame(&f);
+}
+
 static void send_time_sync_payload(uint8_t slot, const uint8_t *payload) {
     rf_frame_t f;
     rf_build_frame(&f, slot ? slot : 0x01, RF_MSG_TIME_SYNC, ++g_tx_seq, 0, payload, TIME_SYNC_PAYLOAD_LEN);

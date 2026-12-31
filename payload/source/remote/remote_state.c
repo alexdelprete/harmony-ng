@@ -721,3 +721,182 @@ bool remote_log_rotate(const char *path, long max_bytes) {
     printf("[*] Log over %ld bytes: the previous part is in %s\n", max_bytes, old);
     return true;
 }
+
+/* ---- Touch-key (Star / Home) binding store (RF_MSG_TOUCH_KEY_BIND, Guards 9 & 18) ---- */
+#define TK_CTX_COUNT (MAX_RF_ACTIVITIES + 1) /* 0..MAX_RF_ACTIVITIES-1: activity idx, last: Off */
+#define TK_CTX_OFF_SLOT MAX_RF_ACTIVITIES
+#define TK_FILE_MAGIC 0x314B5448u /* "HTK1" */
+#define TK_FILE_VERSION 1u
+
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t size;
+    uint32_t checksum;
+    touch_key_entry_t entries[TK_CTX_COUNT][RF_TOUCH_KEY_COUNT];
+} touch_key_disk_t;
+
+static pthread_mutex_t s_tk_lock = PTHREAD_MUTEX_INITIALIZER;
+static touch_key_entry_t s_tk_active[TK_CTX_COUNT][RF_TOUCH_KEY_COUNT];
+static touch_key_entry_t s_tk_staged[TK_CTX_COUNT][RF_TOUCH_KEY_COUNT];
+static bool s_tk_staging = false;
+static char s_tk_path[128] = TOUCH_KEYS_FILE;
+
+static uint32_t tk_fnv1a(const void *data, size_t len) {
+    const uint8_t *p = (const uint8_t *)data;
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < len; i++) {
+        h ^= p[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
+void remote_touch_keys_set_file(const char *path) {
+    pthread_mutex_lock(&s_tk_lock);
+    snprintf(s_tk_path, sizeof(s_tk_path), "%s", (path && path[0]) ? path : TOUCH_KEYS_FILE);
+    pthread_mutex_unlock(&s_tk_lock);
+}
+
+static void tk_save_locked(void) {
+    touch_key_disk_t disk;
+    memset(&disk, 0, sizeof(disk));
+    disk.magic = TK_FILE_MAGIC;
+    disk.version = TK_FILE_VERSION;
+    disk.size = (uint32_t)sizeof(disk.entries);
+    memcpy(disk.entries, s_tk_active, sizeof(disk.entries));
+    disk.checksum = tk_fnv1a(disk.entries, sizeof(disk.entries));
+
+    char tmp[160];
+    if (snprintf(tmp, sizeof(tmp), "%s.tmp", s_tk_path) >= (int)sizeof(tmp)) return;
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    const uint8_t *p = (const uint8_t *)&disk;
+    size_t left = sizeof(disk);
+    bool ok = true;
+    while (left > 0) {
+        ssize_t w = write(fd, p, left);
+        if (w <= 0) { ok = false; break; }
+        p += w;
+        left -= (size_t)w;
+    }
+    if (ok && fsync(fd) != 0) ok = false;
+    close(fd);
+    if (!ok || rename(tmp, s_tk_path) != 0) {
+        unlink(tmp);
+    }
+}
+
+void remote_touch_keys_load(void) {
+    pthread_mutex_lock(&s_tk_lock);
+    memset(s_tk_active, 0, sizeof(s_tk_active));
+    s_tk_staging = false;
+    FILE *f = fopen(s_tk_path, "rb");
+    if (!f) {
+        pthread_mutex_unlock(&s_tk_lock);
+        return;
+    }
+    touch_key_disk_t disk;
+    size_t got = fread(&disk, 1, sizeof(disk), f);
+    int extra = fgetc(f);
+    fclose(f);
+    if (got != sizeof(disk) || extra != EOF ||
+        disk.magic != TK_FILE_MAGIC ||
+        disk.version != TK_FILE_VERSION ||
+        disk.size != sizeof(disk.entries) ||
+        disk.checksum != tk_fnv1a(disk.entries, sizeof(disk.entries))) {
+        /* Guard 9: damaged or mismatched file is dropped as a whole -> defaults. */
+        printf("[-] Touch key bindings file %s is invalid; using defaults\n", s_tk_path);
+        pthread_mutex_unlock(&s_tk_lock);
+        return;
+    }
+    memcpy(s_tk_active, disk.entries, sizeof(s_tk_active));
+    pthread_mutex_unlock(&s_tk_lock);
+}
+
+void remote_touch_keys_clear(void) {
+    pthread_mutex_lock(&s_tk_lock);
+    memset(s_tk_active, 0, sizeof(s_tk_active));
+    memset(s_tk_staged, 0, sizeof(s_tk_staged));
+    s_tk_staging = false;
+    unlink(s_tk_path);
+    char tmp[160];
+    if (snprintf(tmp, sizeof(tmp), "%s.tmp", s_tk_path) < (int)sizeof(tmp)) unlink(tmp);
+    pthread_mutex_unlock(&s_tk_lock);
+}
+
+bool remote_touch_keys_on_frame(const rf_frame_t *f) {
+    if (!f) return false;
+    uint8_t ctx = f->payload[0];
+    pthread_mutex_lock(&s_tk_lock);
+    if (ctx == RF_TOUCH_CTX_CTRL) {
+        uint8_t op = f->payload[2];
+        if (op == 0) {
+            memset(s_tk_staged, 0, sizeof(s_tk_staged));
+            s_tk_staging = true;
+        } else if (op == 1 && s_tk_staging) {
+            memcpy(s_tk_active, s_tk_staged, sizeof(s_tk_active));
+            s_tk_staging = false;
+            tk_save_locked();
+        }
+        pthread_mutex_unlock(&s_tk_lock);
+        return true;
+    }
+    if (!s_tk_staging) {
+        pthread_mutex_unlock(&s_tk_lock);
+        return false;
+    }
+    int slot_idx = (ctx == RF_TOUCH_CTX_OFF) ? TK_CTX_OFF_SLOT : (ctx < MAX_RF_ACTIVITIES ? (int)ctx : -1);
+    uint8_t key_idx = f->payload[1] & 1;
+    uint8_t stage = (f->payload[1] >> 1) & 3;
+    bool hub_handled = (f->payload[1] & RF_TOUCH_FLAG_HUB) != 0;
+    if (slot_idx < 0 || stage >= RF_TOUCH_STAGE_COUNT ||
+        (key_idx == RF_TOUCH_KEY_STAR && stage == RF_TOUCH_STAGE_LONG)) {
+        pthread_mutex_unlock(&s_tk_lock);
+        return false;
+    }
+    touch_key_entry_t *e = &s_tk_staged[slot_idx][key_idx];
+    e->present = 1;
+    if (hub_handled) e->hub_handled = 1;
+    uint16_t dms = (uint16_t)f->payload[4] | ((uint16_t)f->payload[5] << 8);
+    if (dms >= 100 && dms <= 1000) e->double_ms = dms;
+    uint8_t action = f->payload[2];
+    e->stages[stage].action = action;
+    e->stages[stage].page = f->payload[3];
+    memset(e->stages[stage].app, 0, sizeof(e->stages[stage].app));
+    if (action == RF_TK_APP) {
+        char app[RF_PLUGIN_ID_MAX + 1] = {0};
+        memcpy(app, &f->payload[6], RF_PLUGIN_ID_MAX);
+        if (rf_plugin_id_valid(app)) snprintf(e->stages[stage].app, sizeof(e->stages[stage].app), "%s", app);
+        else e->stages[stage].action = RF_TK_NONE;
+    }
+    pthread_mutex_unlock(&s_tk_lock);
+    return true;
+}
+
+bool remote_touch_keys_lookup(uint8_t key_idx, const char *act_id, touch_key_entry_t *out) {
+    if (key_idx >= RF_TOUCH_KEY_COUNT || !out) return false;
+    memset(out, 0, sizeof(*out));
+    pthread_mutex_lock(&s_tk_lock);
+    int idx = -1;
+    if (act_id && act_id[0] && strcmp(act_id, "-1") != 0) {
+        for (int i = 0; i < g_rf_activity_count && i < MAX_RF_ACTIVITIES; i++) {
+            if (strcmp(g_rf_activities[i].id, act_id) == 0) {
+                idx = i;
+                break;
+            }
+        }
+    }
+    if (idx >= 0 && s_tk_active[idx][key_idx].present) {
+        *out = s_tk_active[idx][key_idx];
+        pthread_mutex_unlock(&s_tk_lock);
+        return true;
+    }
+    if (s_tk_active[TK_CTX_OFF_SLOT][key_idx].present) {
+        *out = s_tk_active[TK_CTX_OFF_SLOT][key_idx];
+        pthread_mutex_unlock(&s_tk_lock);
+        return true;
+    }
+    pthread_mutex_unlock(&s_tk_lock);
+    return false;
+}

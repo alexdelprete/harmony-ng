@@ -177,7 +177,7 @@ def main():
         for ask, by in (({"action": "activity_key", "button": "Green"}, 5), ({"action": "favorite", "label": "dim"}, -5)):
             m = br.mark()
             a, _ = ws.ask(ask)
-            got = br.since(m)
+            got = br.wait_cmds(m, 1)
             check(a and a.get("ok") is True and [(x.get("commandKey"), x.get("by"), "value" in x) for x in got]
                   == [("level", by, False)], "WebSocket: %s sends its by" % ask["action"], "%s %s" % (a, got))
         for more in ({"command": ["Level", "Level"]}, {"repeat": 3}, {"hold_secs": 1}):
@@ -234,8 +234,9 @@ def main():
         check([(x.get("commandKey"), x.get("origin")) for x in got] == [("on", "mqtt")],
               "MQTT with a login: the sequence's step is sent, origin mqtt", str(got))
         cmdc.close()
+        em = broker.event_mark()
         st, r = call("POST", "/api/mqtt-save", dict(mqtt_cfg, username="", password=""), session)
-        time.sleep(1.5)
+        broker.wait_hub_ready(em)
         cmdc = MockClient("127.0.0.1", broker.port, "keys-nologin")
         cmdc.subscribe(BASE + "/cmd/response")
         time.sleep(0.5)

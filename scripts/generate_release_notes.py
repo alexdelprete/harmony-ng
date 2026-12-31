@@ -3,6 +3,7 @@
 generate_release_notes.py - Automatically generate release notes from git commits since previous release.
 """
 
+import json
 import os
 import re
 import sys
@@ -14,6 +15,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import app_size  # noqa: E402
 from package_installer import TARGETS  # noqa: E402
+
+# In the title of a test build's GitHub release (release.yml)
+TEST_BUILD_TITLE = "TEST BUILD"
 
 
 def run_git(args, cwd=REPO_ROOT):
@@ -43,6 +47,20 @@ def get_tags():
     return [t.strip() for t in out.splitlines() if t.strip()]
 
 
+def test_build_tags(repo_slug):
+    """Tags of the test builds (testers_only in release.yml, which puts this text in their title):
+    they are no release, so the next release's notes do not start at one."""
+    try:
+        out = subprocess.check_output(
+            ["gh", "release", "list", "--repo", repo_slug, "--limit", "1000", "--json", "tagName,name"],
+            text=True, encoding="utf-8")
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"::warning::the releases could not be read ({e}): the notes may start at a test build's tag. "
+              "Name the release before if so.", file=sys.stderr)
+        return set()
+    return {r["tagName"] for r in json.loads(out) if TEST_BUILD_TITLE in r["name"]}
+
+
 def parse_semver(tag_str):
     m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", tag_str)
     if m:
@@ -50,14 +68,14 @@ def parse_semver(tag_str):
     return None
 
 
-def find_previous_tag(target_version, all_tags):
+def find_previous_tag(target_version, all_tags, skip=()):
     target_tuple = parse_semver(target_version)
     if not target_tuple:
         return None
     valid_tags = []
     for tag in all_tags:
         ver_tuple = parse_semver(tag)
-        if ver_tuple and ver_tuple < target_tuple:
+        if ver_tuple and ver_tuple < target_tuple and tag not in skip:
             valid_tags.append((ver_tuple, tag))
     if not valid_tags:
         return None
@@ -155,6 +173,27 @@ def install_block(tag, repo_slug, assets=None):
         "",
     ]
     return lines
+
+
+def testers_block(tag):
+    """The warning on top of a test build (release.yml, input testers_only)"""
+    return "\n".join([
+        "> [!CAUTION]",
+        "> ### TEST BUILD: NOT A RELEASE, NOT A BETA",
+        "> Only for people who test nightly builds. Everyone else: stay on the latest release.",
+        ">",
+        "> - It replaces the bootloader and the Linux system of the Hub and the remote. If something goes wrong, "
+        "you may have to open the device and use a **serial cable**.",
+        "> - Do not install it on a Hub or remote you depend on. Make a backup first, and do not cut the power "
+        "during the install.",
+        "> - **There is no online way back** to an older release. Do not install an older release with its installer "
+        "app or bundle either: older releases may not know the new bootloader (U-Boot-NG), and the Hub then does not start.",
+        "> - No update channel offers this build. After the install, choose the **Nightly** channel and install the "
+        "newest nightly build on the Hub, then update the remotes.",
+        "",
+        f"Report what you find, with the version ({tag}), in the issues.",
+        "",
+    ]) + "\n"
 
 
 # GitHub refuses a release body over 125000 characters (HTTP 422 "body is too long"): the notes
@@ -271,6 +310,11 @@ def main():
              "and the web app's size comes from its app-ui-size.json.",
     )
     parser.add_argument(
+        "--testers-only",
+        action="store_true",
+        help="A test build for people on nightly builds: a warning comes first.",
+    )
+    parser.add_argument(
         "--repo",
         default="",
         help="GitHub repo slug (owner/repo). Detected automatically if omitted.",
@@ -290,7 +334,7 @@ def main():
 
     prev_tag = args.prev_tag
     if not prev_tag:
-        prev_tag = find_previous_tag(version, all_tags)
+        prev_tag = find_previous_tag(version, all_tags, test_build_tags(repo_slug))
 
     target_tag = "v" + version.lstrip("v")
     # If the tag exists locally, diff against target_tag; otherwise diff against HEAD
@@ -299,6 +343,8 @@ def main():
     commits = get_commits_between(prev_tag, target_ref)
     categories = categorize_commits(commits)
     markdown = generate_markdown(version, prev_tag, categories, repo_slug, args.assets)
+    if args.testers_only:
+        markdown = testers_block(target_tag) + markdown
 
     if args.output:
         out_path = Path(args.output)

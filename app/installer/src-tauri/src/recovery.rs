@@ -900,7 +900,7 @@ mod tests {
     }
 
     const FAST: Timing = Timing {
-        find: Duration::from_millis(300),
+        find: Duration::from_secs(2),
         poll: Duration::from_millis(20),
         start: Duration::from_millis(300),
     };

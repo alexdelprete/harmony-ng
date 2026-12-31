@@ -591,6 +591,7 @@ int main(int argc, char **argv) {
 
     init_act_triggers();
     load_rf_config();
+    remote_touch_keys_load();
     if (!g_has_hub_config) {
         load_activities();
     }
@@ -802,6 +803,12 @@ int main(int argc, char **argv) {
             tv.tv_sec = (!is_docked && in_deep) ? 30 : 2;
             tv.tv_usec = 0;
         }
+        /* wake for a fetch of the Hub's answer to a key, and for the timers of the touch keys */
+        int tk_ms = remote_touch_keys_wait_ms(get_monotonic_ms());
+        if (tk_ms >= 0 && tk_ms < tv.tv_sec * 1000 + tv.tv_usec / 1000) {
+            tv.tv_sec = tk_ms / 1000;
+            tv.tv_usec = (suseconds_t)(tk_ms % 1000) * 1000;
+        }
         int sel = select(max_fd + 1, &rfds, NULL, NULL, &tv);
         if (sel < 0) {
             if (errno == EINTR) continue;
@@ -834,6 +841,8 @@ int main(int argc, char **argv) {
 
         if (g_current_view == VIEW_PAIRING) rf_retry_device_info(now_ms);
         remote_ha_tick(now_ms);
+        remote_process_pending_open_page();
+        remote_touch_keys_tick(now_ms);
 
         if (g_act_key_down_ms > 0 && !g_act_key_long_fired && now_ms - g_act_key_down_ms >= ACT_KEY_LONG_MS) {
             g_act_key_long_fired = true;

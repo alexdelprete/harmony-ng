@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Device } from '../../../lib/services/types';
-import { mqttPulseMs, mqttTopic } from './mqtt-topic';
+import {
+  effectiveMqttMode,
+  expandMqttTemplate,
+  mqttPayloadProblem,
+  mqttPulseMs,
+  mqttPulseProblem,
+  mqttTopic,
+  mqttTopicProblem,
+} from './mqtt-topic';
 
 const plug: Device = { id: '3', name: 'Living Plug', type: 'MQTT', commands: [] };
 
@@ -33,5 +41,31 @@ describe('MQTT topic', () => {
     expect(mqttPulseMs({ ...plug, mqttPulseMs: 250 })).toBe(250);
     expect(mqttPulseMs({ ...plug, mqttPulseMs: 0 })).toBe(1000);
     expect(mqttPulseMs({ ...plug, mqttPulseMs: -5 })).toBe(1000);
+  });
+
+  it('supports per-command topic override and payload expansion without prefixing /', () => {
+    expect(mqttTopic(plug, 'base', 'PowerOff', 'decky/{command}/set')).toBe('decky/PowerOff/set');
+    expect(expandMqttTemplate('/literal/{device}:{command}', 'base', 'Steam', 'Off', false)).toBe(
+      '/literal/Steam:Off',
+    );
+    expect(expandMqttTemplate('/sub/{command}', 'base', 'Steam', 'Off', true)).toBe('base/sub/Off');
+  });
+
+  it('validates topic, payload, pulse duration and resolves effective mode', () => {
+    expect(mqttTopicProblem('')).toBeNull();
+    expect(mqttTopicProblem('home/+/set')).toBe('command_add.mqtt_topic_wildcard');
+    expect(mqttTopicProblem('home/#')).toBe('command_add.mqtt_topic_wildcard');
+    expect(mqttTopicProblem('a'.repeat(256))).toBe('command_add.mqtt_topic_too_long');
+    expect(mqttPayloadProblem('')).toBeNull();
+    expect(mqttPayloadProblem('line1\nline2')).toBeNull();
+    expect(mqttPayloadProblem('x'.repeat(2049))).toBe('command_add.mqtt_payload_too_long');
+    expect(mqttPulseProblem('')).toBeNull();
+    expect(mqttPulseProblem('500')).toBeNull();
+    expect(mqttPulseProblem('0')).toBe('command_add.mqtt_pulse_range');
+    expect(mqttPulseProblem('60001')).toBe('command_add.mqtt_pulse_range');
+    expect(effectiveMqttMode('auto', false)).toBe('pulse');
+    expect(effectiveMqttMode('auto', true)).toBe('publish');
+    expect(effectiveMqttMode('pulse', true)).toBe('pulse');
+    expect(effectiveMqttMode('publish', false)).toBe('publish');
   });
 });

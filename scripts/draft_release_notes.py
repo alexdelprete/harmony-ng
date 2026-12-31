@@ -32,6 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from generate_release_notes import (  # noqa: E402
     MAX_BODY_CHARS, find_previous_tag, get_repo_slug, get_tags, install_block, parse_semver, run_git,
+    test_build_tags,
 )
 
 # Section of each title type; any other type is internal work
@@ -239,13 +240,13 @@ def main():
     parser.add_argument("--repo", default="", help="GitHub repository (owner/repo). Detected if omitted.")
     args = parser.parse_args()
 
-    prev_tag = args.prev_tag or find_previous_tag(args.target, get_tags())
+    repo_slug = args.repo or get_repo_slug()
+    prev_tag = args.prev_tag or find_previous_tag(args.target, get_tags(), test_build_tags(repo_slug))
     if not prev_tag:
         parser.error(f"no release before {args.target} found: name it with --from")
     for ref in (prev_tag, args.target):
         if not run_git(["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"]):
             parser.error(f"{ref} is not in this clone (git fetch --tags --force)")
-    repo_slug = args.repo or get_repo_slug()
     git_range = f"{prev_tag}..{args.target}"
 
     prs = fetch_prs(repo_slug, merged_prs(git_range))

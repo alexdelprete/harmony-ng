@@ -2,7 +2,7 @@
  * The activity machine on its own thread (orchestrator.c, roadmap 3.2): commands go out with the
  * queue lock released, so a request never waits for a send, whatever lock the send needs; a cancel
  * or a switch asked while a command goes out; the shutdown; and requests from several threads at
- * once. Run under ThreadSanitizer too (tests/suite.d/26-unit-tests-b.sh).
+ * once. Run under ThreadSanitizer too (tests/suite.d/26-orchestrator-units.sh).
  */
 #include "orch_sandbox.h"
 

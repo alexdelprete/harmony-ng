@@ -552,7 +552,7 @@ for (const [width, height] of [
 ] as const) {
   test(`has no activity bar over the pages that configure, at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await fakeHub(page);
+    const hub = await fakeHub(page);
     const bar = page.getByRole('region', { name: 'Activities', exact: true });
     await page.goto('/#/remote');
     await expect(bar).toBeVisible();
@@ -571,11 +571,14 @@ for (const [width, height] of [
     }
     // What the bar did there is on the Activities page itself.
     await page.goto('/#/activities');
+    // The Hub has the request before the list is read again.
     await page.getByRole('button', { name: 'Start Music' }).press('Enter');
+    await expect.poll(() => hub.posts.length).toBe(1);
     await page.getByRole('button', { name: 'Refresh' }).click();
     const running = page.getByRole('region', { name: 'Music' });
     await expect(running).toContainText('Running now');
     await running.getByRole('button', { name: 'Turn off' }).press('Enter');
+    await expect.poll(() => hub.posts.length).toBe(2);
     await page.getByRole('button', { name: 'Refresh' }).click();
     await expect(page.getByRole('heading', { name: 'Everything’s off' })).toBeVisible();
   });

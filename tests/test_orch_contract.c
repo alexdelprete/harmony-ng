@@ -3,12 +3,12 @@
  * acknowledgement or for the device state, one the device state leaves out, the second send, the question, the end of a transition by a failed step, and
  * what happens to each when a stop, a switch or a cancel comes. The machine runs on its own thread
  * and the acknowledgements come from another one, as in hub_daemon (also under ThreadSanitizer,
- * tests/suite.d/26-unit-tests-b.sh).
+ * tests/suite.d/26-orchestrator-units.sh).
  */
-/* Real time: the waits a check tells apart lie some 300 ms or more apart, as a CI machine can stand
- * still for a while */
+/* The steady clock of orch_sandbox.h; and the waits a check tells apart lie some 300 ms or more apart,
+ * as one thread alone can stand still too */
 #define ORCH_ACK_MAX_MS 1000
-#define ORCH_RETRY_PAUSE_MS 300
+#define ORCH_RETRY_PAUSE_MS 600
 #define ORCH_ASK_MAX_MS 1000
 #define STATE_RULE_ASIDE_MS 600
 #include "orch_sandbox.h"
@@ -67,9 +67,11 @@ int stub_send(const char *device, const char *command, int action) {
     return hit->rc;
 }
 
+/* It moves the clock on too, so what the script says comes in its time */
 static void *transport(void *arg) {
     (void)arg;
     for (;;) {
+        steady_ns(1, NULL);
         unsigned token = 0;
         const script_t *s = NULL;
         pthread_mutex_lock(&s_tr_lock);
@@ -84,7 +86,7 @@ static void *transport(void *arg) {
         if (stop) return NULL;
         if (s && s->input) dev_says("tv", s->power, s->input);
         else if (s && s->result) orch_step_result(token, s->result, s->reason);
-        else if (!s) usleep(500);
+        else if (!s) (usleep)(500);
     }
 }
 
@@ -102,13 +104,13 @@ static void says(const char *command, int nth, int ms, int power, const char *in
 
 /* ---- frames --------------------------------------------------------------------------------------- */
 /* "frame 1 waiting", "frame 1 failed (no link) error=-1", "end Transition completed failed=0" */
-static uint32_t s_elapsed; /* of the last frame */
+static uint32_t s_elapsed; /* of the last "acked" frame */
 static void on_progress(const char *act, orch_state_t st, int step, int total, const char *desc, int err, int failed,
                         void *user) {
     (void)act; (void)st; (void)total; (void)user;
     const orch_frame_t *f = orch_progress_frame();
     if (f) {
-        s_elapsed = f->elapsed_ms;
+        if (f->result && strcmp(f->result, "acked") == 0) s_elapsed = f->elapsed_ms;
         char e[24] = "";
         if (err) snprintf(e, sizeof(e), " error=%d", err);
         rec("frame %d%s %s%s%s%s%s%s", step, f->tail ? "/tail" : "", f->result ? f->result : "-",
@@ -170,27 +172,10 @@ static void check_rest(void) {
     if (waited || next) check(0, "at rest nothing is waited for");
 }
 
-/* How long this process stood still since the scenario began: a machine that runs the tests may pause
- * it for half a second. Only that is added to a limit, not a step that is late by itself. */
-static _Atomic long s_still_ms;
-static void *still_watch(void *arg) {
-    (void)arg;
-    for (;;) {
-        struct timespec a, b;
-        __real_clock_gettime(CLOCK_MONOTONIC, &a);
-        usleep(2000);
-        __real_clock_gettime(CLOCK_MONOTONIC, &b);
-        long ms = (long)(b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000;
-        if (ms > 30) s_still_ms += ms;
-    }
-    return NULL;
-}
 /* text came, less than ms after the scenario began */
 static int soon(const char *text, long ms) {
     long t = at(text);
-    if (t < 0 || t < ms) return t >= 0;
-    usleep(10000); /* the watch may not have counted the last one yet */
-    return t < ms + s_still_ms;
+    return t >= 0 && t < ms;
 }
 
 /* the script and the plans may change: nothing runs */
@@ -210,7 +195,6 @@ static void begin(const char *title, const char *act) {
     set_state(strcmp(act, ORCH_POWEROFF_ID) == 0 ? ORCH_STATE_IDLE : ORCH_STATE_RUNNING);
     pthread_mutex_unlock(&g_act_lock);
     queue_unlock();
-    s_still_ms = 0;
     s_plugin_req = "";
     rec_clear();
 }
@@ -957,7 +941,7 @@ static void test_verified(void) {
     verified(STEP_VERIFY_ON, 200, STEP_ON_FAIL_RETRY, ORCH_RETRY_YES)->skip = ORCH_SKIP_ON;
     dev_says("tv", 0, "");
     says("PowerOn", 1, 20, 0, "");
-    says("PowerOn", 1, 350, 1, "");
+    says("PowerOn", 1, 500, 1, "");
     run_verified();
     check_sends("send tv/PowerOn | send tv/Next", "it is not sent again");
     check(count("frame 1 skipped (already on)") == 1, "the state leaves it out");
@@ -1292,7 +1276,7 @@ static void test_state_leaves_out(void) {
 
     begin("a request that waits", "-1");
     p = plan("-1", "A");
-    cmd(p, "amp", "SlowSend", NONE, NONE, 0);
+    cmd(p, "amp", "SlowSend", NONE, NONE, 0)->delay_ms = 400; /* for a request that comes late */
     cmd(p, "tv", "PowerOn", NONE, NONE, 0)->skip = ORCH_SKIP_ON;
     cmd(p, "tv", "Next", NONE, NONE, 0);
     main_step(p, STEP_ACT_SWITCHED, NULL, NULL, 0);
@@ -1307,9 +1291,7 @@ static void test_state_leaves_out(void) {
 }
 
 int main(void) {
-    pthread_t watch;
-    if (pthread_create(&watch, NULL, still_watch, NULL) == 0) pthread_detach(watch);
-    s_real_clock = 1;
+    s_real_clock = s_steady_own = 1;
     sandbox_make();
     if (!s_acts) s_acts = cJSON_Parse("[{\"id\":\"A\"},{\"id\":\"B\"}]");
     orch_set_progress_callback(on_progress, NULL);

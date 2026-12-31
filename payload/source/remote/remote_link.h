@@ -37,6 +37,8 @@ typedef enum { LINK_TX_IDLE, LINK_TX_SENDING, LINK_TX_FAILED } link_tx_t;
 #define LINK_TX_MIN_MS    40   /* shortest time lit: two or three frames of the LCD */
 #define LINK_TX_FAILED_MS 300
 #define LINK_TX_ACK_MS    45   /* one wait for RF_MSG_ACK, as rf_send_button_event() waits */
+#define LINK_TX_FETCH_MS  10   /* in that wait: a frame that fetches the ACK (RF_MSG_FETCH) this often, */
+#define LINK_TX_FETCHES   3    /* this many times: other frames of the Hub can be before it */
 #define LINK_TX_HELD_MS   1000 /* a key held with no frame for this long counts as released */
 
 /* A command frame goes out. value: 1 press, 2 hold, 0 release, -1 a command with no release.

@@ -358,6 +358,19 @@ export const GESTURE_PAD: RemoteDrawing = {
   ],
 };
 
+/**
+ * The two capacitive touch keys below the display of a touchscreen remote (Star/Activities and
+ * Home/Devices). Bindable per activity, per layer and in Off when the remote supports it.
+ */
+export const TOUCH_KEYS_PAD: RemoteDrawing = {
+  view: [0, 0, 300, 80],
+  body: [0, 0, 300, 80, 18],
+  keys: [
+    { id: 'Star', ...pad(20, 14, 120, 52), text: '★' },
+    { id: 'Home', ...pad(160, 14, 120, 52), text: '⌂' },
+  ],
+};
+
 /** Keys side by side across the Smart Keyboard's width, all as wide and 60 high. */
 const row = (y: number, keys: readonly Omit<KeyShape, 'rect'>[]): KeyShape[] => {
   const w = (340 - 10 * (keys.length - 1)) / keys.length;
@@ -560,6 +573,7 @@ const NAMES: Record<string, MessageKey> = {
   SwipeLeft: 'remote_keys.swipe_left',
   SwipeRight: 'remote_keys.swipe_right',
   Tap: 'remote_keys.tap',
+  Star: 'remote_keys.star',
   Media: 'remote_keys.media',
   Home: 'remote_keys.home',
   Search: 'remote_keys.search',

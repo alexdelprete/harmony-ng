@@ -26,9 +26,9 @@ const es: InstallerCatalog = {
     fresh: 'Hub de segunda mano: empezar sin dispositivos ni actividades',
     fresh_hint:
       'Deja fuera de Harmony-NG la configuración Logitech del dueño anterior. Elíjalo antes de la primera instalación: no se puede deshacer desde esta aplicación.',
-    uboot_ng: 'Instalar también la recuperación por USB (U-Boot-NG)',
+    uboot_ng: 'Instalar la recuperación por USB (U-Boot-NG)',
     uboot_ng_hint:
-      'Añade un cargador de arranque que permite reparar por USB, o por la red en un Hub Pro 2400, un Hub que ya no arranca, sin cable serie. Opcional: el Hub funciona igual sin él. Con él, mantener pulsado Pair al encender inicia la recuperación por USB en lugar del restablecimiento de fábrica.',
+      'Recomendado. Un cargador de arranque que permite reparar por USB, o por la red en un Hub Pro 2400, un Hub que ya no arranca, sin cable serie. Las actualizaciones en línea con un nuevo sistema Linux lo necesitan. Con él, mantener pulsado Pair al encender inicia la recuperación por USB en lugar del restablecimiento de fábrica. Un Hub que ya tiene esta versión se queda como está.',
     stopped: 'La instalación se detuvo.',
     network: 'Hubs en su red',
     searching: 'Buscando Hubs en su red…',
@@ -175,6 +175,8 @@ const es: InstallerCatalog = {
       'Un mando con su firmware original, una vez: da acceso a este ordenador y guarda sus archivos originales.',
     kernel6_hint:
       'El sistema en el que funciona la interfaz de Harmony-NG: de 10 a 40 minutos la primera vez, con la copia de seguridad; se actualiza con cada nueva versión.',
+    uboot_ng_hint:
+      'Recomendado. Un cargador de arranque que permite reparar por USB un mando que ya no arranca. Las actualizaciones del sistema a través del Hub lo necesitan. También deja más espacio para datos. La primera vez tarda más y el mando se reinicia varias veces: manténgalo conectado al cable USB.',
     deploy_hint: 'La interfaz del mando, actualizada con cada nueva versión.',
     next_remote:
       'Otro mando: desconecte este, conecte el siguiente y vuelva a empezar. Con cada nueva versión de Harmony-NG, vuelva a instalar cada mando: se omiten los pasos que ya tiene.',
@@ -391,6 +393,12 @@ const es: InstallerCatalog = {
       remote_preparing: 'Instalando lo que el cambio necesita en el kernel original',
       remote_done: 'El mando funciona con el sistema Linux 6.18',
       remote_unchanged: 'El mando ya tiene este núcleo y este sistema de archivos raíz',
+      remote_uboot_ng:
+        'El mando funciona con el sistema Linux 6.18, con recuperación por USB (U-Boot-NG)',
+      remote_uboot_ng_refused:
+        'El mando funciona con el sistema Linux 6.18; la recuperación por USB (U-Boot-NG) no se instaló',
+      remote_uboot_ng_installing:
+        'Instalando la recuperación por USB (U-Boot-NG): mantenga el mando conectado al cable',
     },
     deploy: {
       deploying: 'Instalando Harmony-NG',
@@ -449,7 +457,7 @@ const es: InstallerCatalog = {
       remote_driver:
         '¿Instalar ahora el controlador de red USB del mando? Windows pide derechos de administrador.',
       remote_switch:
-        'El mando se reinicia con el sistema Linux 6.18. Manténgalo cargado y conectado al cable USB hasta que vuelva (de 10 a 40 minutos con su copia de seguridad). ¿Continuar?',
+        'El mando se reinicia con el sistema Linux 6.18, varias veces con la recuperación por USB (U-Boot-NG). Manténgalo cargado y conectado al cable USB hasta que vuelva (de 10 a 40 minutos con su copia de seguridad, más con la recuperación por USB). ¿Continuar?',
     },
     error: {
       recovery_not_found: 'No se encontró ningún Hub en recuperación por USB en {limit} s.',

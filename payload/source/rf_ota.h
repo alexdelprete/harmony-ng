@@ -3,6 +3,10 @@
 
 #include "rf_state.h"
 #include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -51,6 +55,58 @@ bool rf_ota_retained_image_usable(const char *image_path, const char *record_pat
 /* The update source for a remote image download: source= of update_state.conf when it fits
  * out_sz and has only URL characters the update API accepts, else the project's default */
 void get_ota_repo_source(char *out_repo, size_t out_sz);
+
+/* Active remote OTA marker (holds hub_rf pid): prevents Hub OTA from racing a remote download/transfer. */
+#define REMOTE_OTA_ACTIVE_FLAG "/tmp/remote_ota_active"
+/* Marks whether a remote OTA download/transfer is active (writes/removes REMOTE_OTA_ACTIVE_FLAG). */
+static inline void rf_ota_mark_active(bool active) {
+    if (active) {
+        FILE *f = fopen(REMOTE_OTA_ACTIVE_FLAG ".tmp", "w");
+        if (f) {
+            fprintf(f, "%ld\n", (long)getpid());
+            fclose(f);
+            rename(REMOTE_OTA_ACTIVE_FLAG ".tmp", REMOTE_OTA_ACTIVE_FLAG);
+        }
+    } else {
+        unlink(REMOTE_OTA_ACTIVE_FLAG);
+    }
+}
+/* The owner of update.sh's lock runs: its pid, and the start time (field 22 of /proc/<pid>/stat)
+ * that tells it from a later process with the same pid (update.sh, apply_lock_owner_runs) */
+static inline bool rf_ota_update_lock_held(void) {
+    char path[48], stat_line[512], start[24] = "", now[24] = "";
+    long pid = 0;
+    FILE *f = fopen("/tmp/ota_update.lock/pid", "r");
+    if (!f) return false;
+    if (fscanf(f, "%ld", &pid) != 1) pid = 0;
+    fclose(f);
+    if (pid <= 0) return false;
+    snprintf(path, sizeof(path), "/proc/%ld/stat", pid);
+    if (!(f = fopen(path, "r"))) return false;
+    size_t n = fread(stat_line, 1, sizeof(stat_line) - 1, f);
+    fclose(f);
+    stat_line[n] = '\0';
+    if ((f = fopen("/tmp/ota_update.lock/start", "r"))) {
+        if (fscanf(f, "%23s", start) != 1) start[0] = '\0';
+        fclose(f);
+    }
+    if (!start[0]) return true;
+    const char *p = strrchr(stat_line, ')'); /* the name before it may have spaces */
+    if (!p || sscanf(p + 1, "%*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %23s", now) != 1)
+        return true;
+    return strcmp(start, now) == 0;
+}
+#define RF_OTA_HUB_UPDATING_TEXT "A Hub update is running or waiting for a restart: finish it before updating a remote"
+/* True when a Hub software update runs or has a root file system staged for the restart. What a
+ * killed update.sh left does not count: a lock without its owner, a flag older than 30 minutes (as
+ * update_run_active in http_api_ota.c). The flag covers the second before update.sh has the lock. */
+static inline bool rf_ota_hub_updating(void) {
+    struct stat st;
+    if (access("/cache/kernel6/rootfs.sqfs", F_OK) == 0 || rf_ota_update_lock_held()) return true;
+    if (stat("/tmp/hub_updating.flag", &st) != 0) return false;
+    time_t now = time(NULL);
+    return now >= st.st_mtime && now - st.st_mtime < 1800;
+}
 
 #ifdef __cplusplus
 }

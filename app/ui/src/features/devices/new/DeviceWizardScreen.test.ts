@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { SnackbarService } from '../../../lib/components/snackbar.svelte.js';
 import type { RouteParams } from '../../../lib/router/match';
 import { routerContext } from '../../../lib/router/context';
-import { createRouter } from '../../../lib/router/router.svelte';
+import { createRouter } from '../../../test/harness/router';
 import { TemplateCatalog, type DeviceTemplate } from '../../../lib/services/device-templates';
 import type { NewDevice } from '../../../lib/services/devices';
 import { HubError } from '../../../lib/services/http';
@@ -13,6 +13,7 @@ import type { Device, InstalledPlugin, MarketplacePlugin } from '../../../lib/se
 import { customIconsFixture, iconNamesFixture } from '../../../test/fixtures/icons';
 import { runningPlugin } from '../../../test/fixtures/plugins';
 import { mockHubHttp } from '../../../test/mock-hub-http';
+import { offerDeviceConfig } from '../../settings/plugins/device-wizard';
 import DeviceWizardScreen from './DeviceWizardScreen.svelte';
 
 const tvPlugin: InstalledPlugin = {
@@ -158,7 +159,7 @@ function open(params: RouteParams = {}, hub = fakeHub(), templates = templateCat
   const navigate = vi.spyOn(router, 'navigate').mockResolvedValue();
   const snackbar = new SnackbarService();
   const store = { configRevisions: {}, staleFiles: [], markFresh: vi.fn() };
-  render(DeviceWizardScreen, {
+  const { unmount } = render(DeviceWizardScreen, {
     context: routerContext(router),
     props: {
       params,
@@ -169,7 +170,7 @@ function open(params: RouteParams = {}, hub = fakeHub(), templates = templateCat
       templates,
     },
   });
-  return { ...hub, router, navigate, snackbar };
+  return { ...hub, router, navigate, snackbar, unmount };
 }
 
 const click = (name: RegExp | string) => userEvent.click(screen.getByRole('button', { name }));
@@ -506,6 +507,17 @@ describe('DeviceWizardScreen', () => {
       plugin: 'demo-tv',
       config: { host: '10.0.0.9' },
     });
+  });
+
+  it('fills the settings with what the plugin’s setup page found, once', async () => {
+    expect(offerDeviceConfig(tvPlugin, { host: '192.0.2.7', other: 'x' })).toBe(true);
+    const { unmount } = open({ plugin: 'demo-tv' });
+    const host = () => screen.findByRole('textbox', { name: 'Hostname / IP Address' });
+    expect(await host()).toHaveValue('192.0.2.7');
+    unmount();
+
+    open({ plugin: 'demo-tv' });
+    expect(await host()).toHaveValue('');
   });
 
   it('creates the device with what its pairing found, over the address typed', async () => {

@@ -69,6 +69,17 @@ cJSON *get_remote_map_unlocked(uint8_t slot);
 /* The device the slot's VolumeUp key reaches in the activity (its layer, its own keys, else the
  * fallback's); false when the key sends no device command */
 bool rf_keymap_volume_device(uint8_t slot, const char *act_id, char *out, size_t out_len);
+/* Whether the device's state comes from reports (stateSource "ha" or "plugin", docs/API.md 13.1),
+ * also while it reports nothing */
+bool rf_device_reports_state(const char *dev_id);
+/* Whether the activity's deviceIds name the device */
+bool rf_activity_has_device(const char *act_id, const char *dev_id);
+/* Whether the user linked the two devices (linkedDevices, docs/API.md 3.12). A link that only one of
+ * them names counts, as in hub_daemon. */
+bool rf_devices_linked(const char *a, const char *b);
+/* Reads the devices and the activities again when their files changed, so that the calls above find
+ * them read */
+void rf_keymap_read_config(void);
 bool get_remote_screen_button(uint8_t slot, const char *act_or_dev, int btn_idx, char *out_dev, size_t dev_sz, char *out_cmd, size_t cmd_sz);
 bool get_remote_screen_button_ref(uint8_t slot, const char *act_or_dev, int btn_idx, char *out_dev, size_t dev_sz, char *out_cmd, size_t cmd_sz, char *out_cmd_id, size_t cmd_id_sz, char *out_tr, size_t tr_sz, char *out_plug, size_t plug_sz, char *out_value, size_t value_sz);
 bool get_remote_favorite_button_ref(uint8_t slot, const char *act_or_dev, int btn_idx, char *out_dev, size_t dev_sz, char *out_cmd, size_t cmd_sz, char *out_cmd_id, size_t cmd_id_sz, char *out_tr, size_t tr_sz, char *out_plug, size_t plug_sz, char *out_value, size_t value_sz);
@@ -197,6 +208,11 @@ void rf_keymap_on_long_press(rf_long_press_cb_t cb);
  * the dispatch thread: it must not wait for the remote's answer). app: a valid app id. Set as above. */
 typedef void (*rf_open_app_cb_t)(uint8_t slot, const char *app);
 void rf_keymap_on_open_app(rf_open_app_cb_t cb);
+
+/* Called when a key of slot bound to {"action": "open_page", "page": name} is pressed on the remote
+ * (from the dispatch thread: it must not wait for the remote's answer). page: RF_PAGE_*. Set as above. */
+typedef void (*rf_open_page_cb_t)(uint8_t slot, uint8_t page);
+void rf_keymap_on_open_page(rf_open_page_cb_t cb);
 
 /* "ok", "invalid_slot", "bad_request", "no_map", "no_activity", "unbound", "unknown_favorite" */
 const char *rf_api_reason_str(rf_api_reason_t r);

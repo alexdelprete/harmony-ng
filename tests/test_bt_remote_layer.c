@@ -102,6 +102,7 @@ static int s_daemon_fd = -1;
 static char s_sent[2048];
 static char s_last_event[512]; /* the last key press's event body */
 static char s_last_release[512]; /* and the last release's */
+static int s_marks;              /* the requests of sent() */
 
 static void *daemon_listener(void *arg) {
     (void)arg;
@@ -115,6 +116,12 @@ static void *daemon_listener(void *arg) {
         buf[got] = '\0';
         close(c);
         const char *b = strstr(buf, "\r\n\r\n");
+        if (strncmp(buf, "POST /mark ", 11) == 0) {
+            pthread_mutex_lock(&s_lock);
+            s_marks++;
+            pthread_mutex_unlock(&s_lock);
+            continue;
+        }
         if (b && strncmp(buf, "POST /api/button-press ", 23) == 0 && strstr(b, "\"action\":\"press\"")) {
             pthread_mutex_lock(&s_lock);
             snprintf(s_last_event, sizeof(s_last_event), "%s", b + 4);
@@ -140,9 +147,19 @@ static void *daemon_listener(void *arg) {
     }
 }
 
-/* The IR sends since the last call */
+/* The IR sends since the last call. Each one is written before dispatch returns and the reader takes
+ * them in order: a request of the test's own comes after them all */
 static void sent(char *out, size_t len) {
-    usleep(50000); /* each one is written before dispatch returns: wait for the reader */
+    pthread_mutex_lock(&s_lock);
+    int marks = s_marks;
+    pthread_mutex_unlock(&s_lock);
+    trigger_http_post("/mark", "{}");
+    for (int i = 0, seen = marks; i < 10000 && seen == marks; i++) {
+        usleep(1000);
+        pthread_mutex_lock(&s_lock);
+        seen = s_marks;
+        pthread_mutex_unlock(&s_lock);
+    }
     pthread_mutex_lock(&s_lock);
     snprintf(out, len, "%s", s_sent);
     s_sent[0] = '\0';
@@ -293,6 +310,11 @@ static void run_for(int ms) {
             s_layer_late_timer.process(&s_layer_late_timer);
         }
     }
+}
+
+/* As run_for(), until the toggle hub_rf answers late is through (10 s at most) */
+static void run_late(void) {
+    for (int i = 0; i < 1000 && s_layer_late_timer.armed; i++) run_for(10);
 }
 
 #define SAMSUNG_TOGGLE "{\"action\":\"layer_toggle\",\"on\":{\"deviceId\":\"3\",\"command\":\"Green\"},\"off\":{\"deviceId\":\"3\",\"command\":\"Blue\"}}"
@@ -584,7 +606,7 @@ int main(void) {
     key("up");
     sent(ir, sizeof(ir));
     CHECK(strcmp(ir, "press:2/DirectionUp release:2/DirectionUp") == 0, "Up is the activity's until then: %s", ir);
-    run_for(1000);
+    run_late();
     sent(ir, sizeof(ir));
     counts(&gets, &posts);
     CHECK(strcmp(ir, "tap:3/Green") == 0 && s_rf_on && posts == 1,
@@ -593,7 +615,7 @@ int main(void) {
     sent(ir, sizeof(ir));
     CHECK(strcmp(ir, "press:3/DirectionUp release:3/DirectionUp") == 0, "and Up is the layer's: %s", ir);
     key("settings");
-    run_for(1000);
+    run_late();
     sent(ir, sizeof(ir));
     CHECK(strcmp(ir, "tap:3/Blue") == 0 && !s_rf_on, "off the same way, with its \"off\": %s", ir);
     set_rf(&s_rf_refuse, 1);

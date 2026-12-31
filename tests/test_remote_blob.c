@@ -18,6 +18,8 @@ static uint64_t s_now = 1000;
 volatile bool g_running = true, g_is_ota_updating;
 pthread_mutex_t g_sync_lock = PTHREAD_MUTEX_INITIALIZER;
 uint64_t g_sync_last_packet_ms;
+int g_sync_chunk_count;
+int g_sync_total;
 static bool s_stream_on, s_plugin_on;
 static uint8_t s_pm = RF_PM_ACTIVE;
 uint8_t g_remote_slot = 1, g_tx_seq;
@@ -168,11 +170,14 @@ int main(void) {
     remote_blob_kind_t cfg = { .kind = RF_BLOB_KIND_CONFIG, .path = cfg_path, .accept = accept_any, .install = install };
     remote_blob_register(&cfg);
     s_start_kind = RF_BLOB_KIND_CONFIG;
+    g_sync_total = 100;
+    g_sync_chunk_count = 0;
     start();
     s_now += 5000;
     chunk(0, bytes, false);
     assert(g_sync_last_packet_ms == s_now);
     transfer(1, bytes, UINT32_MAX);
+    assert(g_sync_chunk_count == g_sync_total - 1);
     end();
 
     /* A closed partial system bundle is removed after 15 minutes */

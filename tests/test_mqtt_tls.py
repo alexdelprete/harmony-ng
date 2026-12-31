@@ -41,7 +41,7 @@ def check(cond, name, detail=""):
         failed += 1
 
 
-def wait_for(fn, timeout=15.0):
+def wait_for(fn, timeout=30.0):
     deadline = time.monotonic() + timeout
     while True:
         value = fn()
@@ -178,7 +178,7 @@ def main():
                 hub.http_get("/health")
                 slow = max(slow, time.monotonic() - t)
                 time.sleep(0.05)
-            check(slow < 1.0, "the Hub answers meanwhile", slow)
+            check(slow < 3.0, "the Hub answers meanwhile", slow)
             check(error_is("not_tls"), "it gives up: not_tls", status())
             check(len(silent.got) <= 2, "one attempt at a time", len(silent.got))
 

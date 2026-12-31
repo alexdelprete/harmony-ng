@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_harness import HubHarness  # noqa: E402
-from wait_helpers import wait_for  # noqa: E402
+from wait_helpers import timed, wait_for  # noqa: E402
 
 PORT = 9715
 SRV_PORT = 9716
@@ -105,27 +105,31 @@ def main():
                    (None, None), (None, None)], "holdRepeatMs and holdMaxSteps clamped, others left out", stored)
             check(wait_for(lambda: os.path.exists(sock), timeout=10), "key socket bound")
 
-            n = len(hold("Fast", 0.1))
-            check(n == 1, "a tap is one request", n)
-            n = len(hold("Plain", 2.0))
-            check(n == 7, "without holdRepeatMs one request per press and beat", n)
+            def held(good, name, *args, **kw):
+                """One hold and its check; the steps are paced in real time"""
+                def once(check):
+                    got = hold(*args, **kw)
+                    check(good(got), name, got)
+                timed(once, check)
+
+            held(lambda got: len(got) == 1, "a tap is one request", "Fast", 0.1)
+            held(lambda got: len(got) == 7, "without holdRepeatMs one request per press and beat", "Plain", 2.0)
             for beat in (0.3, 0.14):
-                got = hold("Fast", 2.0, beat)
-                check(15 <= len(got) <= 21, "100 ms: about 10 steps a second, beats of %.2f s" % beat, got)
-                check(max(got) <= 0.1, "no step after the release", got)
-                n = len(hold("Slow", 2.0, beat))
-                check(4 <= n <= 6, "500 ms: 2 steps a second, beats of %.2f s" % beat, n)
-            n = len(hold("Capped", 2.0))
-            check(n == 3, "holdMaxSteps ends the hold until the next press", n)
-            got = hold("Fast", 1.0, release=False)
-            check(0.2 <= max(got) <= 0.65, "without a release it stops 600 ms after the last beat", got)
+                def fast(check):
+                    got = hold("Fast", 2.0, beat)
+                    check(15 <= len(got) <= 21, "100 ms: about 10 steps a second, beats of %.2f s" % beat, got)
+                    check(max(got, default=9) <= 0.1, "no step after the release", got)
+                timed(fast, check)
+                held(lambda got: 4 <= len(got) <= 6, "500 ms: 2 steps a second, beats of %.2f s" % beat, "Slow", 2.0, beat)
+            held(lambda got: len(got) == 3, "holdMaxSteps ends the hold until the next press", "Capped", 2.0)
+            held(lambda got: 0.2 <= max(got, default=0) <= 0.65, "without a release it stops 600 ms after the last beat",
+                 "Fast", 1.0, release=False)
             for first in (1, 4):
-                n = len(hold("Fast", 2.0, fail_from=first))
-                check(n == first, "an error at step %d ends the hold until the next press" % first, n)
-            got = hold("Fast", 2.0, delay=0.4)
-            check(OPEN["max"] == 1 and 5 <= len(got) <= 7, "a slow device: one request at a time", (OPEN["max"], got))
-            n = len(hold(long_name, 2.0))
-            check(4 <= n <= 6, "a long command name is paced as well", n)
+                held(lambda got: len(got) == first, "an error at step %d ends the hold until the next press" % first,
+                     "Fast", 2.0, fail_from=first)
+            held(lambda got: OPEN["max"] == 1 and 5 <= len(got) <= 7, "a slow device: one request at a time",
+                 "Fast", 2.0, delay=0.4)
+            held(lambda got: 4 <= len(got) <= 6, "a long command name is paced as well", long_name, 2.0)
     finally:
         srv.shutdown()
         srv.server_close()

@@ -13,8 +13,9 @@ Runs the existing tools one after the other, each as it runs on its own:
            USB whose root does not log in yet, tools/set_wifi_usb.py --ssh-key <pubkey>
   backup   the stock backup of /cache and /data, checked (the root tools take it; --backup-only
            when it is missing). Nothing more is written to the Hub before this step is done.
-  kernel6  tools/install_kernel6.py <ip> --no-deploy --yes (required on the stock kernel); with --uboot-ng
-           (opt-in) also U-Boot-NG, the USB recovery bootloader (a Pro 2400: recovery over the network)
+  kernel6  tools/install_kernel6.py <ip> --no-deploy --yes (required on the stock kernel), and U-Boot-NG,
+           the USB recovery bootloader (a Pro 2400: recovery over the network), when the Hub has none or
+           an older one; not with --no-uboot-ng
   deploy   deploy_hub.py <ip> --skip-kernel-check (the kernel6 step compared the system already)
   verify   hub_daemon runs and the web UI answers
 
@@ -569,8 +570,9 @@ class Installer(ToolSteps):
         self.ui.step("kernel6", "start", text("kernel6.switching", "Switching to the Linux 6.18 system") if self.stock
                      else text("kernel6.updating", "Updating the Linux 6.18 system"))
         self.kernel_write = True
+        uboot_ng = self.wants_uboot_ng()
         rc, out = self.run_tool(HERE / "install_kernel6.py",
-                                [self.ip, "--no-deploy", "--yes", *(["--uboot-ng"] if self.args.uboot_ng else []),
+                                [self.ip, "--no-deploy", "--yes", *(["--uboot-ng"] if uboot_ng else []),
                                  *(["--key", self.key] if self.key else [])])
         if rc != 0:
             raise StepFailed("kernel6_failed", text("error.kernel6_failed", "install_kernel6.py stopped (exit status "
@@ -581,13 +583,13 @@ class Installer(ToolSteps):
             self.ui.log("info", f"Hub moved from {old_ip} to {relocated} after the Linux 6.18 reboot.")
             self.ip = relocated
         self.mode = install_kernel6.CURRENT
-        if self.args.uboot_ng and "U-Boot-NG was not installed" in out:
-            # optional: refused with nothing written (another flash layout, no room, a staged update); the
-            # deploy goes on
+        if uboot_ng and "U-Boot-NG was not installed" in out:
+            # the Hub runs without it: refused with nothing written (another flash layout, no room, a staged
+            # update); the deploy goes on
             self.ui.log("warn", "U-Boot-NG was not installed (nothing written); see the output above.")
             self.ui.step("kernel6", "done", text("kernel6.uboot_ng_refused", "The Hub runs the Linux 6.18 system; "
                                                  "USB recovery (U-Boot-NG) was not installed, nothing was written"))
-        elif self.args.uboot_ng and "=== U-Boot-NG" in out:   # written even when kernel and root were current
+        elif uboot_ng and "=== U-Boot-NG" in out:   # written even when kernel and root were current
             self.ui.step("kernel6", "done", text("kernel6.uboot_ng", "The Hub runs the Linux 6.18 system, with USB "
                                                  "recovery (U-Boot-NG)"))
         elif "nothing to write" in out:
@@ -598,6 +600,18 @@ class Installer(ToolSteps):
                                                  "{old} to {new})", old=old_ip, new=relocated))
         else:
             self.ui.step("kernel6", "done", text("kernel6.done", "The Hub runs the Linux 6.18 system"))
+
+    def uboot_ng_image(self) -> pathlib.Path | None:
+        repo = HERE.parent
+        return install_kernel6.find_uboot_ng(install_kernel6.default_files(repo), repo, install_kernel6.UBOOTNG_IMAGE)
+
+    def wants_uboot_ng(self) -> bool:
+        """By default when its image is here: a checkout may have no build of it"""
+        if self.args.uboot_ng is None and not self.uboot_ng_image():
+            self.ui.log("warn", "U-Boot-NG (USB recovery) is not installed: its image is not here "
+                                "(build/build_uboot_ng.sh). Online updates with a new Linux system need it.")
+            return False
+        return self.args.uboot_ng is not False
 
     def step_deploy(self) -> None:
         self.ui.step("deploy", "start", text("deploy.deploying", "Deploying Harmony-NG"))
@@ -786,9 +800,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--start-fresh", action="store_true",
                    help="passed to deploy_hub.py: leave out the Logitech setup already on the Hub (a second-hand "
                         "Hub's devices and activities)")
-    p.add_argument("--uboot-ng", action="store_true",
-                   help="passed to install_kernel6.py: also install U-Boot-NG, the USB recovery bootloader "
-                        "(a Pro 2400: recovery over the network; opt-in)")
+    p.add_argument("--uboot-ng", action=argparse.BooleanOptionalAction, default=None,
+                   help="U-Boot-NG, the USB recovery bootloader (a Pro 2400: recovery over the network): installed "
+                        "by default when the Hub has none or an older one. Online updates with a new Linux system "
+                        "need it. With it, Pair held at power-on starts USB recovery, not the factory reset")
     p.add_argument("--skip-fw-check", action="store_true", help="no Logitech firmware check in the USB root step")
     p.add_argument("--no-backup", action="store_true",
                    help="passed to the root tools: no stock backup of the Hub; they ask first (not with --yes), as it is "

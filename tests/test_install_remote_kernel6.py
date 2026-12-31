@@ -92,6 +92,8 @@ class FakeRemote:
         if m := re.match(r"(?:\S+ )?dd if=(\S+) bs=64 count=1 2>/dev/null \| (?:\S+ )?dd bs=1 skip=32 "
                          r"count=(\d+) 2>/dev/null", cmd):   # a uImage name
             return self.files.get(m.group(1), b"")[32:32 + int(m.group(2))].replace(b"\0", b"").decode(errors="replace")
+        if m := re.match(r"(?:\S+ )?dd if=(\S+) bs=64 count=1 2>/dev/null \| (?:\S+ )?od -An -v -tx1", cmd):
+            return self.files.get(m.group(1), b"")[:64].hex(" ") + "\n"
         if m := re.match(r"(?:\S+ )?dd if=(\S+) bs=(\d+) count=1 2>/dev/null \| (?:\S+ )?md5sum", cmd):
             return f"{md5(self.files.get(m.group(1), b'')[:int(m.group(2))])}  -\n"
         if m := re.fullmatch(r"rm -f ((?:'[^']+'|[^' ]+)(?: (?:'[^']+'|[^' ]+))*); (?:true|sync)", cmd):
@@ -1205,6 +1207,27 @@ class UBootNG(MainRun):
         self.assertEqual(self.r.files["/dev/ubi0_0"], self.IMAGE)
         # layout.sh ubootng runs again: it adds what an older layout lacks ("ngboot"), else nothing
         self.assertTrue(any("layout.sh' ubootng" in c for c in self.r.log))
+
+    def test_a_newer_ubootng_stays(self):
+        """An older release's installer: the remote's U-Boot-NG is of a later commit"""
+        newer = uimage("U-Boot-NG v2026.10 remote", b"n" * 300)
+        newer = newer[:8] + (2 ** 31).to_bytes(4, "big") + newer[12:]
+        files = self.system(ng=True)
+        files["/dev/ubi0_0"] = newer
+        self.run_ng("--uboot-ng", files=files, prepare=lambda r: r.vols.update(linux="/dev/ubi0_7"))
+        self.assertEqual(self.writes(), [])
+        self.assertIn("newer U-Boot-NG", self.out.getvalue())
+
+    def test_a_refusal_has_its_own_exit_status(self):
+        """install_remote.py goes on without U-Boot-NG then: what starts the remote is as it was"""
+        files = self.system()
+        del files["/mnt/data/kernel6/stock.uImage.md5"]
+        with self.assertRaises(irk.UbootNgRefused):
+            self.run_ng("--uboot-ng", files=files)
+        self.tearDown()
+        self.setUp()
+        with self.assertRaises(irk.UbootNgRefused):
+            self.run_ng("--uboot-ng", files=self.system(), prepare=lambda r: setattr(r, "layout_fails", True))
 
     def grown(self, *args: str, ng: bool = False) -> int:
         calls = []

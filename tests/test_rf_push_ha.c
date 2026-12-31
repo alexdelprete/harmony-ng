@@ -29,6 +29,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 
 #include "rf_state.h"
@@ -37,6 +38,7 @@
 #include "rf_config_push.h"
 #include "rf_ha.h"
 #include "rf_api.h"
+#include "workers.h"
 
 #define MAX_FRAMES 4096
 
@@ -59,7 +61,7 @@ static void *radio_worker(void *arg) {
     (void)arg;
     uint8_t buf[64];
     while (!s_stop) {
-        ssize_t n = recv(s_radio_fd, buf, sizeof(buf), 0);
+        ssize_t n = recv(s_radio_fd, buf, sizeof(buf), MSG_PEEK); /* taken below: settle() */
         if (n <= 0) break;
         if (n >= 30 && buf[0] == 0x12) {
             int slot = buf[1] & 0x0F;
@@ -77,8 +79,31 @@ static void *radio_worker(void *arg) {
             }
             if (!s_asleep && slot != s_asleep_slot) rf_signal_ack(buf[2] & 0x0F, 0, NULL);
         }
+        recv(s_radio_fd, buf, sizeof(buf), 0);
     }
     return NULL;
+}
+
+/* An awake remote's ACK is waited for as long as it takes, so a slow machine sends no frame twice.
+ * s_hold_retry: a send without an ACK returns only once the test has made its next change. */
+static volatile int s_hold_retry;
+int __real_rf_send_frame_acked(rf_frame_t *f, int timeout_ms);
+int __wrap_rf_send_frame_acked(rf_frame_t *f, int timeout_ms) {
+    bool sleeps = s_asleep || f->dev_slot == s_asleep_slot;
+    int r = __real_rf_send_frame_acked(f, sleeps ? timeout_ms : 20000);
+    if (r != 0) (void)WAIT_UNTIL(!s_hold_retry, 20000);
+    return r;
+}
+
+/* Waits until no sender thread runs and the remotes have taken every frame: rf_ha.c sends nothing
+ * more on its own from here on, so a frame too many is there now */
+static void settle(void) {
+    int unread = 0;
+    if (!WAIT_UNTIL(__atomic_load_n(&s_workers, __ATOMIC_SEQ_CST) == 0 && /* rf_ha.c's senders */
+                    (g_rf_fd < 0 || (ioctl(s_radio_fd, FIONREAD, &unread) == 0 && unread == 0)), 30000)) {
+        printf("[-] a sender thread still runs after 30 s\n");
+        exit(1);
+    }
 }
 
 /* what rf_ha_value() hands to hub_daemon */
@@ -161,6 +186,7 @@ static void write_file(const char *path, const char *text) {
 }
 
 static void run_push(void) {
+    settle(); /* a sender started before this push has nothing in it */
     memset(s_frame_count, 0, sizeof(s_frame_count));
     s_stop = 0;
     int sv[2];
@@ -168,7 +194,7 @@ static void run_push(void) {
     g_rf_fd = sv[0];
     s_radio_fd = sv[1];
     pthread_t th;
-    pthread_create(&th, NULL, radio_worker, NULL);
+    test_thread(&th, NULL, radio_worker, NULL);
     rf_keymap_invalidate_devices_cache();
     rf_keymap_invalidate_activities_cache();
     rf_keymap_invalidate_map(1);
@@ -233,10 +259,9 @@ static int kind_at(const frame_t *h, int i) {
     return i % 2 ? h->p[3 + i / 2] >> 4 : h->p[3 + i / 2] & 0x0F;
 }
 
-/* Waits up to 2 s for the n-th frame of the type to slot 1 */
+/* Waits for the n-th frame of the type to slot 1 */
 static int wait_frames(uint8_t type, int n) {
-    for (int i = 0; i < 100 && count_type(1, type) < n; i++) usleep(20000);
-    return count_type(1, type) >= n;
+    return WAIT_UNTIL(count_type(1, type) >= n, 10000);
 }
 
 static int post_states(const char *json) {
@@ -601,10 +626,11 @@ static void radio_start(void) {
     s_stop = 0;
     g_rf_fd = s_live_sv[0];
     s_radio_fd = s_live_sv[1];
-    pthread_create(&s_live_thread, NULL, radio_worker, NULL);
+    test_thread(&s_live_thread, NULL, radio_worker, NULL);
 }
 
 static void radio_stop(void) {
+    settle();
     s_stop = 1;
     shutdown(s_live_sv[0], SHUT_RDWR);
     pthread_join(s_live_thread, NULL);
@@ -621,11 +647,84 @@ static const frame_t *last_state(int slot, char id) {
     return found;
 }
 
-/* Waits up to 2 s for one state more than before to slot 1, then a little for one too many */
+/* Slot 1 got one state more than before, and not one too many */
 static int one_more_state(int before) {
-    wait_frames(RF_MSG_HA_STATE, before + 1);
-    usleep(100000);
+    settle();
     return count_type(1, RF_MSG_HA_STATE) == before + 1;
+}
+
+/* A plugin's light: its white and colour on the page, their values in kelvin and degrees, their state */
+static void test_plugin_light(void) {
+    const uint32_t was_caps = g_remote_versions[0].caps;
+    const uint8_t was_caps9 = g_remote_versions[0].caps9;
+    g_remote_versions[0].caps |= RF_CAP_HA_DEVICES | RF_CAP_PLUGIN_CONTROLS;
+    g_remote_versions[0].caps9 |= RF_CAP9_HA_CLIMATE;
+    write_file("/data/harmony/remote_slot1_map.json", "{\"activities\": {}}");
+    write_file("/data/harmony/config/devices.json",
+               "{\"devices\": [{\"id\": \"2\", \"name\": \"Strip\", \"type\": \"plugin:ac\", \"stateSource\": \"plugin\", \"commands\": ["
+               "{\"name\": \"Brightness\"}, {\"name\": \"White\"}, {\"name\": \"Color\"}]}]}");
+#define LIGHT_MANIFEST(range) "{\"id\": \"ac\", \"version\": \"1\", \"device_definition\": {\"default_commands\": [" \
+        "{\"name\": \"Brightness\", \"kind\": \"slider\"}," \
+        "{\"name\": \"White\", \"kind\": \"slider\", \"stateField\": \"color_temp\", \"range\": " range "}," \
+        "{\"name\": \"Color\", \"kind\": \"slider\", \"stateField\": \"hue\"}]}}"
+#define ST_STRIP(fields) "[{\"device\":\"2\",\"source\":\"plugin\",\"available\":true,\"power\":\"on\",\"level\":0.5," fields "}]"
+    write_file(AC_MANIFEST_FILE, LIGHT_MANIFEST("[2000, 6500]"));
+    s_daemon_bridge = 0;
+    s_daemon_states = NO_STATES;
+    push_again();
+    const frame_t *page = page_of(1, 0);
+    CHECK(page && page->p[1] == RF_HA_DEV_PLUGIN && page->p[2] == 3 && kind_at(page, 1) == RF_HA_KIND_SLIDER &&
+          kind_at(page, 2) == RF_HA_KIND_SLIDER &&
+          fields_of(page) == (RF_HA_FIELD_LEVEL | RF_HA_FIELD_COLOR_TEMP << 3 | RF_HA_FIELD_HUE << 6),
+          "plugin light: sliders for the level, the white and the colour");
+    CHECK(count_text(1, RF_HA_TEXT_RANGE) == 0, "plugin light: no range as text, it goes with the state");
+
+    static const struct { int cmd; const char *name; unsigned thousandths; const char *want; } k_values[] = {
+        { 1, "White", 0, "2000" }, { 1, "White", 250, "3125" }, { 1, "White", 1000, "6500" },
+        { 2, "Color", 0, "0" }, { 1, "White", 252, "3134" }, { 2, "Color", 131, "47" },
+        { 2, "Color", 333, "120" }, { 2, "Color", 667, "240" }, { 2, "Color", 1000, "360" },
+    };
+    int arrived = 1;
+    for (size_t i = 0; i < sizeof(k_values) / sizeof(k_values[0]); i++) {
+        if (value_frame("2", k_values[i].cmd, RF_HA_KIND_SLIDER, k_values[i].thousandths, k_values[i].name) == RF_HA_VALUE_SENT &&
+            s_cmds == 1 && strcmp(s_cmd, k_values[i].name) == 0 && strcmp(s_value, k_values[i].want) == 0) continue;
+        printf("    %s %u: \"%s\", not %s\n", k_values[i].name, k_values[i].thousandths, s_value, k_values[i].want);
+        arrived = 0;
+    }
+    CHECK(arrived, "plugin light: a drag arrives in kelvin and in degrees, without the bridge");
+
+    radio_start();
+    rf_ha_reset();
+    rf_ha_start();
+    int n = count_type(1, RF_MSG_HA_STATE);
+    post_states(ST_STRIP("\"color_temp\":0.25,\"hue\":null"));
+    int came = one_more_state(n);
+    const frame_t *st = last_state(1, '2');
+    CHECK(came && st && u16(&st->p[6]) == 500 && u16(&st->p[12]) == 250 && u16(&st->p[14]) == RF_HA_LEVEL_NONE &&
+          u16(&st->p[16]) == 2000 && u16(&st->p[18]) == 6500, "plugin light: in white, with the manifest's range in kelvin");
+    n = count_type(1, RF_MSG_HA_STATE);
+    post_states(ST_STRIP("\"color_temp\":null,\"hue\":0.5"));
+    came = one_more_state(n);
+    st = last_state(1, '2');
+    CHECK(came && st && u16(&st->p[12]) == RF_HA_LEVEL_NONE && u16(&st->p[14]) == 500 && u16(&st->p[16]) == 2000,
+          "plugin light: in colour");
+    /* an update of the plugin: the remote shows the white in the new kelvin */
+    rf_ha_tick(); /* the first look at the files after the start */
+    usleep(200000);
+    n = count_type(1, RF_MSG_HA_STATE);
+    write_file(AC_MANIFEST_FILE, LIGHT_MANIFEST("[2700, 10000]"));
+    rf_ha_tick();
+    came = one_more_state(n);
+    st = last_state(1, '2');
+    CHECK(came && st && u16(&st->p[14]) == 500 && u16(&st->p[16]) == 2700 && u16(&st->p[18]) == 10000,
+          "plugin light: another range in the manifest alone goes out");
+    int low = value_frame("2", 1, RF_HA_KIND_SLIDER, 0, "White") == RF_HA_VALUE_SENT && strcmp(s_value, "2700") == 0;
+    CHECK(low && value_frame("2", 1, RF_HA_KIND_SLIDER, 1000, "White") == RF_HA_VALUE_SENT && strcmp(s_value, "10000") == 0,
+          "plugin light: and a drag counts in it");
+    radio_stop();
+    unlink(AC_MANIFEST_FILE);
+    g_remote_versions[0].caps = was_caps;
+    g_remote_versions[0].caps9 = was_caps9;
 }
 
 #define ST_AC(more) "{\"device\":\"2\",\"source\":\"plugin\",\"available\":true,\"power\":\"unknown\",\"level\":0.393," \
@@ -656,7 +755,7 @@ static void test_plugin_states(void) {
     s_daemon_states = "{\"ok\":true,\"devices\":[" ST_TV "," ST_AC(",\"assumed\":true") "," ST_LAMP "]}";
     rf_ha_start();
     wait_frames(RF_MSG_HA_STATE, 2);
-    usleep(200000);
+    settle();
     const frame_t *ac = last_state(1, '2');
     CHECK(count_type(1, RF_MSG_HA_STATE) == 2 && ac && last_state(1, '3') && !last_state(1, '1'),
           "plugin state: the page's device and the lamp, not a plugin device without a page");
@@ -673,7 +772,7 @@ static void test_plugin_states(void) {
 
     /* another range and other options in the manifest, devices.json as it was */
     rf_ha_tick(); /* the first look at the files after the start */
-    usleep(200000);
+    settle();
     n = count_type(1, RF_MSG_HA_STATE);
     write_file(AC_MANIFEST_FILE, AC_MANIFEST("\"Cool\", \"Auto\", \"Dry\""));
     rf_ha_tick();
@@ -752,7 +851,7 @@ static void test_plugin_states(void) {
     strcat(many, "]");
     CHECK(post_states(many) == 96, "plugin state: all 96 devices the Hub can have a state of are kept");
     free(many);
-    usleep(200000);
+    settle();
 
     /* a remote with pages of plugin devices only: nothing about the bridge */
     rf_ha_reset();
@@ -817,7 +916,7 @@ int main(void) {
     rf_ha_reset();
     rf_ha_set_read_retry_ms(50);
     rf_ha_bridge_set(1);
-    usleep(50000); /* the sender thread: no remote has HomeAssistant devices yet */
+    settle(); /* the sender thread: no remote has HomeAssistant devices yet */
 
     run_push();
 
@@ -878,8 +977,11 @@ int main(void) {
     int chunks = 0;
     for (int i = 0; i < s_frame_count[1]; i++) {
         uint8_t t = s_frames[1][i].type;
-        chunks += t == RF_MSG_ACTIVITY_LIST_CHUNK || t == RF_MSG_DEVICE_LIST_CHUNK || t == RF_MSG_DEVICE_CMD_CHUNK ||
-                  t == RF_MSG_BUTTON_LIST_CHUNK || t == RF_MSG_STEP_LIST_CHUNK || t == RF_MSG_HA_DEVICE || t == RF_MSG_HA_TEXT;
+        chunks += t == RF_MSG_ACTIVITY_LIST_CHUNK || t == RF_MSG_ACT_PAGE || t == RF_MSG_ACT_APP ||
+                  t == RF_MSG_DEVICE_LIST_CHUNK || t == RF_MSG_ACT_DEVICES_CHUNK || t == RF_MSG_BUTTON_ICON ||
+                  t == RF_MSG_NAME_TAIL_CHUNK || t == RF_MSG_DEVICE_CMD_CHUNK || t == RF_MSG_DEVICE_CMD_ICONS ||
+                  t == RF_MSG_BUTTON_LIST_CHUNK || t == RF_MSG_ACT_FLAGS || t == RF_MSG_TOUCH_KEY_BIND ||
+                  t == RF_MSG_CONFIRM_KEY || t == RF_MSG_STEP_LIST_CHUNK || t == RF_MSG_HA_DEVICE || t == RF_MSG_HA_TEXT;
     }
     const frame_t *ce = nth_type(1, RF_MSG_CONFIG_END, 0);
     CHECK(ce && ce->p[0] == 0 && (ce->p[2] | (ce->p[3] << 8)) == chunks, "CONFIG_END clear: the count takes in RF_MSG_HA_DEVICE and RF_MSG_HA_TEXT");
@@ -925,9 +1027,9 @@ int main(void) {
     rf_ha_bridge_set(0);
     CHECK(value_frame("2", 1, RF_HA_KIND_SLIDER, 600, "Brightness") == RF_HA_VALUE_NO_BRIDGE && s_cmds == 0,
           "HA value: the bridge away, nothing sent");
-    usleep(1500000); /* the sender thread tries RF_MSG_HA_BRIDGE 0 to slot 1: no radio, no ACK */
+    settle(); /* the sender thread tries RF_MSG_HA_BRIDGE 0 to slot 1: no radio, no ACK */
     rf_ha_bridge_set(1);
-    usleep(100000);
+    settle();
 
     /* hub_rf restarted after the bridge's last event (no push since): the state is not known.
        A value is refused once, and that refusal reads the state from hub_daemon for the next. */
@@ -936,20 +1038,20 @@ int main(void) {
     s_bridge_reads = 0;
     CHECK(value_frame("2", 1, RF_HA_KIND_SLIDER, 500, "Brightness") == RF_HA_VALUE_NO_BRIDGE && s_cmds == 0,
           "HA value: the bridge's state not known yet: refused");
-    for (int i = 0; i < 100 && rf_ha_bridge_state() < 0; i++) usleep(20000);
+    settle();
     CHECK(rf_ha_bridge_state() == 1 && s_bridge_reads >= 1, "HA value: the refusal read the state from hub_daemon");
-    usleep(1500000); /* the sender tells slot 1 (it has HomeAssistant devices): no radio, no ACK */
+    settle(); /* the sender tells slot 1 (it has HomeAssistant devices): no radio, no ACK */
     CHECK(value_frame("2", 1, RF_HA_KIND_SLIDER, 500, "Brightness") == RF_HA_VALUE_SENT && strcmp(s_value, "0.5") == 0,
           "HA value: then sent");
     /* hub_rf start (rf_main.c) */
     rf_ha_reset();
     s_bridge_reads = 0;
     rf_ha_start();
-    for (int i = 0; i < 100 && rf_ha_bridge_state() < 0; i++) usleep(20000);
+    settle();
     CHECK(rf_ha_bridge_state() == 1 && s_bridge_reads == 1, "start: reads the bridge's state once");
     s_daemon_bridge = -1;
     rf_ha_bridge_set(1);
-    usleep(100000);
+    settle();
 
     /* an entry of the device's screen_buttons on slot 1 */
     write_file("/data/harmony/remote_slot1_map.json",
@@ -1156,7 +1258,7 @@ int main(void) {
     g_remote_versions[1].caps = 0;
     rf_state_load_version_file(2);
     CHECK(g_remote_versions[1].caps == (base | RF_CAP_HA_DEVICES), "RF_CAP_HA_DEVICES survives a Hub RF restart");
-    usleep(100000);
+    settle();
 
     /* GET /api/rf/status: a sync pending for HomeAssistant devices only (config_store.c
      * notify_rf_push_config_ha(), "ha_only") shows only while a remote takes them */
@@ -1195,14 +1297,15 @@ int main(void) {
         g_rf_fd = sv[0];
         s_radio_fd = sv[1];
         pthread_t th;
-        pthread_create(&th, NULL, radio_worker, NULL);
+        test_thread(&th, NULL, radio_worker, NULL);
 
         /* hub_daemon does not answer yet: no frame at all, then all of them after the next read */
         rf_ha_reset();
         s_daemon_bridge = 1;
         s_daemon_states = NULL;
         rf_ha_start();
-        usleep(200000);
+        settle();
+        usleep(60000); /* rf_ha_set_read_retry_ms(50): the next tick reads again */
         CHECK(s_frame_count[1] == 0, "HA state: nothing goes before everything is read");
         s_daemon_states = "{\"ok\":true,\"devices\":["
             "{\"device\":\"2\",\"source\":\"ha\",\"available\":true,\"power\":\"on\",\"level\":0.071,\"volume\":0.25,"
@@ -1226,7 +1329,7 @@ int main(void) {
         CHECK(post_states("[" ST2("0.5", "HDMI 1") ",{\"device\":\"3\",\"available\":true,\"power\":\"off\"}]") == 1,
               "HA state: a post with one change counts one");
         wait_frames(RF_MSG_HA_STATE, 3);
-        usleep(100000);
+        settle();
         const frame_t *c = nth_type(1, RF_MSG_HA_STATE, 2);
         CHECK(count_type(1, RF_MSG_HA_STATE) == 3 && c && c->p[0] == '2' && u16(&c->p[6]) == 500 && c->p[11] == 0,
               "HA state: only the changed device goes again");
@@ -1241,17 +1344,18 @@ int main(void) {
               "HA state: after a push, the state of the device it carried only");
         CHECK(post_states("[" ST2("0.5", "HDMI 1") ",{\"device\":\"3\",\"available\":true,\"power\":\"on\"}]") == 1,
               "HA state: a device the remote has not got changes");
-        usleep(300000);
+        settle();
         CHECK(count_type(1, RF_MSG_HA_STATE) == 6, "HA state: ... and is not sent to it");
 
         /* no ACK for the first try, a newer state meanwhile: the next try carries that one */
-        s_asleep = 1;
+        settle();
+        s_asleep = s_hold_retry = 1;
         post_states("[" ST2("0.6", "HDMI 1") "]");
         wait_frames(RF_MSG_HA_STATE, 7);
         post_states("[" ST2("0.7", "HDMI 1") "]");
-        s_asleep = 0;
+        s_asleep = s_hold_retry = 0;
         wait_frames(RF_MSG_HA_STATE, 8);
-        usleep(400000);
+        settle();
         const frame_t *o = nth_type(1, RF_MSG_HA_STATE, 6), *n = nth_type(1, RF_MSG_HA_STATE, 7);
         CHECK(count_type(1, RF_MSG_HA_STATE) == 8 && o && n && u16(&o->p[6]) == 600 && u16(&n->p[6]) == 700 && o->seq != n->seq,
               "HA state: a newer state replaces the one not ACKed, under a new sequence number");
@@ -1260,7 +1364,7 @@ int main(void) {
         s_asleep = 1;
         post_states("[" ST2("0.8", "HDMI 1") "]");
         wait_frames(RF_MSG_HA_STATE, 11);
-        usleep(500000);
+        settle();
         CHECK(count_type(1, RF_MSG_HA_STATE) == 11, "HA state: three tries, then no more");
         s_asleep = 0;
         rf_ha_heard(1);
@@ -1268,7 +1372,7 @@ int main(void) {
         const frame_t *m = nth_type(1, RF_MSG_HA_STATE, 11);
         CHECK(m && u16(&m->p[6]) == 800, "HA state: the remote is heard: it gets the state it missed");
         rf_ha_heard(1);
-        usleep(200000);
+        settle();
         CHECK(count_type(1, RF_MSG_HA_STATE) == 12, "HA state: ... once");
 
         /* a remote update runs: held back, then sent */
@@ -1276,7 +1380,7 @@ int main(void) {
         g_rf_ota.status_code = 3;
         post_states("[" ST2("0.9", "HDMI 1") "]");
         rf_ha_tick();
-        usleep(200000);
+        settle();
         CHECK(count_type(1, RF_MSG_HA_STATE) == 12, "HA state: nothing during a remote update");
         g_rf_ota.status_code = was;
         rf_ha_tick();
@@ -1290,10 +1394,10 @@ int main(void) {
                 s_blob_transfer = 1;
                 post_states("[" ST2("0.8", "HDMI 1") "]");
                 rf_ha_bridge_set(0);
-                usleep(100000);
+                settle();
                 rf_ha_bridge_set(1);
                 rf_ha_tick();
-                usleep(200000);
+                settle();
                 CHECK(count_type(1, RF_MSG_HA_STATE) == had && count_type(1, RF_MSG_HA_BRIDGE) == before,
                       "HA state: nothing during a blob transfer (the IR tables)");
                 s_plugin_transfer = 1; /* the next one starts at once */
@@ -1302,10 +1406,10 @@ int main(void) {
             post_states("[" ST2("0.7", "HDMI 1") "]");
             post_states(push ? "[" ST2("0.65", "HDMI 1") "]" : "[" ST2("0.6", "HDMI 1") "]");
             rf_ha_bridge_set(0);
-            usleep(100000);
+            settle();
             rf_ha_bridge_set(1);
             rf_ha_tick();
-            usleep(200000);
+            settle();
             CHECK(count_type(1, RF_MSG_HA_STATE) == had && count_type(1, RF_MSG_HA_BRIDGE) == before,
                   push ? "HA state: nothing during a config push" : "HA state: nothing during a remote plugin's transfer");
             g_config_push_running = false;
@@ -1313,7 +1417,7 @@ int main(void) {
             rf_ha_tick();
             CHECK(wait_frames(RF_MSG_HA_STATE, had + 1) && u16(&nth_type(1, RF_MSG_HA_STATE, had)->p[6]) == (push ? 650 : 600),
                   "HA state: ... then the latest");
-            usleep(100000);
+            settle();
         }
 
         /* remote_ui starts again before the ACK of a state is taken: that ACK says nothing about it */
@@ -1321,14 +1425,14 @@ int main(void) {
         post_states("[" ST2("0.55", "HDMI 1") "]");
         CHECK(wait_frames(RF_MSG_HA_STATE, 17) && u16(&nth_type(1, RF_MSG_HA_STATE, 16)->p[6]) == 550,
               "HA state: the remote started again before the ACK: the state goes again");
-        usleep(100000);
+        settle();
 
         /* the remote reports another config version: a push follows, nothing goes before its end */
         int bridges = count_type(1, RF_MSG_HA_BRIDGE);
         rf_ha_slot_started(1, 0);
         post_states("[" ST2("0.1", "HDMI 1") "]");
         rf_ha_tick();
-        usleep(200000);
+        settle();
         CHECK(count_type(1, RF_MSG_HA_STATE) == 17 && count_type(1, RF_MSG_HA_BRIDGE) == bridges,
               "HA state: another config version: nothing until the push");
         rf_ha_after_push(1, NULL, 0);
@@ -1352,24 +1456,25 @@ int main(void) {
               "HA value: ... and a value for the device is refused");
 
         /* a change whose ACK is lost, then back to what the remote ACKed before: it goes again */
-        s_asleep = 1;
+        settle();
+        s_asleep = s_hold_retry = 1;
         post_states("[" ST2("0.2", "HDMI 1") "]");
         wait_frames(RF_MSG_HA_STATE, 20);
         post_states("[" ST2("0.1", "HDMI 1") "]");
-        s_asleep = 0;
+        s_asleep = s_hold_retry = 0;
         wait_frames(RF_MSG_HA_STATE, 21);
-        usleep(400000);
+        settle();
         g = nth_type(1, RF_MSG_HA_STATE, 20);
         CHECK(count_type(1, RF_MSG_HA_STATE) == 21 && g && u16(&g->p[6]) == 100,
               "HA state: back to the last ACKed state after a lost ACK: sent, the remote may show the other");
         bridges = count_type(1, RF_MSG_HA_BRIDGE);
-        s_asleep = 1;
+        s_asleep = s_hold_retry = 1;
         rf_ha_bridge_set(0);
         wait_frames(RF_MSG_HA_BRIDGE, bridges + 1);
         rf_ha_bridge_set(1);
-        s_asleep = 0;
+        s_asleep = s_hold_retry = 0;
         wait_frames(RF_MSG_HA_BRIDGE, bridges + 2);
-        usleep(400000);
+        settle();
         const frame_t *br = nth_type(1, RF_MSG_HA_BRIDGE, count_type(1, RF_MSG_HA_BRIDGE) - 1);
         CHECK(count_type(1, RF_MSG_HA_BRIDGE) >= bridges + 2 && br && br->p[0] == 1, "HA bridge: ... the same for the bridge");
 
@@ -1377,7 +1482,7 @@ int main(void) {
         int states = count_type(1, RF_MSG_HA_STATE);
         bridges = count_type(1, RF_MSG_HA_BRIDGE);
         rf_ha_states_lost(1);
-        usleep(200000);
+        settle();
         CHECK(count_type(1, RF_MSG_HA_STATE) == states, "HA state: a failed push: nothing at once");
         rf_ha_heard(1);
         CHECK(wait_frames(RF_MSG_HA_STATE, states + 1) && count_type(1, RF_MSG_HA_BRIDGE) == bridges + 1,
@@ -1385,12 +1490,12 @@ int main(void) {
         rf_frame_t unit = { .dev_slot = 1, .msg_type = RF_MSG_UNIT_ID };
         g_remote_versions[0].last_report_ms = get_monotonic_ms();
         handle_rf_frame(&unit);
-        usleep(300000);
+        settle();
         CHECK(count_type(1, RF_MSG_HA_STATE) == states + 1, "HA state: a unit id after its version report: nothing more");
         g_remote_versions[0].last_report_ms = get_monotonic_ms() - 60000;
         handle_rf_frame(&unit);
         CHECK(wait_frames(RF_MSG_HA_STATE, states + 2), "HA state: a unit id whose version report was lost: the states again");
-        usleep(100000);
+        settle();
 
         /* a custom image for the lights: sent until it arrives, also after a restart of hub_rf */
         mkdir("/data/harmony/custom_icons", 0755);
@@ -1399,16 +1504,14 @@ int main(void) {
         s_icon_result = -1;
         s_icon_syncs = 0;
         rf_ha_icons_changed();
-        for (int i = 0; i < 100 && !s_icon_syncs; i++) usleep(20000);
-        usleep(200000);
+        settle();
         CHECK(s_icon_syncs == 1, "HA icons: a custom image goes to the remote");
         s_icon_result = 0;
         s_icon_syncs = 0;
         rf_ha_start();
-        for (int i = 0; i < 100 && !s_icon_syncs; i++) usleep(20000);
-        usleep(200000);
+        settle();
         rf_ha_heard(1);
-        usleep(200000);
+        settle();
         CHECK(s_icon_syncs == 1, "HA icons: hub_rf starts: the image goes again, once it arrived no more");
 
         /* chosen while the remote sleeps: rounds it cannot answer do not count, other changes start
@@ -1417,19 +1520,17 @@ int main(void) {
         s_asleep = 1;
         s_icon_syncs = 0;
         rf_ha_icons_changed();
-        for (int i = 0; i < 100 && !s_icon_syncs; i++) usleep(20000);
-        usleep(1200000);
+        settle();
         for (int i = 0; i < 4; i++) {
             post_states(i % 2 ? "[" ST2("0.3", "HDMI 1") "]" : "[" ST2("0.4", "HDMI 1") "]");
             rf_ha_tick();
-            usleep(400000);
+            settle();
         }
         CHECK(s_icon_syncs == 1, "HA icons: no image for a remote that sleeps, whatever else changes");
         s_icon_result = 0;
         s_asleep = 0;
         rf_ha_heard(1);
-        for (int i = 0; i < 100 && s_icon_syncs < 2; i++) usleep(20000);
-        usleep(300000);
+        settle();
         const frame_t *lv = nth_type(1, RF_MSG_HA_STATE, count_type(1, RF_MSG_HA_STATE) - 1);
         CHECK(s_icon_syncs == 2 && lv && u16(&lv->p[6]) == 300, "HA icons: ... then the image and the latest state");
 
@@ -1438,15 +1539,15 @@ int main(void) {
         s_asleep = 1;
         s_icon_syncs = 0;
         rf_ha_icons_changed();
-        for (int i = 0; i < 100 && !s_icon_syncs; i++) usleep(20000);
-        usleep(1500000);
+        settle();
         s_icon_result = 0;
         s_asleep = 0;
         post_states("[" ST2("0.6", "HDMI 1") "]");
-        for (int i = 0; i < 100 && s_icon_syncs < 2; i++) {
-            usleep(20000);
+        for (int i = 0; i < 3 && s_icon_syncs < 2; i++) {
+            settle();
             rf_ha_tick();
         }
+        settle();
         lv = nth_type(1, RF_MSG_HA_STATE, count_type(1, RF_MSG_HA_STATE) - 1);
         CHECK(s_icon_syncs == 2 && lv && u16(&lv->p[6]) == 600, "HA icons: a state it answers brings the image too");
 
@@ -1459,18 +1560,18 @@ int main(void) {
         s_asleep_slot = 1;
         int one = count_type(1, RF_MSG_HA_STATE), two = count_type(2, RF_MSG_HA_STATE);
         post_states("[" ST2("0.2", "HDMI 1") "]");
-        usleep(1500000);
+        settle();
         CHECK(two >= 1 && count_type(1, RF_MSG_HA_STATE) == one + 3 && count_type(2, RF_MSG_HA_STATE) == two + 1,
               "HA state: two remotes, one falls asleep: three tries to it, the other gets the state");
         post_states("[" ST2("0.4", "HDMI 1") "]");
-        usleep(700000);
+        settle();
         const frame_t *s1 = nth_type(1, RF_MSG_HA_STATE, one + 3), *s2 = nth_type(2, RF_MSG_HA_STATE, two + 1);
         CHECK(count_type(1, RF_MSG_HA_STATE) == one + 4 && count_type(2, RF_MSG_HA_STATE) == two + 2 && s1 && s2 &&
               s2->at < s1->at, "HA state: ... then the awake one first and one try to the sleeper");
         s_asleep_slot = 0;
         rf_ha_heard(1);
         wait_frames(RF_MSG_HA_STATE, one + 5);
-        usleep(100000);
+        settle();
         s1 = nth_type(1, RF_MSG_HA_STATE, one + 4);
         CHECK(count_type(1, RF_MSG_HA_STATE) == one + 5 && s1 && u16(&s1->p[6]) == 400,
               "HA state: ... which gets the latest once it is heard");
@@ -1484,23 +1585,22 @@ int main(void) {
         bridges = count_type(1, RF_MSG_HA_BRIDGE);
         was = g_rf_ota.status_code;
         rf_ha_icons_changed();
-        for (int i = 0; i < 100 && !s_icon_syncs; i++) usleep(20000);
-        usleep(200000);
+        settle();
         rf_ha_tick();
-        usleep(200000);
+        settle();
         CHECK(s_icon_syncs == 1 && count_type(1, RF_MSG_HA_BRIDGE) == bridges,
               "HA icons: a remote update begins during an image: nothing after that one");
         g_rf_ota.status_code = was;
         rf_ha_tick();
         CHECK(wait_frames(RF_MSG_HA_BRIDGE, bridges + 1) && s_icon_syncs == 3, "HA icons: ... both once it ended");
-        usleep(100000);
+        settle();
 
         /* another choice while the file of the first is read: the later one counts */
         bridges = count_type(1, RF_MSG_HA_BRIDGE);
         s_choose_again = 1;
         rf_ha_icons_changed();
         wait_frames(RF_MSG_HA_BRIDGE, bridges + 1);
-        usleep(200000);
+        settle();
         br = nth_type(1, RF_MSG_HA_BRIDGE, count_type(1, RF_MSG_HA_BRIDGE) - 1);
         int any_icon = 0;
         for (int i = 1; br && i < 25; i++) any_icon |= br->p[i];
@@ -1516,11 +1616,11 @@ int main(void) {
             "{\"device\":\"2\",\"source\":\"ha\",\"available\":true,\"power\":\"on\",\"level\":0.1},"
             "{\"device\":\"3\",\"source\":\"ha\",\"available\":true,\"power\":\"off\"}]}";
         int before = count_type(1, RF_MSG_HA_STATE);
-        for (int i = 0; i < 100 && count_type(1, RF_MSG_HA_STATE) < before + 2; i++) {
+        for (int i = 0; i < 1000 && count_type(1, RF_MSG_HA_STATE) < before + 2; i++) {
             rf_ha_tick();
             usleep(20000);
         }
-        usleep(100000);
+        settle();
         const frame_t *nw = nth_type(1, RF_MSG_HA_STATE, before);
         CHECK(count_type(1, RF_MSG_HA_STATE) == before + 2 && nw && nw->p[0] == '2' && u16(&nw->p[6]) == 900,
               "HA state: one posted before the list was read stays");
@@ -1558,7 +1658,7 @@ int main(void) {
 #define ST_COLOUR(fields) "[{\"device\":\"2\",\"available\":true,\"power\":\"on\"," fields "}]"
             write_file("/data/harmony/config/devices.json", COLOUR_LIGHT(", \"range\": [2000, 6535]"));
             rf_ha_tick();
-            usleep(100000); /* the sender may still have one of the 64 on its way: it is not to be counted below */
+            settle(); /* the sender may still have one of the 64 on its way: it is not to be counted below */
             int at0 = count_type(1, RF_MSG_HA_STATE);
             post_states(ST_COLOUR("\"color_temp\":0.25,\"hue\":null"));
             wait_frames(RF_MSG_HA_STATE, at0 + 1);
@@ -1570,29 +1670,30 @@ int main(void) {
             w = nth_type(1, RF_MSG_HA_STATE, at0 + 1);
             CHECK(w && u16(&w->p[12]) == RF_HA_LEVEL_NONE && u16(&w->p[14]) == 500 && u16(&w->p[16]) == 2000,
                   "HA state: ... in colour, the range as well");
-            usleep(100000);
+            settle();
             write_file("/data/harmony/config/devices.json", COLOUR_LIGHT(", \"range\": [2700, 10000]"));
             rf_ha_tick();
             wait_frames(RF_MSG_HA_STATE, at0 + 3);
             w = nth_type(1, RF_MSG_HA_STATE, at0 + 2);
             CHECK(w && u16(&w->p[14]) == 500 && u16(&w->p[16]) == 2700 && u16(&w->p[18]) == 10000,
                   "HA state: another range alone goes out too");
-            usleep(100000);
+            settle();
             write_file("/data/harmony/config/devices.json", COLOUR_LIGHT(""));
             rf_ha_tick();
             wait_frames(RF_MSG_HA_STATE, at0 + 4);
             w = nth_type(1, RF_MSG_HA_STATE, at0 + 3);
             CHECK(w && u16(&w->p[16]) == 0 && u16(&w->p[18]) == 0, "HA state: a white without a range: 0");
-            usleep(100000);
+            settle();
             write_file("/data/harmony/config/devices.json", COLOUR_LIGHT("") " ");
             rf_ha_tick();
-            usleep(300000);
+            settle();
             CHECK(count_type(1, RF_MSG_HA_STATE) == at0 + 4, "HA state: the device list saved with nothing new for it: no frame");
             write_file("/data/harmony/config/devices.json", devs);
         }
         post_states("[" ST2("0.9", "HDMI 1") "]");
         CHECK(post_states("[{\"device\":\"2\",\"removed\":true}]") == 1 && post_states("[{\"device\":\"2\",\"removed\":true}]") == 0,
               "HA state: a removed device leaves the table");
+        settle();
         s_stop = 1;
         shutdown(sv[0], SHUT_RDWR);
         pthread_join(th, NULL);
@@ -1615,7 +1716,7 @@ int main(void) {
         write_file("/data/harmony/config/ha_icons.json", "{\"ha_light\": \"mylamp\"}");
         g_paired_remotes[1].active = false;
         rf_ha_icons_changed();
-        usleep(300000);
+        settle();
         s_icon_result = 0;
         s_icon_syncs = 0;
         run_push();
@@ -1670,46 +1771,46 @@ int main(void) {
         g_rf_fd = sv[0];
         s_radio_fd = sv[1];
         pthread_t th;
-        pthread_create(&th, NULL, radio_worker, NULL);
+        test_thread(&th, NULL, radio_worker, NULL);
 #define ST_CLIMATE(power, fields) "[{\"device\":\"2\",\"available\":true,\"power\":\"" power "\"," fields "}]"
         rf_ha_slot_started(1, 1);
         CHECK(wait_frames(RF_MSG_HA_BRIDGE, 1) && u16(&nth_type(1, RF_MSG_HA_BRIDGE, 0)->p[17]) == 467,
               "RF_MSG_HA_BRIDGE: the icon chosen for the thermostats, the last one");
-        usleep(100000);
+        settle();
         int at0 = count_type(1, RF_MSG_HA_STATE);
         post_states(ST_CLIMATE("on", "\"level\":0.441,\"mode\":\"Heat\",\"fan_mode\":\"High\",\"temperature\":21.34"));
         wait_frames(RF_MSG_HA_STATE, at0 + 1);
         const frame_t *w = nth_type(1, RF_MSG_HA_STATE, at0);
         CHECK(w && w->p[5] == 1 && u16(&w->p[6]) == 441 && w->p[11] == RF_HA_INPUT_NONE && w->p[20] == 1 && w->p[21] == 2 &&
               u16(&w->p[22]) == 213 && w->p[24] == 0, "HA state: a thermostat's target, mode, fan speed and room");
-        usleep(100000);
+        settle();
         post_states(ST_CLIMATE("off", "\"level\":0.441,\"mode\":\"Off\",\"fan_mode\":\"Turbo\",\"temperature\":-0.5"));
         wait_frames(RF_MSG_HA_STATE, at0 + 2);
         w = nth_type(1, RF_MSG_HA_STATE, at0 + 1);
         CHECK(w && w->p[5] == 0 && u16(&w->p[6]) == 441 && w->p[20] == 0 && w->p[21] == RF_HA_INPUT_NONE &&
               (int16_t)u16(&w->p[22]) == -5, "HA state: ... off keeps the target; a fan speed not among its options is none; below zero");
-        usleep(100000);
+        settle();
         post_states(ST_CLIMATE("off", "\"level\":null,\"mode\":\"Off\",\"fan_mode\":null,\"temperature\":null"));
         wait_frames(RF_MSG_HA_STATE, at0 + 3);
         w = nth_type(1, RF_MSG_HA_STATE, at0 + 2);
         CHECK(w && u16(&w->p[6]) == RF_HA_LEVEL_NONE && w->p[20] == 0 && w->p[21] == RF_HA_INPUT_NONE && u16(&w->p[22]) == RF_HA_TEMP_NONE,
               "HA state: ... nothing known but the mode");
-        usleep(100000);
+        settle();
         post_states(ST_CLIMATE("on", "\"level\":0.5,\"mode\":\"Heat\",\"fan_mode\":\"Low\",\"temperature\":21"));
         wait_frames(RF_MSG_HA_STATE, at0 + 4);
-        usleep(100000);
+        settle();
         /* the room alone */
         post_states(ST_CLIMATE("on", "\"level\":0.5,\"mode\":\"Heat\",\"fan_mode\":\"Low\",\"temperature\":21.5"));
         CHECK(wait_frames(RF_MSG_HA_STATE, at0 + 5) && u16(&nth_type(1, RF_MSG_HA_STATE, at0 + 4)->p[22]) == 215,
               "HA state: ... only the room's temperature is new: sent");
-        usleep(100000);
+        settle();
         post_states(ST_CLIMATE("on", "\"level\":0.5,\"mode\":\"Heat\",\"fan_mode\":\"Low\",\"temperature\":7000"));
         CHECK(wait_frames(RF_MSG_HA_STATE, at0 + 6) && u16(&nth_type(1, RF_MSG_HA_STATE, at0 + 5)->p[22]) == RF_HA_TEMP_NONE,
               "HA state: ... a room's temperature that does not fit the frame is none");
-        usleep(100000);
+        settle();
         post_states(ST_CLIMATE("on", "\"level\":0.5,\"mode\":\"Heat\",\"fan_mode\":\"Low\",\"temperature\":21"));
         wait_frames(RF_MSG_HA_STATE, at0 + 7);
-        usleep(100000);
+        settle();
         /* other limits: 0.5 is another temperature than the remote would show */
         write_file("/data/harmony/config/devices.json", THERMOSTAT("[5, 30]", "0.5"));
         rf_keymap_invalidate_devices_cache();
@@ -1720,6 +1821,7 @@ int main(void) {
               u16(&w->p[22]) == 210, "HA state: another range since the push: no target, no mode, until the next one");
         CHECK(value_frame("2", 0, RF_HA_KIND_SLIDER, 441, "Temperature") == RF_HA_VALUE_NO_COMMAND && s_cmds == 0,
               "thermostat: ... and a target from the old range is refused");
+        settle();
         s_stop = 1;
         shutdown(sv[0], SHUT_RDWR);
         pthread_join(th, NULL);
@@ -1749,6 +1851,7 @@ int main(void) {
 
     test_plugin_pages();
     test_plugin_states();
+    test_plugin_light();
     test_plugin_budget();
 
     if (s_fail)

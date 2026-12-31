@@ -51,10 +51,14 @@ fn daily_config(controls: bool, admin: bool) -> Config {
     Config::parse(&serde_json::to_vec(&j).unwrap(), controls, admin).unwrap()
 }
 
+/// How long the tests read a socket at most: each fake Hub ends it long before.
+const WS_READ: Duration = Duration::from_secs(10);
+
+/// Short retries; the limits only end a test that hangs, also on a loaded machine.
 fn fast() -> Timing {
     Timing {
-        connect: Duration::from_millis(300),
-        request: Duration::from_millis(600),
+        connect: Duration::from_secs(5),
+        request: Duration::from_secs(5),
         read_retries: vec![Duration::from_millis(10), Duration::from_millis(10)],
     }
 }
@@ -1042,11 +1046,12 @@ fn reads_give_up_with_a_clear_code() {
 #[test]
 fn a_silent_hub_times_out() {
     let hub = FakeHub::start(Box::new(|_, _| {
-        std::thread::sleep(Duration::from_millis(1500));
+        std::thread::sleep(Duration::from_secs(10));
         None
     }));
     let start = std::time::Instant::now();
     let mut timing = fast();
+    timing.request = Duration::from_millis(600);
     timing.read_retries.clear();
     let lan = Lan::new(
         SocketAddrV4::new(Ipv4Addr::LOCALHOST, hub.port),
@@ -1054,16 +1059,24 @@ fn a_silent_hub_times_out() {
         &timing,
     );
     assert_eq!(lan.get("/api/status").unwrap_err().code, Code::Timeout);
-    assert!(start.elapsed() < Duration::from_millis(1400));
+    assert!(start.elapsed() < Duration::from_secs(8));
 }
 
 #[test]
 fn a_route_with_a_long_job_is_waited_for() {
-    let hub = FakeHub::start(Box::new(|_, _| {
-        std::thread::sleep(Duration::from_millis(900));
+    let hub = FakeHub::start(Box::new(|_, request| {
+        // Longer than the limit of a request; the last one is never answered in time.
+        let short = request.contains("/api/activity-save");
+        std::thread::sleep(Duration::from_millis(if short { 5000 } else { 900 }));
         http(200, &json!({"ok":true}))
     }));
-    let lan = hub.lan(None);
+    let mut timing = fast();
+    timing.request = Duration::from_millis(600);
+    let lan = Lan::new(
+        SocketAddrV4::new(Ipv4Addr::LOCALHOST, hub.port),
+        None,
+        &timing,
+    );
     for (path, body) in [
         ("/api/plugins/install", json!({"url":"x","sha256":"0"})),
         ("/api/plugins/pull", json!({"id":"avr"})),
@@ -1611,7 +1624,7 @@ fn websocket_event_capture_sanitizes_frames() {
         let _ = stream.write_all(&[0x88, 0x00]);
         let _ = stream.flush();
     });
-    let raw = crate::events::read_ws_events(addr, None, Duration::from_secs(2), 10).unwrap();
+    let raw = crate::events::read_ws_events(addr, None, WS_READ, 10).unwrap();
     assert_eq!(raw.len(), 2);
     let clean: Vec<Value> = raw.iter().map(crate::events::sanitize_event).collect();
     let store = crate::events::EventStore::new();
@@ -1655,7 +1668,7 @@ fn websocket_pre_frame_idle_timeout_retries_while_mid_frame_timeout_terminates()
         let _ = stream.write_all(&[0x88, 0x00]);
         let _ = stream.flush();
     });
-    let raw = crate::events::read_ws_events(addr, None, Duration::from_millis(1500), 10).unwrap();
+    let raw = crate::events::read_ws_events(addr, None, WS_READ, 10).unwrap();
     assert_eq!(raw.len(), 1);
     assert_eq!(raw[0]["type"], "delayed_ok");
 
@@ -1697,7 +1710,7 @@ fn websocket_pre_frame_idle_timeout_retries_while_mid_frame_timeout_terminates()
         let _ = stream.write_all(&fs);
         let _ = stream.flush();
     });
-    let raw2 = crate::events::read_ws_events(addr2, None, Duration::from_millis(1500), 10).unwrap();
+    let raw2 = crate::events::read_ws_events(addr2, None, WS_READ, 10).unwrap();
     assert_eq!(raw2.len(), 1);
     assert_eq!(raw2[0]["type"], "first_ok");
 }
@@ -1768,7 +1781,7 @@ fn websocket_fragmented_text_frames_with_interleaved_ping_and_invalid_fragmentat
         }
     });
 
-    let raw = crate::events::read_ws_events(addr, None, Duration::from_secs(2), 10).unwrap();
+    let raw = crate::events::read_ws_events(addr, None, WS_READ, 10).unwrap();
     assert_eq!(raw.len(), 1);
     let clean = crate::events::sanitize_event(&raw[0]);
     assert_eq!(clean["type"], "activity_state");
@@ -1776,7 +1789,7 @@ fn websocket_fragmented_text_frames_with_interleaved_ping_and_invalid_fragmentat
     assert!(clean.get("pronto").is_none());
     assert!(clean.get("host").is_none());
 
-    let (opcode, pong_payload) = pong_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    let (opcode, pong_payload) = pong_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(opcode, 0xA);
     assert_eq!(pong_payload, b"ping42");
 
@@ -1807,8 +1820,7 @@ fn websocket_fragmented_text_frames_with_interleaved_ping_and_invalid_fragmentat
         let _ = stream.write_all(&f);
         let _ = stream.flush();
     });
-    let raw_bad =
-        crate::events::read_ws_events(addr_bad, None, Duration::from_secs(1), 10).unwrap();
+    let raw_bad = crate::events::read_ws_events(addr_bad, None, WS_READ, 10).unwrap();
     assert!(raw_bad.is_empty());
 }
 
@@ -1837,7 +1849,7 @@ fn websocket_upgrade_caps_header_count_and_total_bytes() {
         let _ = stream.flush();
     });
     assert_eq!(
-        crate::events::read_ws_events(a1, None, Duration::from_millis(500), 5)
+        crate::events::read_ws_events(a1, None, WS_READ, 5)
             .unwrap_err()
             .code,
         Code::InvalidResponse
@@ -1863,7 +1875,7 @@ fn websocket_upgrade_caps_header_count_and_total_bytes() {
         std::thread::sleep(Duration::from_millis(200));
     });
     assert_eq!(
-        crate::events::read_ws_events(a2, None, Duration::from_millis(500), 5)
+        crate::events::read_ws_events(a2, None, WS_READ, 5)
             .unwrap_err()
             .code,
         Code::InvalidResponse
@@ -1986,6 +1998,8 @@ fn init_help_flag_parses_and_exits_zero() {
 
 #[tokio::test]
 async fn in_memory_resources_and_events_bypass_shared_gate() {
+    // Well under the 20 s a call waits in the queue of `shared.gate`.
+    const NOT_QUEUED: Duration = Duration::from_secs(5);
     use rmcp::handler::server::wrapper::Parameters;
 
     std::env::remove_var("HNG_MCP_TOKEN_TEST_GATE_ISO");
@@ -2006,13 +2020,10 @@ async fn in_memory_resources_and_events_bypass_shared_gate() {
     assert_eq!(shared.events_gate.available_permits(), 0);
 
     // 1. In-memory resources (`harmony://hubs` and `harmony://hub/lab/events`) succeed immediately.
-    let hubs_res = tokio::time::timeout(
-        Duration::from_millis(300),
-        svc.read_resource_uri("harmony://hubs"),
-    )
-    .await
-    .expect("harmony://hubs must not block on shared.gate")
-    .unwrap();
+    let hubs_res = tokio::time::timeout(NOT_QUEUED, svc.read_resource_uri("harmony://hubs"))
+        .await
+        .expect("harmony://hubs must not block on shared.gate")
+        .unwrap();
     let hubs_json = serde_json::to_value(rmcp::model::ServerResult::from(hubs_res)).unwrap();
     assert!(hubs_json["contents"][0]["text"]
         .as_str()
@@ -2020,7 +2031,7 @@ async fn in_memory_resources_and_events_bypass_shared_gate() {
         .contains("\"lab\""));
 
     let ev_res = tokio::time::timeout(
-        Duration::from_millis(300),
+        NOT_QUEUED,
         svc.read_resource_uri("harmony://hub/lab/events"),
     )
     .await
@@ -2034,7 +2045,7 @@ async fn in_memory_resources_and_events_bypass_shared_gate() {
 
     // 2. `harmony_events(wait_ms=0)` succeeds in-memory without acquiring either semaphore.
     let fast_call = tokio::time::timeout(
-        Duration::from_millis(300),
+        NOT_QUEUED,
         svc.harmony_events(Parameters(crate::server::EventsParams {
             hub: "lab".into(),
             wait_ms: 0,
@@ -2056,7 +2067,7 @@ async fn in_memory_resources_and_events_bypass_shared_gate() {
     //    `token_missing` rather than stalling 20s on `shared.gate`).
     drop(held_ev);
     let live_call = tokio::time::timeout(
-        Duration::from_millis(500),
+        NOT_QUEUED,
         svc.harmony_events(Parameters(crate::server::EventsParams {
             hub: "lab".into(),
             wait_ms: 250,

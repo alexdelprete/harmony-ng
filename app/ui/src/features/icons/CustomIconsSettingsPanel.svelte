@@ -56,6 +56,7 @@
 
   let loading = $state(true);
   let error = $state('');
+  let errorAction = $state<'load' | 'catalog'>('load');
   let notice = $state('');
   let pickerOpen = $state(false);
   let pendingDelete = $state<CustomIconEntry | null>(null);
@@ -92,6 +93,7 @@
   async function loadAll(): Promise<void> {
     loading = true;
     error = '';
+    errorAction = 'load';
     try {
       const [iconsRes, activeLimits, usbRes, cache, settings] = await Promise.all([
         listCustomIcons(appHubHttp),
@@ -120,6 +122,7 @@
     savingLimits = true;
     notice = '';
     error = '';
+    errorAction = 'load';
     try {
       const next: CustomIconLimits = {
         max_icon_bytes:
@@ -159,6 +162,7 @@
   async function handlePush(icon: CustomIconEntry): Promise<void> {
     notice = '';
     error = '';
+    errorAction = 'load';
     try {
       const id = icon.id || icon.filename.replace(/\.[^/.]+$/, '').replace(/^custom_/, '');
       await pushIconToRemotes(appHubHttp, id, icon.type || 'activity', 0);
@@ -174,6 +178,7 @@
     pendingDelete = null;
     notice = '';
     error = '';
+    errorAction = 'load';
     try {
       await deleteCustomIcon(appHubHttp, target.filename);
       notice = t('icons.deleted', { name: target.filename });
@@ -186,6 +191,7 @@
   async function handleRefreshCatalog(): Promise<void> {
     refreshingCache = true;
     error = '';
+    errorAction = 'catalog';
     notice = '';
     try {
       await loadOnlineCatalog({ forceRefresh: true });
@@ -193,9 +199,15 @@
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       error = t('icons.online_error', { error: message });
+      errorAction = 'catalog';
     } finally {
       refreshingCache = false;
     }
+  }
+
+  function retryError(): void {
+    if (errorAction === 'catalog') void handleRefreshCatalog();
+    else void loadAll();
   }
 
   /**
@@ -205,6 +217,7 @@
   async function setArchiveKeep(keep: boolean): Promise<void> {
     savingArchive = true;
     error = '';
+    errorAction = 'load';
     try {
       archive = await saveHubSettings(appHubHttp, { icon_archive_keep: keep });
     } catch (err) {
@@ -236,7 +249,7 @@
       <Banner
         tone="error"
         message={error}
-        action={{ label: t('actions.retry'), onclick: loadAll }}
+        action={{ label: t('actions.retry'), onclick: retryError }}
       />
     {/if}
     {#if notice}

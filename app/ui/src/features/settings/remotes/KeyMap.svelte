@@ -93,6 +93,8 @@
     apps?: readonly RemoteApp[] | null;
     /** The Hub opens an app for a key (`open_app_key`, docs/API.md 7.6). */
     opensApps?: boolean;
+    /** The Hub and remote open a page for a key (`open_page_key`, docs/API.md 7.6). */
+    opensPages?: boolean;
     /** The activity the map opens on; the Off context by default. */
     activityId?: string;
     /** The Hub's last button event (docs/API.md 10.13). */
@@ -112,6 +114,7 @@
     loadRenderer,
     apps = null,
     opensApps = false,
+    opensPages = false,
     activityId = $bindable(OFF_ID),
     button = null,
     children,
@@ -153,12 +156,14 @@
   onDestroy(() => live.dispose());
   /** The slot's remote reported it has no gesture screen (an older software). */
   const gesturesMissing = $derived(remote?.active === true && remote.gestures !== true);
+  /** The slot's remote supports configurable Star and Home touch-key bindings. */
+  const touchKeysAvailable = $derived(remote?.touch_keys === true);
   /** The slot's remote reports device_icons support (active remotes without it need an update). */
   const remoteDeviceIcons = $derived(!(remote?.active === true && remote.device_icons !== true));
   /** The keys the page shows now, to match the Hub's key names to. */
   const shownKeys = $derived(
-    shownPictures(model, headless, at, gesturesMissing).drawings.flatMap((pad) =>
-      pad.keys.map((key) => key.id),
+    shownPictures(model, headless, at, gesturesMissing, touchKeysAvailable).drawings.flatMap(
+      (pad) => pad.keys.map((key) => key.id),
     ),
   );
   /**
@@ -354,6 +359,7 @@
       onselect={select}
       pressed={live.pressed}
       {gesturesMissing}
+      {touchKeysAvailable}
       numpadEnabled={!(config['numpadEnabled'] === false || config['numpad_enabled'] === 0)}
       numpadDisabled={Boolean(activityOption('numpadDisabled'))}
       startPage={startPageOf(map, activityId)}
@@ -414,6 +420,7 @@
         {devices}
         {names}
         {remoteDeviceIcons}
+        apps={screenAt.scope === 'activity' && opensApps ? apps : null}
         deviceId={newButtonDevice(activityId, activities, devices)}
         onmultipress={screenAt.scope === 'activity'
           ? (index) =>
@@ -489,6 +496,11 @@
     {sequences}
     {layerNames}
     apps={opensApps ? apps : null}
+    opensPages={opensPages && !screenless}
+    noLongPress={editing.key === 'Star'}
+    isNavKey={!editing.item &&
+      touchOff &&
+      navRoleOf(map, scope === 'activity' ? activityId : OFF_ID, editing.key) !== null}
     fixedDevice={scope === 'device' ? deviceId : null}
     anyDevice={HOME_KEYS.has(editing.key)}
     inherited={inherited?.binding ?? null}

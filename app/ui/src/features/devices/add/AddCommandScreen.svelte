@@ -41,7 +41,7 @@
   } from '../../../lib/services/community-ir';
   import { getHub, type HubStore } from '../../../lib/services/hub.svelte';
   import type { InventoryStore } from '../../../lib/services/inventory.svelte';
-  import { testMqttPulse } from '../../../lib/services/mqtt';
+  import { testMqttPulse, type MqttPulse } from '../../../lib/services/mqtt';
   import {
     forgetNetPin,
     saveNetConnection,
@@ -73,7 +73,6 @@
   import BtCustomCommand from './BtCustomCommand.svelte';
   import BtKeyCatalog from './BtKeyCatalog.svelte';
   import MqttCommand from './MqttCommand.svelte';
-  import { mqttPulseMs } from './mqtt-topic';
   import { testSummary } from './net';
   import NetCommandEditor from './NetCommandEditor.svelte';
   import NetConnectionForm from './NetConnectionForm.svelte';
@@ -88,7 +87,7 @@
    */
   interface Props extends ScreenProps {
     inventory?: Pick<InventoryStore, 'devices' | 'error' | 'load' | 'follow' | 'device'>;
-    hub?: BtHub & Pick<HubStore, 'mqttStatus'> & Partial<Pick<HubStore, 'snapshot'>>;
+    hub?: BtHub & Pick<HubStore, 'mqttStatus'> & Partial<Pick<HubStore, 'snapshot' | 'rfStatus'>>;
     http?: Pick<HubHttpClient, 'get' | 'post'>;
     /** Takes a saved code out of the remotes' inbox (DELETE). */
     inboxHttp?: Pick<HubHttpClient, 'delete'>;
@@ -181,12 +180,14 @@
     return t(state === 'disconnected' ? 'command_add.key_host_off' : 'command_add.key_handed');
   }
 
-  async function testMqtt(on: Device, name: string): Promise<string> {
+  async function testMqtt(
+    on: Device,
+    pulse: Omit<MqttPulse, 'deviceId' | 'device'>,
+  ): Promise<string> {
     const topic = await testMqttPulse(http, {
       deviceId: on.id,
       device: on.name || on.id,
-      command: name,
-      pulseMs: mqttPulseMs(on),
+      ...pulse,
     });
     return t('command_add.published', { topic });
   }
@@ -400,6 +401,7 @@
             add={(fields) => add(device, choice, fields)}
             remoteCodes={() => remoteLearnedCodes(http)}
             forgetRemote={(id) => forgetRemoteLearned(inboxHttp, id)}
+            remoteLearns={hub.rfStatus?.slots?.some((slot) => slot.active && slot.ir_rx)}
           />
         </div>
         <div
@@ -561,7 +563,7 @@
           {device}
           {choice}
           baseTopic={hub.mqttStatus?.baseTopic || null}
-          test={(name) => testMqtt(device, name)}
+          test={(pulse) => testMqtt(device, pulse)}
           add={(fields) => add(device, choice, fields)}
         />
       {/if}

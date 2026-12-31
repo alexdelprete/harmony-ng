@@ -41,6 +41,7 @@ the rest free). The boot area of the NAND is never written. The tool lays the vo
 the 6.18 kernel to "linux", then U-Boot-NG to "kernel", restarts and checks that U-Boot-NG started
 the system (ubootng=1 in its command line). "kernel2" keeps the stock kernel: a cut U-Boot-NG write
 starts the stock system (USB network and SSH; run the switch from there, then --uboot-ng again).
+The same or a newer U-Boot-NG on the remote stays. tools/install_remote.py asks for it by default.
 Later updates write the 6.18 kernel to "linux". The way back to stock (rollback_remote_kernel6.py,
 Menu + Off, the factory reset) keeps U-Boot-NG: the stock kernel goes to "linux", which U-Boot-NG
 then starts, and the cache grows back (layout.sh back). From that stock system this tool writes the
@@ -77,7 +78,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.append(str(HERE))
 import ssh_hostkeys  # noqa: E402
-from install_kernel6 import Hub, find_key, md5_file  # noqa: E402
+from install_kernel6 import UBOOTNG_KEPT, Hub, find_key, find_uboot_ng, md5_file, ubootng_kept  # noqa: E402
 import backup_location  # noqa: E402
 import backup_skip  # noqa: E402
 import progress  # noqa: E402
@@ -115,6 +116,11 @@ SUPPORT = {"init": "init", "usb_gadget.sh": "usb_gadget.sh", "layout.sh": "layou
 SOURCES = ("init", "usb_gadget.sh", "layout.sh")   # from build/kernel6_remote (the others: the binaries)
 UBOOTNG_IMAGE = "u-boot-ng-remote.uImage"
 UBOOTNG_MARK = "ubootng=1"   # U-Boot-NG adds it to the command line it gives Linux
+# the exit status when --uboot-ng was refused with the remote's start untouched: tools/install_remote.py
+# then goes on without U-Boot-NG
+UBOOTNG_REFUSED = 4
+# printed before it is written: tools/install_remote.py looks for this exact text
+UBOOTNG_WRITING = "=== Writing U-Boot-NG to the \"kernel\" volume ==="
 LEB = 126976   # the remotes' UBI eraseblock
 # Under U-Boot-NG the data volume takes all the free space (the cache and the stock root are small
 # there: layout.sh), once, formatted anew (/kernel6/init and layout.sh growdata). Its files first
@@ -141,6 +147,10 @@ STOP_UI = ("[ -x /data/init.sh ] && /data/init.sh stop >/dev/null 2>&1; "
 START_UI = (f"if [ ! -f {DATA}/kernel6/no-ui ] && [ ! -f {DATA}/kernel6/ui-upgrade-pending ]; then "
             "killall -9 watchdog 2>/dev/null; rm -f /tmp/remote_stop /tmp/elite_stop; "
             "(/data/init.sh start >/dev/null 2>&1 &); fi; true")
+
+
+class UbootNgRefused(SystemExit):
+    """--uboot-ng cannot be done on this remote; what starts it is as it was (UBOOTNG_REFUSED)"""
 
 
 class Remote(Hub):
@@ -386,7 +396,7 @@ class Installer:
         if not (name.startswith("U-Boot-NG ") and name.endswith(" remote")):
             raise SystemExit(f"Error: {self.ubootng} is {name}, not U-Boot-NG for the remotes. Nothing was changed.")
         if self.ubootng.stat().st_size > self.vols["kernel"][1]:
-            raise SystemExit(f"Error: {self.ubootng} does not fit the \"kernel\" volume. Nothing was changed.")
+            raise UbootNgRefused(f"Error: {self.ubootng} does not fit the \"kernel\" volume. Nothing was changed.")
 
     def ubootng_current(self) -> bool:
         """The "kernel" volume starts with this U-Boot-NG image (read back, MD5)"""
@@ -409,16 +419,16 @@ class Installer:
                 print(f"  {ln.removeprefix('layout: ')}")
         self.vols = parse_volumes(self.r.run(VOLUMES_CMD))
         if "rc=0" not in out or "linux" not in self.vols:
-            raise SystemExit("Error: the U-Boot-NG volumes could not be made" +
-                             (f": {out.strip()}" if "rc=0" not in out else "") +
-                             ". The 6.18 kernel in \"kernel\" was not touched: run this tool again.")
+            raise UbootNgRefused("Error: the U-Boot-NG volumes could not be made" +
+                                 (f": {out.strip()}" if "rc=0" not in out else "") +
+                                 ". The 6.18 kernel in \"kernel\" was not touched: run this tool again.")
         if self.kernel.stat().st_size > self.vols["linux"][1]:
-            raise SystemExit("Error: the kernel does not fit the \"linux\" volume. \"kernel\" was not touched.")
+            raise UbootNgRefused("Error: the kernel does not fit the \"linux\" volume. \"kernel\" was not touched.")
         self.to_ng = True
 
     def write_ubootng(self) -> None:
         """U-Boot-NG over "kernel", read back. Cut: the stock U-Boot boots the stock "kernel2"."""
-        print("=== Writing U-Boot-NG to the \"kernel\" volume ===")
+        print(UBOOTNG_WRITING)
         self.r.push(self.ubootng.read_bytes(), "/tmp/ubootng.uImage")
         out = self.r.run(f"ubiupdatevol {self.vols['kernel'][0]} /tmp/ubootng.uImage 2>&1; echo \"rc=$?\"",
                          check=False)
@@ -1070,10 +1080,8 @@ def main() -> None:
     inst = Installer(Remote(a.host, find_key(a.key)), a.files or files, src, bins, backup_folder(), scripts)
     inst.skip, inst.unattended = backup_skip.SkipRequest(a.skip_file), a.no_backup_without_rollback
     if a.uboot_ng:
-        inst.ubootng = (a.files or files) / UBOOTNG_IMAGE
-        if not inst.ubootng.is_file():
-            inst.ubootng = repo / "build" / "output" / "uboot_ng" / UBOOTNG_IMAGE
-        if not inst.ubootng.is_file():
+        inst.ubootng = find_uboot_ng(a.files or files, repo, UBOOTNG_IMAGE)
+        if not inst.ubootng:
             raise SystemExit(f"Error: no {UBOOTNG_IMAGE} (build/build_uboot_ng.sh with BOARDS=remote)")
     inst.check_files()
     if not inst.r.reachable():
@@ -1090,6 +1098,9 @@ def main() -> None:
     inst.probe()
     if inst.ubootng:
         inst.check_ubootng()
+        if inst.ng and ubootng_kept(inst.r, inst.vols["kernel"][0], inst.ubootng, inst.bb) == "newer":
+            print(f"  {UBOOTNG_KEPT['newer']}.")
+            inst.ubootng = None
     inst.check_user_key()
     print(f"=== {a.host}: " + ("stock kernel: switch to the Linux 6.18 system" if inst.mode == STOCK
                                else "6.18 system: update") + " ===")
@@ -1133,9 +1144,9 @@ def main() -> None:
                 print("  [!] No copy of the stock kernel on the remote (installed by an older version of this tool): "
                       "the factory reset and the automatic way back need it. Add --stock-from BACKUP_DIR.")
             if inst.ubootng and not inst.fallback:
-                raise SystemExit("Error: \"kernel2\" holds no stock kernel this tool checked, so a cut U-Boot-NG "
-                                 "write would leave no system to start. Add --stock-from BACKUP_DIR. Nothing was "
-                                 "changed.")
+                raise UbootNgRefused("Error: \"kernel2\" holds no stock kernel this tool checked, so a cut U-Boot-NG "
+                                     "write would leave no system to start. Add --stock-from BACKUP_DIR. Nothing was "
+                                     "changed.")
             inst.keep_static_fallback()
             inst.stage()
             if current:
@@ -1181,4 +1192,8 @@ def say_ui_held(inst) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except UbootNgRefused as e:
+        print(e, file=sys.stderr)
+        sys.exit(UBOOTNG_REFUSED)

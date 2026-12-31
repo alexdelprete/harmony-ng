@@ -67,6 +67,18 @@ static const uint8_t *remote_ack(void) {
 }
 
 int main(void) {
+    printf("[-] rf_is_valid_frame accepts OPEN_PAGE/TOUCH_KEY_BIND and rejects FETCH\n");
+    uint8_t raw32[32] = { RF_REPORT_ID, 0x21, RF_SUBID_HUB, 1, 0x50, RF_MSG_OPEN_PAGE };
+    CHECK(rf_is_valid_frame(raw32, sizeof(raw32)) == 1, "RF_MSG_OPEN_PAGE (32B) valid");
+    raw32[5] = RF_MSG_TOUCH_KEY_BIND;
+    CHECK(rf_is_valid_frame(raw32, sizeof(raw32)) == 1, "RF_MSG_TOUCH_KEY_BIND (32B) valid");
+    raw32[5] = RF_MSG_FETCH;
+    CHECK(rf_is_valid_frame(raw32, sizeof(raw32)) == 0, "RF_MSG_FETCH (32B) rejected");
+    uint8_t raw30[30] = { 0x12, 1, 0x50, RF_MSG_TOUCH_KEY_BIND };
+    CHECK(rf_is_valid_frame(raw30, sizeof(raw30)) == 1, "RF_MSG_TOUCH_KEY_BIND (30B) valid");
+    raw30[3] = RF_MSG_FETCH;
+    CHECK(rf_is_valid_frame(raw30, sizeof(raw30)) == 0, "RF_MSG_FETCH (30B) rejected");
+
     printf("[-] stream frame without a streamed push\n");
     hub_frame(RF_MSG_ACTIVITY_LIST_CHUNK, 0, RF_FLAG_STREAM, 0, 0);
     CHECK(g_sync_chunk_count == 0, "dropped");

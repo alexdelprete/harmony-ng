@@ -156,7 +156,7 @@ The number is the section of API.md.
 | 12.1, 12.2, 12.3, 12.6 Home Assistant bridge, catalog, devices | `test_ha_bridge.c`, `test_ha_bridge_api.py`, `test_ha_catalog.c`, `test_ha_bridge_wiring.c` | asserted | |
 | 12.4 Home Assistant commands | `test_ha_command.c`, `test_ha_transport.py`, `test_ha_values.py`, `test_ha_refused_press.c` | asserted | |
 | 12.5, 12.7 Home Assistant state, changed sections | `test_ha_bridge_api.py`, `test_device_state_reports.py` | asserted | |
-| 13.1, 13.2, 13.3, 13.4, 13.5, 13.6 Device state | `test_device_state.c`, `test_device_state_np.c`, `test_media_now_playing.c`, `test_now_playing_v2.py`, `test_rf_cmdstate.c`, `test_device_state_hub.py`, `test_device_state_reports.py`, `test_activity_sim_devices.py` | asserted | |
+| 13.1, 13.2, 13.3, 13.4, 13.5, 13.6 Device state | `test_device_state.c`, `test_device_state_np.c`, `test_media_now_playing.c`, `test_now_playing_v2.py`, `test_cover_png.c`, `test_media_cover.c`, `test_rf_cmdstate.c`, `test_device_state_hub.py`, `test_device_state_reports.py`, `test_activity_sim_devices.py` | asserted | |
 | 14.1, 14.2, 14.3, 14.4, 14.5, 14.6, 14.7 Device command events | `test_device_command.py`, `test_device_command.c`, `test_bt_ack_e2e.c`, `test_ha_command.c`, `test_orch_holds.c`, `test_plugin_reply.c`, `test_step_contract.py` | asserted | |
 
 Not in API.md:
@@ -172,7 +172,8 @@ Not in API.md:
 | Configuration files on a full flash or cut | `test_config_safe_writes.py`, `test_config_unreadable.py`, `test_atomic_file.c`, `test_config_snap.c` | asserted | |
 | Macros, command classes, timed holds | `test_hw_macro_and_classes.c`, `test_hw_hold.c`, `test_orch_holds.c`, `test_step_hold.py` | asserted | |
 | Plugins: install, signature, run, stop | `test_plugin_mgr.c`, `test_cmd_control.c`, `test_plugin_controls.py`, `test_plugin_datagrams.py`, `test_plugin_device_save.py`, `test_plugin_pair_listen.py` | asserted | |
-| Plugins: sliders and selects (`plugin_controls`) | `test_cmd_control.c`, `test_plugin_mgr.c`, `test_plugin_controls.py`, `test_rf_plugin_controls.c`, `test_rf_push_ha.c`, `test_rf_pending.c`, `test_remote_ha.c`, `test_device_state.c` (`assumed`) | asserted | |
+| Plugins: sliders and selects (`plugin_controls`, `plugin_light_color`) | `test_cmd_control.c`, `test_plugin_mgr.c`, `test_plugin_controls.py`, `test_rf_plugin_controls.c`, `test_rf_push_ha.c`, `test_rf_pending.c`, `test_remote_ha.c`, `test_device_state.c` (`assumed`) | asserted | |
+| Plugins: setup pages (`setup-page`, `setup`) | `test_plugin_setup.py` | asserted | |
 | Plugins: events from the Hub (`plugin_events`) | `test_plugin_events.py`, `test_plugin_events.c`, `test_device_command.c`, `test_device_state.c`, `test_ha_command.c`, `test_hub_events.c`, `test_plugin_mgr.c` | asserted | |
 
 ## 2. Remotes

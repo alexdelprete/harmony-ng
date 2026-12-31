@@ -63,6 +63,19 @@ function rangeOf(command: DeviceCommand | null | undefined): HaRange | undefined
 /** A plugin's slider without a range of its own: whole numbers from 0 to 100 (docs/PLUGINS.md). */
 const PLUGIN_PERCENT: HaRange = { low: 0, high: 100, step: 1, unit: '%' };
 
+/** A plugin's slider for a light's colour: whole degrees on the colour wheel (docs/PLUGINS.md). */
+const PLUGIN_HUE: HaRange = { low: 0, high: 360, step: 1, unit: '°' };
+
+/** The values a plugin's slider takes, in its own unit; a light's white has a range alone, in kelvin. */
+function pluginRange(command: DeviceCommand): HaRange {
+  if (command.stateField === 'hue') return PLUGIN_HUE;
+  const [low, high] = command.range ?? [];
+  if (command.stateField === 'color_temp' && low !== undefined && high !== undefined) {
+    return { low, high, step: 1, unit: 'K' };
+  }
+  return rangeOf(command) ?? PLUGIN_PERCENT;
+}
+
 /** The steps of a slider the catalog marks with `by`; one with a range and no unit is in kelvin. */
 function stepOf(command: DeviceCommand | null | undefined): HaStep | undefined {
   if (command?.by !== true) return undefined;
@@ -91,7 +104,7 @@ export function haValueSpec(
   const kind = haKind(device, command, devices);
   const plugin = pluginControl(device, command);
   if (kind === 'slider' && plugin) {
-    return { kind, range: rangeOf(plugin) ?? PLUGIN_PERCENT, ownUnit: true };
+    return { kind, range: pluginRange(plugin), ownUnit: true };
   }
   if (kind === 'slider') {
     const target = haCommand(device, command, devices);

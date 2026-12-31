@@ -28,6 +28,7 @@
     type ScreenButtonsAt,
   } from './screen-buttons';
   import ScreenButtonSheet from './ScreenButtonSheet.svelte';
+  import type { RemoteApp } from './remote-apps';
   import FavoritesImportSheet from './FavoritesImportSheet.svelte';
   import { importedFavorites } from './favorites-import';
   import type { IconPickerHttp } from '../../../lib/components/IconPicker.svelte';
@@ -51,6 +52,8 @@
     iconHttp?: IconPickerHttp;
     /** Whether the selected remote supports icons on device pages. */
     remoteDeviceIcons?: boolean;
+    /** Installed apps on the remote when `open_app` is supported (activity screen buttons only). */
+    apps?: readonly RemoteApp[] | null;
   }
 
   let {
@@ -62,6 +65,7 @@
     onmultipress,
     iconHttp,
     remoteDeviceIcons = true,
+    apps = null,
   }: Props = $props();
 
   /** The button in the sheet: its place and the button as it was opened; `index` null adds one. */
@@ -297,6 +301,7 @@
     {deviceId}
     {iconHttp}
     {remoteDeviceIcons}
+    apps={at.scope === 'activity' ? apps : null}
     error={changed ? t('screen_buttons.changed') : null}
     onmultipress={editing.index !== null && onmultipress
       ? () => {

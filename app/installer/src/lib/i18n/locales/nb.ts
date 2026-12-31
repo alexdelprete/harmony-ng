@@ -26,9 +26,9 @@ const nb: InstallerCatalog = {
     fresh: 'Brukt Hub: start uten enheter eller aktiviteter',
     fresh_hint:
       'Holder den forrige eierens Logitech-oppsett utenfor Harmony-NG. Velg dette før den første installasjonen: det kan ikke angres fra denne appen.',
-    uboot_ng: 'Installer også USB-gjenoppretting (U-Boot-NG)',
+    uboot_ng: 'Installer USB-gjenoppretting (U-Boot-NG)',
     uboot_ng_hint:
-      'Legger til en oppstartslaster som lar en Hub som ikke lenger starter, repareres over USB, eller over nettverket for en Hub Pro 2400, uten seriekabel. Valgfritt: Huben virker likt uten. Med den starter Pair holdt inne ved oppstart USB-gjenoppretting i stedet for tilbakestilling til fabrikkinnstillinger.',
+      'Anbefalt. En oppstartslaster som lar en Hub som ikke lenger starter, repareres over USB, eller over nettverket for en Hub Pro 2400, uten seriekabel. Nettoppdateringer med et nytt Linux-system trenger den. Med den starter Pair holdt inne ved oppstart USB-gjenoppretting i stedet for tilbakestilling til fabrikkinnstillinger. En Hub som allerede har denne versjonen, forblir som den er.',
     stopped: 'Installasjonen ble stoppet.',
     network: 'Huber på nettverket ditt',
     searching: 'Ser etter huber på nettverket ditt…',
@@ -174,6 +174,8 @@ const nb: InstallerCatalog = {
       'En fjernkontroll med opprinnelig fastvare, én gang: gir denne datamaskinen tilgang og tar vare på de opprinnelige filene.',
     kernel6_hint:
       'Systemet Harmony-NG-grensesnittet kjører på: 10 til 40 minutter første gang, med sikkerhetskopien; oppdateres med hver nye versjon.',
+    uboot_ng_hint:
+      'Anbefalt. En oppstartslaster som lar en fjernkontroll som ikke lenger starter, repareres over USB. Systemoppdateringer via Huben trenger den. Den gir også mer plass til data. Første gang tar det lengre tid, og fjernkontrollen starter på nytt noen ganger: hold den koblet til USB-kabelen.',
     deploy_hint: 'Grensesnittet på fjernkontrollen, oppdatert med hver nye versjon.',
     next_remote:
       'En annen fjernkontroll: koble fra denne, koble til den neste og start på nytt. Installer hver fjernkontroll på nytt med hver nye Harmony-NG-versjon: trinn den allerede har, hoppes over.',
@@ -393,6 +395,12 @@ const nb: InstallerCatalog = {
       remote_preparing: 'Installerer det byttet trenger på den opprinnelige kjernen',
       remote_done: 'Fjernkontrollen kjører Linux 6.18-systemet',
       remote_unchanged: 'Fjernkontrollen har allerede denne kjernen og dette rotfilsystemet',
+      remote_uboot_ng:
+        'Fjernkontrollen kjører Linux 6.18-systemet, med USB-gjenoppretting (U-Boot-NG)',
+      remote_uboot_ng_refused:
+        'Fjernkontrollen kjører Linux 6.18-systemet; USB-gjenoppretting (U-Boot-NG) ble ikke installert',
+      remote_uboot_ng_installing:
+        'Installerer USB-gjenoppretting (U-Boot-NG): hold fjernkontrollen koblet til kabelen',
     },
     deploy: {
       deploying: 'Installerer Harmony-NG',
@@ -451,7 +459,7 @@ const nb: InstallerCatalog = {
       remote_driver:
         'Installere USB-nettverksdriveren for fjernkontrollen nå? Windows ber om administratorrettigheter.',
       remote_switch:
-        'Fjernkontrollen starter på nytt med Linux 6.18-systemet. Hold den ladet og koblet til USB-kabelen til den er tilbake (10 til 40 minutter med sikkerhetskopien). Fortsette?',
+        'Fjernkontrollen starter på nytt med Linux 6.18-systemet, noen ganger med USB-gjenoppretting (U-Boot-NG). Hold den ladet og koblet til USB-kabelen til den er tilbake (10 til 40 minutter med sikkerhetskopien, lengre med USB-gjenoppretting). Fortsette?',
     },
     error: {
       recovery_not_found: 'Fant ingen Hub i USB-gjenoppretting innen {limit} s.',

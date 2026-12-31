@@ -66,34 +66,37 @@ int main(void) {
     CHECK(cJSON_GetObjectItemCaseSensitive(d, "controlPort") == NULL, "no IR port added");
     cJSON_Delete(root);
 
-    printf("[-] Bluetooth advertised identity (btVendorId, btProductId, btName)\n");
+    printf("[-] Bluetooth advertised identity (btVendorId, btProductId, btName) and btKeyHoldMs\n");
     root = cJSON_Parse("{\"devices\":[{\"id\":\"1\",\"name\":\"A\",\"type\":\"BT\",\"bdaddr\":\"AA:BB:CC:DD:EE:01\","
-                       "\"btVendorId\":\"0x000D\",\"btProductId\":\"0x5678\",\"btName\":\"  Harmony TV  \"},"
+                       "\"btVendorId\":\"0x000D\",\"btProductId\":\"0x5678\",\"btName\":\"  Harmony TV  \",\"btKeyHoldMs\":120},"
                        "{\"id\":\"2\",\"name\":\"B\",\"type\":\"BT\",\"bdaddr\":\"AA:BB:CC:DD:EE:02\","
-                       "\"btVendorId\":4660,\"btProductId\":13,\"btName\":\"TV\"},"
+                       "\"btVendorId\":4660,\"btProductId\":13,\"btName\":\"TV\",\"btKeyHoldMs\":\"80\"},"
                        "{\"id\":\"3\",\"name\":\"C\",\"type\":\"BT\",\"bdaddr\":\"AA:BB:CC:DD:EE:03\","
-                       "\"btVendorId\":\"0x10000\",\"btProductId\":70000,\"btName\":\"a\\nb\"},"
+                       "\"btVendorId\":\"0x10000\",\"btProductId\":70000,\"btName\":\"a\\nb\",\"btKeyHoldMs\":5000},"
                        "{\"id\":\"4\",\"name\":\"D\",\"type\":\"BT\",\"bdaddr\":\"AA:BB:CC:DD:EE:04\","
-                       "\"btVendorId\":\"\",\"btProductId\":null,\"btName\":\"\"},"
-                       "{\"id\":\"5\",\"name\":\"E\",\"type\":\"IR\",\"btVendorId\":13}]}");
+                       "\"btVendorId\":\"\",\"btProductId\":null,\"btName\":\"\",\"btKeyHoldMs\":null},"
+                       "{\"id\":\"5\",\"name\":\"E\",\"type\":\"IR\",\"btVendorId\":13,\"btKeyHoldMs\":120}]}");
     sanitize_devices_json(root);
     d = dev_of(root, 0);
-    CHECK(num_of(d, "btVendorId") == 13 && num_of(d, "btProductId") == 0x5678, "0x strings stored as numbers");
+    CHECK(num_of(d, "btVendorId") == 13 && num_of(d, "btProductId") == 0x5678 && num_of(d, "btKeyHoldMs") == 120, "0x strings and btKeyHoldMs stored as numbers");
     CHECK(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(d, "btName")) &&
           strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(d, "btName")), "Harmony TV") == 0,
           "btName trimmed");
     d = dev_of(root, 1);
-    CHECK(num_of(d, "btVendorId") == 4660 && num_of(d, "btProductId") == 13, "numbers kept");
+    CHECK(num_of(d, "btVendorId") == 4660 && num_of(d, "btProductId") == 13 && num_of(d, "btKeyHoldMs") == 80, "numbers and numeric btKeyHoldMs string kept");
     d = dev_of(root, 2);
     CHECK(cJSON_GetObjectItemCaseSensitive(d, "btVendorId") == NULL &&
           cJSON_GetObjectItemCaseSensitive(d, "btProductId") == NULL &&
-          cJSON_GetObjectItemCaseSensitive(d, "btName") == NULL, "invalid identity fields left out");
+          cJSON_GetObjectItemCaseSensitive(d, "btName") == NULL &&
+          cJSON_GetObjectItemCaseSensitive(d, "btKeyHoldMs") == NULL, "invalid identity and btKeyHoldMs fields left out");
     d = dev_of(root, 3);
     CHECK(cJSON_GetObjectItemCaseSensitive(d, "btVendorId") == NULL &&
           cJSON_GetObjectItemCaseSensitive(d, "btProductId") == NULL &&
-          cJSON_GetObjectItemCaseSensitive(d, "btName") == NULL, "empty identity fields removed");
+          cJSON_GetObjectItemCaseSensitive(d, "btName") == NULL &&
+          cJSON_GetObjectItemCaseSensitive(d, "btKeyHoldMs") == NULL, "empty identity and btKeyHoldMs fields removed");
     d = dev_of(root, 4);
-    CHECK(cJSON_GetObjectItemCaseSensitive(d, "btVendorId") == NULL, "an IR device keeps no identity");
+    CHECK(cJSON_GetObjectItemCaseSensitive(d, "btVendorId") == NULL &&
+          cJSON_GetObjectItemCaseSensitive(d, "btKeyHoldMs") == NULL, "an IR device keeps no identity or btKeyHoldMs");
     cJSON_Delete(root);
 
     printf("[-] limits\n");

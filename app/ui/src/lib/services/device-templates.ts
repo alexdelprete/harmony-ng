@@ -367,7 +367,12 @@ export function buildDeviceFromTemplate(
     if (names.has(key)) return;
     names.add(key);
     const filled = fillPlaceholders({ ...command, transport }, values) as DeviceCommand;
-    if (filled.keyCode && !filled.raw) filled.raw = filled.keyCode;
+    if (transport === 'mqtt' && !filled.keyCode && !filled.raw) {
+      filled.keyCode = `G:MQTT:${filled.name}`;
+      filled.raw = filled.keyCode;
+    } else if (filled.keyCode && !filled.raw) {
+      filled.raw = filled.keyCode;
+    }
     commands.push(filled);
   };
   for (const transport of order) {

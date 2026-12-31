@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A remote system update over RF (build/kernel6_remote/system_install.sh and /kernel6/init): kernel
 and root file system stay a pair when the power goes at any step, an unconfirmed system goes back
-with both, U-Boot-NG is never overwritten, and a bundle that does not fit is refused unchanged.
+with both, U-Boot-NG is never overwritten, and a bundle that does not fit, or any on a remote without
+U-Boot-NG, is refused unchanged.
 The scripts run as they are on files in a test folder; ubiupdatevol is a copy, reboot a mark."""
 import hashlib
 import os
@@ -110,86 +111,90 @@ def box(ng):
 
 
 def main():
-    for ng in (False, True):
-        # a good update, confirmed
-        b = box(ng)
-        assert b.install("check") == 0 and b.state() == ("old", "old")
-        want_init = (SRC / "init").read_text() + "# ubootng\n"
-        assert b.install("apply") == 0 and (b.t / "rebooted").exists()
-        assert (b.k / "init").read_text() == want_init and (b.k / "layout.sh").read_text() == "layout" and \
-            (b.k / "usb_gadget.sh").read_text() == "gadget" and not list(b.k.glob("*.tmp")), "scripts not in place"
-        assert b.boot() == ("new", "new") and b.has("rootfs.unconfirmed") and not b.has("upper/lib/modules")
-        b.bundle()  # the first one's folder went with the install
-        assert b.install("check") == 4, "a second update before the first is confirmed"
-        for f in ("rootfs.unconfirmed", "kernel.old", "kernel.old.md5", "system.rf"):  # remote_ui
-            (b.k / f).unlink()
-        assert b.boot() == ("new", "new")
-        # confirmed by the USB installer, then a USB update that is never confirmed: the kernel the
-        # update over RF kept must not come back next to the newer root file system
-        b = box(ng)
-        b.install("apply")
-        assert b.boot() == ("new", "new")
-        for f in CONFIRM_FILES:
-            (b.k / f).unlink(missing_ok=True)
-        b.kernel.write_bytes(USB)
-        (b.k / "rootfs.sqfs.new").write_text("rootfs usb")
-        assert b.boot() == ("usb", "usb")
-        assert b.boot()[0] != "old"
-        # never confirmed: both go back, and stay
-        b = box(ng)
-        b.install("apply")
-        assert b.boot() == ("new", "new")
-        assert b.boot() == ("old", "old") and b.boot() == ("old", "old") and not b.has("kernel.old")
-        # power lost after the staging, before the kernel; and after the kernel, before the rename
-        for kernel in (OLD, NEW):
-            b = box(ng)
-            b.kernel.write_bytes(kernel)
-            (b.k / "rootfs.sqfs.staged").write_text("rootfs new")
-            (b.k / "rootfs.staged.kernel").write_text(f"{hashlib.md5(NEW).hexdigest()} {len(NEW)}\n")
-            (b.k / "kernel.old").write_bytes(OLD)
-            (b.k / "kernel.old.md5").write_text(hashlib.md5(OLD).hexdigest())
-            want = "old" if kernel is OLD else "new"
-            assert b.boot() == (want, want), (ng, want)
-            if kernel is NEW:
-                assert b.boot() == ("old", "old")
-        # the kernel cannot be written: nothing is taken, the saved kernel stays for a repair
-        b = box(ng)
-        (b.t / "cut.kernel").touch()
-        assert b.install("apply") == 5 and b.has("kernel.old") and not b.has("rootfs.sqfs.new")
-        # ...and the next try works: the kept kernel.old is the one that goes back if unconfirmed
-        (b.t / "cut.kernel").unlink()
-        b.bundle()
-        assert b.install("apply") == 0 and (b.k / "kernel.old").read_bytes() == OLD
-        assert b.boot() == ("new", "new") and b.boot() == ("old", "old")
-        # a retry where only the old kernel can be written back: the kept kernel.old stays
-        b = box(ng)
-        (b.t / "cut.kernel").touch()
-        b.install("apply")
-        (b.t / "cut.kernel").unlink()
-        (b.t / "cut.new").touch()
-        b.bundle()
-        assert b.install("apply") == 5 and (b.k / "kernel.old").read_bytes() == OLD and b.state() == ("old", "old")
-        # a kernel.old is kept only for a volume that cannot be read, and only with its MD5
-        b = box(ng)
-        (b.k / "kernel.old").write_bytes(b"stale")
-        (b.k / "kernel.old.md5").write_text(hashlib.md5(b"stale").hexdigest())
-        assert b.install("apply") == 0 and (b.k / "kernel.old").read_bytes() == OLD, "a readable volume is saved"
-        b = box(ng)
-        (b.k / "kernel.old").write_bytes(b"stale")
-        (b.k / "kernel.old.md5").write_text("0" * 32)
-        (b.t / "unreadable").write_text(str(b.kernel))
-        assert b.install("apply") == 6, "a kernel.old without its MD5 is not the last good kernel"
-        # refused, nothing changed
-        b = box(ng)
-        (b.d / "rootfs.sqfs").write_text("damaged")
-        assert b.install("apply") == 1 and b.state() == ("old", "old") and not b.has("kernel.old")
-        assert not b.d.exists(), "a refused bundle stays on the data volume"
-        b = box(ng)
-        for v in b.ubi.iterdir():
-            (v / "data_bytes").write_text("100\n")
-        assert b.install("check") == 5
-        b.bundle(layout=False)
-        assert b.install("check") == (3 if ng else 5)
+    # without U-Boot-NG: refused, nothing changed
+    b = box(False)
+    assert b.install("check") == 7
+    assert b.install("apply") == 7 and b.state() == ("old", "old") and not b.has("kernel.old")
+    assert (b.k / "init").read_text() == "old init" and not (b.t / "rebooted").exists() and not b.d.exists()
+    # a good update, confirmed
+    b = box(True)
+    assert b.install("check") == 0 and b.state() == ("old", "old")
+    want_init = (SRC / "init").read_text() + "# ubootng\n"
+    assert b.install("apply") == 0 and (b.t / "rebooted").exists()
+    assert (b.k / "init").read_text() == want_init and (b.k / "layout.sh").read_text() == "layout" and \
+        (b.k / "usb_gadget.sh").read_text() == "gadget" and not list(b.k.glob("*.tmp")), "scripts not in place"
+    assert b.boot() == ("new", "new") and b.has("rootfs.unconfirmed") and not b.has("upper/lib/modules")
+    b.bundle()  # the first one's folder went with the install
+    assert b.install("check") == 4, "a second update before the first is confirmed"
+    for f in ("rootfs.unconfirmed", "kernel.old", "kernel.old.md5", "system.rf"):  # remote_ui
+        (b.k / f).unlink()
+    assert b.boot() == ("new", "new")
+    # confirmed by the USB installer, then a USB update that is never confirmed: the kernel the
+    # update over RF kept must not come back next to the newer root file system
+    b = box(True)
+    b.install("apply")
+    assert b.boot() == ("new", "new")
+    for f in CONFIRM_FILES:
+        (b.k / f).unlink(missing_ok=True)
+    b.kernel.write_bytes(USB)
+    (b.k / "rootfs.sqfs.new").write_text("rootfs usb")
+    assert b.boot() == ("usb", "usb")
+    assert b.boot()[0] != "old"
+    # never confirmed: both go back, and stay
+    b = box(True)
+    b.install("apply")
+    assert b.boot() == ("new", "new")
+    assert b.boot() == ("old", "old") and b.boot() == ("old", "old") and not b.has("kernel.old")
+    # power lost after the staging, before the kernel; and after the kernel, before the rename
+    for kernel in (OLD, NEW):
+        b = box(True)
+        b.kernel.write_bytes(kernel)
+        (b.k / "rootfs.sqfs.staged").write_text("rootfs new")
+        (b.k / "rootfs.staged.kernel").write_text(f"{hashlib.md5(NEW).hexdigest()} {len(NEW)}\n")
+        (b.k / "kernel.old").write_bytes(OLD)
+        (b.k / "kernel.old.md5").write_text(hashlib.md5(OLD).hexdigest())
+        want = "old" if kernel is OLD else "new"
+        assert b.boot() == (want, want), want
+        if kernel is NEW:
+            assert b.boot() == ("old", "old")
+    # the kernel cannot be written: nothing is taken, the saved kernel stays for a repair
+    b = box(True)
+    (b.t / "cut.kernel").touch()
+    assert b.install("apply") == 5 and b.has("kernel.old") and not b.has("rootfs.sqfs.new")
+    # ...and the next try works: the kept kernel.old is the one that goes back if unconfirmed
+    (b.t / "cut.kernel").unlink()
+    b.bundle()
+    assert b.install("apply") == 0 and (b.k / "kernel.old").read_bytes() == OLD
+    assert b.boot() == ("new", "new") and b.boot() == ("old", "old")
+    # a retry where only the old kernel can be written back: the kept kernel.old stays
+    b = box(True)
+    (b.t / "cut.kernel").touch()
+    b.install("apply")
+    (b.t / "cut.kernel").unlink()
+    (b.t / "cut.new").touch()
+    b.bundle()
+    assert b.install("apply") == 5 and (b.k / "kernel.old").read_bytes() == OLD and b.state() == ("old", "old")
+    # a kernel.old is kept only for a volume that cannot be read, and only with its MD5
+    b = box(True)
+    (b.k / "kernel.old").write_bytes(b"stale")
+    (b.k / "kernel.old.md5").write_text(hashlib.md5(b"stale").hexdigest())
+    assert b.install("apply") == 0 and (b.k / "kernel.old").read_bytes() == OLD, "a readable volume is saved"
+    b = box(True)
+    (b.k / "kernel.old").write_bytes(b"stale")
+    (b.k / "kernel.old.md5").write_text("0" * 32)
+    (b.t / "unreadable").write_text(str(b.kernel))
+    assert b.install("apply") == 6, "a kernel.old without its MD5 is not the last good kernel"
+    # refused, nothing changed
+    b = box(True)
+    (b.d / "rootfs.sqfs").write_text("damaged")
+    assert b.install("apply") == 1 and b.state() == ("old", "old") and not b.has("kernel.old")
+    assert not b.d.exists(), "a refused bundle stays on the data volume"
+    b = box(True)
+    for v in b.ubi.iterdir():
+        (v / "data_bytes").write_text("100\n")
+    assert b.install("check") == 5
+    b.bundle(layout=False)
+    assert b.install("check") == 3
     print("test_remote_system_update: OK")
 
 

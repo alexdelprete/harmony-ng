@@ -239,9 +239,7 @@ describe('RemotePluginsScreen', () => {
       path: '/api/remote-plugins/install',
       body: expect.objectContaining({ slot: 1, catalog_id: 'aurora' }),
     });
-    await waitFor(() => expect(snackbar.show).toHaveBeenCalledWith('Aurora installed'), {
-      timeout: 4000,
-    });
+    await waitFor(() => expect(snackbar.show).toHaveBeenCalledWith('Aurora installed'));
   });
 
   it('stops following a transfer once it is left, with a poll on its way too', async () => {

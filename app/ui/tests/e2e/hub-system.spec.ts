@@ -295,7 +295,7 @@ test.describe('Software update', () => {
     await row.getByRole('button', { name: 'Update', exact: true }).click();
     const confirm = page.getByRole('dialog', { name: 'Install the update?' });
     await confirm.getByRole('button', { name: 'Install' }).click();
-    expect(hub.posts).toEqual([{ path: '/api/update-apply', body: {} }]);
+    await expect.poll(() => hub.posts).toEqual([{ path: '/api/update-apply', body: {} }]);
 
     const overlay = page.getByRole('alertdialog', { name: 'Updating the Hub' });
     await expect(overlay).toBeVisible();

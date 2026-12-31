@@ -41,10 +41,10 @@ describe('icon catalogue', () => {
     expect(iconFileKey('TV.PNG')).toBe(iconFileKey('tv'));
   });
 
-  it('lists the uploaded icons first, then the stock ones by name, the served ones with an image', () => {
+  it('lists the uploaded icons first, then only the stock icons the Hub serves, by name', () => {
     const catalog = buildCatalog({
       stock,
-      hubNames: ['tv.png', 'custom_kodi.png', 'extra_icon.png'],
+      hubNames: ['tv.png', 'tv.png', 'custom_kodi.png', 'extra_icon.png'],
       custom: [{ filename: 'custom_kodi.png', url: '/assets/icons/custom_kodi.png', size: 12 }],
       baseUrl: 'http://hub.example:8089/',
       revision: 7,
@@ -59,22 +59,18 @@ describe('icon catalogue', () => {
     });
     expect(catalog.map((icon) => icon.key)).toEqual([
       'custom_kodi.png',
-      '12.png',
-      'collapse.png',
       'extra_icon.png',
-      'bulb_on.png',
-      'netflix.png',
-      'button_play.png',
-      'soundbar.png',
       'tv.png',
     ]);
     const tv = catalog.find((icon) => icon.key === 'tv.png')!;
     expect(tv.image).toBe('http://hub.example:8089/assets/icons/tv.png');
     expect(tv.category).toBe('devices');
-    // Not on this Hub: the app draws it.
-    expect(catalog.find((icon) => icon.key === 'bulb_on.png')!.image).toBeUndefined();
+    // Not on this Hub: omitted instead of shown as a placeholder.
+    expect(catalog.find((icon) => icon.key === 'bulb_on.png')).toBeUndefined();
     // On the Hub without a name in the stock set: named by its file.
-    expect(catalog.find((icon) => icon.key === 'extra_icon.png')!.label).toBe('Extra icon');
+    const extra = catalog.find((icon) => icon.key === 'extra_icon.png')!;
+    expect(extra.label).toBe('Extra icon');
+    expect(extra.image).toBe('http://hub.example:8089/assets/icons/extra_icon.png');
   });
 
   it('escapes a file name in its address, on the Hub’s own origin', () => {
@@ -90,7 +86,13 @@ describe('icon catalogue', () => {
   });
 
   it('filters by category and by name, file name or search word, in any case', () => {
-    const catalog = buildCatalog({ stock, hubNames: [], custom: [], baseUrl: '', revision: 0 });
+    const catalog = buildCatalog({
+      stock,
+      hubNames: Object.keys(stock),
+      custom: [],
+      baseUrl: '',
+      revision: 0,
+    });
     const keys = (category: Parameters<typeof filterIcons>[1], query: string) =>
       filterIcons(catalog, category, query).map((icon) => icon.key);
 
@@ -119,7 +121,7 @@ describe('icon catalogue', () => {
   it('counts the icons of each label, in any case', () => {
     const catalog = buildCatalog({
       stock: { 'play.png': ['Play'], 'button_play.png': ['PLAY'], 'tv.png': ['TV'] },
-      hubNames: [],
+      hubNames: ['play.png', 'button_play.png', 'tv.png'],
       custom: [],
       baseUrl: '',
       revision: 0,

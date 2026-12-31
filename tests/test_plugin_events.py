@@ -274,7 +274,7 @@ def test_wait_reply(hub, own, other, tv):
     for p in (own, other):
         p.drain()
     t, out = in_background(hub, tv, "Home")
-    ev = other.event("command_sent", timeout=1.5)
+    ev = other.event("command_sent", timeout=4)   # the Hub waits 5 s for a plugin
     check(ev is not None and ev.get("command") == "Home" and not out, "command_sent comes before the plugin's reply", (ev, out))
     cmd = own.read()
     to_hub({"id": (cmd or {}).get("id"), "ok": False, "reason": "tv unreachable"})
@@ -293,7 +293,7 @@ def test_wait_reply(hub, own, other, tv):
     end = time.monotonic() + 10
     while (cmd or {}).get("command") != "Home" and time.monotonic() < end:
         cmd = own.read(1.0)
-    ev = other.event("command_sent", timeout=1.0, where=lambda d: d.get("command") == "Home")
+    ev = other.event("command_sent", timeout=3.0, where=lambda d: d.get("command") == "Home")
     check(ev is not None and ev.get("origin") == "activity", "a step that waits for the reply: command_sent comes before it", (cmd, ev))
     to_hub({"id": (cmd or {}).get("id"), "ok": True})
     rest = [m for m in other.drain() if m.get("event") == "command_sent" and m["data"].get("command") == "Home"]
@@ -450,8 +450,11 @@ def test_retry(hub, own):
 
 def test_target(hub, own):
     print("[-] the activity state's target")
-    acts = hub.http_get("/api/activities")[1]["activities"]
-    act = str(acts[0]["id"])
+    act = "42"   # its start lasts long enough for every question below
+    st, res = hub.http_post("/api/activity-save", {"id": act, "name": "Slow start", "deviceIds": ["1"], "startSequence": [
+        {"type": "Command", "deviceId": "1", "command": "PowerOn"}, {"type": "Delay", "delay": 4000}],
+        "stopSequence": [{"type": "Command", "deviceId": "1", "command": "PowerOff"}]})
+    check(st == 200, "an activity with a slow start", (st, res))
     own.drain()
     ws = hub.ws()
     try:
@@ -484,6 +487,7 @@ def test_target(hub, own):
         ev = own.event("activity_state", timeout=10, where=lambda d: d.get("state") == 3)
         check(ev is not None and ev.get("target") == "-1", "stopping: target is -1", ev)
         own.event("activity_state", timeout=30, where=lambda d: d.get("state") == 0)
+        hub.http_post("/api/activity-delete", {"id": act, "activityId": act})
     finally:
         ws.close()
 

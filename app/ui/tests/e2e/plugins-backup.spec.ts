@@ -16,6 +16,7 @@ interface Plugin {
   compatible: boolean;
   pid?: number;
   description?: string;
+  manifest?: { setup: { page: string } };
 }
 
 const plugin = (id: string, name: string, version = '1.0.0'): Plugin => ({
@@ -209,6 +210,42 @@ async function fakeHub(page: Page) {
   );
   return hub;
 }
+
+test("the scripts of a plugin's setup page run, and reach the plugin", async ({ page }) => {
+  const hub = await fakeHub(page);
+  hub.plugins[0]!.manifest = { setup: { page: 'setup.html' } };
+  const route = '/api/plugins/demo-tv/setup';
+  const calls: unknown[] = [];
+  await page.route(`**${route}`, (request) => {
+    calls.push(request.request().postDataJSON());
+    return request.fulfill({ json: { ok: true, data: { found: 'TV in the kitchen' } } });
+  });
+  // A frame sends no sign-in header: the address it gets holds a ticket (docs/PLUGINS.md).
+  await page.route(`**${route}-page*`, (request) =>
+    request.request().method() === 'POST'
+      ? request.fulfill({ json: { ok: true, url: `${route}-page?ticket=1` } })
+      : request.fulfill({
+          contentType: 'text/html',
+          headers: {
+            'Content-Security-Policy':
+              "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;",
+          },
+          body: `<button>Find</button><p></p><script>
+            document.querySelector('button').onclick = () =>
+              parent.postMessage({ id: 1, type: 'rpc', action: 'scan' }, '*');
+            onmessage = (event) =>
+              (document.querySelector('p').textContent = event.data.data.found);
+          </script>`,
+        }),
+  );
+
+  await page.goto('/#/settings/plugins/demo-tv/setup');
+  const frame = page.frameLocator('iframe');
+  // A key, not a click: Chrome can drop a click in a sandboxed frame that has just appeared.
+  await frame.getByRole('button', { name: 'Find' }).press('Enter');
+  await expect(frame.getByText('TV in the kitchen')).toBeVisible();
+  expect(calls).toEqual([{ action: 'scan', timeout_ms: 10000 }]);
+});
 
 test('the line for a search with no match takes no room while there are matches', async ({
   page,

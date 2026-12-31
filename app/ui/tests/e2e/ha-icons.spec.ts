@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { iconNamesFixture } from '../../src/test/fixtures/icons.ts';
 import { inventoryFixture } from '../../src/test/fixtures/inventory.ts';
 import { a11yHub } from './support/a11y-hub.ts';
 
@@ -18,6 +19,11 @@ const headers = {
 async function iconsHub(page: Page): Promise<unknown[]> {
   const saves: unknown[] = [];
   let icons: Record<string, string> = { ha_light: 'custom_kodi.png' };
+  const served = [
+    ...iconNamesFixture,
+    ...Array.from({ length: 24 }, (_, i) => `stock_${String(i).padStart(2, '0')}.png`),
+  ];
+  await page.route('**/api/icons', (route) => route.fulfill({ json: served, headers }));
   await page.route('**/assets/icons/**', (route) =>
     route.fulfill({ body: PNG, contentType: 'image/png', headers }),
   );

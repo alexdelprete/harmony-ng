@@ -53,7 +53,7 @@ use it to decide whether an install or update fits.
     "version": "2.2.0",
     "commit": "abc1234",
     "api_version": 2,
-    "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state", "sleep_timer", "device_state", "device_state_reports", "device_state_commands", "input_switching", "plugin_reply", "plugin_state", "bt_ack", "device_inputs", "device_power", "activity_help_fix", "activity_keys", "favorites", "ha_bridge", "sleep_timer_actions", "fsm", "step_conditions", "plugin_events", "linked_devices", "activity_target", "activity_pages", "global_sequences", "open_app_key", "plugin_controls"],
+    "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state", "sleep_timer", "device_state", "device_state_reports", "device_state_commands", "input_switching", "plugin_reply", "plugin_state", "bt_ack", "device_inputs", "device_power", "activity_help_fix", "activity_keys", "favorites", "ha_bridge", "sleep_timer_actions", "fsm", "step_conditions", "plugin_events", "linked_devices", "activity_target", "activity_pages", "global_sequences", "open_app_key", "plugin_controls", "plugin_light_color"],
     "ir_outputs": 3,
     "legacy_enabled": false,
     "mdns_enabled": true,
@@ -166,9 +166,11 @@ use it to decide whether an install or update fits.
     the sliders a catalog marks with `by`, 12.2), `activity_pages` (`page` of an activity, 4.6),
     `global_sequences` (sequences over several devices and the `sequenceId` of a binding, 5.6),
     `open_app_key` (a key bound to `open_app` opens an app on its remote, 7.6),
+    `open_page_key` (a key bound to `open_page` opens a page on its remote, 7.6),
     `plugin_controls` (sliders and selects of plugin devices: `kind` and its fields on their commands, 3.1, a
     `value` in the slider's unit or as an option, 5.1 and 12.4, and `assumed` on `device_state` entries, 13.4;
-    `docs/PLUGINS.md`), `backup_secrets` (exports leave the
+    `docs/PLUGINS.md`), `plugin_light_color` (a plugin's slider may be a light's white or colour: `stateField`
+    `color_temp` or `hue`, `docs/PLUGINS.md`), `backup_secrets` (exports leave the
     passwords and keys out unless `?secrets=1` asks for them, and an import keeps the Hub's, 9.1 and 9.2),
     `fsm` (the steps of a sequence take `complete`, `verify` and `on_fail`, 4.6, and a command `class`, 3.5;
     the device state leaves steps out, 4.6b;
@@ -931,6 +933,8 @@ Returns running version, commit hash, build date, architecture, and whether an u
     "update_available": false,
     "last_check": 1762380000,
     "ota_installable": true,
+    "uboot_ng": true,
+    "needs_uboot_ng": false,
     "release_url": "https://github.com/Harmony-NG/harmony-ng/releases/tag/v1.0.4",
     "next_major_version": "",
     "channel": "stable",
@@ -950,7 +954,15 @@ Returns running version, commit hash, build date, architecture, and whether an u
   release published with `scripts/publish_ota.py --install-tool-only` (its `release.json` says so,
   and its signed manifest has `"ota_installable": false`, which `update.sh apply` refuses).
   Hubs on 3.0.0 or older do not read that flag and install such a release of their own major
-  version. `release_url` is the release's page on GitHub, for the notice; it is always built from
+  version. It is `false` too, with `needs_uboot_ng` `true`, when the release brings another Linux 6.18
+  system image than the one in flash and this Hub has no U-Boot-NG (USB recovery): a Hub without it
+  is repaired after a failed kernel write with a serial cable only, so `update.sh apply` refuses the
+  whole update there, with nothing changed. The installer app (or `tools/install_kernel6.py
+  --uboot-ng`) installs U-Boot-NG; the release then installs online, also before the next check.
+  A Hub on a development channel (2.4), or with a development build installed, is not held back:
+  `needs_uboot_ng` is `false` there, and `update.sh apply` warns and goes on.
+  `uboot_ng` says whether the Hub has U-Boot-NG, `null` on a system it does not go on.
+  `release_url` is the release's page on GitHub, for the notice; it is always built from
   the version (`release.json` is not signed, and counts only when its `version` is the one found).
   `next_major_version` is the next major release (v4, the Linux 6.18 system) when the v3 branch
   names one in `VERSION_V4` (it has a branch of its own, `ota4`, from the final 4.0.0 on
@@ -1077,9 +1089,10 @@ Returns running version, commit hash, build date, architecture, and whether an u
   **Going back by itself** (`/data/harmony/update_trial.sh`): an installed update is on trial until
   `hub_daemon` answers `/health`, `hub_rf` answers on its local port and `hub_btstack` runs, all for
   2 minutes without a restart. `hub_rf` and `hub_btstack` count only when they worked before the
-  update and are not turned off. If that has not happened 10 minutes after the services started, or
-  at the start after three starts without it, the Hub puts the previous programs, scripts and
-  settings back and starts them. So it does at a start that cannot put every new file in place
+  update and are not turned off. `hub_btstack` worked when it ran for a minute without a restart:
+  the update waits for that when it started less than a minute before. If the new version has not
+  worked for its 2 minutes when 10 minutes have passed since the services started, or at the start
+  after three starts without it, the Hub puts the previous programs, scripts and settings back and starts them. So it does at a start that cannot put every new file in place
   (2.3). Changes made to the settings during the trial are lost then: a
   setting that was added goes, an access token or account that was removed and a password that was
   changed are valid as before, and a Bluetooth host or remote paired meanwhile has to be paired
@@ -1135,13 +1148,15 @@ Checks for newer release bundles (also answered as `/api/update-check-state`).
     "has_update": false,
     "update_available": false,
     "ota_installable": true,
+    "uboot_ng": true,
+    "needs_uboot_ng": false,
     "release_url": "https://github.com/Harmony-NG/harmony-ng/releases/tag/v1.0.4",
     "next_major_version": "",
     "channel": "stable"
   }
   ```
   For a release that is not installed online (`ota_installable` false, see 2.1), `message` says
-  so and names `release_url`. On a development channel while authentication is off: `403`,
+  so and names `release_url`, or U-Boot-NG when `needs_uboot_ng` is `true`. On a development channel while authentication is off: `403`,
   `{"ok": false, "status": "auth_required", "error": "Enable authentication ..."}` (2.4).
 - **Response `502 Bad Gateway`**: the Hub could not read its update source (no internet, a wrong
   `update_repo`, a development build that was removed). `ok` is `false`, `status` is
@@ -1254,6 +1269,7 @@ Executes `/data/harmony/update.sh` in the background and restarts services.
   (2.3): a client can tell its own run apart at once, also when it fails before it was seen
   `running`.
 - **Response `409 Conflict`**: `{"ok": false, "status": "busy", "error": "A software update is already running"}` while an update started earlier is still running or the services restart after it (`update_state` `running` or `restarting`, 2.1). `update.sh apply` also runs only once at a time.
+- **Response `409 Conflict`**: `{"ok": false, "status": "remote_updating", "error": "A remote firmware update is in progress: wait for it to finish before updating the Hub"}` while a remote update downloads or transfers.
 
 ### 2.4 Development builds (nightly, pull request and branch builds)
 Untested builds a maintainer publishes for testing (`docs/DEV_BUILDS.md`): the nightly build of
@@ -1516,9 +1532,15 @@ A Bluetooth host can also carry its own advertised identity (6.2, `hub_btstack` 
   63 bytes of printable text (outer spaces trimmed); the default is `Harmony Keyboard`, or the
   name the last pairing named the Hub with (`POST /api/bt-pairing`). In the web app's pairing form
   a device's `btName` is offered as the pairing name.
+- `btKeyHoldMs`: how long `hub_btstack` holds each Bluetooth HID tap (keyboard, consumer, PS3,
+  mouse click, and raw `press|release` / `A101`–`A103` pipe taps) before sending its release report,
+  an integer (or numeric string) from `10` to `1000` ms. Default when absent, `null`, or `""` is
+  `40` ms. `hub_btstack` reads it from `devices.json` on file change (no restart needed). Explicit
+  holds (`KEYDOWN`, `KBD_DOWN`, `CONSUMER_DOWN`, `PS3_DOWN`) still stay down up to `10 s`. A value
+  outside `10` to `1000` or of the wrong type answers `400`.
 
 `null` or `""` on `btName` removes it, so the default applies again; `null` or `""` on
-`btVendorId` or `btProductId` does the same for its default. A value that cannot be used answers
+`btVendorId`, `btProductId` or `btKeyHoldMs` does the same for its default. A value that cannot be used answers
 `400`. A device template sends these fields through its `bt.settings` (`vendor_id`, `product_id`,
 `name`, harmony-ng-plugins `devices/README.md`); the Hub checks them like any save. A host usually keeps the SDP records it
 read while pairing: after changing them, pair the host again (or make it read the records again).
@@ -1622,9 +1644,8 @@ it). The command fields are saved with `POST /api/command-save` (3.5) or a `comm
   holds. A hold counts only once the transmitter has been quiet for at least the length of one
   step since the last frame; a hold that comes sooner (while a frame is on air, or just after
   it) is dropped, not kept for later, and still keeps the key held. So every step follows at
-  least a step's length of silence, whatever the remote's beat: a touch remote's holds every
-  300 ms step at each hold for a step of up to 150 ms; the 140 ms holds of a Companion or BLE
-  remote step at every other hold for a step of 70 to 140 ms, and the web UI's 180 ms holds for
+  least a step's length of silence, whatever the remote's beat: the 140 ms holds of a touch,
+  Companion or BLE remote step at every other hold for a step of 70 to 140 ms, and the web UI's 180 ms holds for
   one of 90 to 180 ms (most codes' frames are 100 to 140 ms). A receiver that takes a
   frame after a gap as a new press (an AV receiver's volume) then moves one step per step sent
   instead of running its own fast auto-repeat. A code with a toggle bit (RC5 "Toggle", Microsoft,
@@ -1986,16 +2007,20 @@ Deletes a command by `commandId` or name from a device.
   1,000,000 bytes or more (3.6); the stored devices are kept.
 
 ### 3.8 Device MQTT Test
-Publishes the MQTT pulse of a device once, the way a command to an MQTT-type device does (8.1,
-"MQTT-type devices"): `"1"` on the resolved topic, then `"0"` after the pulse.
+Publishes an MQTT message or pulse once, the way a command to an MQTT-type device does (8.1,
+"MQTT-type devices"): single publish when `mode` is `"publish"` (or when `payload` is provided
+without `mode`), or a pulse of `payload` (default `"1"`) followed by `offPayload` (default `"0"`)
+after `pulseMs`.
 
 #### `POST /api/device-mqtt-test`
-- **Request Body**: `{"deviceId": "3", "device": "Plug", "command": "PowerToggle", "topic": "{base_topic}/button/{device}/{command}", "pulseMs": 1000}`.
-  `topic` (also `mqttTopic`) overrides the device's `mqttTopic`. `pulseMs` (also `mqttPulse`)
-  defaults to 1000: the device's stored `mqttPulseMs` is not used by this route. `device` is the
-  text put in place of `{device}`; it defaults to the device id (`deviceId`, also `id`), not the
-  device's name. `command` defaults to `PowerToggle`.
-- **Response `200 OK`**: `{"ok": true, "pulseMs": 1000, "topic": "harmony/hub/button/Plug/PowerToggle", "message": "MQTT test publish sent"}`.
+- **Request Body**: `{"deviceId": "3", "commandId": "c_1", "device": "Plug", "command": "PowerToggle", "topic": "{base_topic}/button/{device}/{command}", "payload": "suspend", "offPayload": "0", "mode": "publish", "pulseMs": 1000, "qos": 0, "retain": false}`.
+  Aliases: `mqttTopic`, `mqttPayload`, `mqttOffPayload`, `mqttMode`, `mqttPulseMs`/`mqttPulse`,
+  `mqttQos`, `mqttRetain`. Any omitted field falls back to the matching saved command on
+  `deviceId` (matched by `commandId`, else `command`), then to the device's `mqttTopic` and
+  default `1000` ms pulse. `device` defaults to `deviceId` (also `id`). `command` defaults to
+  `PowerToggle`.
+- **Response `200 OK`**: `{"ok": true, "pulseMs": 0, "topic": "harmony/hub/button/Plug/PowerToggle", "mode": "publish", "payload": "suspend", "qos": 0, "retain": false, "message": "MQTT test publish sent"}` (`offPayload` is included and `pulseMs` is non-zero in `"pulse"` mode).
+- **Response `400`**: invalid `topic`, `payload`, `offPayload`, `mode`, `pulseMs`, `qos` or `retain`.
 - **Response `503`**: `{"ok": false, "error": "MQTT broker not connected"}`: MQTT is disabled or the broker is not connected.
 
 ### 3.9 HTTP and TCP Devices
@@ -2033,6 +2058,12 @@ TLS (BearSSL, TLS 1.0 to 1.2) checks the certificate by `netTlsVerify`:
 
 A clock that is not set yet (before the build date) is taken as the build date for the
 certificate dates.
+
+`hub_fetch` keeps TLS sessions and the parsed CA bundle for its next run in `/tmp/hub_tls` (RAM,
+root only; a restart of the Hub clears it). A device that supports resumption by session ID then
+answers without a new key exchange or certificate, so a changed or expired certificate can go
+unnoticed for up to one hour after the last full check. A session is only used for the same host,
+port, `netTlsVerify`, pinned key and CA bundle.
 
 #### `POST /api/device-net-test`
 Runs a command of an HTTP or TCP device now and waits for it (up to about 4 times
@@ -2290,6 +2321,10 @@ them then also gets the events of the other one (`docs/PLUGINS.md`, "Events from
 - **A link only informs.** The Hub never switches a device, plans a step or changes a state because
   of a link. What is switched together is the job of an activity (section 4). A client that offers the
   setting says so.
+- **The volume on the remote's screen** follows a link: when the volume keys go to a device whose state
+  nothing reports, such as an infrared TV that passes the volume on, a remote with a screen shows the
+  volume of the linked device in the same activity, such as the soundbar (13.4). An infrared receiver
+  that is linked to a TV that reports its own volume shows the TV's.
 - **It is not a Combined device** (3.10): that is one device with several transports. Linked devices
   stay separate, each with its own commands, state and place in activities. A device of any kind can
   be linked, with or without a plugin.
@@ -3716,7 +3751,8 @@ line that is no TEXT, KEY or WAIT step"`; WebSocket `send_command` answers the s
   *Capability `plugin_controls`* (docs/PLUGINS.md, "Sliders and selects"; #1246): a plugin
   command whose manifest entry has a `kind` takes `"value"` as a Home Assistant one does (12.4), a
   number for a `slider` and one of the `options` as text for a `select`. Two things differ: the number
-  is in the slider's own unit (`21.5`, not 0 to 1), and the plugin gets the text of a select as the
+  is in the slider's own unit (`21.5`, not 0 to 1; kelvin for a light's white and degrees for its
+  colour, capability `plugin_light_color`), and the plugin gets the text of a select as the
   datagram's `option`. The Hub moves the number to the nearest step, for a percentage to a whole number.
   Outside the `range`, or not one of the `options`: `400` "value out of range"; without `value`: `400`
   "value required". Such a command can be used by keys, screen buttons and activity steps. Its `range`
@@ -3790,7 +3826,7 @@ line that is no TEXT, KEY or WAIT step"`; WebSocket `send_command` answers the s
   `hold` arrives, as a stock Hub does at `min_repeat` 0: a release, or no `hold` within 600 ms
   of the press (900 ms for a code without a repeat sequence), ends it with the frame alone. A code without a repeat sequence then goes out
   once per `hold`, not back to back, as a stock Hub sends it once more for each heartbeat of the
-  remote (a hard key of the remote: every 300 ms). Such a key waits 900 ms for each `hold`, the
+  remote (a touch remote: after 300 ms, then every 140 ms). Such a key waits 900 ms for each `hold`, the
   first one too, not 600 ms, so one lost `hold` costs one frame and does not end the key. So a client that holds such a key must send `hold`
   (above): a `press` and a late `release` alone send the frame once, as on a stock Hub, where the
   remote's heartbeat starts the repeats (the web UI's repeating buttons send `hold` every
@@ -5169,7 +5205,7 @@ Returns remote firmware chunk update progress.
   ```
 
 #### `POST /api/rf/system-ota-start?slot={1..6}`
-Updates the Linux 6.18 system of a screen remote over RF: its kernel and root file system together (`bin/arm/remote_system.tar`, `build/build_remote_system.sh`). The remote must be on its cradle or a charger. The image comes from `/tmp/remote_system.tar` when it is staged there, else it is downloaded with its signed manifest as for `ota-start`; answers, progress and errors are those of `ota-start` and `GET /api/rf/ota-status` (`image`: `system`). A failed transfer goes on where it stopped at the next call. The remote restarts at the end and goes back to its previous kernel and root file system when it does not hear the Hub within 10 minutes. A remote with U-Boot-NG refuses a bundle without U-Boot-NG support.
+Updates the Linux 6.18 system of a screen remote over RF: its kernel and root file system together (`bin/arm/remote_system.tar`, `build/build_remote_system.sh`). The remote must be on its cradle or a charger. The image comes from `/tmp/remote_system.tar` when it is staged there, else it is downloaded with its signed manifest as for `ota-start`; answers, progress and errors are those of `ota-start` and `GET /api/rf/ota-status` (`image`: `system`). A failed transfer goes on where it stopped at the next call. The remote restarts at the end and goes back to its previous kernel and root file system when it does not hear the Hub within 10 minutes. The remote must have U-Boot-NG (USB recovery): one without it refuses the update with nothing changed (error `the remote has no U-Boot-NG (USB recovery): run the installer app on it once`), and one with it refuses a bundle without U-Boot-NG support.
 
 #### `POST /api/rf/ota-start?slot={1..6}`
 Starts background remote firmware update (touchscreen remotes only).
@@ -5185,6 +5221,7 @@ Starts background remote firmware update (touchscreen remotes only).
   - `409 Conflict`: `{"status":"needs_usb","slot":1,"error":"This remote runs a version older than 2.4.0, ...","ok":false}` — the remote reports a `remote_ui` older than 2.4.0, whose RF installer looks only for `elite_ui` in the package (no longer in it): update it once over USB (`remote/deploy_remote.py`), then RF updates work. The Hub does not offer it the update either; an update the remote asks for itself stops before any transfer.
   - `409 Conflict`: `{"status":"already_in_progress","slot":1,"error":"RF OTA already in progress on slot 1","ok":false}` — an update or download is already running.
   - `409 Conflict`: `{"status":"config_push_running","error":"A config push is running: start the update when it ends","ok":false}` — a config push is running. An update the remote asks for itself, or one started during a push, waits up to 60 s for the push before its transfer starts.
+  - `409 Conflict`: `{"status":"hub_updating","error":"A Hub update is running or waiting for a restart: finish it before updating a remote","ok":false}` — `update.sh` runs, or a root file system waits for the Hub's restart. An update the remote asks for itself is answered as busy. What a killed update left does not block: its lock at once, its flag after 30 minutes.
   - `409 Conflict`: `{"status":"needs_kernel6","slot":1,"error":"This remote does not report the Linux 6.18 system: switch it over USB first (tools/install_remote_kernel6.py). A remote already on 6.18 needs one install over USB (remote/deploy_remote.py), then it can be updated over RF","ok":false}` — the Hub's remote image is `v4-time64` (64-bit time) and the remote does not report `RF_CAP_TIME64_KERNEL` (its running kernel has the 64-bit time calls, docs/HARMONY_RF_PROTOCOL.md). Such an image would leave a remote on the stock 2.6.37 kernel without its UI. A remote switched to 6.18 whose `remote_ui` is older than the capability bit does not report it either: one `deploy_remote.py` over USB, then RF updates work.
 - **No update offer**: a remote that cannot run the Hub's remote image (the same rule) is never offered an update: no update mark on the remote, and its own update request is refused.
 - **Status reporting (`GET /api/rf/ota-status`)**:
@@ -5213,7 +5250,9 @@ Returns physical button and screen mappings for the remote in the slot (1 to 6).
 - **Remote Model Awareness**: Mappings apply to any paired remote in that slot: a Harmony touchscreen remote (Elite, Ultimate), Harmony Companion, or Harmony Smart Control.
 - **Which mapping a key uses**: the running activity's entry under `activities`. A key that activity does not map, or any key while nothing runs, uses the `"-1"` entry, then `"default"`, then the map's only activity when the map has exactly one. With several activities and neither `"-1"` nor `"default"`, the key is not sent. The "only activity" counts the non-empty entries in the map. A `"-1"` or `"default"` entry, or a key binding, that is not an object (`null` in a hand-edited map) binds nothing and ends the search. This also covers `activity_start` bindings: a Companion or Smart Control activity key bound in one activity's entry starts nothing from Off or from the other activities; put keys meant for every activity and for Off under `"-1"`. `PowerOffActivity` (Off) is looked up the same way on the remotes that send it (Companion, Smart Control, Smart Keyboard): see Off below; a touchscreen remote ends the activity itself. A key pressed while the remote browses a device uses that device's entry under `devices`, then the device command with the button's name.
 - **Sleep timer binding**: a key, or an entry of an activity's `screen_buttons` or `favorites`, bound as `{"action": "sleep_timer"}` opens the remote's Sleep Timer screen, where the user picks a duration or Cancel (4.4a); on a remote without that screen the press does nothing. `{"action": "sleep_timer", "minutes": 30}` starts the timer for the running activity directly on the press, `"minutes": 0` cancels it. A screen button or favourite bound this way has a `label` and an `icon` like the others, and no `deviceId` or `command`.
-- **Open an app**: a key, or its `longPress` or `doublePress`, bound as `{"action": "open_app", "app": "weather"}` (capability `open_app_key`) opens that app on the remote whose key it is, as the Apps screen does, with or without an activity running. `app` is the id of an app installed there (docs/REMOTE_PLUGINS.md). Another app that runs on the remote is closed first, unless that app takes the key (`keys` in its manifest, docs/REMOTE_PLUGINS.md): then the press is the app's. The same app comes to the front. A menu, Help, the Sleep Timer screen or the Apps picker open on the remote closes. With two such keys pressed quickly, the last one counts. On a remote without apps, or one the app is not installed on, the press does nothing. For `POST /api/activity-key` such a key is `unbound` (4.12): there is no remote to show the app on. It is an action of keys, not of a screen button or favourite.
+- **Open an app**: a key, its `longPress` or `doublePress`, or an entry of an activity's `screen_buttons` (not `favorites` or a device page's buttons), bound as `{"action": "open_app", "app": "weather"}` (capability `open_app_key`) opens that app on the remote whose key or screen button it is, as the Apps screen does, with or without an activity running. `app` is the id of an app installed there (docs/REMOTE_PLUGINS.md). Another app that runs on the remote is closed first, unless that app takes the key (`keys` in its manifest, docs/REMOTE_PLUGINS.md): then the press is the app's. The same app comes to the front. A menu, Help, the Sleep Timer screen or the Apps picker open on the remote closes. Holding an `open_app` screen button opens the app once and does not repeat. With two such keys pressed quickly, the last one counts. On a remote without apps, or one the app is not installed on, the press does nothing and never runs a command. For `POST /api/activity-key` such a key is `unbound` (4.12): there is no remote to show the app on.
+- **Open a page**: a key, or its `longPress` or `doublePress`, bound as `{"action": "open_page", "page": "favorites"}` (capability `open_page_key`) opens a page on the remote whose key it is, in an activity, in a key layer or in Off (`"-1"`). `page` is one of `activities`, `devices`, `favorites`, `numpad`, or `menu`. The remote advertises support with `RF_CAP13_OPEN_PAGE` in `VERSION_REPORT payload[13]`; older remotes receive no `RF_MSG_OPEN_PAGE` (`0x4F`) request. Opening a page closes the menu, Help, the Sleep Timer screen, the Apps picker, an open picture and an open app. When a target page is unavailable (for example, Favourites with no favourites, a disabled page, or an unknown page), the remote falls back to Activities (or Devices when no activity is configured). On a screenless copy, `open_page` presses are dropped. For `POST /api/activity-key` such a key is `unbound` (4.12).
+- **Touch keys (`Star` and `Home`)**: on touchscreen remotes advertising `RF_CAP13_TOUCH_KEYS` in `VERSION_REPORT payload[13]`, the capacitive keys below the screen have RF key names `Star` (`0x0FFB`, code 364) and `Home` (`0x0FFC`, code 102) and are bound per activity, per layer and in Off in the same map. Bindings with only `open_page` and/or `open_app` run locally on the remote (no Hub required); any other action (or a layer binding) marks the key as Hub-handled and sends `RF_KEY_STAR` / `RF_KEY_HOME` to the Hub (falling back to default immediately if the link is lost, or after 350 ms without ACK). A key bound only in a layer does what it does without a binding while that layer is off. A Hub-handled `Home` sends its press and its release as the finger goes down and up, so the Hub times its `longPress` as for any key. Holding `Star` always opens the menu on the remote (its `longPress` cannot be bound). Bindings are pushed atomically via `RF_MSG_TOUCH_KEY_BIND` (`0x50`), stored in `/data/harmony/touch_keys.cfg` with a checksum, and removed on unpair.
 - **Event only**: a key, or its `longPress` or `doublePress`, bound as `{"action": "event_only"}` runs nothing: the Hub only sends the `button` event (10.13). On `longPress` or `doublePress` it makes the Hub tell the presses apart, so the events carry `pressType`. A press alone gives `press` and `release` without a `pressType`, as an unbound key does, but it keeps the key from the fallback entry's binding, and `PowerOffActivity` from ending the activity. For `POST /api/activity-key` such a press is `unbound` (4.12). A screen button or favourite sends no event for it.
 - **Screen remote options of an activity** (sent only to remotes whose software reports them):
   `numpadDisabled` (true: no number pad in this activity), `startPage` (the page the remote opens
@@ -5750,19 +5789,35 @@ Help's repair of the running activity, send their Home Assistant steps (12.1). A
 discovery announces the sleep button of every slot.
 
 #### MQTT-type devices
-A device of type `MQTT` (or with `mqttEnabled`) is driven through the broker instead of IR or
+A device of type `MQTT` (or with `mqttEnabled`), a `Combined` device's `mqtt` command, or any
+command with `keyCode` starting with `G:MQTT` is driven through the broker instead of IR or
 Bluetooth: a command to it (an activity sequence, `POST /api/ir-send`, the remote, the command
-channel) publishes `"1"` on its topic, then `"0"` after `mqttPulseMs` (default 1000), and raises the
-`button` event (10.13) as well. The topic comes from the device's `mqttTopic` template
-(default `{base_topic}/button/{device}/{command}`; placeholders `{base_topic}`, `{baseTopic}`,
+channel) publishes on its topic and raises the `button` event (10.13) as well.
+
+By default it publishes `"1"`, then `"0"` after the device's `mqttPulseMs` (default `1000`).
+An individual command may override this with optional fields (all accepted by `command-save`,
+`commands-batch`, and `device-save`; `null` removes any field):
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `mqttTopic` | string (1–255 B) | Topic template override (no control chars or `+`/`#`). `""` or `null` clears it. |
+| `mqttPayload` | string (0–2048 B) | Exact payload template (`\t`, `\r`, `\n` allowed; `""` is a valid zero-byte payload; `null` clears it). |
+| `mqttMode` | `"publish"` \| `"pulse"` | Defaults to `"publish"` when `mqttPayload` is set, else `"pulse"`. `"publish"` sends one message only (no `"0"` follow-up). |
+| `mqttOffPayload` | string (0–2048 B) | Release payload for `"pulse"` mode (default `"0"`; `""` is valid; `null` clears it). |
+| `mqttPulseMs` | integer (1–60000) | Per-command pulse duration in ms (`0` or `null` reverts to device's `mqttPulseMs`). |
+| `mqttQos` | `0` \| `1` | QoS for publish and both on/off pulse messages (default `0`; QoS `2` is rejected with `400`). |
+| `mqttRetain` | boolean | Retain flag for publish and both on/off pulse messages (default `false`). |
+
+The topic comes from the command's `mqttTopic`, else the device's `mqttTopic` template
+(default `{base_topic}/button/{device}/{command}`). Placeholders `{base_topic}`, `{baseTopic}`,
 `{base}` or `{root}` for the base topic, `{device}`, `{device_id}`, `{deviceId}` or `{deviceName}`
-for the device, all four replaced by the device's name, not its id (the id only when the device has
-no name), and `{command}` or `{button}`;
-a template starting with `/` is appended to the base topic). `POST /api/device-save` stores `mqttTopic` and `mqttPulseMs`;
-`POST /api/device-mqtt-test` (3.8) publishes one pulse. While the broker is down nothing is
-published and the command's `device_command` event says `failed` (14.3); the sender is still answered
-`ok`, as before. A step of an activity on a Hub with no broker set up does not fail: its event says
-`sent`, because the `button` event carries the command.
+for the device (its name, or its id when it has no name), and `{command}` or `{button}` are
+expanded in both topic and payload(s). A topic template starting with `/` is appended to the base
+topic; payloads starting with `/` are never prefixed. `POST /api/device-save` stores `mqttTopic`
+and `mqttPulseMs`; `POST /api/device-mqtt-test` (3.8) tests one publish or pulse. While the broker
+is down nothing is published and the command's `device_command` event says `failed` (14.3); the
+sender is still answered `ok`, as before. A step of an activity on a Hub with no broker set up does
+not fail: its event says `sent`, because the `button` event carries the command.
 
 #### Home Assistant discovery
 With `haDiscovery` on, the Hub publishes retained discovery configs under
@@ -7081,7 +7136,7 @@ above 65535 bytes uses the 64-bit length form of RFC 6455).
   "type": "snapshot",
   "msgId": 8,
   "hub": {"hub_name": "Living Room Hub", "hub_id": "20140101120000-000001", "version": "2.2.0",
-          "api_version": 2, "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state", "sleep_timer", "device_state", "device_state_reports", "device_state_commands", "input_switching", "plugin_reply", "plugin_state", "bt_ack", "device_inputs", "device_power", "activity_keys", "favorites", "ha_bridge", "sleep_timer_actions", "device_command", "device_state_audio", "device_state_media", "fsm", "step_conditions", "ha_light_color", "ha_climate", "plugin_events", "linked_devices", "activity_target", "ha_value_by", "activity_pages", "global_sequences", "open_app_key", "plugin_controls"],
+          "api_version": 2, "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state", "sleep_timer", "device_state", "device_state_reports", "device_state_commands", "input_switching", "plugin_reply", "plugin_state", "bt_ack", "device_inputs", "device_power", "activity_keys", "favorites", "ha_bridge", "sleep_timer_actions", "device_command", "device_state_audio", "device_state_media", "fsm", "step_conditions", "ha_light_color", "ha_climate", "plugin_events", "linked_devices", "activity_target", "ha_value_by", "activity_pages", "global_sequences", "open_app_key", "plugin_controls", "plugin_light_color"],
           "legacy_enabled": false, "mdns_enabled": true, "boot_time": 1762352379, "ir_capture": false,
           "updating": false, "update_state": "idle", "update_available": false, "remote_version": "v2.2.0",
           "last_check": 1762380000, "auth_enabled": false, "uptime_sec": 34821},
@@ -8516,10 +8571,10 @@ A reporter sends the state of every device it reports in one object:
 | `volume`, `muted`, `playing`, `app` | 0 to 1, bool, `playing` / `paused` / `idle`, string up to 32 bytes; each may be null or left out |
 | `title`, `artist`, `album` | string up to 127 bytes each (capability `device_state_media`), UTF-8 text without control characters; each may be null or left out |
 | `elapsed`, `duration` | integer seconds from 0 to 2147483647 (capability `device_state_media`); each may be null or left out. `elapsed` is stored with the Hub's wall-clock timestamp `elapsedAt` (ms, output only, null when `elapsed` is null or the Hub clock is unset) so clients extrapolate `elapsed + (now - elapsedAt) / 1000` while `playing` is `playing`. A report whose only change is smooth `elapsed` progression updates the stored value without sending a `device_state` event or republishing retained MQTT; a jump of more than 2 s from the extrapolated position (or a `playing` / track / presence change) sends an event. `duration` may be null for live streams or radio, and `elapsed` is not restricted against `duration` |
-| `volumeText`, `soundMode`, `signal` | the device's own words for its volume, up to 11 bytes (`"45.5"`, `"-34 dB"`), its sound mode, up to 23 bytes (`"A.F.D. Multi"`, `"Stereo"`), and the signal it receives, up to 23 bytes (`"Dolby D+ 5.1"`) (capability `device_state_audio`); each may be null or left out. A value that is not a string, too long or not UTF-8 text without control characters is stored as null; the rest of the entry is applied. A remote with a screen shows them, with `volume`, `muted` and `input`, for the device its volume keys reach in the running activity |
+| `volumeText`, `soundMode`, `signal` | the device's own words for its volume, up to 11 bytes (`"45.5"`, `"-34 dB"`), its sound mode, up to 23 bytes (`"A.F.D. Multi"`, `"Stereo"`), and the signal it receives, up to 23 bytes (`"Dolby D+ 5.1"`) (capability `device_state_audio`); each may be null or left out. A value that is not a string, too long or not UTF-8 text without control characters is stored as null; the rest of the entry is applied. A remote with a screen shows them, with `volume`, `muted` and `input`, for the device its volume keys reach in the running activity. When nothing reports that device's state (no `stateSource` `ha` or `plugin`), it shows the only device of the activity that is linked to it (3.12) and reports a volume. A linked device that reported one since the Hub's radio program started counts while it is off too; with several of them nothing is shown |
 | `shuffle`, `repeat`, `cover`, `coverHash`, `controls` | Now Playing v2 fields (capability `now_playing`, gated behind `HARMONY_NOW_PLAYING_V2=0` until PR 3 per `docs/NOW_PLAYING_DESIGN.md` section 2): `shuffle` (bool or null), `repeat` (`"off"`, `"one"`, `"all"` or null), `cover` (input only, `http://` or `https://` URL up to 512 bytes without control characters; never emitted or logged — invalid values drop only `cover` and report the device in `covers_dropped`), `coverHash` (output only, 16 lowercase hex chars or null, cleared whenever `cover` changes), and `controls` (array of up to 13 standard control names; unknown or duplicate names are ignored) |
 | `level` | 0 to 1 (brightness, position or speed; a cover's position: 0 closed, 1 fully open; a thermostat's target within the `range` of its `slider`, 12.2, also while it is off); may be null or left out |
-| `color_temp`, `hue` | 0 to 1 each (capability `ha_light_color`), a light's white (0 the warmest, 1 the coldest) and colour (0 to 1 for 0 to 360 degrees); each may be null or left out. A light shows one of them: the reporter fills in the one its `color_mode` names and sends null for the other, since Home Assistant can give an `hs_color` for a light in white too. A light with only colours names no white: there a colour close to a white Home Assistant mixes is sent as that `color_temp`. A colour without saturation has no `hue`: null |
+| `color_temp`, `hue` | 0 to 1 each (capability `ha_light_color`), a light's white (0 the warmest, 1 the coldest) and colour (0 to 1 for 0 to 360 degrees); each may be null or left out. A light shows one of them: the reporter fills in the one its `color_mode` names and sends null for the other, since Home Assistant can give an `hs_color` for a light in white too. A light with only colours names no white: there a colour close to a white Home Assistant mixes is sent as that `color_temp`. A plugin reports them for its sliders with these `stateField`s (capability `plugin_light_color`, `docs/PLUGINS.md`), `color_temp` over the `range` of the slider. A colour without saturation has no `hue`: null |
 | `mode`, `fan_mode` | string of 1 to 31 bytes each (capability `ha_climate`), a thermostat's mode and fan speed: one of the `options` of its `select` with that `stateField` (12.2); each may be null or left out. A thermostat whose mode is off reports `power` `off`; one with any other mode reports `on` |
 | `temperature` | a number from -999 to 9999 (capability `ha_climate`), the temperature a thermostat measures, in the `unit` of its target; may be null or left out |
 | `assumed` | bool, optional, `false` when left out (capability `plugin_controls`), for a plugin reporter only, ignored from `ha`: `true` says that the values of this entry are what the reporter last sent and that the device never confirmed them (rule 2) |
@@ -8939,7 +8994,7 @@ texts of a Bluetooth `NACK` with its reason word (`no_host`, `link_closed`, `que
 ### 14.4 Taps, presses, releases and held keys
 
 - A `tap` gives one event. A `press` gives one event, and its `release` one more.
-- A held key gives no event while it is held: not for the remote's holds (one every 300 ms;
+- A held key gives no event while it is held: not for the remote's holds (every 140 ms after the first;
   the web UI's repeating buttons send one every 180 ms, 5.1), not for the frames the infrared
   repeat player sends (about 9 per second for an NEC code, 5.1), not for the hold ticks of a
   timed hold (one every 300 ms, `HW_HOLD_BEAT_MS`), not for the ticks a held `HomeAssistant`

@@ -23,6 +23,7 @@
   } from './button-map';
   import { commandTitle } from '../../devices/devices';
   import { effectiveHoldBehavior } from '../../devices/hold-behavior';
+  import { appOptions, type RemoteApp } from './remote-apps';
   import {
     MAX_LABEL_LENGTH,
     screenButtonForm,
@@ -55,6 +56,8 @@
     iconHttp?: IconPickerHttp;
     /** Whether the selected remote reports device_icons support (false shows an update note). */
     remoteDeviceIcons?: boolean;
+    /** Installed apps on the remote when `open_app` is offered (activity screen buttons only). */
+    apps?: readonly RemoteApp[] | null;
   }
 
   let {
@@ -69,20 +72,30 @@
     onmultipress,
     iconHttp,
     remoteDeviceIcons = true,
+    apps = null,
   }: Props = $props();
 
   const devices = $derived(names.devices);
   const sequences = $derived(names.sequences ?? []);
+  const allowOpenApp = $derived(at.scope === 'activity' && apps !== null);
   $effect(() => {
     if (form.action === 'sequence' && !form.sequenceId && sequences.length > 0) {
       form.sequenceId = sequences[0]!.id;
+    }
+    if (form.action === 'open_app' && !form.app && apps && apps.length > 0) {
+      form.app = apps[0]!.id;
     }
   });
 
   // The list mounts the sheet for one button: it starts from that button.
   let form = $state(
     untrack(() =>
-      screenButtonForm(button, devices, at.scope === 'device' ? at.deviceId : deviceId),
+      screenButtonForm(
+        button,
+        devices,
+        at.scope === 'device' ? at.deviceId : deviceId,
+        at.scope === 'activity' && apps !== null,
+      ),
     ),
   );
   let missing = $state(false);
@@ -122,6 +135,9 @@
       ? [{ value: 'sequence', label: t('sequences.action_label') }]
       : []),
     ...(onActivity ? [{ value: 'sleep_timer', label: t('remotes.action_sleep_timer') }] : []),
+    ...(allowOpenApp && (apps?.length || form.action === 'open_app')
+      ? [{ value: 'open_app', label: t('remote_map.action_open_app') }]
+      : []),
   ]);
   const commands = $derived(commandsOf(deviceById(devices, form.deviceId)));
   const selectedDevice = $derived(deviceById(devices, form.deviceId));
@@ -135,11 +151,13 @@
       ? t('remotes.action_sleep_timer')
       : form.action === 'sequence'
         ? (sequences.find((s) => s.id === form.sequenceId)?.name ?? form.sequenceId)
-        : form.action === 'kept'
-          ? ''
-          : selectedDevice && selectedCommand
-            ? commandTitle(selectedDevice, selectedCommand, devices)
-            : '',
+        : form.action === 'open_app'
+          ? (apps?.find((a) => a.id === form.app)?.name ?? form.app)
+          : form.action === 'kept'
+            ? ''
+            : selectedDevice && selectedCommand
+              ? commandTitle(selectedDevice, selectedCommand, devices)
+              : '',
   );
 
   /** What value the picked command takes (docs/API.md 12.4): none for most commands. */
@@ -163,6 +181,7 @@
       at.scope === 'device' ? at.deviceId : undefined,
       Boolean(selectedCommand?.icon),
       sequences.find((s) => s.id === form.sequenceId)?.name,
+      apps?.find((a) => a.id === form.app)?.name,
     );
     missing = built === null;
     if (built) onsave(built);
@@ -204,6 +223,12 @@
         value: seq.id,
         label: seq.name,
       }))}
+    />
+  {:else if form.action === 'open_app'}
+    <SelectField
+      label={t('remote_map.start_app')}
+      bind:value={form.app}
+      options={appOptions(apps, form.app)}
     />
   {:else if form.action === 'command'}
     <CommandField

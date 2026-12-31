@@ -25,8 +25,12 @@ async function seriousViolations(page: Page): Promise<string[]> {
     .flatMap(({ id, nodes }) => nodes.map(({ target }) => `${id}: ${target.join(' ')}`));
 }
 
+// CI on a pull request runs the wide layout in Light only: colours come from the theme and are
+// checked at 360 px. Every other run (main, a release, this computer) checks all combinations.
+const pullRequest = process.env.GITHUB_EVENT_NAME === 'pull_request';
+
 for (const theme of ['light', 'dark', 'signature', 'signature-glass'] as const) {
-  for (const width of [360, 1440]) {
+  for (const width of pullRequest && theme !== 'light' ? [360] : [360, 1440]) {
     test.describe(`${theme} theme at ${width} px`, () => {
       // Tall enough that no text scrolls under the top, save or bottom bar, where axe cannot
       // read its background; the reduced motion gives the settled screen, not a transition frame.

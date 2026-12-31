@@ -21,6 +21,7 @@ pub mod hub;
 pub mod net;
 pub mod release;
 pub mod remote;
+pub mod squashfs;
 pub mod ssh;
 pub mod stock_fw;
 pub mod usb;

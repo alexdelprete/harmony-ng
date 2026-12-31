@@ -286,7 +286,7 @@ typedef struct {
     bool shown;          /* the volume device reports something */
     bool muted;
     uint8_t percent;     /* 0..100, RF_RCV_NO_VOLUME when only the texts are known */
-    char device_id[8];   /* the device the volume keys reach */
+    char device_id[8];   /* the device the Hub picked for the volume keys */
     char level[12];      /* the receiver's own scale ("45.5", "-34 dB"); empty: the percentage */
     char mode[24];       /* sound mode: "A.F.D. Multi", "Stereo" */
     char signal[24];     /* incoming format: "Dolby D+ 5.1" */
@@ -596,6 +596,33 @@ int apply_ui_state(const uint8_t *payload, uint8_t len);
 int get_active_btn_item(uint8_t ctype, int filtered_idx, char *out_label, size_t label_len, uint8_t *out_btn_index, uint8_t *out_atype, char *out_icon, size_t icon_len, uint16_t *out_icon_id, uint8_t *out_width, uint8_t *out_icon_only, uint8_t *out_confirm);
 int get_active_dev_cmd_count(void);
 int get_active_dev_cmd_item(int filtered_idx, char *out_label, size_t label_len, uint8_t *out_btn_index, uint8_t *out_atype, char *out_icon, size_t icon_len, uint16_t *out_icon_id);
+
+/* Stored Star (364) and Home (102) touch-key bindings pushed via RF_MSG_TOUCH_KEY_BIND (0x50). */
+#define TOUCH_KEYS_FILE "/data/harmony/touch_keys.cfg"
+#define TOUCH_KEY_DEFAULT_DOUBLE_MS 280
+#define TOUCH_KEY_LONG_MS 500
+#define TOUCH_KEY_HUB_TIMEOUT_MS 350
+#define TOUCH_KEY_FETCH_MS 25 /* in that wait: a frame that fetches the ACK (RF_MSG_FETCH) this often */
+
+typedef struct {
+    uint8_t action;                       /* RF_TK_* */
+    uint8_t page;                         /* RF_PAGE_* when action == RF_TK_PAGE */
+    char app[RF_PLUGIN_ID_MAX + 1];       /* NUL-terminated app id when action == RF_TK_APP */
+} touch_key_stage_t;
+
+typedef struct {
+    uint8_t present;                      /* 1 when a binding or hub_handled rule exists */
+    uint8_t hub_handled;                  /* 1 when the whole key (short press) goes to the Hub */
+    uint16_t double_ms;                   /* 0 = default TOUCH_KEY_DEFAULT_DOUBLE_MS */
+    touch_key_stage_t stages[RF_TOUCH_STAGE_COUNT];
+} touch_key_entry_t;
+
+void remote_touch_keys_set_file(const char *path);
+void remote_touch_keys_load(void);
+void remote_touch_keys_clear(void);
+bool remote_touch_keys_on_frame(const rf_frame_t *f);
+/* Returns true if a binding exists for (key_idx, act_id) and copies it into *out. */
+bool remote_touch_keys_lookup(uint8_t key_idx, const char *act_id, touch_key_entry_t *out);
 
 #ifdef __cplusplus
 }

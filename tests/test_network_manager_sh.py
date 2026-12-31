@@ -79,7 +79,7 @@ class ScriptCase(unittest.TestCase):
 
     def run_sh(self, body: str) -> str:
         script = f". '{self.lib}'\n{body}\n"
-        res = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=30, cwd=self.root)
+        res = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=120, cwd=self.root)
         self.assertEqual(res.returncode, 0, res.stderr)
         return res.stdout
 

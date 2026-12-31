@@ -1,0 +1,43 @@
+name: Container
+
+# The image with the Hub install tools (container/), built on both architectures from the latest
+# release and checked without a Hub. Runs only for pull requests that change its own files, not on
+# main: a release waits for every check of main (.github/scripts/release_ci.sh), and the firmware
+# does not need this image. Nothing is published: container-publish.yml does that, and it is not
+# switched on.
+on:
+  pull_request:
+    branches: [ '**' ]
+    paths:
+      - 'container/**'
+      - '.github/workflows/container.yml'
+
+# As in ci.yml: a new push to a pull request cancels the run of its older head
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Install tools image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build from the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --repo Harmony-NG/harmony-ng --json tagName -q .tagName)
+          docker build --build-arg "VERSION=${tag#v}" -t harmony-ng-tools container
+      - name: Check the image
+        run: container/check.sh harmony-ng-tools

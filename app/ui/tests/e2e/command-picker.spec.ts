@@ -52,7 +52,7 @@ test.describe('on a phone, by touch', () => {
     const chip = picker(page).getByRole('button', { name: 'Bedroom device 11' });
     await expect(chip).not.toBeInViewport();
     await chip.tap();
-    expect(await list.evaluate((element) => element.scrollTop)).toBe(0);
+    await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(0);
     await row(page, { name: 'Code3', exact: true }).tap();
     await expect(picker(page)).toHaveCount(0);
     await expect(field(page)).toHaveAccessibleName('Command Bedroom device 11 › Code3');

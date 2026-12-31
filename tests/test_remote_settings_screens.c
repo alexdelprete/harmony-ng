@@ -471,6 +471,28 @@ int main(void) {
             }
         }
     }
+    /* The lines of the Learn infrared page fit in the base face it steps down to. */
+    static const remote_str_id_t learn_lines[] = {
+        STR_IR_LEARN_POINT, STR_IR_LEARN_PRESS_ONCE, STR_IR_LEARN_PRESS_AGAIN, STR_IR_LEARN_WEAK,
+        STR_IR_LEARN_SECONDS, STR_IR_LEARN_LEARNED, STR_IR_LEARN_DETAILS, STR_IR_LEARN_SAVING,
+        STR_IR_LEARN_SAVED, STR_IR_LEARN_SAVED_LATER, STR_IR_LEARN_TIMEOUT, STR_IR_LEARN_FAILED,
+        STR_IR_LEARN_NO_RECEIVER,
+    };
+    for (size_t n = 0; n < sizeof(learn_lines) / sizeof(learn_lines[0]); n++) {
+        for (int lang = 0; lang < REMOTE_LANG_COUNT; lang++) {
+            char text[96];
+            const char *line = tr_lang(learn_lines[n], (remote_lang_t)lang);
+            if (learn_lines[n] == STR_IR_LEARN_SECONDS) snprintf(text, sizeof(text), line, 30);
+            else if (learn_lines[n] == STR_IR_LEARN_DETAILS) snprintf(text, sizeof(text), line, 38u, 20u, 1500u);
+            else snprintf(text, sizeof(text), "%s", line);
+            int w = fb_text_width_aa(text, base);
+            if (w > FB_WIDTH - 28) {
+                printf("[-] learn page %s: \"%s\" is %d px (%d px fit)\n",
+                       remote_lang_code((remote_lang_t)lang), text, w, FB_WIDTH - 28);
+                s_fail = 1;
+            }
+        }
+    }
     g_current_view = VIEW_SETTINGS;
     g_settings_subview = SETTINGS_VIEW_TOUCH;
     bool rows_ok = get_settings_sub_count() == 5;

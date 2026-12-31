@@ -53,9 +53,9 @@ static void write_file(const char *path, const char *text) {
 static char s_sock_path[100];
 static int s_key_fd = -1;
 
-/* The next datagram, waiting up to 1 s; NULL when none came */
+/* The next datagram, waiting up to 10 s; NULL when none came */
 static cJSON *next_event(void) {
-    for (int i = 0; i < 200; i++) {
+    for (int i = 0; i < 2000; i++) {
         char buf[600];
         ssize_t r = recv(s_key_fd, buf, sizeof(buf) - 1, MSG_DONTWAIT);
         if (r > 0) {
@@ -67,12 +67,6 @@ static cJSON *next_event(void) {
     return NULL;
 }
 
-static void drain(void) {
-    char buf[600];
-    usleep(30 * 1000);
-    while (recv(s_key_fd, buf, sizeof(buf), MSG_DONTWAIT) > 0) {}
-}
-
 static double num(cJSON *o, const char *name) {
     cJSON *v = cJSON_GetObjectItemCaseSensitive(o, name);
     return (v && cJSON_IsNumber(v)) ? v->valuedouble : -1;
@@ -81,6 +75,17 @@ static double num(cJSON *o, const char *name) {
 static const char *str(cJSON *o, const char *name) {
     cJSON *v = cJSON_GetObjectItemCaseSensitive(o, name);
     return (v && cJSON_IsString(v)) ? v->valuestring : "";
+}
+
+/* Reads up to the release: the worker is through with that key, nothing of it comes later */
+static void drain_release(void) {
+    int up = 0;
+    while (!up) {
+        cJSON *ev = next_event();
+        assert(ev != NULL);
+        up = strcmp(str(ev, "action"), "release") == 0;
+        cJSON_Delete(ev);
+    }
 }
 
 int main(void) {
@@ -127,7 +132,7 @@ int main(void) {
     assert(cJSON_GetObjectItemCaseSensitive(ev, "kd") == NULL);
     cJSON_Delete(ev);
     dispatch_remote_button(1, "VolumeUp", "release", NULL);
-    drain();
+    drain_release();
     printf("[+] 1. fast key: ts and dts, no kd\n");
 
     /* 2. A key with a longPress: decided by the tick 410 ms later, kd 1, dts at the decision */
@@ -152,7 +157,7 @@ int main(void) {
     assert(ev && cJSON_GetObjectItemCaseSensitive(ev, "kd") == NULL && cJSON_GetObjectItemCaseSensitive(ev, "kts") == NULL);
     cJSON_Delete(ev);
     dispatch_remote_button(1, "VolumeUp", "release", NULL);
-    drain();
+    drain_release();
     printf("[+] 2. longPress key: kd 1, dts when decided; the next fast key without kd\n");
 
     /* 3. Through the queue: the key keeps the time its RF packet was read (g_rf_key_rx_ms on
@@ -187,14 +192,14 @@ int main(void) {
     assert(num(ev, "ts") == 5520 && num(ev, "kts") == 4995 && num(ev, "dts") == 5520 && num(ev, "kd") == 1);
     cJSON_Delete(ev);
     enqueue_remote_screen_button(1, "100", 0, 0, "release");
-    drain();
+    drain_release();
     s_now_ms = 6000;
     enqueue_remote_screen_button(1, "100", 1, 0, "press");
     ev = next_event();
     assert(ev && strcmp(str(ev, "command"), "FanToggle") == 0 && cJSON_GetObjectItemCaseSensitive(ev, "kd") == NULL);
     cJSON_Delete(ev);
     enqueue_remote_screen_button(1, "100", 1, 0, "release");
-    drain();
+    drain_release();
     printf("[+] 4. screen buttons: kd only with a longPress\n");
 
     g_running = false;

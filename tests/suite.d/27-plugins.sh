@@ -18,6 +18,8 @@ python3 "$SCRIPT_DIR/test_plugin_device_save.py"
 python3 "$SCRIPT_DIR/test_plugin_pair_listen.py"
 python3 "$SCRIPT_DIR/test_plugin_hub_name.py"
 python3 "$SCRIPT_DIR/test_plugin_datagrams.py"
+# the setup page of a plugin and the calls it makes
+python3 "$SCRIPT_DIR/test_plugin_setup.py"
 # sliders and selects of a plugin device: what the plugin receives, what is refused, what a save keeps
 python3 "$SCRIPT_DIR/test_plugin_controls.py"
 # the events a manifest names reach the plugin (command_sent, device_state, activity_state, config_changed), the links between devices

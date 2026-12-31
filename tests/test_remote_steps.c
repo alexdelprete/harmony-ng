@@ -19,6 +19,7 @@
 #include "remote/remote_rf.h"
 #include "remote/remote_rf_sync.h"
 #include "rf_hub_side.h"
+#include "wait_until.h"
 
 static int failures;
 
@@ -289,8 +290,8 @@ static void to_hub(int frames) {
         break;
     }
     forget_sent();
-    for (int ms = 0; ms < 5000 && hubside_frames() < frames; ms += 5) usleep(5000);
-    usleep(30000); /* the Hub's worker ends */
+    (void)WAIT_UNTIL(hubside_frames() >= frames, 5000);
+    (void)WAIT_UNTIL(!hubside_busy(), 5000); /* the Hub's worker is through */
 }
 static void tick(int ms) {
     s_now_ms += (uint64_t)ms;

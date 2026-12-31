@@ -264,6 +264,49 @@ static void test_releases(void) {
           (int8_t)s_last_report[0][3], (int8_t)s_last_report[0][4]);
     fifo_lines("MOUSE_WHEEL 129\n");
     CHECK((int8_t)s_last_report[0][5] == 127, "the wheel too");
+
+    printf("[-] configurable per-device tap hold time (btKeyHoldMs)\n");
+    s_fake_bt_key_hold_ms = 120;
+    setup_hosts();
+    send_host_keyboard_report(0, 0x52);
+    CHECK(g_host_key_release_timer.armed && g_host_key_release_timer.timeout == 120,
+          "keyboard tap uses target_host_key_hold_ms (120)");
+    setup_hosts();
+    send_host_consumer_report(0x0040);
+    CHECK(g_host_key_release_timer.armed && g_host_key_release_timer.timeout == 120,
+          "consumer tap uses target_host_key_hold_ms (120)");
+    setup_hosts();
+    g_host_send_hold_mode = 1;
+    send_host_consumer_report(0x0040);
+    g_host_send_hold_mode = 0;
+    CHECK(g_host_key_release_timer.armed && g_host_key_release_timer.timeout == HOST_KEY_HOLD_MAX_MS,
+          "explicit hold mode still uses HOST_KEY_HOLD_MAX_MS");
+    setup_hosts();
+    g_hosts[0].profile = BT_PROFILE_PS3;
+    send_host_ps3_code(0x54);
+    CHECK(g_host_key_release_timer.armed && g_host_key_release_timer.timeout == 120,
+          "PS3 tap uses target_host_key_hold_ms (120)");
+    setup_hosts();
+    send_host_mouse_click(1);
+    CHECK(g_host_key_release_timer.armed && g_host_key_release_timer.timeout == 120,
+          "mouse click tap uses target_host_key_hold_ms (120)");
+    setup_hosts();
+    fifo_lines("a1024000|a1020000\n");
+    CHECK(g_host_key_release_timer.armed && g_host_key_release_timer.timeout == 120,
+          "raw press|release tap uses target_host_key_hold_ms (120)");
+    setup_hosts();
+    fifo_lines("A1010000520000000000\n");
+    CHECK(g_host_key_release_timer.armed && g_host_key_release_timer.timeout == 120,
+          "raw A101 tap uses target_host_key_hold_ms (120)");
+    setup_hosts();
+    fifo_lines("A1024000\n");
+    CHECK(g_host_key_release_timer.armed && g_host_key_release_timer.timeout == 120,
+          "raw A102 tap uses target_host_key_hold_ms (120)");
+    setup_hosts();
+    fifo_lines("A10301000000\n");
+    CHECK(g_host_key_release_timer.armed && g_host_key_release_timer.timeout == 120,
+          "raw A103 tap uses target_host_key_hold_ms (120)");
+    s_fake_bt_key_hold_ms = 40;
 }
 
 static void test_text(void) {

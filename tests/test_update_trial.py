@@ -62,6 +62,7 @@ int main(int argc, char **argv) {
     }
     if (strcmp(mode, "crash") == 0) return 1;
     if (strcmp(mode, "restart") == 0) { sleep(1); return 1; }
+    if (strcmp(mode, "restart7") == 0) { sleep(7); return 1; }
     int s = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
@@ -285,7 +286,8 @@ class UpdateTrial(unittest.TestCase):
     def env(self, **more: str) -> dict[str, str]:
         return {"PATH": f"{self.root / 'fakebin'}:/usr/bin:/bin", "UPD_SERVE": str(self.root / "serve"),
                 "UPDATE_TRIAL_GOOD_SECS": str(GOOD), "UPDATE_TRIAL_LIMIT_SECS": str(LIMIT),
-                "UPDATE_TRIAL_POLL_SECS": "1", "UPDATE_ACTIVITY_FAIL_SECS": "1", **more}
+                "UPDATE_TRIAL_POLL_SECS": "1", "UPDATE_TRIAL_BT_STABLE_SECS": str(GOOD),
+                "UPDATE_ACTIVITY_FAIL_SECS": "1", **more}
 
     def kill_all(self):
         """Every process of the sandbox, those that others start meanwhile too. A program that has no
@@ -366,6 +368,11 @@ class UpdateTrial(unittest.TestCase):
             except OSError:
                 continue
         return count
+
+    def one_watcher(self):
+        """One watcher runs. Its subshells, such as a $(...), have its command line too for a moment;
+        a second watcher would stay"""
+        self.wait(lambda: self.running("update_trial.sh") == 1, 10, "one watcher")
 
     def kernel_result(self):
         """$UPD_K6: what the kernel step returns (2: not written, the old kernel is whole)"""
@@ -579,10 +586,11 @@ class UpdateTrial(unittest.TestCase):
         self.assert_is_going_back("hub_daemon")
 
     def test_one_watcher(self):
-        self.updated(UPDATE_TRIAL_GOOD_SECS="60", UPDATE_TRIAL_LIMIT_SECS="60")
+        trial = {"UPDATE_TRIAL_GOOD_SECS": "60", "UPDATE_TRIAL_LIMIT_SECS": "60"}
+        self.updated(**trial)
         for _ in range(2):
-            subprocess.run(["sh", str(self.data / "update_trial.sh"), "start"], env=self.env(), timeout=30)
-        self.assertEqual(self.running("update_trial.sh"), 1)
+            subprocess.run(["sh", str(self.data / "update_trial.sh"), "start"], env=self.env(**trial), timeout=30)
+        self.one_watcher()
 
     def test_a_slow_start_stays(self):
         """hub_daemon answers late, and the good time ends after the limit"""
@@ -612,6 +620,29 @@ class UpdateTrial(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
         self.trial_ends()
         self.assertEqual(self.program_set(), "new")
+
+    def test_crashing_old_btstack_does_not_roll_back_good_update(self):
+        """A hub_btstack that keeps crashing before the update must not be counted as working by
+        keep(), or a good update rolls back because of it"""
+        self.crashing_btstack("restart")
+
+    def test_old_btstack_that_crashes_after_a_while_does_not_roll_back_good_update(self):
+        """The same for one that runs a while each time, but never as long as a working one"""
+        self.crashing_btstack("restart7", UPDATE_TRIAL_BT_STABLE_SECS="9")
+
+    def crashing_btstack(self, mode: str, **env: str):
+        self.service("hub_btstack", "old", mode)
+        self.service("hub_btstack", "new", mode)
+        self.start_services()
+        self.wait(self.answers, 10, "the old services start")
+        # Catch keep() while an old hub_btstack instance is running (up() succeeds for that moment)
+        pid_file = self.root / "tmp/hub_btstack.pid"
+        self.wait(lambda: pid_file.exists(), 5, "old hub_btstack starts")
+        r = self.update(**env)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.trial_ends()
+        self.assertEqual(self.program_set(), "new")
+        self.assertEqual(self.rolled_back(), {})
 
     def test_three_starts_without_success(self):
         """A Hub unplugged again and again: the fourth start brings the old version back before
@@ -1148,7 +1179,7 @@ class UpdateTrial(unittest.TestCase):
         # and with half a kernel, which must not wait for the end of the trial
         (self.data / "kernel_retry").unlink(missing_ok=True)
         (self.root / "tmp/harmony_kernel_incomplete").touch()
-        self.assertEqual(self.running("update_trial.sh"), 1)
+        self.one_watcher()
         r = self.update()
         self.assertEqual(r.returncode, 0, r.stdout)
 

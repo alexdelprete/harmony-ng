@@ -1762,16 +1762,18 @@ static void test_report_assumed(void) {
     long long now = 95000000;
     load("{\"devices\":[{\"id\":\"31\",\"plugin\":\"aircon\",\"stateSource\":\"plugin\",\"inputs\":[{\"name\":\"HDMI 1\",\"command\":\"I1\"}]},"
          "{\"id\":\"2\",\"type\":\"HomeAssistant\",\"stateSource\":\"ha\"}]}", now);
-#define VALUES "\"available\":true,\"power\":\"on\",\"input\":\"HDMI 1\",\"level\":0.4286,\"volume\":0.3,\"mode\":\"Cool\",\"commands\":{\"Light\":\"on\"}"
+#define VALUES "\"available\":true,\"power\":\"on\",\"input\":\"HDMI 1\",\"level\":0.4286,\"volume\":0.3,\"color_temp\":0.1556,\"hue\":null," \
+    "\"mode\":\"Cool\",\"commands\":{\"Light\":\"on\"}"
     CHECK(assumed_report(VALUES ",\"assumed\":true", 1, now) == 200 && strstr(s_ans, "\"accepted\":1"), "taken (%s)", s_ans);
     CHECK(strcmp(field_str("31", "assumed"), "true") == 0 && strcmp(field_str("31", "available"), "true") == 0 &&
-          strcmp(field_str("31", "level"), "0.4286") == 0 && strcmp(field_str("31", "mode"), "Cool") == 0,
+          strcmp(field_str("31", "level"), "0.4286") == 0 && strcmp(field_str("31", "mode"), "Cool") == 0 &&
+          strcmp(field_str("31", "color_temp"), "0.1556") == 0 && strcmp(field_str("31", "hue"), "null") == 0,
           "marked, with its display fields");
     CHECK(strcmp(field_str("31", "power"), "unknown") == 0 && strcmp(field_str("31", "input"), "null") == 0,
           "power unknown and input null, whatever the report says");
     char *text = ds_cmd_file_text_locked();
     cJSON *audio = ds_audio_locked();
-    CHECK(text && !text[0] && cJSON_GetArraySize(audio) == 0, "hub_rf, which cannot mark them, gets none (%s)", text ? text : "NULL");
+    CHECK(text && !text[0] && cJSON_GetArraySize(audio) == 0, "the state marks and the volume line, which cannot mark them, get none (%s)", text ? text : "NULL");
     free(text);
     cJSON_Delete(audio);
 

@@ -57,6 +57,8 @@ export interface DeviceChanges extends NetConnectionSave {
   btAutoReconnect?: 0 | 1;
   btReconnectDurationSec?: number;
   btReconnectDelaySec?: number;
+  /** null removes the stored value, so the Hub's 40 ms default applies again (docs/API.md 3.2). */
+  btKeyHoldMs?: number | null;
   btTriggerDeviceId?: string;
   btTriggerCommandName?: string;
   /** null removes the stored value, so the Hub's default applies again (docs/API.md 3.2). */

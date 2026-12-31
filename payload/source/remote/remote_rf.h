@@ -84,6 +84,15 @@ void rf_send_sleep_request(const char *act_id, uint16_t minutes);
 void rf_send_screen_button_press(const char *act_id, uint8_t btn_idx, const char *label);
 void rf_send_favorite_button_press(const char *act_id, uint8_t btn_idx, const char *label);
 void rf_send_screen_button_action(const char *act_id, uint8_t btn_idx, const char *label, bool is_fav, uint8_t action_flag);
+/* Sends one frame of RF_KEY_STAR or RF_KEY_HOME (state 1 press, 2 hold, 0 release) when connected.
+ * The press asks for an ACK, by the number in *seq_out. Returns true when it was sent. */
+bool rf_send_touch_key(uint16_t key_code, uint8_t state, uint8_t *seq_out);
+/* Sends an empty frame that brings one frame the Hub has queued (RF_MSG_FETCH) */
+void rf_send_fetch(void);
+/* Main loop: the fetches after a key's release, and when the next one is due (0: none) */
+#define KEY_FETCH_MARGIN_MS 40
+void remote_rf_fetch_tick(uint64_t now_ms);
+uint64_t remote_rf_fetch_next_ms(void);
 int build_combined_activity_sequence(const char *from_id, const char *to_id, rf_act_step_t *out_steps, int max_steps, uint32_t *out_total_ms);
 
 #ifdef __cplusplus

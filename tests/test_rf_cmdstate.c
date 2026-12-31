@@ -12,6 +12,7 @@
  */
 #include "rf_cmdstate.h"
 #include "rf_spi.h"
+#include "workers.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +34,7 @@ static rf_frame_t s_frames[MAX_FRAMES];
 static int s_nframes;
 static int s_no_ack;
 static volatile int s_block;                 /* a send waits until this is 0 */
+static int s_blocked;                        /* the sends that wait */
 static void (*volatile s_on_send)(int n);    /* called in a send, before its answer */
 static volatile int s_held;
 static bool hold(void) { return s_held != 0; }
@@ -50,7 +52,9 @@ int rf_send_frame_acked(rf_frame_t *frame, int timeout_ms) {
     int n = s_nframes;
     pthread_mutex_unlock(&s_lock);
     if (s_on_send) s_on_send(n);
+    __atomic_add_fetch(&s_blocked, 1, __ATOMIC_SEQ_CST);
     while (s_block) usleep(1000);
+    __atomic_sub_fetch(&s_blocked, 1, __ATOMIC_SEQ_CST);
     return rc;
 }
 
@@ -73,18 +77,14 @@ static void clear_frames(void) {
     pthread_mutex_unlock(&s_lock);
 }
 
-/* Waits for the worker threads: the count stays the same for 100 ms */
+/* Waits until every worker thread has ended, or waits in a send the test blocks; the frames sent */
 static int settle(void) {
-    int last = -1;
-    for (int i = 0; i < 50; i++) {
-        usleep(20000);
-        pthread_mutex_lock(&s_lock);
-        int n = s_nframes;
-        pthread_mutex_unlock(&s_lock);
-        if (n == last && i >= 5) return n;
-        last = n;
-    }
-    return last;
+    if (!WAIT_UNTIL(__atomic_load_n(&s_workers, __ATOMIC_SEQ_CST) ==
+                    (s_block ? __atomic_load_n(&s_blocked, __ATOMIC_SEQ_CST) : 0), 10000)) return -1;
+    pthread_mutex_lock(&s_lock);
+    int n = s_nframes;
+    pthread_mutex_unlock(&s_lock);
+    return n;
 }
 
 /* The items of all frames sent, as "kind:a:b=state/level" joined by spaces */

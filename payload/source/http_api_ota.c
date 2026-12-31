@@ -16,8 +16,11 @@
 #include <string.h>
 #include <unistd.h>
 #include <time.h>
+#include <errno.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <pthread.h>
+#include <sys/utsname.h>
 
 /* The last check found an update to offer (update.sh check writes it too) */
 #define UPDATE_FLAG "/data/harmony/update_available.flag"
@@ -154,26 +157,60 @@ static const char *plain_version(const char *v) {
     return v;
 }
 
+static int file_has(const char *path, const char *text) {
+    char line[1024];
+    int found = 0;
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    while (!found && fgets(line, sizeof(line), f)) found = strstr(line, text) != NULL;
+    fclose(f);
+    return found;
+}
+
+/* U-Boot-NG on this Hub (its flash partition, or a system it booted from a USB stick: the tests of
+ * update.sh has_uboot_ng): 1 yes, 0 a Hub on Linux 6.18 without it, -1 another system. The test
+ * build reads HARMONY_TEST_PROC_MTD, and is no Hub on 6.18 without it. */
+static const char *proc_mtd_path(void) { OTA_PATH("HARMONY_TEST_PROC_MTD", "/proc/mtd"); }
+
+static int uboot_ng_state(void) {
+#ifdef TEST_HARNESS
+    if (access(proc_mtd_path(), F_OK) != 0) return -1;
+#else
+    struct utsname un;
+    if (uname(&un) != 0 || !strstr(un.release, "harmony")) return -1;
+    if (file_has("/proc/cmdline", "harmony.usb=")) return 1;
+#endif
+    return file_has(proc_mtd_path(), "\"u-boot-ng\"");
+}
+
 /* Whether remote_ver installs over the air, and its release page: another major version never
  * does (a new system: the release bundle installs it), nor a release whose notice says so
  * (release.json, as update.sh check found it for that version). The page is always the
- * project's GitHub release (release.json is not signed). next_major_version: the next major
+ * project's GitHub release (release.json is not signed). needs_uboot_ng: only because this Hub has
+ * no U-Boot-NG (update.sh check found a new Linux system in the release); once it has, the release
+ * installs, also before the next check. next_major_version: the next major
  * release named by the v3 branch (VERSION_V4), installed with the release bundle only. */
 static void add_release_notice(cJSON *st, const char *remote_ver, int has_update) {
-    char line[320], conf_ver[64] = "", inst[8] = "", next[64] = "", url[128];
+    char line[320], conf_ver[64] = "", inst[8] = "", needs[8] = "", next[64] = "", url[128];
     FILE *f = fopen(update_conf_path(), "r");
     if (f) {
         while (fgets(line, sizeof(line), f)) {
             line[strcspn(line, "\r\n")] = '\0';
             if (strncmp(line, "remote_version=", 15) == 0) snprintf(conf_ver, sizeof(conf_ver), "%s", line + 15);
             else if (strncmp(line, "ota_installable=", 16) == 0) snprintf(inst, sizeof(inst), "%s", line + 16);
+            else if (strncmp(line, "needs_uboot_ng=", 15) == 0) snprintf(needs, sizeof(needs), "%s", line + 15);
             else if (strncmp(line, "next_major=", 11) == 0) snprintf(next, sizeof(next), "%s", line + 11);
         }
         fclose(f);
     }
     const char *rv = plain_version(remote_ver);
     int same = rv[0] && strcmp(rv, plain_version(conf_ver)) == 0;
-    int installable = !(has_update && atoi(rv) != atoi(HARMONY_VERSION)) && !(same && strcmp(inst, "0") == 0);
+    int ng = uboot_ng_state();
+    int for_ng = same && strcmp(needs, "1") == 0;   /* the one reason of its ota_installable=0 */
+    int other_major = has_update && atoi(rv) != atoi(HARMONY_VERSION);
+    /* (a kernel partition left incomplete is finished without it too) */
+    int needs_ng = for_ng && ng == 0 && !other_major && !ota_kernel_incomplete();
+    int installable = !other_major && !needs_ng && !(same && !for_ng && strcmp(inst, "0") == 0);
     ota_channel_t ch;
     read_channel(&ch);
     /* a development channel's builds have no release page: the pull request, main, or for a branch
@@ -187,6 +224,9 @@ static void add_release_notice(cJSON *st, const char *remote_ver, int has_update
     else if (ch.kind == OTA_CH_NIGHTLY) snprintf(url, sizeof(url), "https://github.com/Harmony-NG/harmony-ng/commits/main");
     else snprintf(url, sizeof(url), "%s%s%s", HARMONY_OTA_RELEASES_URL, rv[0] ? "/tag/v" : "", rv);
     cJSON_AddBoolToObject(st, "ota_installable", installable);
+    if (ng < 0) cJSON_AddNullToObject(st, "uboot_ng");
+    else cJSON_AddBoolToObject(st, "uboot_ng", ng);
+    cJSON_AddBoolToObject(st, "needs_uboot_ng", needs_ng);
     cJSON_AddStringToObject(st, "release_url", url);
     cJSON_AddStringToObject(st, "next_major_version", ota_channel_is_dev(&ch) ? "" : plain_version(next));
     add_channel_fields(st, &ch);
@@ -766,6 +806,9 @@ static cJSON *update_check(const cJSON *params, int wait, int *ok) {
     read_channel(&now);
     if (!source_ok) {
         snprintf(msg, sizeof(msg), "%s", source_err); /* never "up to date": nothing was checked */
+    } else if (has_update && cJSON_IsTrue(cJSON_GetObjectItem(notice, "needs_uboot_ng"))) {
+        snprintf(msg, sizeof(msg), "v%s is available. It brings a new Linux system, which installs online only on a Hub "
+                 "with U-Boot-NG (USB recovery): run the installer app of that release once.", remote_ver);
     } else if (has_update && !installable) {
         snprintf(msg, sizeof(msg), "v%s is available. It is not installed as an online update: install it with the "
                  "release bundle (%s).", remote_ver, cJSON_GetObjectItem(notice, "release_url")->valuestring);
@@ -811,6 +854,26 @@ int ota_update_check_auto(void) {
     return ok;
 }
 
+static int remote_ota_active(void) {
+    const char *path = "/tmp/remote_ota_active";
+#ifdef TEST_HARNESS
+    const char *tp = getenv("HARMONY_TEST_REMOTE_OTA_FLAG");
+    if (tp) path = tp;
+    else return 0;
+#endif
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    long pid = 0;
+    int got = fscanf(f, "%ld", &pid);
+    fclose(f);
+    if (got == 1 && pid > 0) {
+        if (kill((pid_t)pid, 0) == 0 || errno == EPERM) return 1;
+        unlink(path); /* stale flag left by a crashed hub_rf */
+        return 0;
+    }
+    return 1;
+}
+
 /* POST /api/update-apply: starts update.sh apply in the background and returns at once */
 cJSON *ota_update_apply(const cJSON *params) {
     cJSON *refused = dev_channel_auth_refusal();
@@ -841,6 +904,13 @@ cJSON *ota_update_apply(const cJSON *params) {
         cJSON_AddBoolToObject(busy, "ok", 0);
         cJSON_AddStringToObject(busy, "status", "busy");
         cJSON_AddStringToObject(busy, "error", "A software update is already running");
+        return busy;
+    }
+    if (remote_ota_active()) {
+        cJSON *busy = cJSON_CreateObject();
+        cJSON_AddBoolToObject(busy, "ok", 0);
+        cJSON_AddStringToObject(busy, "status", "remote_updating");
+        cJSON_AddStringToObject(busy, "error", "A remote firmware update is in progress: wait for it to finish before updating the Hub");
         return busy;
     }
     char run[UPDATE_RUN_MAX];

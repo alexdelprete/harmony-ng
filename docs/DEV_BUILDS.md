@@ -6,6 +6,10 @@ build of one branch. A Hub installs one only when its owner put it on that build
 authentication on. Stable and beta Hubs never install a development build, whatever server they
 are pointed at.
 
+> **For testers only.** A development build is not a release and not a beta. It can replace the Linux
+> system of the Hub. If that goes wrong, you may have to open the Hub and use a serial cable. Do not
+> use a Hub you depend on.
+
 Roadmap task 6.14. The HTTP side is in [API.md, section 2.4](API.md#24-development-builds-nightly-pull-request-and-branch-builds).
 
 ## 1. For testers
@@ -21,6 +25,10 @@ Roadmap task 6.14. The HTTP side is in [API.md, section 2.4](API.md#24-developme
    - **Nightly**: the newest build of `main`;
    - **Development build**: a list of the published builds of pull requests and branches; pick one
      and **Follow this build**.
+   A Hub without U-Boot-NG (USB recovery) still installs these builds, but the **Updates** screen
+   warns: when a kernel write goes wrong, only a serial cable repairs it. Run the installer app of
+   the release the build is based on once (the warning links to it). A release does not
+   install online on such a Hub when it brings a new Linux system.
 5. **Install**. A v4 install also writes the kernel partition (each install, never by
    itself).
 6. Remotes: after the Hub, update each remote from the **Remotes** page (the remote's own update
@@ -32,8 +40,10 @@ Roadmap task 6.14. The HTTP side is in [API.md, section 2.4](API.md#24-developme
    (`4.0.0` after `4.0.0.57`). Then update the remotes the same way. While that base is only a
    pre-release (`main` is ahead of the stable branch between a pre-release and its release, and
    after a version bump before its release), Stable has no such release: choose **Beta** instead, which has it once the pre-release is out; when neither channel has
-   it, install a release with the release bundle (`build/deploy_hub.py`). The check says so
-   instead of "up to date". This is for `v4` builds; a Hub that took a `v4-time64` build goes
+   it, install that base or a newer release with its release bundle (`build/deploy_hub.py`). The check says so
+   instead of "up to date". After a test build (2.5) neither channel has its base: the way back waits for the
+   next release. Never install v4.1.3 or older on a Hub with U-Boot-NG: their kernels do not know its flash
+   layout. This is for `v4` builds; a Hub that took a `v4-time64` build goes
    back as described below.
 
 **`v4-time64` builds** (the pull request comment names the platform). From #367 on, builds are
@@ -217,6 +227,22 @@ not when the nightly is skipped for another reason (no development key yet, `VER
   or token is never used with the development key.
 - The build job never has a secret or a write token; the signing job never runs the build's code;
   no `pull_request_target`.
+
+### 2.5 A test build with the installer app
+
+Nightly builds have no installer app and no release bundle. When testers need them (a new
+bootloader, for example), run **Release Build & Publish** with `testers_only` and a version that no
+stable release will use, such as `4.9.0` before `5.0.0`:
+
+- It is a GitHub pre-release with a warning in its title and on top of its notes. Keep `TEST BUILD`
+  in the title: the notes of the next release skip its tag by it, and start at the last real release.
+- It goes to no update channel, not to Beta either. It has no `ota-staging` file, so
+  `release-promote.yml` publishes nothing when its pre-release mark is cleared. Do not clear that
+  mark: GitHub would then show it as the latest release, and harmony-ng-linux would take it.
+- Its tag raises the version of the next development builds to `4.9.0.N`. Hubs on an older nightly
+  of the same major version update to them online, but Stable has no way back until a newer release.
+- A fix for the stable release (`4.1.4`, `4.2.0`) is then released from a branch of its own.
+- Do not use `prerelease` for this: that offers the build to every Hub on the Beta channel.
 
 ## 3. Hub side files
 

@@ -29,6 +29,7 @@
   import { errorMessage } from '../../lib/util/errors';
   import { deviceHost } from '../remote/bt-keys';
   import { HTTP_METHODS, problemText } from './add/net';
+  import { effectiveMqttMode, mqttPulseMs } from './add/mqtt-topic';
   import { cleanCode, irProtocol } from './command-codes';
   import {
     canDuplicate,
@@ -42,6 +43,7 @@
     editsCode,
     formChanged,
     missingPlugin,
+    mqttProblems,
     netProblems,
     pluginToSend,
     testPress,
@@ -164,6 +166,8 @@
     );
   });
   const netIssues = $derived(saveChecked ? netProblems(netTransport, form) : {});
+  const mqttIssues = $derived(saveChecked ? mqttProblems(transport, form) : {});
+  const mqttModeResolved = $derived(effectiveMqttMode(form.mqttMode, form.mqttCustomPayload));
   // Commands go to the remotes with a push: one held here would be left out of it. A save in
   // flight still counts, until the sheet closes.
   const router = getRouter();
@@ -237,7 +241,14 @@
   function save(saved: DeviceCommand): void {
     checking = 'save';
     saveChecked = true;
-    if (nameProblem || codeIssue || Object.keys(netProblems(netTransport, form)).length > 0) return;
+    if (
+      nameProblem ||
+      codeIssue ||
+      Object.keys(netProblems(netTransport, form)).length > 0 ||
+      Object.keys(mqttProblems(transport, form)).length > 0
+    ) {
+      return;
+    }
     const fields = {
       ...(copying
         ? duplicateFields(device, saved, form)
@@ -465,6 +476,83 @@
       {t('command_add.net_placeholders_hint', { device: '{device}', command: '{command}' })}
     </p>
   {/if}
+  {#if transport === 'mqtt'}
+    <TextField
+      label={t('command_add.mqtt_topic_override')}
+      code
+      autocomplete="off"
+      hint={t('command_add.mqtt_topic_override_hint', {
+        base_topic: '{base_topic}',
+        device: '{device}',
+        command: '{command}',
+      })}
+      error={mqttIssues.topic ? t(mqttIssues.topic) : undefined}
+      bind:value={form.mqttTopic}
+    />
+    <SelectField
+      label={t('command_add.mqtt_mode')}
+      options={[
+        { value: 'auto', label: t('command_add.mqtt_mode_auto') },
+        { value: 'publish', label: t('command_add.mqtt_mode_publish') },
+        { value: 'pulse', label: t('command_add.mqtt_mode_pulse') },
+      ]}
+      bind:value={form.mqttMode}
+    />
+    <label class="mqtt-check">
+      <input type="checkbox" bind:checked={form.mqttCustomPayload} />
+      <span>{t('command_add.mqtt_payload_custom')}</span>
+    </label>
+    {#if form.mqttCustomPayload}
+      <TextField
+        label={t('command_add.mqtt_payload_label')}
+        rows={2}
+        code
+        hint={t('command_add.mqtt_payload_hint', {
+          base_topic: '{base_topic}',
+          device: '{device}',
+          command: '{command}',
+        })}
+        error={mqttIssues.payload ? t(mqttIssues.payload) : undefined}
+        bind:value={form.mqttPayload}
+      />
+    {/if}
+    {#if mqttModeResolved === 'pulse'}
+      <div class="net-row">
+        <TextField
+          label={t('command_add.mqtt_off_payload_label')}
+          code
+          autocomplete="off"
+          placeholder="0"
+          hint={t('command_add.mqtt_off_payload_hint')}
+          error={mqttIssues.offPayload ? t(mqttIssues.offPayload) : undefined}
+          bind:value={form.mqttOffPayload}
+        />
+        <TextField
+          label={t('command_add.mqtt_pulse_ms')}
+          type="number"
+          autocomplete="off"
+          placeholder={String(mqttPulseMs(device))}
+          hint={t('command_add.mqtt_pulse_ms_hint', { ms: mqttPulseMs(device) })}
+          error={mqttIssues.pulseMs ? t(mqttIssues.pulseMs) : undefined}
+          bind:value={form.mqttPulseMs}
+        />
+      </div>
+    {/if}
+    <div class="net-row">
+      <SelectField
+        label={t('command_add.mqtt_qos')}
+        options={[
+          { value: '0', label: '0' },
+          { value: '1', label: '1' },
+        ]}
+        bind:value={form.mqttQos}
+      />
+      <label class="mqtt-check">
+        <input type="checkbox" bind:checked={form.mqttRetain} />
+        <span>{t('command_add.mqtt_retain')}</span>
+      </label>
+    </div>
+  {/if}
   {#if transport === 'ir'}
     <Stepper
       label={t('commands.repeats_label')}
@@ -611,6 +699,13 @@
 
   .net-row > :global(*) {
     flex: 1 1 10rem;
+  }
+
+  .mqtt-check {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--size-subtitle);
   }
 
   .note {

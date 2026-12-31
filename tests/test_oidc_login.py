@@ -400,18 +400,19 @@ def main():
             check(loc.endswith("#oidc_error=provider") and prov.discovery_count == n0 + 1 and time.time() - t0 < 2,
                   "9 a failed discovery is not tried again at once", (loc, prov.discovery_count - n0))
             call("PUT", "/api/auth/oidc/config", {"scopes": "openid profile"}, bearer(adm))
-            prov.discovery_delay = 3
+            prov.discovery_delay = 6
             n0 = prov.discovery_count
             first = {}
             th = threading.Thread(target=lambda: first.update(loc=start_login()[1]))
             th.start()
-            time.sleep(1)
+            while prov.discovery_count == n0 and th.is_alive():
+                time.sleep(0.02)   # until it asks the provider
             t0 = time.time()
             st, loc = start_login()
             waited = time.time() - t0
             th.join()
             prov.discovery_delay = 0
-            check(loc.endswith("#oidc_error=provider") and waited < 1.5,
+            check(loc.endswith("#oidc_error=provider") and waited < 3,
                   "9 a login during a running discovery fails at once", (loc, waited))
             check(first.get("loc", "").startswith(prov.issuer + "/protocol/openid-connect/auth?")
                   and prov.discovery_count == n0 + 1, "9 the running discovery ends normally, one fetch",

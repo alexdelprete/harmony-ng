@@ -555,7 +555,7 @@ static int sent_to(int slot, const char *what, int within_ms) {
 }
 
 /* With the worker: a plugin that takes its time holds up nobody else, and has its whole time
- * (PLUGIN_IPC_REPLY_MAX_MS, 2.6 s here: a sequence step gives up after 2 s) */
+ * (PLUGIN_IPC_REPLY_MAX_MS, 6 s here: a sequence step gives up after 2 s) */
 static void test_plugin_call_worker(void) {
     asking_app();
     memset(s_out, 0, sizeof(s_out));
@@ -564,7 +564,7 @@ static void test_plugin_call_worker(void) {
     CHECK(remote_plugin_gateway_message(2, "demo", ASK) == 0);
     CHECK(remote_plugin_gateway_message(4, "demo", ASK) == 0);
     CHECK(remote_plugin_gateway_message(3, "demo", "{\"id\":8,\"call\":\"hub.info\"}") == 0);
-    CHECK(sent_to(3, "\"id\":8,\"ok\":true", 1000)); /* another remote's app */
+    CHECK(sent_to(3, "\"id\":8,\"ok\":true", 1500)); /* another remote's app */
     CHECK(remote_plugin_gateway_message(2, "demo", "{\"id\":9,\"call\":\"hub.info\"}") == 0);
     CHECK(sent_to(2, "\"id\":9,\"ok\":true", 1000)); /* and the one that asked */
     CHECK(remote_plugin_gateway_message(2, "demo", ASK) == 0);

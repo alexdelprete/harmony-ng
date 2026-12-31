@@ -53,6 +53,7 @@ static int s_fail;
 #define MAX_REQ 16
 static char s_req[MAX_REQ][1024];
 static int s_req_count;
+static int s_marks; /* requests of sync_requests() */
 static pthread_mutex_t s_req_lock = PTHREAD_MUTEX_INITIALIZER;
 static int s_listen_fd = -1;
 
@@ -68,7 +69,8 @@ static void *listener(void *arg) {
         buf[got] = '\0';
         close(c);
         pthread_mutex_lock(&s_req_lock);
-        if (s_req_count < MAX_REQ) snprintf(s_req[s_req_count++], sizeof(s_req[0]), "%s", buf);
+        if (strncmp(buf, "POST /mark ", 11) == 0) s_marks++;
+        else if (s_req_count < MAX_REQ) snprintf(s_req[s_req_count++], sizeof(s_req[0]), "%s", buf);
         pthread_mutex_unlock(&s_req_lock);
     }
 }
@@ -90,16 +92,24 @@ static const char *find_body(const char *path, int nth) {
     return found;
 }
 
-/* Forgets the requests so far, once the posts still under way have arrived (each runs on its own
- * thread): a late one counted as the next press's */
-static void reset_requests(void) {
-    for (int quiet = 0, last = -1; quiet < 30; quiet++) {
-        pthread_mutex_lock(&s_req_lock);
-        if (s_req_count != last) quiet = 0;
-        last = s_req_count;
-        pthread_mutex_unlock(&s_req_lock);
+/* Waits until every request sent so far is in s_req: bt_remote.c sends them from the calling thread
+ * and the listener takes them in order, so a request of the test's own comes after them all */
+static void sync_requests(void) {
+    pthread_mutex_lock(&s_req_lock);
+    int marks = s_marks;
+    pthread_mutex_unlock(&s_req_lock);
+    trigger_http_post("/mark", "{}");
+    for (int i = 0, seen = marks; i < 1000 && seen == marks; i++) {
         usleep(10000);
+        pthread_mutex_lock(&s_req_lock);
+        seen = s_marks;
+        pthread_mutex_unlock(&s_req_lock);
     }
+}
+
+/* Forgets the requests so far: a late one counted as the next press's */
+static void reset_requests(void) {
+    sync_requests();
     pthread_mutex_lock(&s_req_lock);
     s_req_count = 0;
     pthread_mutex_unlock(&s_req_lock);
@@ -113,7 +123,7 @@ static const char *wait_body(const char *path) {
 }
 
 static void wait_requests(int n) {
-    for (int i = 0; i < 200; i++) {
+    for (int i = 0; i < 1000; i++) {
         pthread_mutex_lock(&s_req_lock);
         int c = s_req_count;
         pthread_mutex_unlock(&s_req_lock);
@@ -155,7 +165,7 @@ int main(void) {
     a.sin_family = AF_INET;
     a.sin_port = htons(DAEMON_PORT);
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(s_listen_fd, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(s_listen_fd, 8) != 0) {
+    if (bind(s_listen_fd, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(s_listen_fd, 64) != 0) {
         printf("[-] FAIL: cannot listen on %d\n", DAEMON_PORT);
         return 1;
     }
@@ -257,7 +267,7 @@ int main(void) {
           !find_body("/api/activity-start", 1) && find_body("/api/activity-stop", 0),
           "Sony buttons start and stop activities only on press");
     dispatch_bd_button_event("right", 1);
-    usleep(100 * 1000);
+    sync_requests();
     CHECK(!find_body("/api/ir-send", 5), "unassigned buttons never send a command");
     reset_requests();
     cJSON_AddItemToObject(base, "classic:blue",
@@ -265,8 +275,7 @@ int main(void) {
     dispatch_bd_button_event("blue", 1);
     dispatch_bd_button_event("blue", 2);
     dispatch_bd_button_event("blue", 0);
-    /* the button events are requests too: wait for the third command itself */
-    for (int i = 0; i < 500 && !find_body("/api/ir-send", 2); i++) usleep(10000);
+    sync_requests(); /* the button events are requests too */
     static const char *const bd_acts[] = { "press", "hold", "release" };
     for (int i = 0; i < 3; i++) {
         const char *stepped = find_body("/api/ir-send", i);
@@ -385,7 +394,7 @@ int main(void) {
     reset_requests();
     dispatch_bd_button_event("left", 1);
     dispatch_bd_button_event("left", 0);
-    usleep(200 * 1000);
+    sync_requests();
     for (int i = 0; i < 4; i++) {
         const char *b = find_body("/api/ir-send", i);
         CHECK(!b || !strstr(b, "PS3:"), "other codes are never passed through as PS3: codes: %s", b ? b : "(none)");
@@ -415,7 +424,7 @@ int main(void) {
         CHECK(hit, "%s: its code goes to the device's host from here", keys[i].btn);
         dispatch_button_event(&s_inputs[0], keys[i].btn, 0);
     }
-    usleep(300 * 1000);
+    sync_requests();
     CHECK(find_body("/api/ir-send", 0) == NULL, "none of them went to hub_daemon too");
 
     /* a key bound to nothing lifts the host's keys when it comes up, but not while the other remote
@@ -518,7 +527,7 @@ int main(void) {
     reset_requests();
     reset_calls();
     dispatch_button_event(&s_inputs[0], "b_hid", 1);
-    usleep(300 * 1000);
+    sync_requests();
     CHECK(!find_body("/api/ir-send", 0) && count_calls("hid_device_connect 01") == 1 && strstr(g_pending_wake_btn, "CONSUMER 0223"),
           "without a host address the key is kept here for the target host: '%s'", g_pending_wake_btn);
 

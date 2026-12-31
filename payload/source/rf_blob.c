@@ -45,6 +45,7 @@ const char *rf_blob_status_text(uint8_t st) {
         case RF_BLOB_HAVE: return "the remote has it already";
         case RF_BLOB_CLOSED: return "closed on the remote";
         case RF_BLOB_NO_POWER: return "the remote must be on its cradle or a charger";
+        case RF_BLOB_NO_UBOOTNG: return "the remote has no U-Boot-NG (USB recovery): run the installer app on it once";
         default: return "unknown status";
     }
 }

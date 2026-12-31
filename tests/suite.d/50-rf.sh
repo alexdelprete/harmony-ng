@@ -17,7 +17,7 @@ build_test -Wall -O2 -fsanitize=address -I"$REPO_ROOT/payload/source" -I"$REPO_R
 build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/remote" -o "$BUILD_DIR/test_remote_system_accept" "$SCRIPT_DIR/test_remote_system_accept.c" \
     && "$BUILD_DIR/test_remote_system_accept"
 # The windowed sender: paced by the radio's delivery reports, a lost frame, more than 65535 chunks
-build_test -Wall -O2 -include sys/stat.h -include time.h -Dmain=hub_rf_main -Wl,--wrap=rf_radio_large -Wl,--wrap=rf_send_ota_large -Wl,--wrap=get_monotonic_ms -Wl,--wrap=ioctl -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_window" "$SCRIPT_DIR/test_rf_window.c" \
+build_test -Wall -O2 -include sys/stat.h -include time.h -Dmain=hub_rf_main -Wl,--wrap=rf_radio_large -Wl,--wrap=rf_send_ota_large -Wl,--wrap=get_monotonic_ms -Wl,--wrap=usleep -Wl,--wrap=ioctl -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_window" "$SCRIPT_DIR/test_rf_window.c" \
     $RF50_SRCS "$REPO_ROOT/payload/source/cJSON.c" -lpthread -lm && "$BUILD_DIR/test_rf_window"
 
 # Streamed config push: a remote that loses frames and ACKs still gets every frame once, in order
@@ -27,7 +27,7 @@ build_test -Wall -O2 -include sys/stat.h -include time.h -Dmain=hub_rf_main -I"$
 
 # hub_rf's remote plugin requests: control ACKs, the plugin list with the remote's free space, app state
 build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_plugin" "$SCRIPT_DIR/test_rf_plugin.c" \
-    "$REPO_ROOT"/payload/source/{rf_plugin,sha256,cJSON}.c -lpthread -lm && "$BUILD_DIR/test_rf_plugin"
+    "$REPO_ROOT"/payload/source/{rf_plugin,sha256,cJSON}.c -Wl,--wrap=pthread_create -lpthread -lm && "$BUILD_DIR/test_rf_plugin"
 build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_push_stream" "$SCRIPT_DIR/test_rf_push_stream.c" \
     "$REPO_ROOT/payload/source/rf_push_queue.c" -lpthread && "$BUILD_DIR/test_rf_push_stream"
 
@@ -43,7 +43,7 @@ done
 # Frame fields: DEVICE_CMD_REQUEST layouts, escaped request bodies, slots above 6, slot name, update source
 build_test -Wall -O2 -include sys/stat.h -include time.h -Dmain=hub_rf_main -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_frame_fields" "$SCRIPT_DIR/test_rf_frame_fields.c" \
     -Wl,--wrap=enqueue_remote_device_cmd_slot -Wl,--wrap=handle_companion_packet -Wl,--wrap=http_post_local \
-    -Wl,--wrap=is_slot_direct_mode \
+    -Wl,--wrap=is_slot_direct_mode -Wl,--wrap=pthread_create -Wl,--wrap=rf_send_frame_acked \
     $RF50_SRCS "$REPO_ROOT/payload/source/cJSON.c" -lpthread -lm && \
     HARMONY_MOCK_DIR="$RF50_MOCK/frame_fields" LD_PRELOAD="$BUILD_DIR/libmock_hardware.so" "$BUILD_DIR/test_rf_frame_fields"
 
@@ -54,7 +54,7 @@ build_test -Wall -O2 -include sys/stat.h -include time.h -Dmain=hub_rf_main -DRF
 
 # RF API: exact routes, the slot from the query or the JSON body, 400 for any other slot
 build_test -Wall -O2 -include sys/stat.h -include time.h -Dmain=hub_rf_main -DRF_API_PORT=9183 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_api_params" "$SCRIPT_DIR/test_rf_api_params.c" \
-    $RF50_SRCS "$REPO_ROOT/payload/source/cJSON.c" -lpthread -lm && \
+    -Wl,--wrap=rf_send_frame_acked $RF50_SRCS "$REPO_ROOT/payload/source/cJSON.c" -lpthread -lm && \
     HARMONY_MOCK_DIR="$RF50_MOCK/api_params" LD_PRELOAD="$BUILD_DIR/libmock_hardware.so" "$BUILD_DIR/test_rf_api_params"
 
 # Unpair from either side clears the slot; the remote's settings backup keeps noScreen and powerDebug
@@ -82,6 +82,12 @@ build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/
     -o "$BUILD_DIR/test_remote_ir_guard" "$SCRIPT_DIR/test_remote_ir_guard.c" -lpthread && \
     "$BUILD_DIR/test_remote_ir_guard"
 
+# Learning is offered with the capture device and its clock on 6.x, and needs no rx_format file
+build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/remote" \
+    -o "$BUILD_DIR/test_remote_ir_rx_available" "$SCRIPT_DIR/test_remote_ir_rx_available.c" \
+    "$REPO_ROOT/payload/source/remote/remote_ir_rx.c" -Wl,--wrap=uname,--wrap=access && \
+    "$BUILD_DIR/test_remote_ir_rx_available"
+
 # #935: the CC2544's reports for a pipe it took out do not bring the slot back as an empty remote
 build_test -Wall -O2 -include sys/stat.h -include time.h -Dmain=hub_rf_main -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_released_slot" "$SCRIPT_DIR/test_rf_released_slot.c" \
     $RF50_SRCS "$REPO_ROOT/payload/source/cJSON.c" -lpthread -lm && "$BUILD_DIR/test_rf_released_slot"
@@ -105,19 +111,19 @@ rm -rf "$RF50_MOCK"
 # The remote's Sleep Timer screen on the Hub side: RF_MSG_SLEEP_REQUEST to /api/sleep-timer and the
 # RF_MSG_SLEEP_STATUS answer (issue #338)
 build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_sleep" "$SCRIPT_DIR/test_rf_sleep.c" \
-    "$REPO_ROOT/payload/source/rf_sleep.c" "$REPO_ROOT/payload/source/cJSON.c" -lpthread -lm && "$BUILD_DIR/test_rf_sleep"
+    "$REPO_ROOT/payload/source/rf_sleep.c" "$REPO_ROOT/payload/source/cJSON.c" -Wl,--wrap=pthread_create -lpthread -lm && "$BUILD_DIR/test_rf_sleep"
 # The volume, sound mode and signal of the device on a remote's volume keys (rf_receiver.c)
 build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_receiver" "$SCRIPT_DIR/test_rf_receiver.c" \
-    "$REPO_ROOT/payload/source/rf_receiver.c" "$REPO_ROOT/payload/source/cJSON.c" -lpthread -lm && "$BUILD_DIR/test_rf_receiver"
+    "$REPO_ROOT/payload/source/rf_receiver.c" "$REPO_ROOT/payload/source/cJSON.c" -Wl,--wrap=pthread_create -lpthread -lm && "$BUILD_DIR/test_rf_receiver"
 
 # The reported state of commands on the remotes' buttons (RF_MSG_UI_STATE): the daemon's state
 # file to the buttons and device rows of each remote's config, acknowledged, again when heard
 build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_cmdstate" "$SCRIPT_DIR/test_rf_cmdstate.c" \
-    "$REPO_ROOT/payload/source/rf_cmdstate.c" -lpthread && "$BUILD_DIR/test_rf_cmdstate"
+    "$REPO_ROOT/payload/source/rf_cmdstate.c" -Wl,--wrap=pthread_create -lpthread && "$BUILD_DIR/test_rf_cmdstate"
 # The step of a running switch for the remotes' switch screen: hub_daemon's file, and the
 # RF_MSG_STEP_STATE frames hub_rf makes of it (who gets one, when, and what it says)
 build_test -Wall -Wextra -O2 -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_step_state" \
     "$SCRIPT_DIR/test_rf_step_state.c" "$REPO_ROOT"/payload/source/{activity_step_file,rf_step_state}.c -lpthread && "$BUILD_DIR/test_rf_step_state"
 # The single fixes of Help for the remotes: RF_MSG_FIX_REQUEST to /api/activity/help(/fix), and the answers
 build_test -Wall -Wextra -O2 -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$REPO_ROOT/payload/source" -o "$BUILD_DIR/test_rf_fix" \
-    "$SCRIPT_DIR/test_rf_fix.c" "$REPO_ROOT"/payload/source/{rf_fix,cJSON}.c -lpthread -lm && timeout 60 "$BUILD_DIR/test_rf_fix"
+    "$SCRIPT_DIR/test_rf_fix.c" "$REPO_ROOT"/payload/source/{rf_fix,cJSON}.c -Wl,--wrap=pthread_create -lpthread -lm && timeout 120 "$BUILD_DIR/test_rf_fix"

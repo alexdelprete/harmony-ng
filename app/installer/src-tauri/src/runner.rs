@@ -104,9 +104,10 @@ pub struct Launch {
 
 impl Launch {
     /// `python -u script --json` with its options: `--hub-ip address`, `--start-fresh`,
-    /// `--no-backup` and `--uboot-ng` for the Hub, `--skip-file path` and `--no-backup` for a
-    /// remote. Run from the script's folder, unbuffered and in UTF-8, with the OpenSSH of `bundle`
-    /// (the bundle of install_hub.py, which holds the remote's in `remote/`).
+    /// `--no-backup` and `--no-uboot-ng` for the Hub, `--skip-file path`, `--no-backup` and
+    /// `--no-uboot-ng` for a remote (U-Boot-NG is the scripts' default). Run from the script's
+    /// folder, unbuffered and in UTF-8, with the OpenSSH of `bundle` (the bundle of install_hub.py,
+    /// which holds the remote's in `remote/`).
     pub fn python(
         python: &Python,
         script: &Path,
@@ -121,14 +122,17 @@ impl Launch {
                 skip_backup,
                 uboot_ng,
             } => (hub_ip.as_ref(), *start_fresh, *skip_backup, *uboot_ng),
-            StartOptions::Remote { skip_backup } => {
+            StartOptions::Remote {
+                skip_backup,
+                uboot_ng,
+            } => {
                 let path = skip_file();
                 launch.args.push("--skip-file".into());
                 launch.args.push(path.to_string_lossy().into_owned());
                 launch.skip_file = Some(path);
-                (None, false, *skip_backup, false)
+                (None, false, *skip_backup, *uboot_ng)
             }
-            StartOptions::Diagnose { hub_ip } => (hub_ip.as_ref(), false, false, false),
+            StartOptions::Diagnose { hub_ip } => (hub_ip.as_ref(), false, false, true),
         };
         if let Some(address) = hub_ip {
             launch.args.push("--hub-ip".into());
@@ -140,8 +144,8 @@ impl Launch {
         if skip_backup {
             launch.args.push("--no-backup".into());
         }
-        if uboot_ng {
-            launch.args.push("--uboot-ng".into());
+        if !uboot_ng {
+            launch.args.push("--no-uboot-ng".into());
         }
         launch
     }
@@ -298,9 +302,8 @@ pub enum StartOptions {
         /// No stock backup: the root tool asks before it goes without one.
         #[serde(rename = "skipBackup")]
         skip_backup: bool,
-        /// Opt-in: also install U-Boot-NG, the USB recovery bootloader (Harmony Hub only). A window
-        /// that does not send it installs none.
-        #[serde(rename = "ubootNg", default)]
+        /// Install U-Boot-NG, the USB recovery bootloader, when the Hub has none or an older one.
+        #[serde(rename = "ubootNg")]
         uboot_ng: bool,
     },
     /// `install_remote.py`, from the bundle of install_hub.py: every remote answers at the same
@@ -309,6 +312,9 @@ pub enum StartOptions {
         /// No new backup: the tools ask when none of this remote is on the computer.
         #[serde(rename = "skipBackup")]
         skip_backup: bool,
+        /// Install U-Boot-NG, the USB recovery bootloader, when the remote has none or an older one.
+        #[serde(rename = "ubootNg")]
+        uboot_ng: bool,
     },
     /// `diagnose.py`, beside install_hub.py: checks the way to the Hub and the remote, installs
     /// nothing.
@@ -325,7 +331,7 @@ impl Default for StartOptions {
             hub_ip: None,
             start_fresh: false,
             skip_backup: false,
-            uboot_ng: false,
+            uboot_ng: true,
         }
     }
 }
@@ -753,7 +759,10 @@ mod tests {
             &python(),
             &remote,
             Some(bundle.path()),
-            &StartOptions::Remote { skip_backup: false },
+            &StartOptions::Remote {
+                skip_backup: false,
+                uboot_ng: true,
+            },
         );
         assert_eq!(
             launch.path_end,
@@ -784,7 +793,7 @@ mod tests {
             hub_ip: Some("192.0.2.10".into()),
             start_fresh: true,
             skip_backup: true,
-            uboot_ng: false,
+            uboot_ng: true,
         };
         let launch = Launch::python(&python(), Path::new("install_hub.py"), None, &options);
         assert_eq!(
@@ -795,22 +804,31 @@ mod tests {
     }
 
     #[test]
-    fn asks_for_usb_recovery_only_when_chosen() {
-        let options = StartOptions::Hub {
+    fn leaves_usb_recovery_out_only_when_chosen() {
+        let hub = StartOptions::Hub {
             hub_ip: None,
             start_fresh: false,
             skip_backup: false,
-            uboot_ng: true,
+            uboot_ng: false,
         };
-        let launch = Launch::python(&python(), Path::new("install_hub.py"), None, &options);
-        assert_eq!(launch.args.last().map(String::as_str), Some("--uboot-ng"));
+        let remote = StartOptions::Remote {
+            skip_backup: false,
+            uboot_ng: false,
+        };
+        for options in [hub, remote] {
+            let launch = Launch::python(&python(), Path::new("install.py"), None, &options);
+            assert_eq!(
+                launch.args.last().map(String::as_str),
+                Some("--no-uboot-ng")
+            );
+        }
         let launch = Launch::python(
             &python(),
             Path::new("install_hub.py"),
             None,
             &StartOptions::default(),
         );
-        assert!(!launch.args.iter().any(|a| a == "--uboot-ng"));
+        assert!(!launch.args.iter().any(|a| a.contains("uboot-ng")));
     }
 
     #[test]
@@ -821,7 +839,10 @@ mod tests {
                 &python(),
                 script,
                 None,
-                &StartOptions::Remote { skip_backup },
+                &StartOptions::Remote {
+                    skip_backup,
+                    uboot_ng: true,
+                },
             )
         };
         let launch = start(false);
@@ -857,7 +878,7 @@ mod tests {
     #[test]
     fn reads_the_options_the_window_sends() {
         let options: StartOptions = serde_json::from_str(
-            r#"{"device":"hub","hubIp":null,"startFresh":true,"skipBackup":false}"#,
+            r#"{"device":"hub","hubIp":null,"startFresh":true,"skipBackup":false,"ubootNg":false}"#,
         )
         .unwrap();
         assert_eq!(
@@ -883,8 +904,15 @@ mod tests {
             }
         );
         let options: StartOptions =
-            serde_json::from_str(r#"{"device":"remote","skipBackup":true}"#).unwrap();
-        assert_eq!(options, StartOptions::Remote { skip_backup: true });
+            serde_json::from_str(r#"{"device":"remote","skipBackup":true,"ubootNg":true}"#)
+                .unwrap();
+        assert_eq!(
+            options,
+            StartOptions::Remote {
+                skip_backup: true,
+                uboot_ng: true
+            }
+        );
         let options: StartOptions =
             serde_json::from_str(r#"{"device":"diagnose","hubIp":null}"#).unwrap();
         assert_eq!(options, StartOptions::Diagnose { hub_ip: None });

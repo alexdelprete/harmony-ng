@@ -49,7 +49,9 @@ def manifest(modes):
             {"name": "Level", "keyCode": code("Level"), "range": [0, 10]},
             {"name": "Temperature", "kind": "slider", "range": [16, 30], "step": 0.5, "unit": "°C"},
             {"name": "Volume", "keyCode": code("Volume"), "kind": "slider", "stateField": "volume", "range": [0, 100]},
-            {"name": "Mode", "keyCode": code("Mode"), "kind": "select", "stateField": "mode", "options": modes}]}}
+            {"name": "Mode", "keyCode": code("Mode"), "kind": "select", "stateField": "mode", "options": modes},
+            {"name": "White", "kind": "slider", "stateField": "color_temp", "range": [2000, 6535]},
+            {"name": "Colour", "kind": "slider", "stateField": "hue"}]}}
 
 
 class PluginSide:
@@ -142,12 +144,16 @@ def test_sends(hub, plugin, dev):
          "Temperature", value=30)
     sent("a percentage is a whole number", ("Volume", "tap", 35, None), "Volume", value=35.4)
     sent("a select's text is the option", ("Mode", "tap", 0, "Cool"), "Mode", value="Cool")
+    sent("a light's white goes in kelvin", ("White", "tap", 2700, None), "White", value=2700.4)
+    sent("a light's colour goes in degrees", ("Colour", "tap", 240, None), "Colour", value=240)
     sent("a remote's key brings its value", ("Temperature", "tap", 22.5, None), "Temperature", value=22.5,
          origin="remote", slot=1, action="press")
     sent("a renamed command keeps its control", ("Mode", "tap", 0, "Heat"), "Betriebsart", value="Heat")
 
     print("[-] what is refused")
     refused("above the range", "value out of range", "Temperature", value=30.5)
+    refused("warmer than the light's white", "value out of range", "White", value=1999)
+    refused("more than the whole colour wheel", "value out of range", "Colour", value=361)
     refused("a slider with a text", "value out of range", "Temperature", value="warm")
     refused("a slider without a value", "value required", "Temperature")
     refused("an unknown option", "value out of range", "Mode", value="Dry")
@@ -252,6 +258,8 @@ def test_mqtt(hub, plugin, dev):
             ("Temperature", "21.5", ("Temperature", "tap", 21.5, None)),
             ("Temperature", "21.3", ("Temperature", "tap", 21.5, None)),
             ("Temperature", "22", ("Temperature", "tap", 22, None)),
+            ("White", "4000", ("White", "tap", 4000, None)),
+            ("Colour", "120", ("Colour", "tap", 120, None)),
             ("Mode", "Cool", ("Mode", "tap", 0, "Cool")),
             ("Mode", '"Heat"', ("Mode", "tap", 0, "Heat")),
             ("Betriebsart", "Auto", ("Mode", "tap", 0, "Auto")),
@@ -294,7 +302,7 @@ def control_fields(commands):
 def test_not_copied(hub):
     """Every way the Hub makes a device command from the manifest. Returns the combined device."""
     print("[-] commands made from the manifest")
-    names = ["Power", "Level", "Temperature", "Volume", "Mode"]
+    names = ["Power", "Level", "Temperature", "Volume", "Mode", "White", "Colour"]
 
     def is_clean(dev):
         got = control_fields(commands_of(stored_devices(hub), dev))
@@ -401,6 +409,8 @@ def main():
                     {"name": "Temperature", "keyCode": code("Temperature"), "range": [16, 20]},
                     {"name": "Volume", "keyCode": code("Volume")},
                     {"name": "Mode", "keyCode": code("Mode")},
+                    {"name": "White", "keyCode": code("White")},
+                    {"name": "Colour", "keyCode": code("Colour")},
                     {"name": "Betriebsart", "keyCode": code("Mode")}])})
             dev = str(res.get("deviceId") or res.get("id")) if isinstance(res, dict) else ""
             check(st == 200 and dev, "device saved", (st, res))

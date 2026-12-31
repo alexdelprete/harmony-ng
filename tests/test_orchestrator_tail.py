@@ -230,6 +230,18 @@ def main():
             check(st == 400, "a body that is not a JSON object: 400", str(st))
 
             ws.close()
+
+        print("[-] reload without running activity reports PowerOff even without inotify")
+        with HubHarness(port=PORT, config_dir=cfg, log_path=log_path,
+                        env={"HARMONY_MOCK_NO_INOTIFY": "1"}) as hub:
+            hub.http_post("/api/activity", {"activity": "10"})
+            check(wait_state(hub, "10") and wait_idle_sent(hub), "10 running (no inotify)")
+            restored = {"activities": [a for a in acts["activities"] if a["id"] != "10"]}
+            with open(os.path.join(hub.data_dir, "config", "activities.json"), "w") as f:
+                json.dump(restored, f)
+            st, _ = hub.http_post("/api/sync", {})
+            check(st == 200 and wait_state(hub, "-1", 5.0),
+                  "after a reload without 10 the Hub reports PowerOff (no inotify)")
     finally:
         shutil.rmtree(cfg, ignore_errors=True)
 

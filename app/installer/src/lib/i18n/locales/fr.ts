@@ -26,9 +26,9 @@ const fr: InstallerCatalog = {
     fresh: 'Hub d’occasion : commencer sans appareils ni activités',
     fresh_hint:
       'Laisse hors de Harmony-NG la configuration Logitech de l’ancien propriétaire. À choisir avant la première installation : impossible de revenir en arrière depuis cette application.',
-    uboot_ng: 'Installer aussi la récupération USB (U-Boot-NG)',
+    uboot_ng: 'Installer la récupération USB (U-Boot-NG)',
     uboot_ng_hint:
-      'Ajoute un chargeur d’amorçage qui permet de réparer par USB, ou par le réseau pour un Hub Pro 2400, un Hub qui ne démarre plus, sans câble série. Facultatif : le Hub fonctionne de la même façon sans lui. Avec lui, maintenir Pair à la mise sous tension lance la récupération USB au lieu de la réinitialisation d’usine.',
+      'Recommandé. Un chargeur d’amorçage qui permet de réparer par USB, ou par le réseau pour un Hub Pro 2400, un Hub qui ne démarre plus, sans câble série. Les mises à jour en ligne avec un nouveau système Linux en ont besoin. Avec lui, maintenir Pair à la mise sous tension lance la récupération USB au lieu de la réinitialisation d’usine. Un Hub qui a déjà cette version reste tel quel.',
     stopped: 'L’installation a été arrêtée.',
     network: 'Hubs sur votre réseau',
     searching: 'Recherche des Hubs sur votre réseau…',
@@ -176,6 +176,8 @@ const fr: InstallerCatalog = {
       'Une télécommande au firmware d’origine, une fois : donne l’accès à cet ordinateur et sauvegarde ses fichiers d’origine.',
     kernel6_hint:
       'Le système sur lequel tourne l’interface Harmony-NG : 10 à 40 minutes la première fois, avec la sauvegarde ; mis à jour à chaque nouvelle version.',
+    uboot_ng_hint:
+      'Recommandé. Un chargeur d’amorçage qui permet de réparer par USB une télécommande qui ne démarre plus. Les mises à jour du système par le Hub en ont besoin. Il libère aussi de la place pour les données. La première fois, l’installation est plus longue et la télécommande redémarre plusieurs fois : gardez-la sur son câble USB.',
     deploy_hint: 'L’interface de la télécommande, mise à jour à chaque nouvelle version.',
     next_remote:
       'Une autre télécommande : débranchez celle-ci, branchez la suivante et recommencez. À chaque nouvelle version de Harmony-NG, réinstallez chaque télécommande : les étapes déjà faites sont sautées.',
@@ -396,6 +398,12 @@ const fr: InstallerCatalog = {
       remote_preparing: 'Installation de ce dont le passage a besoin sur le noyau d’origine',
       remote_done: 'La télécommande tourne sous le système Linux 6.18',
       remote_unchanged: 'La télécommande a déjà ce noyau et ce système de fichiers racine',
+      remote_uboot_ng:
+        'La télécommande tourne sous le système Linux 6.18, avec la récupération USB (U-Boot-NG)',
+      remote_uboot_ng_refused:
+        'La télécommande tourne sous le système Linux 6.18 ; la récupération USB (U-Boot-NG) n’a pas été installée',
+      remote_uboot_ng_installing:
+        'Installation de la récupération USB (U-Boot-NG) : gardez la télécommande sur son câble',
     },
     deploy: {
       deploying: 'Installation de Harmony-NG',
@@ -455,7 +463,7 @@ const fr: InstallerCatalog = {
       remote_driver:
         'Installer maintenant le pilote réseau USB de la télécommande ? Windows demande les droits d’administrateur.',
       remote_switch:
-        'La télécommande redémarre sur le système Linux 6.18. Gardez-la chargée et sur son câble USB jusqu’à son retour (10 à 40 minutes avec sa sauvegarde). Continuer ?',
+        'La télécommande redémarre sur le système Linux 6.18, plusieurs fois avec la récupération USB (U-Boot-NG). Gardez-la chargée et sur son câble USB jusqu’à son retour (10 à 40 minutes avec sa sauvegarde, plus avec la récupération USB). Continuer ?',
     },
     error: {
       recovery_not_found: 'Aucun Hub en récupération USB n’a été trouvé en {limit} s.',

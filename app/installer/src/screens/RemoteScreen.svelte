@@ -48,6 +48,11 @@
   {/each}
 </ListGroup>
 <SwitchRow
+  label={ti('start.uboot_ng')}
+  description={ti('remote.uboot_ng_hint')}
+  bind:checked={install.ubootNg}
+/>
+<SwitchRow
   label={ti('backup.skip')}
   description={ti('backup.skip_hint_remote')}
   bind:checked={install.skipBackup}

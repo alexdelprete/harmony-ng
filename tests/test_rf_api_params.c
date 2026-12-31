@@ -20,6 +20,7 @@
 #include "rf_spi.h"
 #include "rf_api.h"
 #include "rf_pairing.h"
+#include "wait_until.h"
 
 static int s_failures;
 #define CHECK(cond, ...) do { if (!(cond)) { printf("  [FAIL] " __VA_ARGS__); printf("\n"); s_failures++; } } while (0)
@@ -113,8 +114,13 @@ static void test_raw_frame(int radio) {
     }
 }
 
-/* The remote of the pictures: it answers a START after 400 ms, with s_pic_status */
-static volatile int s_pic_starts, s_pic_stop;
+/* The remote of the pictures: it answers a START once s_pic_answer is set, with s_pic_status. The Hub
+ * waits for that answer as long as it takes: a slow machine sends no START twice */
+static volatile int s_pic_on, s_pic_starts, s_pic_stop, s_pic_answer;
+int __real_rf_send_frame_acked(rf_frame_t *f, int timeout_ms);
+int __wrap_rf_send_frame_acked(rf_frame_t *f, int timeout_ms) {
+    return __real_rf_send_frame_acked(f, s_pic_on ? 20000 : timeout_ms);
+}
 static volatile uint8_t s_pic_status;
 static void *picture_remote(void *arg) {
     uint8_t b[64];
@@ -122,7 +128,7 @@ static void *picture_remote(void *arg) {
         ssize_t n = recv(*(int *)arg, b, sizeof(b), MSG_DONTWAIT);
         if (n <= 0) { usleep(2000); continue; }
         if (n < 30 || b[0] != 0x12 || !(b[4] & RF_FLAG_ACK_REQ)) continue;
-        if (b[3] == RF_MSG_BLOB_START) { s_pic_starts++; usleep(400000); }
+        if (b[3] == RF_MSG_BLOB_START) { s_pic_starts++; (void)WAIT_UNTIL(s_pic_answer, 10000); }
         uint8_t p[25] = {0};
         p[1] = s_pic_status;
         rf_signal_ack_from(1, b[2] & 0x0F, s_pic_status, p);
@@ -155,6 +161,7 @@ static void test_picture(int radio) {
     fputs("a picture", f);
     fclose(f);
     s_pic_status = RF_BLOB_CLOSED;
+    s_pic_on = 1;
     pthread_create(&rem, NULL, picture_remote, &radio);
 
     g_paired_remotes[1].active = false;
@@ -173,11 +180,12 @@ static void test_picture(int radio) {
     CHECK(rf_picture_key(1, "Mute", "press") == 0, "a refused request set its keys");
 
     pthread_create(&first, NULL, first_picture, PICTURE("?slot=1&keys=Select"));
-    for (int i = 0; i < 500 && !s_pic_starts; i++) usleep(2000);
+    (void)WAIT_UNTIL(s_pic_starts, 10000);
     st = api_body(PICTURE("?slot=1"), body, sizeof(body));
     CHECK(st == 409 && strstr(body, "busy") && strstr(body, "\"closed\":false"), "a second one meanwhile: %d %s", st, body);
     CHECK(rf_picture_key(1, "Select", "press") == 1 && rf_picture_key(1, "Select", "release") == 1,
           "the refused one took the keys of the first");
+    s_pic_answer = 1;
     pthread_join(first, NULL);
     CHECK(s_pic_starts == 1 && s_first_status == 409 && strstr(s_first_body, "\"closed\":true"),
           "closed by the user: %d %s, %d START", s_first_status, s_first_body, s_pic_starts);
@@ -187,6 +195,7 @@ static void test_picture(int radio) {
     st = api_body(PICTURE("?slot=1&keys=Select"), body, sizeof(body));
     CHECK(st == 409 && strstr(body, "no picture") && s_pic_starts == 1, "no file: %d %s", st, body);
     CHECK(rf_picture_key(1, "Select", "press") == 0, "no file: keys set");
+    s_pic_on = 0;
     s_pic_stop = 1;
     pthread_join(rem, NULL);
     close(src);

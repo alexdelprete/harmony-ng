@@ -7,9 +7,13 @@
 extern "C" {
 #endif
 
-/* While a key that goes to the Hub is down, a hold frame follows the press after this long and
- * then at this rate (the stock remote's timing) */
+/* Hold frames of a held key that goes to the Hub (hard keys and on-screen buttons): the first
+ * KEY_HOLD_FIRST_MS after the press (the stock remote's timing), then every KEY_HOLD_REPEAT_MS
+ * (the Companion's). KEY_HOLD_INTERVAL_MS is the delay before held menu navigation repeats on the
+ * remote itself, and the hard-key thread's wait once it has stopped sending. */
 #define KEY_HOLD_INTERVAL_MS 300
+#define KEY_HOLD_FIRST_MS  300
+#define KEY_HOLD_REPEAT_MS 140
 
 extern uint16_t g_held_rf_code;
 extern pthread_mutex_t g_repeat_mutex;

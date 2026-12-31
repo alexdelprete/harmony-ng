@@ -29,9 +29,9 @@ const en = {
     fresh: 'Second-hand Hub: start with no devices or activities',
     fresh_hint:
       'Leaves the previous owner’s Logitech setup out of Harmony-NG. Choose it before the first install: it cannot be undone from this app.',
-    uboot_ng: 'Also install USB recovery (U-Boot-NG)',
+    uboot_ng: 'Install USB recovery (U-Boot-NG)',
     uboot_ng_hint:
-      'Adds a boot loader that lets a Hub that no longer starts be repaired over USB, or over the network for a Hub Pro 2400, with no serial cable. Optional: the Hub runs the same without it. With it, the Pair button held at power-on starts USB recovery instead of the factory reset.',
+      'Recommended. A boot loader that lets a Hub that no longer starts be repaired over USB, or over the network for a Hub Pro 2400, with no serial cable. Online updates that bring a new Linux system need it. With it, the Pair button held at power-on starts USB recovery instead of the factory reset. A Hub that has this version already is left as it is.',
     stopped: 'The install was stopped.',
     network: 'Hubs on your network',
     searching: 'Looking for Hubs on your network…',
@@ -177,6 +177,8 @@ const en = {
       'A remote with its original firmware, once: gives this computer access to it and saves its original files.',
     kernel6_hint:
       'The system the Harmony-NG interface runs on: 10 to 40 minutes the first time, with the backup; updated with each new release.',
+    uboot_ng_hint:
+      'Recommended. A boot loader that lets a remote that no longer starts be repaired over USB. System updates through the Hub need it. It also makes more room for data. The first time it takes longer and the remote restarts a few times: keep it on its USB cable.',
     deploy_hint: 'The interface of the remote, updated with each new release.',
     next_remote:
       'Another remote: unplug this one, plug in the next and start again. With each new Harmony-NG release, install every remote again: the steps it already has are skipped.',
@@ -393,6 +395,11 @@ const en = {
       remote_preparing: 'Installing what the switch needs on the original kernel',
       remote_done: 'The remote runs the Linux 6.18 system',
       remote_unchanged: 'The remote already has this kernel and root file system',
+      remote_uboot_ng: 'The remote runs the Linux 6.18 system, with USB recovery (U-Boot-NG)',
+      remote_uboot_ng_refused:
+        'The remote runs the Linux 6.18 system; USB recovery (U-Boot-NG) was not installed',
+      remote_uboot_ng_installing:
+        'Installing USB recovery (U-Boot-NG): keep the remote on its cable',
     },
     deploy: {
       deploying: 'Installing Harmony-NG',
@@ -448,7 +455,7 @@ const en = {
       remote_driver:
         'Install the USB network driver for the remote now? Windows asks for administrator rights.',
       remote_switch:
-        'The remote restarts on the Linux 6.18 system. Keep it charged and on its USB cable until it is back (10 to 40 minutes with its backup). Continue?',
+        'The remote restarts on the Linux 6.18 system, a few times with USB recovery (U-Boot-NG). Keep it charged and on its USB cable until it is back (10 to 40 minutes with its backup, longer with USB recovery). Continue?',
     },
     error: {
       recovery_not_found: 'No Hub in USB recovery was found within {limit} s.',

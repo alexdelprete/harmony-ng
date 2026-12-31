@@ -218,4 +218,57 @@ describe('BindingEditor: a Home Assistant value (docs/API.md 12.4)', () => {
     open({}, vi.fn(), [], [lounge], lounge.id, apps);
     expect(types()).not.toContain('open_app');
   });
+
+  it('offers open_page only when enabled, hides it on active nav keys, and hides longPress for Star', () => {
+    const types = () =>
+      [...screen.getByRole<HTMLSelectElement>('combobox', { name: 'Action type' }).options].map(
+        ({ value }) => value,
+      );
+    const apps = [{ id: 'weather', name: 'Weather' }];
+    render(BindingEditor, {
+      title: 'Star',
+      binding: {},
+      screenItem: false,
+      scope: 'activity',
+      screenless: false,
+      devices: [lounge],
+      activities: [],
+      layerNames: [],
+      apps,
+      opensPages: true,
+      noLongPress: true,
+      isNavKey: false,
+      fixedDevice: null,
+      inherited: null,
+      none: 'nothing',
+      clearLabel: null,
+      onapply: vi.fn(),
+      onclose: vi.fn(),
+    });
+    expect(types()).toContain('open_page');
+    expect(types()).toContain('open_app');
+    expect(screen.queryByRole('tab', { name: 'Long press' })).toBeNull();
+    cleanup();
+    render(BindingEditor, {
+      title: 'Up',
+      binding: {},
+      screenItem: false,
+      scope: 'activity',
+      screenless: false,
+      devices: [lounge],
+      activities: [],
+      layerNames: [],
+      apps,
+      opensPages: true,
+      isNavKey: true,
+      fixedDevice: null,
+      inherited: null,
+      none: 'nothing',
+      clearLabel: null,
+      onapply: vi.fn(),
+      onclose: vi.fn(),
+    });
+    expect(types()).not.toContain('open_page');
+    expect(types()).not.toContain('open_app');
+  });
 });

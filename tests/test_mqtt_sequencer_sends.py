@@ -30,7 +30,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_harness import HubHarness, SAMPLE_CONFIG  # noqa: E402
 from mock_mqtt import MockBroker, MockClient  # noqa: E402
-from wait_helpers import LogFollower  # noqa: E402
+from wait_helpers import LogFollower, wait_for  # noqa: E402
 
 PORT = 9267
 BASE = "harmony/seqtest"
@@ -169,16 +169,21 @@ def main():
                       "%.3f s" % (hold[1][0] - hold[0][0]))
 
             print("[-] 5  action hold on PowerToggle, with and without a hold time")
-            for extra, want in (({"hold": 0.7}, ["press", "repeat", "repeat", "release"]), ({}, ["tap"])):
+            for extra, want in (({"hold": 1.2}, ["press", "repeat", "release"]), ({}, ["tap"])):
                 time.sleep(0.6)
                 mark = log.mark()
                 cmd.publish(BASE + "/send_command", json.dumps(dict(
                     {"deviceId": "90", "command": "PowerToggle", "action": "hold"}, **extra)), qos=1)
-                wait_events(log, mark, lambda ev: any(e[1] == "seq" and e[3] == "RELEASE" for e in ev))
-                time.sleep(0.2)
-                got = [m.group(1) for m in (re.search(r"Plugin command simulated.* action=(\w+)", ln)
-                                            for _, ln in log.since(mark)) if m]
-                check(got == want, "%s: %s" % (extra or "no hold time", " ".join(want)), str(got))
+
+                def actions():
+                    return [m.group(1) for m in (re.search(r"Plugin command simulated.* action=(\w+)", ln)
+                                                 for _, ln in log.since(mark)) if m]
+                wait_for(lambda: actions()[-1:] == want[-1:], 6)
+                time.sleep(0.7)   # a hold without a time would last 0.5 s
+                got = actions()
+                # a repeat every 300 ms; a busy machine sends fewer
+                once = [a for i, a in enumerate(got) if a != "repeat" or got[i - 1] != "repeat"]
+                check(once == want and got.count("repeat") <= 3, "%s: %s" % (extra or "no hold time", " ".join(want)), str(got))
             log.stop_flag = True
             cmd.close()
     finally:

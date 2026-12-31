@@ -302,9 +302,12 @@ static void render_whole_page(void) {
     list_scroll_to(0);
 }
 
+static uint8_t s_light_flags; /* hub_light(): RF_MSG_HA_STATE payload[24] */
+
 /* RF_MSG_HA_STATE of device "2", a light that is on at 60 %: its white, its colour and its range */
 static void hub_light(unsigned white, unsigned hue, unsigned warmest, unsigned coldest) {
     uint8_t p[25] = {'2', 0, 0, 0, 1, 1, 600 & 0xFF, 600 >> 8, 0xFF, 0xFF, 2, 0xFF};
+    p[24] = s_light_flags;
     const unsigned v[] = { white, hue, warmest, coldest };
     for (int i = 0; i < 4; i++) {
         p[12 + 2 * i] = (uint8_t)v[i];
@@ -333,7 +336,7 @@ static unsigned key_sends(int n) {
 }
 
 /* A light's white and colour: sliders with the state fields 6 and 7 */
-static void test_light_color(void) {
+static void push_light(void) {
     uint8_t p[25] = {0, 9, 40};
     hub_frame(RF_MSG_CONFIG_END, p);
     memset(p, 0, sizeof(p));
@@ -346,7 +349,7 @@ static void test_light_color(void) {
     cmd_chunk(1, 2, 4, "ColorTemperature");
     cmd_chunk(1, 3, 4, "Hue");
     memset(p, 0, sizeof(p));
-    p[0] = 1; p[2] = 4;
+    p[0] = 1; p[1] = s_page_flags; p[2] = 4;
     p[3] = (RF_HA_KIND_SLIDER << 4) | RF_HA_KIND_SWITCH;
     p[4] = (RF_HA_KIND_SLIDER << 4) | RF_HA_KIND_SLIDER;
     put_fields(p, (const uint8_t[]){ RF_HA_FIELD_POWER, RF_HA_FIELD_LEVEL, RF_HA_FIELD_COLOR_TEMP, RF_HA_FIELD_HUE }, 4);
@@ -356,6 +359,11 @@ static void test_light_color(void) {
     memset(p, 0, sizeof(p));
     p[0] = 1; p[1] = 9;
     hub_frame(RF_MSG_CONFIG_END, p);
+}
+
+static void test_light_color(void) {
+    uint8_t p[25];
+    push_light();
     const int WHITE = 2, COLOR = 4; /* the rows, after Brightness: two each */
     const unsigned NONE = RF_HA_LEVEL_NONE;
     assert(remote_ha_field(1, 2) == RF_HA_FIELD_COLOR_TEMP && remote_ha_field(1, 3) == RF_HA_FIELD_HUE);
@@ -1163,6 +1171,64 @@ static void test_plugin_slider_values(void) {
     s_louvre_range = "0 90 15 °";
     push_plugin();
     puts("PASS: the value beside a slider is the one the plugin gets, at all 1001 places of 8 ranges");
+}
+
+/* A plugin's light: its white and colour are marked too when the light never confirmed them */
+static void test_plugin_light(void) {
+    const unsigned NONE = RF_HA_LEVEL_NONE;
+    s_page_flags = RF_HA_DEV_PLUGIN;
+    push_light();
+    g_is_syncing_config = false;
+    hub_frame(RF_MSG_HA_BRIDGE, (uint8_t[25]){0});
+    s_light_flags = RF_HA_STATE_ASSUMED;
+    hub_light(156, NONE, 2000, 6500);
+    render_page();
+    must_draw("White: ~2700 K");
+    must_draw("RGB");
+    assert(drawn("2700 K") < 0 && drawn("2700") < 0); /* only beside the name */
+    /* Confirm asks over the band: the value asked for stands beside it, as on every light */
+    cmd_flags(2, 0, RF_BTN_FLAG_CONFIRM);
+    render_page();
+    assert(drag(2, 100, 140) == 0);
+    render_page();
+    must_draw(tr(STR_CONFIRM_QUESTION));
+    assert(drawn("White: ~2700 K") < 0 && s_drawn_count > 0);
+    char asked[8], asked_k[12];
+    int kelvin = remote_ha_kelvin(1, 156 + (int)MOVED(40));
+    snprintf(asked, sizeof(asked), "%d", kelvin);
+    snprintf(asked_k, sizeof(asked_k), "%d K", kelvin);
+    if (drawn(asked_k) < 0) must_draw(asked); /* in two lines when the font is wide */
+    cmd_flags(2, 0, 0);
+    open_device_browser(); /* the question goes with the page */
+    render_page();
+    hub_light(1000, NONE, 2000, 10000);
+    render_page();
+    must_draw("White: ~10000 K");
+    hub_light(156, NONE, 0, 0); /* no range, no kelvin */
+    render_page();
+    must_draw("White: ~16%");
+    assert(drawn("White") < 0);
+    hub_light(NONE, 667, 2000, 6500);
+    render_page();
+    must_draw("White");
+    must_draw("~RGB");
+    assert(drawn("Color: ~67%") < 0);
+    cmd_flags(3, 0, RF_BTN_FLAG_CONFIRM);
+    render_page();
+    assert(drag(4, 100, 140) == 0);
+    render_page();
+    must_draw(tr(STR_CONFIRM_QUESTION));
+    must_draw("RGB"); /* the colour asked for is not assumed */
+    cmd_flags(3, 0, 0);
+    open_device_browser();
+    render_page();
+    s_light_flags = 0;
+    hub_light(156, NONE, 2000, 6500);
+    render_page();
+    if (drawn("2700 K") < 0) must_draw("2700");
+    must_draw("RGB");
+    s_page_flags = 0;
+    puts("PASS: a plugin's light: assumed white and colour with a \"~\", confirmed ones without");
 }
 
 static void test_plugin_page(void) {
@@ -2344,6 +2410,7 @@ int main(void) {
     test_own_order();
     test_plugin_tables();
     test_plugin_page();
+    test_plugin_light();
     test_plugin_slider_values();
 
     free(g_fb_mem);

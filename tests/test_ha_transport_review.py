@@ -302,9 +302,10 @@ def main():
         topic = BASE + "/send_command"
         cmdc.publish(topic, json.dumps({"device_id": lights, "command": "SlowUp", "action": "press"}), qos=1)
         br.wait_cmds(m, 1, 2.0)
+        time.sleep(0.3)  # a beat this late sends (HA_CMD_STEP_MS), and all three come well before the press times out
         for _ in range(3):
-            time.sleep(0.25)
             cmdc.publish(topic, json.dumps({"device_id": lights, "command": "SlowUp", "action": "repeat"}), qos=1)
+            time.sleep(0.02)
         cmdc.publish(topic, json.dumps({"device_id": lights, "command": "SlowUp", "action": "release"}), qos=1)
         time.sleep(0.8)
         got = [(x.get("commandKey"), x.get("origin")) for x in br.since(m)]

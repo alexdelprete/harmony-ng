@@ -737,12 +737,15 @@ mod tests {
     fn the_commands_of_a_call_share_one_deadline() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
+            // no real time: a busy machine that stands still lets the second step end as well
+            .start_paused(true)
             .build()
             .expect("a runtime");
         let limits = Limits {
             timeout: Duration::from_secs(1),
             cancelled: &|| false,
         };
+        let _clock = runtime.enter();
         let budget = Budget::new("a call".to_owned(), &limits);
         // Each step fits the limit alone; together they do not.
         let step = || async {

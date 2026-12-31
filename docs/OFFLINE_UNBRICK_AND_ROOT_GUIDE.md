@@ -16,7 +16,7 @@ For the screen remotes, see [section 8](#8-screen-remotes).
 
 | What you see | What to do |
 |---|---|
-| The Hub has USB recovery (U-Boot-NG, installed with `--uboot-ng`) and does not start, or a kernel write was cut | Hold Pair while you plug the Hub into a computer over USB (the light turns amber), then the installer app's **Repair**. A Hub that keeps restarting by itself gets there on its own after seven tries. No serial console, and no factory reset: Pair starts USB recovery instead. A Hub Pro 2400 is repaired over the network, and so is a Hub with a USB Ethernet adapter ([below](#repair-over-a-usb-ethernet-adapter)). |
+| The Hub has USB recovery (U-Boot-NG, which the installer installs by default) and does not start, or a kernel write was cut | Hold Pair while you plug the Hub into a computer over USB (the light turns amber), then the installer app's **Repair**. A Hub that keeps restarting by itself gets there on its own after seven tries. No serial console, and no factory reset: Pair starts USB recovery instead. A Hub Pro 2400 is repaired over the network, and so is a Hub with a USB Ethernet adapter ([below](#repair-over-a-usb-ethernet-adapter)). |
 | The Hub runs, but is not on your network (new router, changed password) | Set the Wi-Fi over USB: [ETHERNET_AND_NETWORK_SETUP.md](ETHERNET_AND_NETWORK_SETUP.md), section 5. Nothing is erased. |
 | The web UI is gone | Log in over SSH and deploy again ([section 2, step 4](#2-emergency-boot-ssh-without-harmony-ng)) |
 | No SSH either, or the Hub keeps restarting | Wait for the emergency boot and log in over SSH: [section 2](#2-emergency-boot-ssh-without-harmony-ng) |
@@ -380,7 +380,7 @@ echo 'ssh-ed25519 AAAA...' > /home/root/.ssh/authorized_keys && chmod 600 /home/
 The Pro 2400's micro-USB port is for power only, so the USB network (192.168.7.1), `set_wifi_usb.py`
 and step 3 of section 6 do not work on it.
 
-- **With U-Boot-NG installed** (`--uboot-ng`), a Pro whose system does not start is repaired over Ethernet: hold
+- **With U-Boot-NG installed** (the installer's default), a Pro whose system does not start is repaired over Ethernet: hold
   Pair while it gets power, until its light turns amber, then use the installer app's **Repair**. This needs a
   DHCP server on that network.
 - **Try SSH over Ethernet first.** An emergency boot (section 2) and the 6.18 base system (before

@@ -10,11 +10,13 @@
 #include "hw_action.h"
 #include "bt_common.h"
 #include "bt_identity_fields.h"
+#include "bt_hold_fields.h"
 #include "json_number.h"
 #include "plugin_mgr.h"
 #include "cmd_range.h"
 #include "cmd_ir_alt.h"
 #include "cmd_icon.h"
+#include "cmd_mqtt.h"
 #include "net_device.h"
 #include "ble_adv_payload.h"
 #include "ir_encoder.h"
@@ -927,6 +929,20 @@ static void sanitize_net_command(const cJSON *src, cJSON *ccmd, int kind, const 
     }
 }
 
+static void sanitize_mqtt_command(const cJSON *src, cJSON *ccmd, const char *name) {
+    const cJSON *ckc = cJSON_GetObjectItemCaseSensitive(ccmd, "keyCode");
+    const cJSON *craw = cJSON_GetObjectItemCaseSensitive(ccmd, "raw");
+    int no_kc = !ckc || !cJSON_IsString(ckc) || !ckc->valuestring[0];
+    int no_raw = !craw || !cJSON_IsString(craw) || !craw->valuestring[0];
+    if (no_kc && no_raw && name && name[0]) {
+        char kc[160];
+        snprintf(kc, sizeof(kc), "G:MQTT:%s", name);
+        set_string(ccmd, "keyCode", kc);
+        set_string(ccmd, "raw", kc);
+    }
+    cmd_mqtt_copy(ccmd, src);
+}
+
 /* GET /api/devices and /api/inventory: stored secrets as "" plus has* flags. Returns the
  * number of devices changed (0: nothing to hide, the caller can send the original). */
 int config_mask_device_secrets(cJSON *root) {
@@ -1758,6 +1774,12 @@ static int sanitize_devices_json_impl(cJSON *root, int for_import) {
             int bname_rc = hub_bt_identity_json_name(j_bname, bname, sizeof(bname));
             if (bname_rc > 0) cJSON_AddStringToObject(cdev, "btName", bname);
             else if (bname_rc < 0) fprintf(stderr, "[!] Config: device %s: btName is not 1 to 63 printable characters, left out\n", id_str);
+            const cJSON *j_bhold = cJSON_GetObjectItemCaseSensitive(src_d, "btKeyHoldMs");
+            uint16_t bhold = 0;
+            int bhold_rc = hub_bt_key_hold_json(j_bhold, &bhold);
+            if (bhold_rc > 0) cJSON_AddNumberToObject(cdev, "btKeyHoldMs", bhold);
+            else if (bhold_rc < 0) fprintf(stderr, "[!] Config: device %s: btKeyHoldMs is not a number %d to %d, left out\n",
+                                           id_str, HUB_BT_KEY_HOLD_MS_MIN, HUB_BT_KEY_HOLD_MS_MAX);
         }
 
         /* MQTT */
@@ -1994,6 +2016,11 @@ static int sanitize_devices_json_impl(cJSON *root, int for_import) {
                 cmd_range_copy(ccmd, c);
                 cmd_icon_copy(ccmd, c);
                 if (cmd_net && !(cmacro && cJSON_IsTrue(cmacro))) sanitize_net_command(c, ccmd, cmd_net, cmd_name);
+                int cmd_mqtt = combined ? (ctr == DEV_TR_MQTT)
+                                        : (is_mqtt || strncmp(kc_val, "G:MQTT", 6) == 0 ||
+                                           (cJSON_IsString(cJSON_GetObjectItemCaseSensitive(c, "transport")) &&
+                                            strcasecmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(c, "transport")), "mqtt") == 0));
+                if (cmd_mqtt && !(cmacro && cJSON_IsTrue(cmacro))) sanitize_mqtt_command(c, ccmd, cmd_name);
 
                 cJSON_AddItemToArray(clean_cmds, ccmd);
             }

@@ -17,6 +17,7 @@ import {
   isRolledBack,
   plainVersion,
   updateOffer as hubOffer,
+  waitsForUbootNg,
   type UpdateOffer,
 } from '../../lib/services/update';
 
@@ -35,7 +36,8 @@ export const OTA_MIN_BATTERY = 40;
  * - `locked`: waits for the Hub's update;
  * - `skipped`: cannot be updated from here, for `reason`: `battery` (below 40%), `usb` (one
  *   update over USB first), `kernel6` (Linux 6.18 over USB first), `bundle` (a Hub release that
- *   installs with the release bundle only), `sign_in` (plugins install with sign-in on only),
+ *   installs with the release bundle only), `uboot_ng` (a Hub release with a new Linux system, on a
+ *   Hub without USB recovery), `sign_in` (plugins install with sign-in on only),
  *   `rolled_back` (the Hub went back from that version by itself: only its own Retry tries again).
  */
 export type ItemState =
@@ -43,7 +45,7 @@ export type ItemState =
   | { kind: 'locked' }
   | {
       kind: 'skipped';
-      reason: 'battery' | 'usb' | 'kernel6' | 'bundle' | 'sign_in' | 'rolled_back';
+      reason: 'battery' | 'usb' | 'kernel6' | 'bundle' | 'uboot_ng' | 'sign_in' | 'rolled_back';
     };
 
 interface ItemBase {
@@ -92,11 +94,13 @@ export function hubItem(status: HubUpdateStatus | null): HubItem | null {
     current: plainVersion(status?.current_version),
     available: offer.version,
     offer,
-    state: bundle
-      ? { kind: 'skipped', reason: 'bundle' }
-      : isRolledBack(offer)
-        ? { kind: 'skipped', reason: 'rolled_back' }
-        : { kind: 'ready' },
+    state: waitsForUbootNg(offer)
+      ? { kind: 'skipped', reason: 'uboot_ng' }
+      : bundle
+        ? { kind: 'skipped', reason: 'bundle' }
+        : isRolledBack(offer)
+          ? { kind: 'skipped', reason: 'rolled_back' }
+          : { kind: 'ready' },
   };
 }
 

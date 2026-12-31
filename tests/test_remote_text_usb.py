@@ -11,7 +11,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 def run(*args, **kw):
-    return subprocess.run(args, cwd=ROOT, check=True, timeout=30, **kw)
+    # the whole remote program is compiled here: over 30 s on a busy machine
+    return subprocess.run(args, cwd=ROOT, check=True, timeout=600, **kw)
 
 with tempfile.TemporaryDirectory(prefix="hng-text-usb-") as tmp:
     d = Path(tmp)

@@ -625,7 +625,7 @@ int rf_build_status_json(char *body, size_t len, unsigned flags) {
             snprintf(sent_json, sizeof(sent_json), "\"%s\"", rf_state_remote_version_full(slot));
         int n = snprintf(body + blen, len - (size_t)blen,
             "%s{\"slot\":%d,\"name\":\"%s\",\"model\":\"%s\",\"model_name\":%s,\"skin\":%s,\"equad_id\":%s,"
-            "\"has_screen\":%s,\"gestures\":%s,\"ir_tx\":%s,\"ir_rx\":%s,\"device_icons\":%s,\"supports_ota\":%s,\"active\":%s,\"in_sync\":%s,\"address\":\"%s\",\"rf_address\":\"%s\","
+            "\"has_screen\":%s,\"gestures\":%s,\"ir_tx\":%s,\"ir_rx\":%s,\"device_icons\":%s,\"open_page\":%s,\"touch_keys\":%s,\"supports_ota\":%s,\"active\":%s,\"in_sync\":%s,\"address\":\"%s\",\"rf_address\":\"%s\","
             "\"sw_version\":\"%s\"%s,\"ota_sent\":%s,\"ota_available\":%s,\"needs_usb\":%s,\"needs_kernel6\":%s,\"config_version\":%d,"
             "\"plugin_api\":%u,\"theme_api\":%u,\"libc\":%u,"
             "\"battery\":{\"percent\":%d,\"charging\":%s,\"voltage_mv\":%d,\"reported_at\":%s,\"restored\":%s},\"link\":%s}",
@@ -636,6 +636,8 @@ int rf_build_status_json(char *body, size_t len, unsigned flags) {
             (!no_screen[i] && (g_remote_versions[i].caps & RF_CAP_IR_TX)) ? "true" : "false",
             (!no_screen[i] && (g_remote_versions[i].caps & RF_CAP_IR_RX)) ? "true" : "false",
             (!no_screen[i] && (g_remote_versions[i].caps9 & RF_CAP9_DEVICE_ICONS)) ? "true" : "false",
+            (!no_screen[i] && (g_remote_versions[i].caps13 & RF_CAP13_OPEN_PAGE)) ? "true" : "false",
+            (!no_screen[i] && (g_remote_versions[i].caps13 & RF_CAP13_TOUCH_KEYS)) ? "true" : "false",
             no_screen[i] ? "false" : "true",
             r->active ? "true" : "false", in_sync ? "true" : "false", addr_str, addr_str,
             ver_str, rid_json, sent_json, ota_avail ? "true" : "false", needs_usb ? "true" : "false", needs_kernel6 ? "true" : "false", no_screen[i] ? 0 : g_remote_versions[i].config_version,
@@ -1517,6 +1519,11 @@ void *api_server_worker(void *arg) {
                         "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"status\":\"needs_usb\",\"slot\":%d,\"error\":\"This remote runs a version older than %s, which cannot install an update over RF: update it once over USB (remote/deploy_remote.py), then RF updates work\",\"ok\":false}",
                         slot, RF_REMOTE_OTA_MIN_VERSION);
                     write(cli, res, rlen);
+                } else if (rf_ota_hub_updating()) {
+                    const char *res =
+                        "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n"
+                        "{\"status\":\"hub_updating\",\"error\":\"" RF_OTA_HUB_UPDATING_TEXT "\",\"ok\":false}";
+                    write(cli, res, strlen(res));
                 } else {
                     int started = 0;
                     int busy_slot = 0;
@@ -1529,12 +1536,14 @@ void *api_server_worker(void *arg) {
                         g_rf_ota.target_slot = slot;
                         g_rf_ota.status_code = 3;
                         snprintf(g_rf_ota.error_msg, sizeof(g_rf_ota.error_msg), "Preparing OTA update...");
+                        rf_ota_mark_active(true);
                         pthread_t ota_th;
                         if (rf_create_thread(&ota_th, 64 * 1024, ota_worker, (void *)(uintptr_t)slot) == 0) {
                             pthread_detach(ota_th);
                             started = 1;
                         } else {
                             g_rf_ota.status_code = -1;
+                            rf_ota_mark_active(false);
                         }
                     } else {
                         busy_slot = g_rf_ota.target_slot;

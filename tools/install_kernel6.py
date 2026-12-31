@@ -31,7 +31,8 @@ What it does depends on what the Hub runs:
 bootloader the stock U-Boot starts, which gives USB fastboot recovery (Pair held at power-on, seven
 failed boots, or a bad kernel) instead of the serial console. hub_util ubootng-install moves the
 kernel to 0x70000 and stages the root for 0x250000, then the Hub restarts through it; on a Hub that
-has U-Boot-NG it writes the newer one in place.
+has U-Boot-NG it writes the newer one in place, and leaves the same or a newer one alone.
+tools/install_hub.py asks for it by default.
 
 The kernel's init then does the rest at the restart (build/kernel6/init.c): it erases the old
 cache file system once, moves the staged files (cache-import/ at the data partition's top) into
@@ -587,6 +588,42 @@ def kernel_tag(uimage: pathlib.Path) -> str:
     return hdr[24:28].hex() if len(hdr) == 64 and hdr[:4] == b"\x27\x05\x19\x56" else ""
 
 
+UBOOTNG_IMAGE = "u-boot-ng-hub.uImage"
+
+
+def find_uboot_ng(files: pathlib.Path, repo: pathlib.Path, name: str) -> pathlib.Path | None:
+    """The U-Boot-NG image: beside the kernel images (a release bundle's kernel6/), else a checkout's
+    build/build_uboot_ng.sh output; None when there is none"""
+    return next((p for p in (files / name, repo / "build" / "output" / "uboot_ng" / name) if p.is_file()), None)
+
+
+def ubootng_time(header: bytes) -> int:
+    """The time in a U-Boot-NG uImage header: the last commit of its sources (build/build_uboot_ng.sh),
+    so it orders two builds of one U-Boot version. 0 when the header is not U-Boot-NG's."""
+    if len(header) < 64 or header[:4] != b"\x27\x05\x19\x56" or not header[32:].startswith(b"U-Boot-NG "):
+        return 0
+    return int.from_bytes(header[8:12], "big")
+
+
+def ubootng_kept(hub: Hub, dev: str, image: pathlib.Path, bb: str = "") -> str:
+    """Why the U-Boot-NG in dev stays: "current" (it is this image) or "newer" (an older release's
+    installer runs); "" when the image has to be written. bb: the BusyBox that has dd, od and md5sum."""
+    size = image.stat().st_size
+    out = hub.run(f"{bb}dd if={dev} bs={size} count=1 2>/dev/null | {bb}md5sum", check=False)
+    if out.split()[:1] == [md5_file(image)]:
+        return "current"
+    out = hub.run(f"{bb}dd if={dev} bs=64 count=1 2>/dev/null | {bb}od -An -v -tx1", check=False)
+    try:
+        there = ubootng_time(bytes.fromhex("".join(out.split())))
+    except ValueError:
+        there = 0
+    return "newer" if there > ubootng_time(image.read_bytes()[:64]) else ""
+
+
+UBOOTNG_KEPT = {"current": "U-Boot-NG is current: not written again",
+                "newer": "The device has a newer U-Boot-NG than this release: it stays"}
+
+
 class Installer:
     def __init__(self, hub: Hub, files: pathlib.Path, scripts: pathlib.Path, stock_root: pathlib.Path | None,
                  backups: pathlib.Path, force: bool = False):
@@ -991,7 +1028,13 @@ class Installer:
         that. On a Hub that has U-Boot-NG it writes the newer one in place (no restart). Exit 3 of
         hub_util: nothing written (a warning, the run goes on: U-Boot-NG is optional); 4: nothing written, an earlier install was cut; 5: the update in
         place was cut (only U-Boot-NG was written: run it again, never restart first); anything else
-        stops the run with what to do (never "run it again": the moved kernel is gone from flash)."""
+        stops the run with what to do (never "run it again": the moved kernel is gone from flash).
+        The same or a newer U-Boot-NG on the Hub: nothing is stopped or written."""
+        there = self.hub.mtd_if_any("u-boot-ng")
+        kept = ubootng_kept(self.hub, there, image) if there else ""
+        if kept:
+            print(f"  {UBOOTNG_KEPT[kept]}.")
+            return False
         print("=== U-Boot-NG (USB recovery bootloader) ===")
         self.hub.push(self.hub_util, "/tmp/k6_hub_util")
         self.hub.push(image, "/tmp/u-boot-ng.uImage")
@@ -1400,6 +1443,12 @@ def confirm_install(mode: str) -> None:
         raise SystemExit("Nothing changed.")
 
 
+def default_files(repo: pathlib.Path) -> pathlib.Path:
+    """The folder with the system images: a checkout's build output, or kernel6/ of a release bundle"""
+    return next((p for p in (repo / "build" / "output" / "kernel6", repo / "kernel6") if p.is_dir()),
+                repo / "build" / "output" / "kernel6")
+
+
 def find_deploy_tool() -> pathlib.Path | None:
     for p in (HERE.parent / "build" / "deploy_hub.py", HERE.parent / "deploy_hub.py"):
         if p.is_file():
@@ -1436,18 +1485,15 @@ def main() -> None:
         ssh_hostkeys.reset_host(a.host)
 
     repo = HERE.parent
-    files = a.files or next((p for p in (repo / "build" / "output" / "kernel6", repo / "kernel6") if p.is_dir()),
-                            repo / "build" / "output" / "kernel6")
+    files = a.files or default_files(repo)
     scripts = repo / "build" / "kernel6" if (repo / "build" / "kernel6").is_dir() else files
     stock_root = a.stock_root or repo / "background" / "hub_firmware_extracted" / "squashfs-root"
     inst = Installer(Hub(a.host, find_key(a.key)), files, scripts, stock_root if stock_root.is_dir() else None,
                      backup_folder(), force=a.force)
     inst.check_files()
-    # beside the images (a release bundle's kernel6/), else a checkout's build/build_uboot_ng.sh output
-    uboot_ng = next((p for p in (files / "u-boot-ng-hub.uImage", repo / "build" / "output" / "uboot_ng" / "u-boot-ng-hub.uImage")
-                     if p.is_file()), files / "u-boot-ng-hub.uImage")
-    if a.uboot_ng and not uboot_ng.is_file():
-        raise SystemExit(f"Error: not found: {uboot_ng} (build/build_uboot_ng.sh)")
+    uboot_ng = find_uboot_ng(files, repo, UBOOTNG_IMAGE)
+    if a.uboot_ng and not uboot_ng:
+        raise SystemExit(f"Error: not found: {files / UBOOTNG_IMAGE} (build/build_uboot_ng.sh)")
 
     h = inst.hub
     if not h.reachable():

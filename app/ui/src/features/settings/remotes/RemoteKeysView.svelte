@@ -15,7 +15,13 @@
   import type { MapContext } from './button-map';
   import RemotePicture, { type KeyState } from './RemotePicture.svelte';
   import PadSection from './PadSection.svelte';
-  import { DRAWINGS, GESTURE_PAD, NUMBER_PAD, type RemoteModel } from './remote-drawings';
+  import {
+    DRAWINGS,
+    GESTURE_PAD,
+    NUMBER_PAD,
+    TOUCH_KEYS_PAD,
+    type RemoteModel,
+  } from './remote-drawings';
   import ScreenPreview from './ScreenPreview.svelte';
   import { shownPictures } from './shown-pictures';
   import { appOptions, type RemoteApp } from './remote-apps';
@@ -37,6 +43,8 @@
     pressed?: string | null;
     /** The slot's remote reported it has no gesture screen (an older software). */
     gesturesMissing: boolean;
+    /** The slot's remote takes Star / Home touch-key bindings (RF_CAP13_TOUCH_KEYS). */
+    touchKeysAvailable?: boolean;
     /** The remote's own number pad setting, which turns the pad off in every activity. */
     numpadEnabled: boolean;
     /** The edited activity's number pad options. */
@@ -68,6 +76,7 @@
     onselect,
     pressed = null,
     gesturesMissing,
+    touchKeysAvailable = false,
     numpadEnabled,
     numpadDisabled,
     numpadDevice,
@@ -86,7 +95,7 @@
   }: Props = $props();
 
   const touch = $derived(model === 'touch' && !headless);
-  const shown = $derived(shownPictures(model, headless, at, gesturesMissing));
+  const shown = $derived(shownPictures(model, headless, at, gesturesMissing, touchKeysAvailable));
 
   const startApps = $derived([
     { value: '', label: t('remote_map.start_app_none') },
@@ -204,6 +213,17 @@
       label={t('remote_map.gestures')}
       hint={t(gesturesMissing ? 'remote_map.gestures_missing' : 'remote_map.gestures_hint')}
       drawing={gesturesMissing ? null : GESTURE_PAD}
+      {keys}
+      {selected}
+      {onselect}
+      {pressed}
+    />
+  {/if}
+  {#if shown.touchKeys}
+    <PadSection
+      label={t('remote_map.touch_keys')}
+      hint={t('remote_map.touch_keys_hint')}
+      drawing={TOUCH_KEYS_PAD}
       {keys}
       {selected}
       {onselect}

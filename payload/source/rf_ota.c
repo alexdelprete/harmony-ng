@@ -286,6 +286,7 @@ void ota_set_status(int status, bool in_prog, const char *err) {
         g_rf_ota.error_msg[0] = '\0';
     }
     pthread_mutex_unlock(&g_ota_lock);
+    rf_ota_mark_active(in_prog || status == 3);
     if (in_prog) hub_led_show(HUB_LED_ALT_SLOW);
     else if (status < 0) hub_led_show_failure();
     else hub_led_restore();
@@ -737,6 +738,12 @@ void *rf_ota_sender_worker(void *arg) {
     g_rf_ota.total_chunks = 0;
     g_rf_ota.image[0] = '\0';
     pthread_mutex_unlock(&g_ota_lock);
+    rf_ota_mark_active(true);
+    /* after the mark, which a Hub update looks for; here for every way in, also the remote's own request */
+    if (rf_ota_hub_updating()) {
+        ota_set_status(-1, false, RF_OTA_HUB_UPDATING_TEXT);
+        return NULL;
+    }
 
     const char *manifest_path = "/tmp/remote_manifest.json";
     /* The shared-library image to a remote whose root file system has the C library it was built
@@ -1054,6 +1061,7 @@ static const char *system_error_text(uint8_t detail) {
         case RF_SYS_ERR_UNCONFIRMED: return "the remote has not confirmed its last system update yet";
         case RF_SYS_ERR_VOLUME: return "the kernel does not fit the remote";
         case RF_SYS_ERR_SPACE: return "not enough free space on the remote";
+        case RF_SYS_ERR_NO_UBOOTNG: return "the remote has no U-Boot-NG (USB recovery): run the installer app on it once";
         default: return "the remote could not install the system";
     }
 }
@@ -1072,6 +1080,12 @@ void *rf_system_ota_worker(void *arg) {
     g_rf_ota.sent_chunks = g_rf_ota.total_chunks = 0;
     snprintf(g_rf_ota.image, sizeof(g_rf_ota.image), "system");
     pthread_mutex_unlock(&g_ota_lock);
+    rf_ota_mark_active(true);
+    /* after the mark, which a Hub update looks for; here for every way in, also the remote's own request */
+    if (rf_ota_hub_updating()) {
+        ota_set_status(-1, false, RF_OTA_HUB_UPDATING_TEXT);
+        return NULL;
+    }
 
     rf_ota_age_out(&k_system);
     FILE *f = rf_ota_open_staged(&k_system);

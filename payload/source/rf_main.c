@@ -421,6 +421,7 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
             /* [5] and [7]: 0 from older remotes ([6] is the C library, not a capability) */
             uint32_t caps = (uint32_t)f->payload[4] | ((uint32_t)f->payload[5] << 8) | ((uint32_t)f->payload[7] << 16);
             uint8_t caps9 = f->payload[9]; /* [9]: RF_CAP9_*, 0 from older remotes */
+            uint8_t caps13 = f->payload[13]; /* [13]: RF_CAP13_*, 0 from older remotes */
             uint8_t plugin_api = f->payload[10];
             uint8_t theme_api = f->payload[11];
             uint8_t max_acts = f->payload[12]; /* [12]: MAX_RF_ACTIVITIES, 0 from older remotes */
@@ -433,6 +434,7 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
                                g_remote_versions[idx].config_version != cfg_ver ||
                                g_remote_versions[idx].caps != caps ||
                                g_remote_versions[idx].caps9 != caps9 ||
+                               g_remote_versions[idx].caps13 != caps13 ||
                                g_remote_versions[idx].plugin_api != plugin_api ||
                                g_remote_versions[idx].theme_api != theme_api ||
                                g_remote_versions[idx].max_activities != max_acts;
@@ -446,7 +448,9 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
                                      (max_acts ? max_acts : 24) ||
                                  ((g_remote_versions[idx].caps9 ^ caps9) &
                                   (RF_CAP9_DEVICE_ICONS | RF_CAP9_HA_LIGHT_COLOR | RF_CAP9_HA_OWN_ORDER |
-                                   RF_CAP9_HA_CLIMATE | RF_CAP9_ACT_PAGES | RF_CAP9_ACT_APPS))) &&
+                                   RF_CAP9_HA_CLIMATE | RF_CAP9_ACT_PAGES | RF_CAP9_ACT_APPS)) ||
+                                 ((g_remote_versions[idx].caps13 ^ caps13) &
+                                  (RF_CAP13_OPEN_PAGE | RF_CAP13_TOUCH_KEYS))) &&
                                 strcmp(g_remote_versions[idx].sw_version, "unknown") != 0;
             snprintf(g_remote_versions[idx].sw_version, sizeof(g_remote_versions[idx].sw_version), "%s", new_ver);
             /* the version the last RF update sent counts while the report matches its first three
@@ -458,6 +462,7 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
             g_remote_versions[idx].config_version = cfg_ver;
             g_remote_versions[idx].caps = caps;
             g_remote_versions[idx].caps9 = caps9;
+            g_remote_versions[idx].caps13 = caps13;
             g_remote_versions[idx].libc = f->payload[6]; /* RF_LIBC_ID; 0 from older remotes */
             /* remote plugins: [10] app API, [11] theme API; 0 from older and stock-kernel remotes
              * (the frame is zero-filled) */
@@ -469,8 +474,8 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
             char vpath[64];
             snprintf(vpath, sizeof(vpath), "/data/harmony/remote_slot%d_version.json", slot);
             if (ver_changed || access(vpath, F_OK) != 0) rf_state_save_version_file(slot);
-            printf("[*] VERSION_REPORT: Slot %d -> SW v%s, Config v%d, caps 0x%06X, caps9 0x%02X, libc %u\n", slot,
-                   g_remote_versions[idx].sw_version, cfg_ver, (unsigned)caps, caps9, g_remote_versions[idx].libc);
+            printf("[*] VERSION_REPORT: Slot %d -> SW v%s, Config v%d, caps 0x%06X, caps9 0x%02X, caps13 0x%02X, libc %u\n", slot,
+                   g_remote_versions[idx].sw_version, cfg_ver, (unsigned)caps, caps9, caps13, g_remote_versions[idx].libc);
             if (!is_ota_busy()) rf_sleep_remote_heard(slot, 1);
             rf_receiver_remote_heard(slot, 1);
             /* also while another remote is updated: it draws nothing now, and the hold sends after that */
@@ -537,7 +542,7 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
             if (slot < 1 || slot > MAX_PAIRED_REMOTES) slot = g_remote_slot ? g_remote_slot : 1;
             printf("[*] Remote in slot %d requested RF OTA pull\n", slot);
             pthread_mutex_lock(&g_ota_lock);
-            if (!g_rf_ota.in_progress && g_rf_ota.status_code != 3) {
+            if (!g_rf_ota.in_progress && g_rf_ota.status_code != 3 && !rf_ota_hub_updating()) {
                 g_rf_ota.in_progress = false;
                 g_rf_ota.target_slot = slot;
                 g_rf_ota.status_code = 3;
@@ -556,7 +561,7 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
                 }
             } else {
                 rf_frame_t ack;
-                rf_build_ack(&ack, slot, f->seq, 0x02); /* Busy */
+                rf_build_ack(&ack, slot, f->seq, 0x02); /* Busy: a remote update or a Hub update */
                 rf_send_frame(&ack);
             }
             pthread_mutex_unlock(&g_ota_lock);
@@ -715,6 +720,7 @@ int main(int argc, char **argv) {
 
     rf_keymap_on_long_press(rf_send_long_press_feedback);
     rf_keymap_on_open_app(open_app_on_key);
+    rf_keymap_on_open_page(rf_send_open_page);
     pthread_t disp_th;
     if (rf_create_thread(&disp_th, 64 * 1024, dispatch_worker, NULL) != 0) {
         perror("pthread_create dispatch_worker");

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from hub_harness import HubHarness, SAMPLE_CONFIG
 from test_activity_switch_timing import state_of, tx_size, wait_state
+from wait_helpers import wait_for
 
 
 def wait_done(hub, activity):
@@ -12,16 +13,14 @@ def wait_done(hub, activity):
     then, and "sending" ends just after "busy" """
     if not wait_state(hub, activity):
         return False
-    end = time.monotonic() + 2
-    while state_of(hub).get("sending") and time.monotonic() < end:
-        time.sleep(.02)
-    return not state_of(hub).get("sending")
+    return wait_for(lambda: not state_of(hub).get("sending"), 10)
 
 
 NAMES = ["TV", "HDMI 1", "HDMI 2", "HDMI 3"]
 INPUTS = [{"name": n} for n in NAMES]
 MENU = dict(mode="current", open="Source", next="Down",
             confirm="Select", menuDelayMs=300, stepDelayMs=150)
+SLOW_MENU = dict(MENU, menuDelayMs=3000)   # time to act before the first arrow, also on a busy machine
 
 
 def main():
@@ -98,22 +97,20 @@ def main():
         assert wait_done(hub, "act1")
         assert position() == "HDMI 1" and tx_size(hub) == 5 * one, (position(), tx_size(hub), one)
         assert commands("act2") == ["Source", "Down", "Select"]
+        profile(SLOW_MENU)
+        position(input="HDMI 1")
         post("activity", activity="act0")
-        end = time.monotonic() + 2
-        while tx_size(hub) == 5 * one and time.monotonic() < end:
-            time.sleep(.02)
+        assert wait_for(lambda: tx_size(hub) > 5 * one, 10)
         post("activity-cancel")
         assert position() == ""
         print("PASS actual mock IR frame count, activity switch, busy correction and cancel")
 
         # A menu edit during the opening delay must invalidate the already planned arrows and OK.
-        profile(dict(MENU, menuDelayMs=1200))
+        profile(SLOW_MENU)
         position(input="TV")
         before = tx_size(hub)
         post("activity", activity="act2")
-        end = time.monotonic() + 2
-        while tx_size(hub) == before and time.monotonic() < end:
-            time.sleep(.02)
+        assert wait_for(lambda: tx_size(hub) > before, 10)
         profile(MENU)
         assert wait_done(hub, "act2")
         assert tx_size(hub) == before + one and position() == ""

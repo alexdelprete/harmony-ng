@@ -46,27 +46,27 @@ describe('StartScreen', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Start' }));
     expect(backend.start).toHaveBeenLastCalledWith(
       READY.script,
-      { device: 'hub', hubIp: null, startFresh: false, skipBackup: false, ubootNg: false },
+      { device: 'hub', hubIp: null, startFresh: false, skipBackup: false, ubootNg: true },
       expect.any(Function),
     );
     await userEvent.click(fresh);
     await userEvent.click(screen.getByRole('button', { name: 'Start' }));
     expect(backend.start).toHaveBeenLastCalledWith(
       READY.script,
-      { device: 'hub', hubIp: null, startFresh: true, skipBackup: false, ubootNg: false },
+      { device: 'hub', hubIp: null, startFresh: true, skipBackup: false, ubootNg: true },
       expect.any(Function),
     );
   });
 
-  it('installs USB recovery only when asked', async () => {
+  it('installs USB recovery unless told not to', async () => {
     const { backend } = await show();
     const recovery = screen.getByRole('switch', { name: /USB recovery/ });
-    expect(recovery).not.toBeChecked();
+    expect(recovery).toBeChecked();
     await userEvent.click(recovery);
     await userEvent.click(screen.getByRole('button', { name: 'Start' }));
     expect(backend.start).toHaveBeenLastCalledWith(
       READY.script,
-      { device: 'hub', hubIp: null, startFresh: false, skipBackup: false, ubootNg: true },
+      { device: 'hub', hubIp: null, startFresh: false, skipBackup: false, ubootNg: false },
       expect.any(Function),
     );
   });
@@ -128,7 +128,7 @@ describe('StartScreen', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Start' }));
     expect(backend.start).toHaveBeenLastCalledWith(
       READY.script,
-      { device: 'hub', hubIp: null, startFresh: false, skipBackup: false, ubootNg: false },
+      { device: 'hub', hubIp: null, startFresh: false, skipBackup: false, ubootNg: true },
       expect.any(Function),
     );
   });

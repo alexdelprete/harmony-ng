@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #include "hub_mqtt.h"
 #include "hub_mqtt_topics.h"
+#include "plugin_ipc.h"
 #include "config_sanitize.h"
 #include "hub_events.h"
 #include "hub_cmd.h"
@@ -1329,7 +1330,11 @@ static void subscribe_cmd_topics(void) {
 /* MQTT-type devices: a pulse ("1", then "0" after mqttPulseMs) on the device's topic template  */
 
 struct mqtt_pulse_entry {
-    char topic[256];
+    char topic[CMD_MQTT_TOPIC_MAX + 1];
+    char *off_payload; /* NULL means "0" */
+    size_t off_len;
+    int qos;
+    int retain;
     uint64_t off_deadline_ms;
     int active;
 };
@@ -1338,12 +1343,27 @@ static struct mqtt_pulse_entry g_pulse_queue[16];
  * presses at once took the same slot and one release was never published */
 static pthread_mutex_t g_pulse_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static void queue_pulse_off(const char *topic, int pulse_ms) {
+static void queue_pulse_off(const char *topic, const char *off_payload, size_t off_len,
+                            int qos, int retain, int pulse_ms) {
     uint64_t deadline = mono_ms() + (pulse_ms > 0 ? (uint64_t)pulse_ms : 50ULL);
+    int is_default_off = (!off_payload || (off_len == 1 && off_payload[0] == '0'));
+    char *dup = NULL;
+    if (!is_default_off) {
+        dup = (char *)malloc(off_len + 1);
+        if (dup) {
+            if (off_len > 0) memcpy(dup, off_payload, off_len);
+            dup[off_len] = '\0';
+        }
+    }
     pthread_mutex_lock(&g_pulse_lock);
     for (int i = 0; i < 16; i++) {
         if (!g_pulse_queue[i].active) {
             snprintf(g_pulse_queue[i].topic, sizeof(g_pulse_queue[i].topic), "%s", topic);
+            free(g_pulse_queue[i].off_payload);
+            g_pulse_queue[i].off_payload = dup;
+            g_pulse_queue[i].off_len = is_default_off ? 1 : (dup ? off_len : 0);
+            g_pulse_queue[i].qos = qos;
+            g_pulse_queue[i].retain = retain;
             g_pulse_queue[i].off_deadline_ms = deadline;
             g_pulse_queue[i].active = 1;
             pthread_mutex_unlock(&g_pulse_lock);
@@ -1351,44 +1371,105 @@ static void queue_pulse_off(const char *topic, int pulse_ms) {
         }
     }
     pthread_mutex_unlock(&g_pulse_lock);
-    mqtt_publish_ex(topic, "0", 1, 0, 0); /* queue full: release at once */
+    /* queue full: release at once */
+    if (is_default_off) mqtt_publish_ex(topic, "0", 1, qos, retain);
+    else if (dup) mqtt_publish_ex(topic, dup, off_len, qos, retain);
+    else mqtt_publish_ex(topic, off_payload, off_len, qos, retain);
+    free(dup);
 }
 
 static void pulse_tick(void) {
     uint64_t now = mono_ms();
     for (int i = 0; i < 16; i++) {
         char topic[sizeof(g_pulse_queue[0].topic)];
+        char *off = NULL;
+        size_t off_len = 0;
+        int qos = 0, retain = 0;
         int due = 0;
         pthread_mutex_lock(&g_pulse_lock);
         if (g_pulse_queue[i].active && now >= g_pulse_queue[i].off_deadline_ms) {
             memcpy(topic, g_pulse_queue[i].topic, sizeof(topic));
+            off = g_pulse_queue[i].off_payload;
+            off_len = g_pulse_queue[i].off_len;
+            qos = g_pulse_queue[i].qos;
+            retain = g_pulse_queue[i].retain;
+            g_pulse_queue[i].off_payload = NULL;
+            g_pulse_queue[i].off_len = 0;
             g_pulse_queue[i].active = 0;
             due = 1;
         }
         pthread_mutex_unlock(&g_pulse_lock);
-        if (due) mqtt_publish_ex(topic, "0", 1, 0, 0);
+        if (due) {
+            if (off) {
+                mqtt_publish_ex(topic, off, off_len, qos, retain);
+                free(off);
+            } else {
+                mqtt_publish_ex(topic, "0", 1, qos, retain);
+            }
+        }
     }
 }
 
-/* Replaces one {placeholder} (any of the given spellings) by value */
+/* Replaces one {placeholder} (any of the given spellings) by value using a caller-sized buffer. */
 static void replace_token(char *buf, size_t cap, const char *const *names, const char *value) {
+    if (!buf || cap == 0 || !value) return;
     for (int i = 0; names[i]; i++) {
         char *pos = strstr(buf, names[i]);
         if (!pos) continue;
-        char tmp[256];
+        char *tmp = (char *)malloc(cap);
+        if (!tmp) return;
         size_t pre = (size_t)(pos - buf);
-        snprintf(tmp, sizeof(tmp), "%.*s%s%s", (int)pre, buf, value, pos + strlen(names[i]));
-        snprintf(buf, cap, "%.*s", (int)(cap - 1), tmp);
+        snprintf(tmp, cap, "%.*s%s%s", (int)pre, buf, value, pos + strlen(names[i]));
+        snprintf(buf, cap, "%s", tmp);
+        free(tmp);
         return;
     }
 }
 
-int mqtt_dispatch_button_pulse_topic(const char *dev_id, const char *dev_name_in, const char *cmd_name,
-                                     const char *topic_in, int req_pulse_ms,
-                                     char *out_topic, size_t out_topic_len, int *out_pulse_ms) {
-    if (!cmd_name || !cmd_name[0]) return -1;
+static void expand_mqtt_template(const char *tpl, const char *base_topic,
+                                 const char *dev_name, const char *cmd_name,
+                                 char *out, size_t cap, int is_topic) {
+    if (!out || cap == 0) return;
+    snprintf(out, cap, "%s", tpl ? tpl : "");
+    static const char *const base_names[] = { "{base_topic}", "{baseTopic}", "{base}", "{root}", NULL };
+    static const char *const dev_names[] = { "{device_id}", "{deviceId}", "{device}", "{deviceName}", NULL };
+    static const char *const cmd_names[] = { "{command}", "{button}", NULL };
+    int has_base = strstr(out, "{base_topic}") || strstr(out, "{baseTopic}") ||
+                   strstr(out, "{base}") || strstr(out, "{root}");
+    if (has_base) {
+        replace_token(out, cap, base_names, base_topic ? base_topic : "");
+    } else if (is_topic && out[0] == '/') {
+        char *tmp = (char *)malloc(cap);
+        if (tmp) {
+            snprintf(tmp, cap, "%s%s", base_topic ? base_topic : "", out);
+            snprintf(out, cap, "%s", tmp);
+            free(tmp);
+        }
+    }
+    if (dev_name) replace_token(out, cap, dev_names, dev_name);
+    if (cmd_name) replace_token(out, cap, cmd_names, cmd_name);
+}
+
+int mqtt_dispatch_command(const char *dev_id, const char *dev_name_in, const char *cmd_name,
+                          const cmd_mqtt_opts_t *opts,
+                          char *out_topic, size_t out_topic_len,
+                          char *out_payload, size_t out_payload_len,
+                          char *out_off_payload, size_t out_off_len,
+                          int *out_mode, int *out_pulse_ms) {
+    int expand = opts ? opts->expand : 1;
+    const char *topic_in = opts ? opts->topic : NULL;
+    const char *payload_in = opts ? opts->payload : NULL;
+    const char *off_in = opts ? opts->off_payload : NULL;
+    int req_mode = opts ? opts->mode : CMD_MQTT_MODE_AUTO;
+    int req_pulse_ms = opts ? opts->pulse_ms : 0;
+    int qos = (opts && opts->qos == 1) ? 1 : 0;
+    int retain = (opts && opts->retain) ? 1 : 0;
+
+    if (expand && (!cmd_name || !cmd_name[0])) return -1;
+    if (!expand && (!topic_in || !topic_in[0])) return -1;
+
     char dev_name[128] = {0};
-    char topic_pattern[256] = "{root}/button/{device}/{command}";
+    char topic_pattern[CMD_MQTT_TOPIC_MAX + 1] = "{root}/button/{device}/{command}";
     int pulse_ms = 1000;
     if (dev_name_in && dev_name_in[0]) snprintf(dev_name, sizeof(dev_name), "%s", dev_name_in);
     else if (dev_id && dev_id[0]) snprintf(dev_name, sizeof(dev_name), "%s", dev_id);
@@ -1415,35 +1496,108 @@ int mqtt_dispatch_button_pulse_topic(const char *dev_id, const char *dev_name_in
             }
         }
         config_store_release(&dsnap);
+    } else if (req_pulse_ms <= 0) {
+        pulse_ms = 1000;
+    }
+    if (req_pulse_ms <= 0 && (!topic_in || !topic_in[0]) && dev_id && dev_id[0]) {
+        /* already loaded above */
+    } else if (req_pulse_ms <= 0 && dev_id && dev_id[0]) {
+        cfg_snap_t *dsnap = NULL;
+        const cJSON *droot = config_store_devices_acquire(&dsnap);
+        cJSON *darr = droot ? cJSON_GetObjectItemCaseSensitive(droot, "devices") : NULL;
+        const cJSON *di;
+        if (darr) cJSON_ArrayForEach(di, darr) {
+            char d_id[64];
+            id_of(di, d_id, sizeof(d_id));
+            const char *d_name = obj_str(di, "name");
+            if (strcmp(d_id, dev_id) == 0 || (d_name[0] && strcmp(d_name, dev_id) == 0)) {
+                const cJSON *jp = cJSON_GetObjectItemCaseSensitive(di, "mqttPulseMs");
+                if (jp && cJSON_IsNumber(jp) && jp->valueint > 0) pulse_ms = jp->valueint;
+                break;
+            }
+        }
+        config_store_release(&dsnap);
     }
     if (req_pulse_ms > 0) pulse_ms = req_pulse_ms;
 
-    char topic[256];
-    snprintf(topic, sizeof(topic), "%s", topic_pattern);
-    static const char *const base_names[] = { "{base_topic}", "{baseTopic}", "{base}", "{root}", NULL };
-    static const char *const dev_names[] = { "{device_id}", "{deviceId}", "{device}", "{deviceName}", NULL };
-    static const char *const cmd_names[] = { "{command}", "{button}", NULL };
-    if (strstr(topic, "{base_topic}") || strstr(topic, "{baseTopic}") || strstr(topic, "{base}") || strstr(topic, "{root}")) {
-        replace_token(topic, sizeof(topic), base_names, g_mqtt_base_topic);
-    } else if (topic[0] == '/') {
-        char tmp[256];
-        snprintf(tmp, sizeof(tmp), "%s%.120s", g_mqtt_base_topic, topic);
-        snprintf(topic, sizeof(topic), "%.255s", tmp);
+    int mode = req_mode;
+    if (mode != CMD_MQTT_MODE_PUBLISH && mode != CMD_MQTT_MODE_PULSE) {
+        mode = (payload_in != NULL) ? CMD_MQTT_MODE_PUBLISH : CMD_MQTT_MODE_PULSE;
     }
-    replace_token(topic, sizeof(topic), dev_names, dev_name);
-    replace_token(topic, sizeof(topic), cmd_names, cmd_name);
+
+    char topic[CMD_MQTT_TOPIC_MAX + 1];
+    if (expand) expand_mqtt_template(topic_pattern, g_mqtt_base_topic, dev_name, cmd_name, topic, sizeof(topic), 1);
+    else snprintf(topic, sizeof(topic), "%s", topic_pattern);
+
+    const char *raw_payload = payload_in ? payload_in : (mode == CMD_MQTT_MODE_PULSE ? "1" : "");
+    const char *raw_off = off_in ? off_in : "0";
+    char *payload_buf = (char *)malloc(CMD_MQTT_PAYLOAD_MAX + 1);
+    char *off_buf = (mode == CMD_MQTT_MODE_PULSE) ? (char *)malloc(CMD_MQTT_PAYLOAD_MAX + 1) : NULL;
+    if (!payload_buf || (mode == CMD_MQTT_MODE_PULSE && !off_buf)) {
+        free(payload_buf);
+        free(off_buf);
+        return -1;
+    }
+    if (expand) {
+        expand_mqtt_template(raw_payload, g_mqtt_base_topic, dev_name, cmd_name, payload_buf, CMD_MQTT_PAYLOAD_MAX + 1, 0);
+        if (off_buf) expand_mqtt_template(raw_off, g_mqtt_base_topic, dev_name, cmd_name, off_buf, CMD_MQTT_PAYLOAD_MAX + 1, 0);
+    } else {
+        snprintf(payload_buf, CMD_MQTT_PAYLOAD_MAX + 1, "%s", raw_payload);
+        if (off_buf) snprintf(off_buf, CMD_MQTT_PAYLOAD_MAX + 1, "%s", raw_off);
+    }
 
     if (out_topic && out_topic_len > 0) snprintf(out_topic, out_topic_len, "%s", topic);
-    if (out_pulse_ms) *out_pulse_ms = pulse_ms;
-    if (!g_mqtt_enabled) return HW_MQTT_NO_BROKER;
-    if (!mqtt_is_connected() && mqtt_publishing_live()) return -1;
-    mqtt_publish_ex(topic, "1", 1, 0, 0);
-    queue_pulse_off(topic, pulse_ms);
+    if (out_payload && out_payload_len > 0) snprintf(out_payload, out_payload_len, "%s", payload_buf);
+    if (out_off_payload && out_off_len > 0) snprintf(out_off_payload, out_off_len, "%s", off_buf ? off_buf : "");
+    if (out_mode) *out_mode = mode;
+    if (out_pulse_ms) *out_pulse_ms = (mode == CMD_MQTT_MODE_PULSE) ? pulse_ms : 0;
+
+    if (!g_mqtt_enabled) {
+        free(payload_buf);
+        free(off_buf);
+        return HW_MQTT_NO_BROKER;
+    }
+    if (!mqtt_is_connected() && mqtt_publishing_live()) {
+        free(payload_buf);
+        free(off_buf);
+        return -1;
+    }
+    mqtt_publish_ex(topic, payload_buf, strlen(payload_buf), qos, retain);
+    if (mode == CMD_MQTT_MODE_PULSE) {
+        queue_pulse_off(topic, off_buf, strlen(off_buf), qos, retain, pulse_ms);
+    }
+    free(payload_buf);
+    free(off_buf);
     return 0;
 }
 
-int daemon_mqtt_button_handler(const char *device_id, const char *dev_name, const char *command) {
-    return mqtt_dispatch_button_pulse_topic(device_id, dev_name, command, NULL, 0, NULL, 0, NULL);
+int mqtt_dispatch_button_pulse_topic(const char *dev_id, const char *dev_name_in, const char *cmd_name,
+                                     const char *topic_in, int req_pulse_ms,
+                                     char *out_topic, size_t out_topic_len, int *out_pulse_ms) {
+    cmd_mqtt_opts_t opts;
+    memset(&opts, 0, sizeof(opts));
+    opts.topic = topic_in;
+    opts.mode = CMD_MQTT_MODE_PULSE;
+    opts.pulse_ms = req_pulse_ms;
+    opts.expand = 1;
+    return mqtt_dispatch_command(dev_id, dev_name_in, cmd_name, &opts,
+                                 out_topic, out_topic_len, NULL, 0, NULL, 0, NULL, out_pulse_ms);
+}
+
+int daemon_mqtt_button_handler(const char *device_id, const char *dev_name, const char *command,
+                               const cmd_mqtt_opts_t *opts) {
+    return mqtt_dispatch_command(device_id, dev_name, command, opts,
+                                 NULL, 0, NULL, 0, NULL, 0, NULL, NULL);
+}
+
+static int daemon_mqtt_ipc_handler(const char *reporter, const cmd_mqtt_opts_t *opts) {
+    (void)reporter;
+    if (!opts || !opts->topic || !opts->topic[0]) return -1;
+    if (mqtt_topic_subscribed(opts->topic)) return -3;
+    cmd_mqtt_opts_t local = *opts;
+    local.expand = 0;
+    return mqtt_dispatch_command(NULL, NULL, NULL, &local,
+                                 NULL, 0, NULL, 0, NULL, 0, NULL, NULL);
 }
 
 /* ------------------------------------------------------------------------------------------ */
@@ -1712,6 +1866,7 @@ static void emit_mqtt_status(void) {
 int hub_mqtt_init(void) {
     hub_events_subscribe(mqtt_event_sink, NULL);
     hw_set_mqtt_button_handler(daemon_mqtt_button_handler);
+    plugin_ipc_set_mqtt_handler(daemon_mqtt_ipc_handler);
     g_mqtt_enabled = load_mqtt_config();
     emit_mqtt_status();
     if (!g_mqtt_enabled) {
@@ -1814,5 +1969,14 @@ void hub_mqtt_tick(void) {
 }
 
 void hub_mqtt_shutdown(void) {
+    pthread_mutex_lock(&g_pulse_lock);
+    for (int i = 0; i < 16; i++) {
+        free(g_pulse_queue[i].off_payload);
+        g_pulse_queue[i].off_payload = NULL;
+        g_pulse_queue[i].off_len = 0;
+        g_pulse_queue[i].active = 0;
+    }
+    pthread_mutex_unlock(&g_pulse_lock);
+    plugin_ipc_set_mqtt_handler(NULL);
     if (g_mqtt_enabled) mqtt_end_session();
 }

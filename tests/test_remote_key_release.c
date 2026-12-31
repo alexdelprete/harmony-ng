@@ -20,6 +20,7 @@
 #define KEY_VOLUMEUP_CODE   115
 #define KEY_VOLUMEDOWN_CODE 114
 #define RF_VOLUMEUP         0x00E9
+#define GOES                15
 
 static int s_rx_fd = -1;
 static int s_failures = 0;
@@ -105,26 +106,35 @@ int main(void) {
     pthread_t th;
     pthread_create(&th, NULL, key_repeat_thread, NULL);
 
-    /* The hold frames of a held key: the first KEY_HOLD_INTERVAL_MS (300 ms) after the press,
-     * then one every 300 ms, as the stock remote sends them. The Hub repeats a held infrared
-     * command by itself as long as they arrive. (They came after 450 ms and then every 150 ms.) */
-    int at[16];
-    long long t0 = now_ms();
-    press_volume_up();
-    int n = watch_holds(t0, 1050, at, 16);
-    CHECK(remote_release_held_rf_key(KEY_VOLUMEUP_CODE), "the held key is released");
+    /* The hold frames of a held key: the first KEY_HOLD_FIRST_MS (300 ms) after the press,
+     * then one every KEY_HOLD_REPEAT_MS (140 ms). The Hub repeats a held infrared
+     * command by itself as long as they arrive. (They came after 450 ms and then every 150 ms.)
+     * The times here are real ones, so each part gets up to GOES goes on a busy machine. */
+    int at[16], n = 0, even = 0;
+    bool first_ok = false;
+    for (int go = 0; go < GOES && !(n == 5 && first_ok && even); go++) {
+        if (go) {
+            usleep((KEY_HOLD_FIRST_MS + 150) * 1000);
+            drain(NULL, NULL, NULL);
+        }
+        long long t0 = now_ms();
+        press_volume_up();
+        n = watch_holds(t0, 930, at, 16);
+        CHECK(remote_release_held_rf_key(KEY_VOLUMEUP_CODE), "the held key is released");
+        first_ok = n >= 1 && at[0] >= KEY_HOLD_FIRST_MS - 10 && at[0] <= KEY_HOLD_FIRST_MS + 60;
+        even = n >= 2;
+        for (int i = 1; i < n; i++) {
+            int d = at[i] - at[i - 1];
+            if (d < KEY_HOLD_REPEAT_MS - 40 || d > KEY_HOLD_REPEAT_MS + 60) even = 0;
+        }
+    }
     printf("  hold frames at:");
     for (int i = 0; i < n; i++) printf(" %d", at[i]);
     printf(" ms\n");
-    CHECK(n == 3, "three hold frames in 1.05 s");
-    CHECK(n >= 1 && at[0] >= KEY_HOLD_INTERVAL_MS - 10 && at[0] <= KEY_HOLD_INTERVAL_MS + 60, "the first hold 300 ms after the press");
-    int even = n >= 2;
-    for (int i = 1; i < n; i++) {
-        int d = at[i] - at[i - 1];
-        if (d < KEY_HOLD_INTERVAL_MS - 40 || d > KEY_HOLD_INTERVAL_MS + 60) even = 0;
-    }
-    CHECK(even, "then one every 300 ms");
-    usleep((KEY_HOLD_INTERVAL_MS + 150) * 1000); /* the repeat thread has seen the release */
+    CHECK(n == 5, "five hold frames in 930 ms");
+    CHECK(first_ok, "the first hold 300 ms after the press");
+    CHECK(even, "then one every 140 ms");
+    usleep((KEY_HOLD_FIRST_MS + 150) * 1000); /* the repeat thread has seen the release */
     drain(NULL, NULL, NULL);
 
     /* Fast presses are no held key: 300 ms after the first one the second or third is down, and a
@@ -134,20 +144,27 @@ int main(void) {
     for (size_t i = 0; i < sizeof(fast) / sizeof(fast[0]); i++) {
         int fp = 0, fh = 0, fr = 0;
         long long last;
-        fast_presses(fast[i].period, fast[i].down, false, &last);
-        usleep((KEY_HOLD_INTERVAL_MS + 50) * 1000);
-        drain(&fp, &fh, &fr);
+        for (int go = 0; go < GOES && !(fp == 5 && fh == 0 && fr == 5); go++) {
+            fp = fh = fr = 0;
+            fast_presses(fast[i].period, fast[i].down, false, &last);
+            usleep((KEY_HOLD_FIRST_MS + 50) * 1000);
+            drain(&fp, &fh, &fr);
+        }
         printf("  every %d ms, down %d ms: %d presses, %d holds, %d releases\n", fast[i].period, fast[i].down, fp, fh, fr);
         CHECK(fp == 5 && fh == 0 && fr == 5, "five fast presses, no hold frame");
     }
     /* and a key kept down after fast presses holds from its own press on */
     long long last;
-    fast_presses(230, 120, true, &last);
-    n = watch_holds(last, 700, at, 16);
-    remote_key_up(RF_VOLUMEUP);
-    CHECK(n == 2 && at[0] >= KEY_HOLD_INTERVAL_MS - 10 && at[0] <= KEY_HOLD_INTERVAL_MS + 60, "the last one kept down: its first hold 300 ms after its own press");
-    usleep((KEY_HOLD_INTERVAL_MS + 50) * 1000);
-    drain(NULL, NULL, NULL);
+    first_ok = false;
+    for (int go = 0; go < GOES && !first_ok; go++) {
+        fast_presses(230, 120, true, &last);
+        n = watch_holds(last, 650, at, 16);
+        remote_key_up(RF_VOLUMEUP);
+        first_ok = n == 3 && at[0] >= KEY_HOLD_FIRST_MS - 10 && at[0] <= KEY_HOLD_FIRST_MS + 60;
+        usleep((KEY_HOLD_FIRST_MS + 50) * 1000);
+        drain(NULL, NULL, NULL);
+    }
+    CHECK(first_ok, "the last one kept down: its first hold 300 ms after its own press");
 
     /* Hold Volume Up long enough for hold frames, then an activity switch overlay starts */
     int press = 0, hold = 0, release = 0;

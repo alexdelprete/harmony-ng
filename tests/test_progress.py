@@ -124,21 +124,30 @@ class Stream(unittest.TestCase):
         self.assertEqual(out.getvalue().splitlines()[-1], progress.line(3_000_000, 3_000_000))
 
     def test_a_command_past_its_time_is_killed(self):
-        code = "import sys, time; sys.stdout.write('partial'); sys.stdout.flush(); time.sleep(30)"
+        code = "printf partial; exec sleep 60"
         dst = io.BytesIO()
         started = time.monotonic()
         with self.assertRaises(subprocess.TimeoutExpired):
-            progress.stream([sys.executable, "-c", code], dst, progress.Meter(None, out=io.StringIO()), 1)
-        self.assertLess(time.monotonic() - started, 10)
+            progress.stream(["sh", "-c", code], dst, progress.Meter(None, out=io.StringIO()), 3)
+        self.assertLess(time.monotonic() - started, 30)
         self.assertEqual(dst.getvalue(), b"partial")
 
 
 class Waiting(unittest.TestCase):
     def test_the_seconds_since_its_start_against_its_limit(self):
         out = io.StringIO()
+        started = time.monotonic()
         with progress.waiting(600, out=out):
-            time.sleep(2.3)
-        self.assertEqual(out.getvalue().splitlines(), [progress.line(1, 600, "s"), progress.line(2, 600, "s")])
+            while len(out.getvalue().splitlines()) < 2 and time.monotonic() - started < 60:
+                time.sleep(0.05)
+        lines = out.getvalue().splitlines()
+        passed = int(time.monotonic() - started)
+        # a busy machine writes a line late and leaves a second out: 1, 2 or 1, 3
+        seconds = {progress.line(n, 600, "s"): n for n in range(1, passed + 1)}
+        got = [seconds.get(text) for text in lines]
+        self.assertGreaterEqual(len(got), 2)
+        self.assertNotIn(None, got)
+        self.assertEqual(got, sorted(set(got)))
 
 if __name__ == "__main__":
     unittest.main()

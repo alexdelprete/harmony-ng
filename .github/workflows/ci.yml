@@ -324,11 +324,11 @@ jobs:
     # Firmware code (Hub daemons, remote UI, device scripts, web UI) built and run on the host
     # against mock hardware; Python only drives the tests. Runs on every change except one made of
     # documents (job "changes" above; their tests are in the job "docs-tests"). The host tools
-    # have their own workflow (host-tools.yml). The tests are split in six groups of about the
+    # have their own workflow (host-tools.yml). The tests are split in three groups of about the
     # same length that run on separate machines at the same time (tests/suite_groups.sh deals the
     # files by their times in tests/suite.d/times.txt; tests/test_suite_groups.sh checks that the
     # matrix below runs groups 1 to SUITE_GROUPS).
-    name: Firmware Tests (group ${{ matrix.group }} of 6)
+    name: Firmware Tests (group ${{ matrix.group }} of 3)
     needs: changes
     # a failed or missing check runs the job anyway; only "false" skips it
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
@@ -339,7 +339,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6]
+        group: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - name: Set up Python
@@ -350,10 +350,12 @@ jobs:
         run: python -m pip install pyyaml aioharmony==1.0.8
       - name: Show the host compiler
         run: gcc --version
-      - name: Run Firmware Test Suite (group ${{ matrix.group }} of 6)
+      - name: Run Firmware Test Suite (group ${{ matrix.group }} of 3)
         env:
           SUITE_GROUP: ${{ matrix.group }}
-          SUITE_GROUPS: 6
+          SUITE_GROUPS: 3
+          # test group files at the same time; the runner has 4 CPUs (tests/suite_parallel.sh)
+          SUITE_JOBS: 4
         run: |
           # in every group: a matrix that leaves a group out must not also leave this check out
           sh tests/test_suite_groups.sh

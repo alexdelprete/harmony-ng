@@ -60,7 +60,7 @@ DISCOVERIES = {
 }
 # How long a stopped tool takes to end its step: install_kernel6.py's kernel write past the tests'
 # grace period, deploy_hub.py within it.
-KERNEL_STOP_SECONDS = 4
+KERNEL_STOP_SECONDS = 8
 DEPLOY_STOP_SECONDS = 1
 # What the script keeps of a long Hub reply, then " … (+N bytes)".
 REPLY_LIMIT = 2048
@@ -478,7 +478,7 @@ def main():
     )
     parser.add_argument("--hub-ip")
     parser.add_argument("--start-fresh", action="store_true")
-    parser.add_argument("--uboot-ng", action="store_true")
+    parser.add_argument("--uboot-ng", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--no-backup", action="store_true")
     args = parser.parse_args()
     if args.discover:

@@ -28,6 +28,7 @@ typedef struct {
     int sent;                           /* the request, or a part of it, went out */
     size_t body_len;                    /* bytes stored or written */
     int truncated;                      /* body longer than max_body */
+    int retry_after;                    /* seconds of Retry-After, -1 without one (or with a date) */
     char pin[NET_PIN_HEX_LEN + 1];      /* TLS server key hash of the last connection */
     char err[160];
 } http_resp;

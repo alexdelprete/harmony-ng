@@ -69,6 +69,7 @@ ALLOWED = {
     # from #367 on); a build without it is v4
     "platform": False,
     "hub_ota.tar.gz": True,
+    "scripts.tar.gz": False,
     "bin/arm/remote_ui.ota.gz": True,
     # the shared-library remote image (rf_ota.h RF_OTA_SHARED_IMAGE): v4-time64 builds only
     "bin/arm/remote_ui-shared.ota.gz": False,

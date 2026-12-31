@@ -57,6 +57,9 @@ uint32_t ubootng_uimage_len(const uint8_t *buf, size_t len);
  * is laid over the rest of parts[0], then the following partitions. Same result codes. */
 int ubootng_write_at(const struct flash_part *parts, int nparts, uint32_t off, const struct flash_ops *ops,
                      const uint8_t *img, size_t len, int *written, char *err, size_t errlen);
+int ubootng_write_at_stream(const struct flash_part *parts, int nparts, uint32_t off,
+                            const struct flash_ops *ops, flash_read_fn read_fn, void *ctx,
+                            size_t len, int *written, char *err, size_t errlen);
 
 /* Writes U-Boot-NG and then the kernel over the stock kernel + kernel2 partitions (which follow
  * each other at 0x10000): U-Boot-NG and its erased env block first, so that from then on the stock

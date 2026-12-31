@@ -42,12 +42,33 @@ static uint64_t ram_available(void) {
     return (uint64_t)kb * 1024;
 }
 
+/* U-Boot-NG starts this remote: it is in the UBI volume "kernel" (the same test as the bundle's
+ * install.sh). Without it, a remote whose kernel write was cut needs a serial cable. */
+static bool has_uboot_ng(void) {
+    for (int i = 0; i < 16; i++) {
+        char path[48], name[16] = "", head[42] = "";
+        snprintf(path, sizeof(path), "/sys/class/ubi/ubi0_%d/name", i);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        bool kernel = fgets(name, sizeof(name), f) && strcmp(name, "kernel\n") == 0;
+        fclose(f);
+        if (!kernel) continue;
+        snprintf(path, sizeof(path), "/dev/ubi0_%d", i);
+        if (!(f = fopen(path, "r"))) return false;
+        size_t n = fread(head, 1, sizeof(head), f);   /* a uImage header, its name at 32 */
+        fclose(f);
+        return n == sizeof(head) && memcmp(head + 32, "U-Boot-NG ", 10) == 0;
+    }
+    return false;
+}
+
 static uint8_t accept_system(uint8_t fmt, uint32_t size, uint32_t crc) {
     (void)crc;
     struct utsname un;
     if (fmt != RF_BLOB_FMT_TAR || uname(&un) != 0 || strncmp(un.release, "6.", 2) != 0 ||
         access(SYS_DIR "/init", F_OK) != 0)
         return RF_BLOB_BAD_KIND;
+    if (!has_uboot_ng()) return RF_BLOB_NO_UBOOTNG;
     if (access(SYS_UNCONFIRMED, F_OK) == 0) return RF_BLOB_BUSY;
     /* the restart at the end switches a remote on battery off, and a kernel write must not be cut */
     if (!remote_on_external_power()) return RF_BLOB_NO_POWER;

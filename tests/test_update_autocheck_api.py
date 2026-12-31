@@ -33,6 +33,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_harness import HubHarness, WsClient, build_mock_lib  # noqa: E402
+from wait_helpers import wait_for  # noqa: E402
 
 PORT = 9158
 failed = 0
@@ -187,20 +188,22 @@ def main():
                 check("try_up=1000\n" in f.read(), "the hour since the last check still counts")
 
             print("[5b] A channel change while a check runs")
-            # stands in for update.sh check: reads the channel, takes a while, writes what it found
+            # stands in for update.sh check: reads the channel, waits until the change was answered (8 s
+            # at most: then it leaves "held"), writes what it found
             channel_file, conf, runs = env["HARMONY_TEST_UPDATE_CHANNEL"], env["HARMONY_TEST_UPDATE_CONF"], os.path.join(tmp, "runs")
+            go, held = os.path.join(tmp, "go"), os.path.join(tmp, "held")
             latest = os.path.join(hub.data_dir, "latest_version")
-            write(check_sh, 'ch=$(cat "%s" 2>/dev/null || echo stable)\necho $ch >> "%s"\nsleep 1.5\n'
+            write(check_sh, 'ch=$(cat "%s" 2>/dev/null || echo stable)\necho $ch >> "%s"\nn=0\n'
+                            'while [ ! -e "%s" ]; do sleep 0.1; n=$((n+1)); [ $n -lt 80 ] || { : > "%s"; break; }; done\n'
                             '[ $ch = beta ] && v=99.0.0 || v=98.0.0\necho $v > "%s"\n'
-                            'printf "remote_version=%%s\\nsource=%%s\\n" $v $ch > "%s"\n' % (channel_file, runs, latest, conf))
+                            'printf "remote_version=%%s\\nsource=%%s\\n" $v $ch > "%s"\n' % (channel_file, runs, go, held, latest, conf))
             got = {}
             t = threading.Thread(target=lambda: got.update(zip(("st", "c"), hub.http_post("/api/update-check", {}))))
             t.start()
-            time.sleep(0.7)
-            t0 = time.time()
-            st, r = hub.http_post("/api/update-channel", {"channel": "stable"})
-            took = time.time() - t0
-            check(st == 200 and took < 0.6, "the change does not wait for the check", (st, took))
+            check(wait_for(lambda: os.path.exists(runs), 10), "the check runs")
+            st, r = hub.http_post("/api/update-channel", {"channel": "stable"}, timeout=20)
+            check(st == 200 and not os.path.exists(held), "the change does not wait for the check", (st, r))
+            write(go, "")
             t.join(20)
             c = got.get("c", {})
             check(got.get("st") == 200 and (c.get("remote_version"), c.get("channel")) == ("98.0.0", "stable"),

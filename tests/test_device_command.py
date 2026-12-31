@@ -27,6 +27,7 @@ import test_ha_transport as T  # noqa: E402
 from hub_harness import HubHarness, SAMPLE_CONFIG, _http  # noqa: E402
 from mock_mqtt import MockBroker, MockClient  # noqa: E402
 from test_bt_ack import FakeBtstack  # noqa: E402
+from wait_helpers import wait_for  # noqa: E402
 
 PORT = 9720
 LEGACY_PORT = 18089
@@ -246,7 +247,8 @@ def sources(cfg, tmp):
         got2 = ev.take(2)
         check([(e["origin"], e["command"], e.get("requestId")) for e in got2] ==
               [("mqtt", "VolumeUp", None), ("mqtt", "VolumeDown", None)], "the inbound topics: mqtt", got2)
-        time.sleep(0.3)
+        wait_for(lambda: len([1 for m in list(broker.log) if m[0] == BASE + "/device_command"]) >= 3)
+        time.sleep(0.2)
         with broker.lock:
             pub = [(json.loads(p), retain, qos) for t, p, retain, qos in broker.log if t == BASE + "/device_command"]
         check([p[0].get("command") for p in pub] == ["VolumeUp", "VolumeUp", "VolumeDown"] and
@@ -383,7 +385,7 @@ def results(cfg, tmp):
             # Bluetooth: no request id before the first HELLO, then hub_btstack's reply
             one("Bluetooth before a HELLO: sent at once", {"result": "sent", "reason": None}, "6", "Home")
             fake.hello(os.getpid(), [(BOX, True, "-", mono_ms())])
-            time.sleep(0.3)
+            time.sleep(1)
             closed = "the host's link closed before it went out (link_closed)"
             for reply, action, want in (
                     ("ACK %s " + BOX, "tap", {"result": "acked", "reason": None}),
@@ -484,7 +486,7 @@ def home_assistant(tmp):
             check(len(got) == 1 and has(got[0], transport="ha", device=lights, origin="api", **want), name, got)
         br.stop()
         br.ws.close()
-        time.sleep(0.5)
+        wait_for(lambda: not T.call("GET", "/api/ha-bridge", tok=session)[1].get("connected", True), 10)
         T.call("POST", "/api/ir-send", {"deviceId": lights, "command": "PowerOn"}, session)
         got = ev.take(1)
         check(len(got) == 1 and has(got[0], result="failed", reason="Home Assistant not connected"), "no bridge: failed", got)

@@ -2,13 +2,14 @@
 """
 What clients ask the Hub to send runs on a thread of its own (cmd_worker.h), not on the main loop.
 
-A command waits for the gap after the one before it (interDeviceDelay: 500 ms when that went to
-another device). For the commands of WebSocket, MQTT and Logitech clients the main loop did that
-waiting, and every other client waited with it: the event of a remote's key came up to a second
+A command waits for the gap after the one before it (interDeviceDelay, when that went to another
+device: 500 ms by default, 1.5 s here, so that a busy machine does not look like a wait). For the
+commands of WebSocket, MQTT and Logitech clients the main loop did that waiting, and every other
+client waited with it: the event of a remote's key came up to a second
 late, as did acks and new HTTP requests.
 
 The daemon runs in dry-run with two Bluetooth devices; commands go to one and the other in turn, so
-each one waits its 500 ms. Checks:
+each one waits that gap. Checks:
 1. WebSocket: while one client's commands wait, another client's ping, an HTTP request, the event of
    a remote's key and the client's own ping are answered at once. The commands go out, and are acked,
    in the order they were sent, with their gaps; an activity start sent behind them waits for them.
@@ -38,12 +39,14 @@ from hub_harness import HubHarness, SAMPLE_CONFIG, WsClient  # noqa: E402
 from key_pipe_reader import KeyPipeReader  # noqa: E402
 from mock_mqtt import MockBroker, MockClient  # noqa: E402
 from test_live_key_gaps import devices_with_bt, send_key  # noqa: E402
+from wait_helpers import wait_for  # noqa: E402
 
 PORT = 8956
 LEGACY_PORT = 18956
 BASE = "harmony/hub"
-SOON_MS = 250  # "at once": half of one gap; the main loop's own tick is 40 ms
-WAIT = 8.0
+GAP_MS = 1500  # interDeviceDelay of every device
+SOON_MS = GAP_MS / 2  # "at once": half of one gap; the main loop's own tick is 40 ms
+WAIT = 30.0
 UP, DOWN, HOME = "KBD 52", "KBD 51", "CONSUMER 223"  # a tap on the pipe
 failed = 0
 
@@ -69,6 +72,8 @@ def devices():
                         {"commandId": "701", "command": "DirectionDown"}]}]
     d["devices"].append({"id": "3", "name": "Lamp", "type": "MQTT", "mqttEnabled": True, "mqttTopic": "home/lamp",
                          "commands": [{"name": "PowerToggle"}]})
+    for x in d["devices"]:
+        x["interDeviceDelay"] = GAP_MS
     return d
 
 
@@ -137,8 +142,14 @@ def taps(pipe, n, timeout=WAIT):
 
 def fresh(pipe):
     """Nothing is on its way and the next command has no gap to wait for"""
-    time.sleep(0.7)
+    time.sleep(GAP_MS / 1000 + 0.2)
     pipe.clear()
+
+
+def last_is_release(pipe):
+    """The commands on the pipe, once the last one is a release (or 3 s passed: before a key's own time is over)"""
+    wait_for(lambda: [c["command"] for c in pipe.wait(0)][-1:] == ["RELEASE"], 3)
+    return [c["command"] for c in pipe.wait(0)]
 
 
 def soon(t0, t, name):
@@ -150,12 +161,13 @@ def test_websocket(hub, pipe, keys):
     a_ws, b_ws = hub.ws(), hub.ws()
     a, b = Reader(a_ws), Reader(b_ws)
     fresh(pipe)
+    asked = ms()
     for i in range(1, 7):
         a_ws.send_json(command(i))
     a_ws.send_json({"action": "start_activity", "activity": "10", "msgId": 7})
     late = {}
     for n in range(4):  # spread over the gaps
-        time.sleep(0.23)
+        time.sleep(0.35)
         t0 = ms()
         b_ws.send_json({"action": "ping", "msgId": 100 + n})
         t, _ = b.wait(lambda m: m.get("msgId") == 100 + n)
@@ -182,8 +194,9 @@ def test_websocket(hub, pipe, keys):
     check(not bad, "each with ok", str(bad))
     got = taps(pipe, 6)
     check([c["command"] for c in got[:6]] == [UP, HOME] * 3, "they go out in order", str([c["command"] for c in got]))
-    gaps = [round(y["ms"] - x["ms"]) for x, y in zip(got[:6], got[1:6])]
-    check(gaps and min(gaps) >= 450, "each waits its 500 ms", str(gaps))
+    # from the request: a time read late only makes a command look later
+    came = [round(c["ms"] - asked) for c in got[:6]]
+    check(len(came) == 6 and all(t >= i * (GAP_MS - 50) for i, t in enumerate(came)), "each waits its gap", str(came))
     b_ws.send_json({"action": "stop_activity", "msgId": 300})
     b.wait(lambda m: m.get("msgId") == 300)
     b.wait(lambda m: m.get("type") == "activity_state" and str(m.get("activity")) == "-1" and not m.get("busy"))
@@ -239,10 +252,10 @@ def test_websocket(hub, pipe, keys):
     a.frames.clear()
     a_ws.send_json({"action": "send_command", "deviceId": "8", "command": "Home", "msgId": 1})
     a_ws.send_json({"action": "send_command", "deviceId": "7", "command": "UpDown", "msgId": 2})
-    time.sleep(0.2)
+    taps(pipe, 1)
     a_ws.send_json({"action": "cancel_commands", "msgId": 3})
     a.wait(lambda m: m.get("msgId") == 2)
-    time.sleep(0.8)
+    time.sleep(GAP_MS / 1000 + 0.3)
     sent = [c["command"] for c in pipe.wait(0)]
     check(sent == [HOME], "the macro does not run", str(sent))
     fresh(pipe)
@@ -251,8 +264,7 @@ def test_websocket(hub, pipe, keys):
     time.sleep(0.4)
     a_ws.send_json({"action": "cancel_commands", "msgId": 5})
     _, r = a.wait(lambda m: m.get("msgId") == 5)
-    time.sleep(0.3)
-    sent = [c["command"] for c in pipe.wait(0)]
+    sent = last_is_release(pipe)
     check(sent[:1] == ["KBD_DOWN 52"] and sent[-1] == "RELEASE" and (r or {}).get("commandsCancelled") == 1,
           "the job's key is released", "%s %s" % (sent, r))
 
@@ -262,7 +274,9 @@ def test_websocket(hub, pipe, keys):
     a.frames.clear()
     for i in range(1, 7):
         a_ws.send_json(command(i, status="release") if i == 6 else command(i))
-    time.sleep(0.2)
+    taps(pipe, 1)
+    a_ws.send_json({"action": "ping", "msgId": 302})   # its answer: the Hub has read them all, a cancel cannot overtake them
+    a.wait(lambda m: m.get("msgId") == 302)
     t0 = ms()
     b_ws.send_json({"action": "cancel_commands", "msgId": 301})
     t, r = b.wait(lambda m: m.get("msgId") == 301)
@@ -274,7 +288,7 @@ def test_websocket(hub, pipe, keys):
     check(gone and gone == list(range(6 - len(gone), 6)) and n == len(gone),
           "the waiting ones are acked 409 cancelled, and counted", "%s, count %s" % (codes, n))
     check(codes.get(6, (0,))[0] is True, "a release that waited still runs", str(codes.get(6)))
-    time.sleep(0.6)
+    time.sleep(GAP_MS / 1000 + 0.3)
     sent = [c["command"] for c in pipe.wait(0)]
     check(sent == [UP, HOME, UP, HOME, UP][:5 - len(gone)] + ["CONSUMER_UP"],
           "and nothing else goes out", str(sent))
@@ -285,9 +299,9 @@ def test_websocket(hub, pipe, keys):
     want = [["DirectionUp", "DirectionDown"][i % 2] for i in range(40)]
     for i, c in enumerate(want, 1):
         a_ws.send_json({"action": "send_command", "deviceId": "7", "command": c, "msgId": i})
-    a.wait(lambda m: m.get("msgId") == 40, 15)
+    a.wait(lambda m: m.get("msgId") == 40)
     check(a.ids() == list(range(1, 41)), "40 commands: each one acked, in order", str(a.ids()))
-    got = [c["command"] for c in taps(pipe, 40, 2)]
+    got = [c["command"] for c in taps(pipe, 40)]
     check(got == [UP, DOWN] * 20, "and sent, in order", "%d: %s" % (len(got), got))
 
     print("[*] a client that disconnects")
@@ -297,7 +311,7 @@ def test_websocket(hub, pipe, keys):
         c_ws.send_json(command(i))
     time.sleep(0.1)
     c_ws.close()
-    got = [c["command"] for c in taps(pipe, 4, 5)]
+    got = [c["command"] for c in taps(pipe, 4)]
     check(got == [UP, HOME] * 2, "its commands still go out", str(got))
     a.stop = b.stop = True
 
@@ -323,7 +337,7 @@ def test_mqtt(hub, broker, pipe):
         order = [json.loads(m[1]).get("id") for m in c.inbox if m[0] == BASE + "/cmd/response"]
     soon(t0, t_ping, "a ping sent behind the commands is answered at once")
     check(order == ["p", "m1", "m2", "m3", "m6"] or order == ["m1", "p", "m2", "m3", "m6"], "the commands are answered in order", str(order))
-    got = [x["command"] for x in taps(pipe, 6, 3)]
+    got = [x["command"] for x in taps(pipe, 6)]
     check(got == [UP, HOME, UP, HOME, DOWN, HOME], "both kinds of topics go out in one order", str(got))
 
     def answer(i, timeout=WAIT):
@@ -339,7 +353,8 @@ def test_mqtt(hub, broker, pipe):
     c.drain()
     c.publish(BASE + "/activity/set", "10")
     m = c.wait_for(BASE + "/activity_state", WAIT, lambda p: json.loads(p).get("busy") is True)
-    check(m is not None and len(pipe.wait(0)) == 3, "activity/set waits for them", "%s %s" % (m, pipe.wait(0)))
+    # sent by then (the reader may run a little late): without the wait two gaps are still to come
+    check(m is not None and len(pipe.wait(3, GAP_MS / 1000)) == 3, "activity/set waits for them", "%s %s" % (m, pipe.wait(0)))
     c.publish(BASE + "/cmd", json.dumps({"action": "cancel_activity", "id": "x"}))
     answer("x")
     time.sleep(1.0)
@@ -350,12 +365,12 @@ def test_mqtt(hub, broker, pipe):
                                              "command": ["DirectionUp", "DirectionDown"][i % 2]}))
     c.publish(BASE + "/cmd", json.dumps({"action": "send_command", "deviceId": "7", "command": "Select",
                                          "status": "release", "id": "last"}))
-    r = answer("last", 15)
+    r = answer("last")
     with c.lock:
         got = [json.loads(m[1]) for m in c.inbox if m[0] == BASE + "/cmd/response"]
     check([m.get("id") for m in got if m.get("ok")] == ["b%d" % i for i in range(40)] + ["last"],
           "41 commands: each one answered ok, in order", str(got[-3:]))
-    got = [x["command"] for x in pipe.wait(0)]
+    got = [x["command"] for x in pipe.wait(41, WAIT)]
     check(got == [UP, DOWN] * 20 + ["RELEASE"], "and sent, in order", "%d: %s" % (len(got), got[-3:]))
 
     print("[*] MQTT: a cancel while a macro holds a key and a command to an MQTT device waits")
@@ -365,11 +380,10 @@ def test_mqtt(hub, broker, pipe):
     c.publish(BASE + "/cmd", json.dumps({"action": "send_command", "deviceId": "3", "command": "PowerToggle", "id": "l"}))
     time.sleep(0.1)
     c.publish(BASE + "/cmd", json.dumps({"action": "cancel_commands", "id": "y"}))
-    check(answer("y", 5) is not None, "it is answered")
-    status, _ = hub.http_get("/health", timeout=3)
+    check(answer("y") is not None, "it is answered")
+    status, _ = hub.http_get("/health")
     check(status == 200, "and the Hub still runs", str(status))
-    time.sleep(0.3)
-    sent = [x["command"] for x in pipe.wait(0)]
+    sent = last_is_release(pipe)
     check(sent[:1] == ["KBD_DOWN 52"] and sent[-1:] == ["RELEASE"], "the macro's key is released", str(sent))
     c.close()
 
@@ -398,14 +412,12 @@ def test_legacy(hub, pipe):
         worst = max(worst, (t or ms()) - t0)
         time.sleep(0.2)
     check(worst < SOON_MS, "another client is answered at once while its commands wait", "after %d ms" % worst)
-    end = time.monotonic() + 5  # presses, as holdAction sends them
-    while time.monotonic() < end and len(pipe.wait(0)) < 4:
-        time.sleep(0.02)
-    got = [c["command"] for c in pipe.wait(0)]
+    got = [c["command"] for c in pipe.wait(4, WAIT)]  # presses, as holdAction sends them
     check(got == ["KBD_DOWN 52", "CONSUMER_DOWN 223"] * 2, "its commands go out in order", str(got))
     t, _ = b.wait(lambda m: m.get("type") == "activity_state" and m.get("busy"))
     pressed = pipe.wait(0)
-    check(t is not None and len(pressed) >= 4 and t >= pressed[3]["ms"], "the activity it asks for behind them waits",
+    # a gap or more before the last command without the wait; the pipe may be read a little late
+    check(t is not None and len(pressed) >= 4 and t > pressed[3]["ms"] - GAP_MS / 2, "the activity it asks for behind them waits",
           "%s %s" % (t, [c["ms"] for c in pressed]))
     b.stop = True
     lws.close()

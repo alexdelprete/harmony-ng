@@ -1,4 +1,5 @@
 import { isRecord } from '../util/guards';
+import { sha256Hex } from '../util/sha256';
 import { HubError, type HubHttpClient } from './http';
 import type {
   DeviceCommand,
@@ -9,6 +10,9 @@ import type {
   PluginPairing,
   PluginList,
   PluginPairStatus,
+  PluginSetup,
+  PluginSetupReply,
+  PluginSetupSchema,
 } from './types';
 
 /**
@@ -263,11 +267,13 @@ export function pluginCombinedCommands(
   pluginId: string,
   definition: PluginDeviceDefinition | undefined,
 ): DeviceCommand[] {
-  return pluginDefaultCommands(pluginId, definition).map((command) =>
-    command.transport === 'macro'
-      ? { ...command, macroSteps: pluginSteps(pluginId, command.macroSteps) }
-      : { ...command, transport: 'plugin', plugin: pluginId },
-  );
+  return pluginDefaultCommands(pluginId, definition).map((command) => {
+    if (command.transport === 'macro') {
+      return { ...command, macroSteps: pluginSteps(pluginId, command.macroSteps) };
+    }
+    if (command.transport === 'mqtt') return command;
+    return { ...command, transport: 'plugin', plugin: pluginId };
+  });
 }
 
 /** A sequence's steps on a Combined device: its command steps go to this plugin. */
@@ -296,6 +302,28 @@ export function pluginDefaultCommands(
           transport: 'macro',
           ...(cmd.commandClass && { commandClass: cmd.commandClass }),
           ...(Array.isArray(cmd.macroSteps) && { macroSteps: cmd.macroSteps }),
+        };
+      }
+      const isMqtt =
+        cmd.transport === 'mqtt' ||
+        cmd.mqttTopic !== undefined ||
+        cmd.mqttPayload !== undefined ||
+        cmd.mqttMode !== undefined;
+      if (isMqtt) {
+        const code = cmd.keyCode || `G:MQTT:${cmd.name}`;
+        return {
+          name: cmd.name,
+          transport: 'mqtt',
+          keyCode: code,
+          raw: cmd.raw || code,
+          ...(cmd.commandClass && { commandClass: cmd.commandClass }),
+          ...(cmd.mqttTopic !== undefined && { mqttTopic: cmd.mqttTopic }),
+          ...(cmd.mqttPayload !== undefined && { mqttPayload: cmd.mqttPayload }),
+          ...(cmd.mqttOffPayload !== undefined && { mqttOffPayload: cmd.mqttOffPayload }),
+          ...(cmd.mqttMode !== undefined && { mqttMode: cmd.mqttMode }),
+          ...(cmd.mqttPulseMs !== undefined && { mqttPulseMs: cmd.mqttPulseMs }),
+          ...(cmd.mqttQos !== undefined && { mqttQos: cmd.mqttQos }),
+          ...(cmd.mqttRetain !== undefined && { mqttRetain: cmd.mqttRetain }),
         };
       }
       const code = cmd.keyCode || `PLUGIN:${pluginId}:${cmd.name}`;
@@ -333,4 +361,77 @@ export function pluginCatalogue(
     seen.add(key);
     return true;
   });
+}
+
+/** The plugin's setup declaration, if it provides a schema, remote schema URL, or bundled page. */
+export function pluginSetup(plugin: InstalledPlugin): PluginSetup | null {
+  const setup = plugin.manifest?.setup;
+  if (!setup) return null;
+  if (setup.page || setup.schema || setup.schema_url) return setup;
+  return null;
+}
+
+/** Calls a named setup RPC action on the running plugin (`POST /api/plugins/:id/setup`). */
+export async function callPluginSetup(
+  http: Pick<HubHttpClient, 'post'>,
+  id: string,
+  action: string,
+  params?: Record<string, unknown>,
+  timeoutMs = 10_000,
+): Promise<PluginSetupReply> {
+  try {
+    return await http.post<PluginSetupReply>(
+      `/api/plugins/${encodeURIComponent(id)}/setup`,
+      { action, ...(params !== undefined ? { params } : {}), timeout_ms: timeoutMs },
+      { timeoutMs: Math.min(20_000, Math.max(2_000, timeoutMs + 3_000)) },
+    );
+  } catch (error) {
+    if (error instanceof HubError && isRecord(error.data) && error.data.ok === false) {
+      const { reason, error: refusal } = error.data; // the plugin's words, else the Hub's
+      return { ...error.data, ok: false, reason: String(reason ?? refusal ?? '') };
+    }
+    throw error;
+  }
+}
+
+/**
+ * The address of a plugin's bundled setup page, for the `src` of a frame. It works once, within 30
+ * seconds: a frame cannot send the sign-in header, so the Hub puts a ticket in the address.
+ */
+export async function pluginSetupPageUrl(
+  http: Pick<HubHttpClient, 'post' | 'baseUrl'>,
+  id: string,
+): Promise<string> {
+  const { url } = await http.post<{ url: string }>(
+    `/api/plugins/${encodeURIComponent(id)}/setup-page`,
+  );
+  return `${http.baseUrl}${url}`;
+}
+
+/**
+ * Fetches a declarative setup schema directly in the browser (never stored on the Hub).
+ * When `sha256` is given, verifies the response bytes before parsing.
+ */
+export async function fetchPluginSetupSchema(
+  url: string,
+  sha256?: string,
+  download: typeof fetch = (input, init) => globalThis.fetch(input, init),
+): Promise<PluginSetupSchema> {
+  if (!isPluginUrl(url)) {
+    throw new Error('Invalid setup schema URL');
+  }
+  const response = await download(url, { headers: { Accept: 'application/json' } });
+  if (!response.ok) {
+    throw new Error(`Could not fetch setup schema (HTTP ${response.status})`);
+  }
+  const buf = await response.arrayBuffer();
+  if (sha256 && sha256Hex(new Uint8Array(buf)) !== sha256.toLowerCase()) {
+    throw new Error('Setup schema SHA-256 checksum mismatch');
+  }
+  const text = new TextDecoder().decode(buf);
+  const parsed: unknown = JSON.parse(text);
+  if (!isRecord(parsed) || !Array.isArray(parsed.sections)) {
+    throw new Error('Invalid setup schema format');
+  }
+  return parsed as unknown as PluginSetupSchema;
 }

@@ -792,6 +792,31 @@ const de: Catalog = {
     mqtt_actions: 'Übliche Befehle',
     mqtt_topic: 'Topic',
     mqtt_payload: 'Inhalt 1, dann 0 nach {ms} ms',
+    mqtt_topic_override: 'Topic überschreiben (optional)',
+    mqtt_topic_override_hint:
+      'Leer lassen für das Geräte-Topic. Unterstützt {base_topic}, {device}, {command}.',
+    mqtt_mode: 'Sendemodus',
+    mqtt_mode_auto: 'Automatisch',
+    mqtt_mode_publish: 'Einmal senden',
+    mqtt_mode_pulse: 'Impuls',
+    mqtt_payload_custom: 'Eigenen Inhalt verwenden',
+    mqtt_payload_label: 'Inhalt',
+    mqtt_payload_hint:
+      'Leer lassen für einen leeren MQTT-Inhalt. Unterstützt {base_topic}, {device}, {command}.',
+    mqtt_off_payload_label: 'Aus-Inhalt (optional)',
+    mqtt_off_payload_hint: 'Wird nach der Impulsdauer gesendet. Leer lassen für 0.',
+    mqtt_pulse_ms: 'Impulsdauer (ms, optional)',
+    mqtt_pulse_ms_hint: 'Leer lassen für die Geräteeinstellung ({ms} ms).',
+    mqtt_qos: 'QoS',
+    mqtt_retain: 'Nachricht beibehalten',
+    mqtt_preview_publish: 'Sendet "{payload}" einmal (QoS {qos}{retain})',
+    mqtt_preview_pulse: 'Sendet "{payload}", dann "{off}" nach {ms} ms (QoS {qos}{retain})',
+    mqtt_preview_retain: ', beibehalten',
+    mqtt_topic_too_long: 'Topic darf höchstens 255 Byte lang sein.',
+    mqtt_topic_wildcard: 'Das Topic darf keine Platzhalter (+ oder #) enthalten.',
+    mqtt_payload_too_long: 'Inhalt darf höchstens 2048 Byte lang sein.',
+    mqtt_bad_chars: 'Enthält nicht unterstützte Steuerzeichen.',
+    mqtt_pulse_range: 'Impulsdauer muss eine ganze Zahl zwischen 1 und 60000 ms sein.',
     test_publish: 'Veröffentlichung testen',
     published: 'Auf {topic} veröffentlicht.',
     added_command: '{command} hinzugefügt.',
@@ -873,6 +898,8 @@ const de: Catalog = {
     remote_learned_item: 'Fernbedienung {slot}, {time}',
     remote_learned_use: 'Verwenden',
     remote_learned_refresh: 'Aktualisieren',
+    remote_learned_none:
+      'Noch keine. Eine Fernbedienung mit Bildschirm kann Codes lernen: Öffnen Sie auf ihr Einstellungen > System > Infrarot lernen.',
     learn_hint:
       'Halten Sie die Fernbedienung 5 bis 8 cm vor den Hub, tippen Sie auf Lernen und dann einmal auf die Taste.',
     learn_start: 'Lernen',
@@ -1149,6 +1176,16 @@ const de: Catalog = {
     start_app_none: 'Keine',
     start_app_missing: '{app} (nicht auf dieser Fernbedienung)',
     action_open_app: 'App öffnen',
+    action_open_page: 'Seite öffnen',
+    open_page_label: 'Seite',
+    page_activities: 'Aktionen',
+    page_devices: 'Geräte',
+    page_favorites: 'Favoriten',
+    page_numpad: 'Ziffernblock',
+    page_menu: 'Menü',
+    touch_keys: 'Touch-Tasten',
+    touch_keys_hint:
+      'Stern / Aktionen und Haus / Geräte unter dem Bildschirm. Stern gedrückt halten öffnet immer das Menü.',
     numpad_device: 'Zifferntasten gehen an',
     numpad_device_hint:
       'Eine hier belegte Taste hat Vorrang; die anderen senden den gleichnamigen Befehl des Geräts.',
@@ -1372,6 +1409,7 @@ const de: Catalog = {
     swipe_left: 'Nach links wischen',
     swipe_right: 'Nach rechts wischen',
     tap: 'Tippen',
+    star: 'Stern / Aktionen',
     media: 'Medien',
     home: 'Startseite',
     search: 'Suchen',
@@ -1508,6 +1546,13 @@ const de: Catalog = {
     pull: 'Dateien neu installieren',
     pull_hint: 'Dateien erneut aus dem Repository installieren, aus dem es stammt',
     pair: 'Koppeln',
+    setup: 'Einrichten',
+    setup_title: 'Plugin-Einrichtung',
+    setup_not_found: 'Dieses Plugin ist nicht installiert.',
+    setup_not_supported: 'Dieses Plugin bietet keine Einrichtungsseite.',
+    setup_not_running: 'Starten Sie dieses Plugin, um Einrichtungsaktionen auszuführen.',
+    setup_action_failed: 'Die Einrichtungsaktion ist fehlgeschlagen.',
+    setup_device_ready: 'Die Konfiguration kann beim Hinzufügen eines Geräts verwendet werden.',
     add_device: 'Gerät hinzufügen',
     uninstall: 'Deinstallieren',
     uninstall_title: '{name} deinstallieren?',
@@ -2499,6 +2544,10 @@ const de: Catalog = {
     bt_duration: 'Versuchen für (s)',
     bt_duration_hint:
       '0: solange die Aktivität läuft, beim Verbinden zum Start der Aktivität aber höchstens 120 s.',
+    bt_key_hold: 'Tastendruck-Dauer (ms)',
+    bt_key_hold_hint:
+      'Wie lange jeder Bluetooth-Tastendruck vor dem Loslassen gehalten wird (10–1000 ms, Standard 40 ms). Betrifft keine expliziten Haltevorgänge.',
+    bt_key_hold_invalid: 'Geben Sie eine ganze Zahl zwischen 10 und 1000 ms ein.',
     calibrate: 'Verzögerung messen',
     calibrate_intro:
       'Schalten Sie das Gerät aus und starten Sie: Der Hub sendet den Befehl unten und misst, wie lange der Host zum Verbinden braucht.',
@@ -2947,6 +2996,8 @@ const de: Catalog = {
     available: 'Version {version} ist verfügbar.',
     bundle_only:
       'Version {version} ist erschienen: Sie wird nur mit dem Release-Paket installiert.',
+    needs_uboot_ng:
+      'Version {version} bringt ein neues Linux-System: Sie wird online nur auf einem Hub mit USB-Wiederherstellung (U-Boot-NG) installiert. Führen Sie die Installer-App einmal aus.',
     next_major: 'Version {version} ist erschienen: Sie wird nur mit dem Release-Paket installiert.',
     repair: 'Das letzte Update hat das System nicht geschrieben: Installieren Sie es erneut.',
     repair_incomplete:
@@ -2989,7 +3040,7 @@ const de: Catalog = {
     nightly_title: 'Den Nightly-Builds folgen?',
     dev_title: 'Diesem Entwicklungs-Build folgen?',
     dev_warning:
-      'Entwicklungs-Builds sind ungetestet und laufen als root auf dem Hub. Behalten Sie eine Sicherung; der Rückweg ist der stabile Kanal.',
+      'Nur für Tester: kein Release und keine Beta. Diese Builds sind ungetestet, laufen als root und können das Linux-System des Hubs ersetzen. Geht das schief, müssen Sie den Hub vielleicht öffnen und ein serielles Kabel verwenden, und möglicherweise gibt es online keinen Rückweg zum letzten Release. Behalten Sie eine Sicherung und nehmen Sie keinen Hub, auf den Sie angewiesen sind.',
     builds: 'Veröffentlichte Builds',
     builds_none: 'Für diesen Hub ist kein Pull-Request- oder Branch-Build veröffentlicht.',
     builds_failed: 'Die Build-Liste konnte nicht gelesen werden: {error}',
@@ -3050,6 +3101,14 @@ const de: Catalog = {
     skipped_usb: 'Braucht zuerst ein Update über USB',
     skipped_kernel6: 'Braucht zuerst Linux 6.18 über USB',
     skipped_bundle: 'Nur mit dem Release-Paket installierbar',
+    skipped_uboot_ng:
+      'Braucht die USB-Wiederherstellung (U-Boot-NG): Installer-App einmal ausführen',
+    uboot_ng_title: 'Dieser Hub hat keine USB-Wiederherstellung (U-Boot-NG)',
+    uboot_ng_hint:
+      'Ohne sie lässt sich ein fehlgeschlagenes Systemupdate nur mit einem seriellen Kabel reparieren. Deshalb werden Updates mit einem neuen Linux-System nicht online installiert. Führen Sie die Installer-App einmal auf einem Computer aus: Sie fügt die USB-Wiederherstellung hinzu und behält Ihre Einstellungen.',
+    uboot_ng_dev_hint:
+      'Ohne sie lässt sich ein fehlgeschlagenes Systemupdate nur mit einem seriellen Kabel reparieren. Dieser Hub testet Entwicklungs-Builds, deshalb werden sie trotzdem installiert. Führen Sie die Installer-App vor dem nächsten Update einmal auf einem Computer aus: Sie fügt die USB-Wiederherstellung hinzu und behält Ihre Einstellungen.',
+    uboot_ng_installer: 'Installer-App holen',
     skipped_sign_in: 'Anmeldung einschalten, um Plugins zu installieren',
     skipped_rolled_back: 'Hat beim letzten Mal nicht funktioniert',
     rebuild: 'Für diesen Hub neu bauen',

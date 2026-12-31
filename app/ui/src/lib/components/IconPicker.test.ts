@@ -38,11 +38,13 @@ const own = [
 const drawn = ['M9 9h1'];
 
 /** A Hub that answers the icon routes as the fixtures say, and records the deletes. */
-function hub(options: { lists?: (path: string) => Promise<unknown> } = {}) {
+function hub(
+  options: { lists?: (path: string) => Promise<unknown>; names?: readonly string[] } = {},
+) {
   let custom = customIconsFixture;
   // The answer is what the Hub held when asked, even when it comes late.
   const get = vi.fn(async (path: string) => {
-    const answer = path === '/api/icons' ? iconNamesFixture : custom.slice();
+    const answer = path === '/api/icons' ? (options.names ?? iconNamesFixture) : custom.slice();
     await options.lists?.(path);
     return answer;
   });
@@ -97,7 +99,7 @@ async function chooseFile(name: string): Promise<void> {
 const loaded = () => screen.findByRole('radio', { name: /^Kodi / });
 
 describe('IconPicker', () => {
-  it('shows the app’s own icons at once, then every icon of the Hub and the stock set', async () => {
+  it('shows the app’s own icons at once, then only the icons the Hub serves', async () => {
     open('fan');
 
     expect(screen.getByRole('radio', { name: 'Fan' })).toBeChecked();
@@ -109,10 +111,21 @@ describe('IconPicker', () => {
     ).toEqual(['fan', 'tv']);
 
     await loaded();
-    expect(screen.getByText(/^6\d\d icons$/)).toBeInTheDocument();
+    // Own (fan, tv), uploaded (activity_12, custom_kodi), served stock (receiver, bulb_on); tv.png deduplicates.
+    expect(tiles().map((tile) => tile.getAttribute('value'))).toEqual([
+      'fan',
+      'tv',
+      'activity_12.png',
+      'custom_kodi.png',
+      'receiver.png',
+      'bulb_on.png',
+    ]);
+    expect(screen.getByText('6 icons')).toBeInTheDocument();
     // The uploaded icons come right after the app's own.
     expect(tiles()[2]).toHaveAccessibleName('Activity 12 activity_12.png');
     expect(tiles()[3]).toHaveAccessibleName('Kodi custom_kodi.png');
+    // Unserved stock icons are omitted.
+    expect(screen.queryByRole('radio', { name: /^Window Blinds/ })).toBeNull();
     // GUID filenames are never rendered in tile captions.
     expect(screen.queryByText(/3AEBFA09-DE9A-46F5-86FB-AC5E585295FB/i)).toBeNull();
   });
@@ -123,12 +136,14 @@ describe('IconPicker', () => {
 
     expect(screen.getByRole('radio', { name: 'TV / display' })).toBeChecked();
     // The Hub's tv.png is the app's own TV icon.
-    await search('tv.png');
-    expect(tiles().map((tile) => tile.getAttribute('value'))).not.toContain('tv.png');
+    await search('tv');
+    expect(tiles().map((tile) => tile.getAttribute('value'))).toEqual(['tv']);
   });
 
-  it('shows a stored icon from far down the list first', async () => {
-    open('212.png');
+  it('shows a stored icon served by the Hub from far down the list first', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => `stock_${String(i).padStart(2, '0')}.png`);
+    const { http } = hub({ names: [...many, '212.png', 'custom_kodi.png'] });
+    open('212.png', http);
     await loaded();
 
     expect(tiles()[0]).toHaveAccessibleName(/^Window Blinds/);
@@ -137,8 +152,8 @@ describe('IconPicker', () => {
     expect(tiles()[0]).toHaveAccessibleName(/^Window Blinds/);
   });
 
-  it('keeps a stored icon found nowhere as the current icon, drawn as the app draws it', async () => {
-    open('gone_icon.png');
+  it('keeps a stored icon not served by the Hub as the current icon, drawn as the app draws it', async () => {
+    open('212.png');
     await loaded();
 
     const current = screen.getByRole('radio', { name: 'Current icon' });
@@ -146,20 +161,14 @@ describe('IconPicker', () => {
     expect(tiles()[0]).toBe(current);
   });
 
-  it('draws a stock icon the Hub serves with its image, the others as the app draws them', async () => {
+  it('shows only stock icons the Hub serves, with their image, and omits unserved ones', async () => {
     open();
     await loaded();
     await search('bulb');
 
-    const served = screen
-      .getByRole('radio', { name: 'Light Bulb (On) bulb_on.png' })
-      .closest('label')!;
+    const served = screen.getByRole('radio', { name: 'Light Bulb (On)' }).closest('label')!;
     expect(served.querySelector('img')).toHaveAttribute('src', '/assets/icons/bulb_on.png');
-    const drawnTile = screen
-      .getByRole('radio', { name: 'Light Bulb (Off) bulb_off.png' })
-      .closest('label')!;
-    expect(drawnTile.querySelector('img')).toBeNull();
-    expect(drawnTile.querySelector('path')).toHaveAttribute('d', drawn[0]);
+    expect(screen.queryByRole('radio', { name: /Light Bulb \(Off\)/ })).toBeNull();
   });
 
   it('filters by category and search, and says when nothing matches', async () => {
@@ -184,25 +193,27 @@ describe('IconPicker', () => {
     await userEvent.clear(screen.getByRole('searchbox', { name: 'Search icons' }));
     await category('Home');
     await search('bulb_on');
-    await userEvent.click(screen.getByRole('radio', { name: 'Light Bulb (On) bulb_on.png' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Light Bulb (On)' }));
     expect(onchange).toHaveBeenCalledWith('bulb_on.png');
   });
 
   it('shows the icons in batches of 48, and starts again with one on a new search', async () => {
-    open();
+    const many = Array.from({ length: 110 }, (_, i) => `alpha_${String(i).padStart(3, '0')}.png`);
+    const { http } = hub({ names: [...many, 'custom_kodi.png'] });
+    open('tv', http);
     await loaded();
 
     expect(tiles()).toHaveLength(48);
     await userEvent.click(screen.getByRole('button', { name: 'Show more icons' }));
     expect(tiles()).toHaveLength(96);
 
-    await search('a');
+    await search('alpha');
     expect(tiles()).toHaveLength(48);
     await category('Custom');
     expect(screen.queryByRole('button', { name: 'Show more icons' })).toBeNull();
   });
 
-  it('still offers the stock icons when the Hub cannot be read, and reads again on Retry', async () => {
+  it('omits unserved stock icons when the Hub cannot be read, and reads again on Retry', async () => {
     let refuse = true;
     const { http, get } = hub({
       lists: async () => {
@@ -212,7 +223,7 @@ describe('IconPicker', () => {
     open('tv', http);
 
     expect(await screen.findByText(/The Hub’s icons could not be read/)).toBeInTheDocument();
-    expect(screen.getByText(/^6\d\d icons$/)).toBeInTheDocument();
+    expect(screen.getByText('2 icons')).toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: /^Kodi / })).toBeNull();
 
     refuse = false;

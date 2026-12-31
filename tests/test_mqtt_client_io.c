@@ -340,7 +340,7 @@ static void *broker_vanishes(void *arg) {
         if (buf[0] != 0xC0) continue;
         const uint8_t pong[2] = {0xD0, 0x00};
         if (g_pings == 0) {
-            for (int i = 0; i < 300 && !g_pong_go; i++) usleep(10000);
+            for (int i = 0; i < 1000 && !g_pong_go; i++) usleep(10000);
             send(c, pong, sizeof(pong), 0);
         }
         g_pings++;
@@ -351,7 +351,7 @@ static void *broker_vanishes(void *arg) {
 }
 
 static void wait_pings(int n) {
-    for (int i = 0; i < 200 && g_pings < n; i++) usleep(10000);
+    for (int i = 0; i < 1000 && g_pings < n; i++) usleep(10000);
     usleep(50000); /* the answer reaches the client's socket */
 }
 

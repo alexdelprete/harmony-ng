@@ -35,6 +35,10 @@ void bt_identity_clear(void);
  * for addr's device. Returns true when a device with that address is in devices.json. */
 bool bt_identity_for(const char *addr, const bt_identity_t *in, bt_identity_t *out);
 
+/* Per-device Bluetooth HID tap hold duration (btKeyHoldMs in devices.json, docs/API.md 3.2).
+ * Returns HUB_BT_KEY_HOLD_MS_DEFAULT (40 ms) when absent or invalid. */
+uint32_t bt_identity_key_hold_ms(const char *addr);
+
 #ifdef __cplusplus
 }
 #endif

@@ -851,7 +851,11 @@ drop_icons() {
   [ -n "$_di" ] && [ -f "$_di" ] && [ ! -L "$_di" ] || return 1
   case "$1" in ''|*[!0-9]*) return 1 ;; esac
   case "$2" in ''|*[!0-9]*) return 1 ;; esac
+  _di_raw=$(wc -c < "$_di") || return 1
+  _di_raw=${_di_raw##* }
   flash_bytes "$_di" || return 1
+  # Never over-credit reclaimed space beyond raw size when deleting a file
+  case "$_di_raw" in ''|*[!0-9]*) ;; *) [ "$_fb_bytes" -gt "$_di_raw" ] && _fb_bytes=$_di_raw ;; esac
   [ $(( $1 + _fb_bytes / 1024 )) -ge "$2" ] || return 1
   rm -f "$_di" 2>/dev/null || return 1
   [ -L /data/harmony/icons.tar.gz ] && rm -f /data/harmony/icons.tar.gz 2>/dev/null
@@ -880,7 +884,13 @@ www_room_bytes() {
       _wn=$(wc -c < "$1/$_wf") || { echo x; continue; }
       _wn=${_wn##* }
       case "$_wn" in ''|*[!0-9]*) echo x; continue ;; esac
-      echo $(( _wn - _wo ))
+      # Measured on a 32 MB Hub: pre-compressed www files take +5.9% over raw on JFFS2
+      if [ "$_wn" -gt "$_wo" ]; then
+        _wd=$(( (_wn - _wo) * 107 / 100 ))
+        echo "$_wd"
+      else
+        echo $(( _wn - _wo ))
+      fi
     done
     if [ "$2" != over ]; then
       for _wf in /cache/www/assets/index-*.js* /cache/www/assets/web-*.js* /cache/www/assets/index-*.css*; do
@@ -910,10 +920,12 @@ www_room_bytes() {
   } | awk '$1 !~ /^-?[0-9]+$/ { bad = 1 } { s += $1 } END { if (bad) exit 1; print s + 0 }'
 }
 
-# flash_bytes FILE sets _fb_bytes to what FILE takes on JFFS2, which compresses each 4 KB block with zlib: its
-# gzip size and a quarter (the 4 KB blocks compress worse than the whole file: measured on a Hub,
-# the programs took 1.0 to 1.21 times their gzip size), plus 128 bytes of node headers, at most
-# its size (a file that does not compress, such as the icon archive). Its size when gzip fails.
+# flash_bytes FILE sets _fb_bytes to what FILE takes on JFFS2, which compresses each 4 KB block with zlib:
+# measured on a 32 MB Harmony Hub (64 KB erase blocks, SUMMARY):
+#   - compressible binaries/scripts/libs combined: 1640 KB actual vs 1383 KB gz (1.19x gz; 1.25x is safe)
+#   - incompressible files (.uImage +6.75%, .sqfs +4.41%, www dir +5.87%, single .gz +10.6%):
+#     JFFS2 still writes per-4 KB zlib/node headers and summary metadata, so cap at raw * 1.07 + 128 B
+#     rather than raw. Falls back to raw size when gzip fails.
 # Returns 1 when a size cannot be read.
 flash_bytes() {
   _fb_raw=$(wc -c < "$1") || return 1
@@ -922,8 +934,9 @@ flash_bytes() {
   _fb_gz=$(gzip -c "$1" 2>/dev/null | wc -c)
   _fb_gz=${_fb_gz##* }
   case "$_fb_gz" in ''|*[!0-9]*|0) return 0 ;; esac
+  _fb_raw_cap=$((_fb_bytes + _fb_bytes * 7 / 100 + 128))
   _fb_est=$((_fb_gz + _fb_gz / 4 + 128))
-  if [ "$_fb_est" -lt "$_fb_bytes" ]; then _fb_bytes=$_fb_est; fi
+  if [ "$_fb_est" -lt "$_fb_raw_cap" ]; then _fb_bytes=$_fb_est; else _fb_bytes=$_fb_raw_cap; fi
 }
 
 # install_room_kb PKG sets _irk_kb to the KB the package install needs on flash beyond what is there, walking
@@ -1479,7 +1492,8 @@ do_check() {
     fi
   elif grep -qx "source=${REPO}" /data/harmony/update_state.conf 2>/dev/null && \
        grep -qx "remote_version=${REMOTE_VER}" /data/harmony/update_state.conf && \
-       grep -qx 'ota_installable=0' /data/harmony/update_state.conf; then
+       grep -qx 'ota_installable=0' /data/harmony/update_state.conf && \
+       ! grep -qx 'needs_uboot_ng=1' /data/harmony/update_state.conf; then
     INSTALLABLE=0
   fi
   rm -f /tmp/ota_rel.$$ 2>/dev/null
@@ -1528,6 +1542,17 @@ do_check() {
     rm -f /data/harmony/update_available.flag 2>/dev/null || true
   fi
 
+  # A new Linux system installs online only on a Hub with U-Boot-NG (kernel6_fetch refuses it, but
+  # not on a Hub that tests development builds): said here already. Only when nothing else keeps the release from an online install, so that
+  # needs_uboot_ng=1 is the one reason of ota_installable=0. (kernel_retry: the installed version is
+  # offered again, http_api_ota.c)
+  NEEDS_UBOOT_NG=0
+  if [ $INSTALLABLE -eq 1 ] && { [ $HAS_UPDATE -eq 1 ] || [ -e /data/harmony/kernel_retry ]; } && \
+     ! tests_dev_builds && check_uboot_ng; then
+    NEEDS_UBOOT_NG=1
+    INSTALLABLE=0
+  fi
+
   # A development build on stable or beta with nothing offered (ota_no_way_back in
   # payload/source/ota_channel.h, the same text): the way back needs a release not older than the
   # build's base, which the channel does not have yet (while that base is a pre-release, or after
@@ -1538,9 +1563,9 @@ do_check() {
     _lv="${LOCAL_VER#v}"
     _base=$(echo "$_lv" | cut -d. -f1-3)
     if [ "$CHANNEL_KIND" = beta ]; then
-      CHECK_MSG="v${_lv} is a development build, and the Beta channel has no release of v${_base} or newer yet: nothing is offered. Install a release with the release bundle (deploy_hub.py), or wait for v${_base}."
+      CHECK_MSG="v${_lv} is a development build, and the Beta channel has no release of v${_base} or newer yet: nothing is offered. Install v${_base} or newer with the release bundle (deploy_hub.py), or wait for v${_base}."
     else
-      CHECK_MSG="v${_lv} is a development build, and the Stable channel has no release of v${_base} or newer yet: nothing is offered. While v${_base} is a pre-release, choose the Beta channel; otherwise install a release with the release bundle (deploy_hub.py)."
+      CHECK_MSG="v${_lv} is a development build, and the Stable channel has no release of v${_base} or newer yet: nothing is offered. While v${_base} is a pre-release, choose the Beta channel; otherwise install v${_base} or newer with the release bundle (deploy_hub.py)."
     fi
     echo "[!] $CHECK_MSG" >&2
   fi
@@ -1553,10 +1578,11 @@ remote_version=${REMOTE_VER}
 source=${REPO}
 channel=${UPDATE_CHANNEL}
 ota_installable=${INSTALLABLE}
+needs_uboot_ng=${NEEDS_UBOOT_NG}
 release_url=${RELEASE_URL}
 next_major=${NEXT_MAJOR}"
 
-  echo "{\"ok\":true,\"local_version\":\"${LOCAL_VER}\",\"remote_version\":\"${REMOTE_VER}\",\"update_available\":$([ $HAS_UPDATE -eq 1 ] && echo true || echo false),\"ota_installable\":$([ $INSTALLABLE -eq 1 ] && echo true || echo false),\"release_url\":\"${RELEASE_URL}\",\"next_major_version\":\"${NEXT_MAJOR}\",\"channel\":\"${UPDATE_CHANNEL}\"$([ -n "$CHECK_MSG" ] && printf ',"message":"%s"' "$CHECK_MSG")}"
+  echo "{\"ok\":true,\"local_version\":\"${LOCAL_VER}\",\"remote_version\":\"${REMOTE_VER}\",\"update_available\":$([ $HAS_UPDATE -eq 1 ] && echo true || echo false),\"ota_installable\":$([ $INSTALLABLE -eq 1 ] && echo true || echo false),\"needs_uboot_ng\":$([ $NEEDS_UBOOT_NG -eq 1 ] && echo true || echo false),\"release_url\":\"${RELEASE_URL}\",\"next_major_version\":\"${NEXT_MAJOR}\",\"channel\":\"${UPDATE_CHANNEL}\"$([ -n "$CHECK_MSG" ] && printf ',"message":"%s"' "$CHECK_MSG")}"
   return 0
 }
 
@@ -1720,12 +1746,63 @@ kernel6_same() {
   [ ! -e /cache/kernel6/rootfs.sqfs ] && [ ! -e /tmp/harmony_kernel_incomplete ] || return 1
   [ ! -d "$STAGE_DIR" ] && [ ! -d "$STAGE_DIR.old" ] || return 1
   grep -q '^overlay / overlay' /proc/mounts 2>/dev/null || return 1
+  kernel6_in_flash
+}
+
+# kernel6_in_flash: 0 when the flash holds the kernel and the root file system of the release
+kernel6_in_flash() {
   # (a layout with one kernel partition has no kernel2)
   _ks_k2=""
   grep -q '"kernel2"' /proc/mtd 2>/dev/null && _ks_k2=kernel2
   # shellcheck disable=SC2086
   flash_holds kernel6/harmony-hub-flash.uImage kernel $_ks_k2 &&
     flash_holds kernel6/harmony-hub-rootfs.sqfs root
+}
+
+# kernel6_in_release: 0 when the signed manifest in $TMPDIR has the Linux 6.18 system image
+kernel6_in_release() {
+  grep -q '"kernel6/harmony-hub-flash.uImage"' "$TMPDIR/manifest.json" 2>/dev/null &&
+    grep -q '"kernel6/harmony-hub-rootfs.sqfs"' "$TMPDIR/manifest.json" 2>/dev/null
+}
+
+# has_uboot_ng: 0 when U-Boot-NG started this Hub: its partition, or a system on a USB stick
+# (the same tests as build/kernel6/rc.sh)
+has_uboot_ng() {
+  grep -q '"u-boot-ng"' /proc/mtd 2>/dev/null || grep -q '\(^\| \)harmony\.usb=' /proc/cmdline 2>/dev/null
+}
+
+# kernel6_needs_uboot_ng: 0 when the release in $TMPDIR (its signed manifest) brings another system
+# image to a Hub without U-Boot-NG. Such a Hub can be repaired after a cut kernel write, or with a
+# kernel that does not start, over a serial console only: so an update writes no kernel there. Not
+# after a kernel write that did not end: the kernel must be written before the next restart.
+kernel6_needs_uboot_ng() {
+  uname -r | grep -q harmony && kernel6_in_release || return 1
+  ! has_uboot_ng && [ ! -e /tmp/harmony_kernel_incomplete ] && ! kernel6_in_flash
+}
+
+# tests_dev_builds: 0 on a Hub that follows a development channel, or still runs a development build
+# (its way back to a release). Its owner chose untested builds: without U-Boot-NG such a Hub gets a
+# warning, and the update goes on. LOCAL_VER: the installed version
+tests_dev_builds() {
+  [ "$DEV_CHANNEL" = 1 ] || [ "$(version_fields "$LOCAL_VER")" -ge 4 ]
+}
+
+# check_uboot_ng: the same for the release do_check found, whose manifest it fetches. When that
+# cannot be read, what the last check of this source found for this version stays.
+check_uboot_ng() {
+  uname -r | grep -q harmony && ! has_uboot_ng || return 1
+  _cu_dir="/tmp/ota_man.$$"
+  mkdir -p "$_cu_dir" 2>/dev/null
+  if fetch_signed_manifest "$_cu_dir" class >/dev/null 2>&1; then
+    (TMPDIR="$_cu_dir"; kernel6_needs_uboot_ng)
+  else
+    grep -qx "source=${REPO}" /data/harmony/update_state.conf 2>/dev/null &&
+      grep -qx "remote_version=${REMOTE_VER}" /data/harmony/update_state.conf &&
+      grep -qx 'needs_uboot_ng=1' /data/harmony/update_state.conf
+  fi
+  _cu_rc=$?
+  rm -rf "$_cu_dir" 2>/dev/null
+  return $_cu_rc
 }
 
 K6=0
@@ -1748,7 +1825,7 @@ k6_stick_dir() {
 
 # the image copies of an update that ended before apply_kernel6 used them
 k6_tmp_drop() {
-  rm -f /cache/kernel6/rootfs.sqfs.new 2>/dev/null
+  rm -f /cache/kernel6/rootfs.sqfs.new /cache/kernel6/uImage.tmp 2>/dev/null
   _kd=$(k6_stick_dir)
   [ -n "$_kd" ] && rm -f "$_kd/rootfs.sqfs.tmp" "$_kd/uImage.tmp" 2>/dev/null
   return 0
@@ -1789,8 +1866,7 @@ kernel6_fetch() {
   # room below
   k6_tmp_drop
   uname -r | grep -q harmony || return 0
-  grep -q '"kernel6/harmony-hub-flash.uImage"' "$TMPDIR/manifest.json" 2>/dev/null || return 0
-  grep -q '"kernel6/harmony-hub-rootfs.sqfs"' "$TMPDIR/manifest.json" 2>/dev/null || return 0
+  kernel6_in_release || return 0
   # Booted from a USB stick (U-Boot-NG, harmony.usb=<name>, docs/USB_BOOT.md): the flash is
   # read-only, and the stick system runs the USB kernel (harmony-hub-usb.uImage). The update puts
   # that kernel and the root file system in the system's folder on the stick (apply_kernel6,
@@ -1824,6 +1900,12 @@ kernel6_fetch() {
       echo "[-] The last update could not be finished on the USB stick. Restart the Hub, then run the update again."
       return 1
     fi
+  fi
+  if kernel6_needs_uboot_ng && tests_dev_builds; then
+    echo "[!] This Hub has no U-Boot-NG (USB recovery): if writing the new Linux 6.18 system goes wrong, only a serial cable repairs it. Run the installer app once to add U-Boot-NG. The update goes on."
+  elif kernel6_needs_uboot_ng; then
+    echo "[-] v${NEW_VER} brings a new Linux 6.18 system, which installs online only on a Hub with U-Boot-NG (USB recovery). Run the installer app of this release once, or python tools/install_kernel6.py <hub-ip> --uboot-ng. Nothing was changed."
+    return 1
   fi
   # The switch to the one data partition (stock data + cache, build/kernel6/init.c) is done by
   # the install tool only (tools/install_kernel6.py), never by an update
@@ -1877,7 +1959,9 @@ kernel6_fetch() {
   kpkg_plan required
   # a root file system boot does not need the fallback boot's modules any more
   grep -q '^overlay / overlay' /proc/mounts && rm -rf /cache/kernel6/modules 2>/dev/null
-  _need=$(( $(wc -c < "$TMPDIR/harmony-hub-rootfs.sqfs") / 1024 + 64 + $(flash_reserve_kb) + KPKG_KB ))
+  _rs_kb=$(( $(wc -c < "$TMPDIR/harmony-hub-rootfs.sqfs") / 1024 ))
+  # Measured on a 32 MB Hub: 2724 KB rootfs.sqfs took 2844 KB on JFFS2 (+4.41%)
+  _need=$(( _rs_kb + _rs_kb * 7 / 100 + 64 + $(flash_reserve_kb) + KPKG_KB ))
   # on a stick (/cache is its system's cache/): 1 MB to spare. The kernel is there already, and the
   # root file system is copied once, then renamed.
   [ "$K6_USB" = 1 ] && _need=$((_need + 1024))
@@ -1891,12 +1975,18 @@ kernel6_fetch() {
   _di=$(icons_dest)
   if [ "${_free:-0}" -lt "$_need" ] && [ -f "$_di" ] && [ ! -L "$_di" ] &&
      [ "$(df -Pk "$_di" 2>/dev/null | awk 'NR == 2 { print $1 }')" = \
-       "$(df -Pk /cache/kernel6 2>/dev/null | awk 'NR == 2 { print $1 }')" ] &&
-     flash_bytes "$_di" && [ $(( ${_free:-0} + _fb_bytes / 1024 )) -ge "$_need" ]; then
-    K6_DEFER_KB=$((_need - $(flash_reserve_kb) - KPKG_KB))
-    K6=1
-    echo "[*] The root file system fits only if the icon archive goes: decided with the package's room check."
-    return 0
+       "$(df -Pk /cache/kernel6 2>/dev/null | awk 'NR == 2 { print $1 }')" ]; then
+    _di_raw=$(wc -c < "$_di" 2>/dev/null)
+    _di_raw=${_di_raw##* }
+    if flash_bytes "$_di"; then
+      case "$_di_raw" in ''|*[!0-9]*) ;; *) [ "$_fb_bytes" -gt "$_di_raw" ] && _fb_bytes=$_di_raw ;; esac
+      if [ $(( ${_free:-0} + _fb_bytes / 1024 )) -ge "$_need" ]; then
+        K6_DEFER_KB=$((_need - $(flash_reserve_kb) - KPKG_KB))
+        K6=1
+        echo "[*] The root file system fits only if the icon archive goes: decided with the package's room check."
+        return 0
+      fi
+    fi
   fi
   if [ "${_free:-0}" -lt "$_need" ]; then
     echo "[-] /cache has ${_free} KB free, the root file system${KPKG_NEW:+ and its kernel module packages (${KPKG_NEW# })} need ${_need} KB. Nothing was changed: free space and run the update again.$(kpkg_hint)"
@@ -2125,7 +2215,7 @@ kernel_retry_early() {
 kernel6_flash() {
   [ -n "$LED_UPDATING" ] && led_keep
   # kernel + kernel2 (stock U-Boot layout), or one kernel partition (U-Boot-NG layout)
-  "$HUB_UTIL" flash-image "$TMPDIR/harmony-hub-flash.uImage" "/dev/$_k" ${_k2:+"/dev/$_k2"} &
+  "$HUB_UTIL" flash-image "${K6_IMG:-$TMPDIR/harmony-hub-flash.uImage}" "/dev/$_k" ${_k2:+"/dev/$_k2"} &
   _fp=$!
   { echo "$_fp" > /tmp/harmony_kernel_step; } 2>/dev/null
   wait "$_fp"
@@ -2205,10 +2295,24 @@ apply_kernel6() {
   kpkg_bring_optional "$K6_PF"
   # the kernel image a 32 MB Hub did not keep in RAM, before the stage or a root file system still
   # waiting for the restart is touched: without it, both stay as they are
+  K6_IMG="$TMPDIR/$K6_KERNEL"
   if [ "${K6_KERNEL_DEFERRED:-0}" = 1 ]; then
     echo "[*] Fetching the kernel image again..."
-    if ! download_retry "${REPO}/kernel6/${K6_KERNEL}?_=${TIMESTAMP}" "$TMPDIR/$K6_KERNEL" 35 3 signed ||
-       ! verify_files "kernel6/$K6_KERNEL=$TMPDIR/$K6_KERNEL"; then
+    # Stage in RAM only when there is plenty of headroom; otherwise stage on flash if it fits
+    # (hub_util flash-image streams from disk using ~128 KB RAM).
+    _k6_kb=$(kpkg_manifest_kb "kernel6/$K6_KERNEL")
+    _k6_ram=$(ram_free_kb)
+    _k6_flash=$(flash_free_kb /cache/kernel6)
+    _k6_res=$(flash_reserve_kb)
+    # Measured on a 32 MB Hub: 1438 KB uImage took 1536 KB on JFFS2 (+6.75%)
+    if [ "$K6_USB" = 0 ] && [ -n "$_k6_kb" ] && [ "${_k6_ram:-0}" -lt $((_k6_kb + 4096)) ] && \
+       [ "${_k6_flash:-0}" -ge $((_k6_kb + _k6_kb * 8 / 100 + 64 + _k6_res)) ]; then
+      K6_IMG="/cache/kernel6/uImage.tmp"
+      echo "[*] Low RAM (${_k6_ram} KB free): staging kernel image on flash."
+    fi
+    if ! download_retry "${REPO}/kernel6/${K6_KERNEL}?_=${TIMESTAMP}" "$K6_IMG" 35 3 signed ||
+       ! verify_files "kernel6/$K6_KERNEL=$K6_IMG"; then
+      rm -f /cache/kernel6/uImage.tmp 2>/dev/null
       k6_tmp_drop
       # a crossing only staged its programs: apply_locked removes them
       _kp="the new programs are installed"
@@ -2235,10 +2339,11 @@ apply_kernel6() {
   fi
   # the kernel this root goes with: the data CRC of its uImage header (build/kernel6/init.c drops
   # a staged root whose kernel is not in flash, as after a cut update repaired with another release)
-  { $BB od -An -tx1 -j24 -N4 "$TMPDIR/harmony-hub-flash.uImage" | tr -d ' \n'; echo; } \
+  { $BB od -An -tx1 -j24 -N4 "$K6_IMG" | tr -d ' \n'; echo; } \
     > /cache/kernel6/rootfs.sqfs.kernel 2>/dev/null || rm -f /cache/kernel6/rootfs.sqfs.kernel
   if ! mv -f /cache/kernel6/rootfs.sqfs.new /cache/kernel6/rootfs.sqfs; then
-    rm -f /cache/kernel6/rootfs.sqfs.new /cache/kernel6/rootfs.sqfs /cache/kernel6/rootfs.sqfs.kernel
+    k6_tmp_drop
+    rm -f /cache/kernel6/rootfs.sqfs /cache/kernel6/rootfs.sqfs.kernel
     stage_drop
     kernel6_not_written "[-] The root file system could not be staged in /cache: the kernel was not written and the old system stays (the Hub can be restarted). Run the update again."
     return $?
@@ -2272,7 +2377,7 @@ apply_kernel6() {
     _rc2=$?
     if [ $_rc2 != 0 ]; then
       # never a new root under an old kernel
-      rm -f /cache/kernel6/rootfs.sqfs /cache/kernel6/rootfs.sqfs.kernel /tmp/harmony_kernel_step
+      rm -f /cache/kernel6/rootfs.sqfs /cache/kernel6/rootfs.sqfs.kernel /cache/kernel6/uImage.tmp /tmp/harmony_kernel_step
       if [ $_rc1 = 3 ] && [ $_rc2 = 3 ]; then
         [ "$K6_WAS_INCOMPLETE" = 1 ] || rm -f /tmp/harmony_kernel_incomplete
         kernel6_not_written "[-] The kernel was not written (nothing was erased) and the old system stays (the Hub can be restarted). Run the update again."
@@ -2284,7 +2389,7 @@ apply_kernel6() {
       return 2
     fi
   fi
-  rm -f /tmp/harmony_kernel_incomplete /data/harmony/kernel_retry /tmp/harmony_kernel_step
+  rm -f /tmp/harmony_kernel_incomplete /data/harmony/kernel_retry /tmp/harmony_kernel_step /cache/kernel6/uImage.tmp
   echo "[+] Linux 6.18 kernel written; the root file system is written at the next boot."
   return 0
 }
@@ -2319,6 +2424,11 @@ do_apply() {
   trap 'exit 1' INT TERM
   echo "[*] Starting software update from ${REPO}..."
   LOCAL_VER=$(get_local_version)
+  # Free any stale remote OTA files from RAM before downloading anything for the Hub
+  rm -rf /tmp/www/assets/icons 2>/dev/null || true
+  rm -f /tmp/remote_ui.ota.gz /tmp/remote_ui-shared.ota.gz /tmp/remote_system.tar \
+        /tmp/remote_manifest.json /tmp/remote_manifest.json.sig \
+        /tmp/remote_ui.ota.channel /tmp/remote_ui-shared.ota.channel /tmp/remote_system.channel 2>/dev/null || true
   
   rm -rf "$TMPDIR" 2>/dev/null
   mkdir -p "$TMPDIR"
@@ -2574,16 +2684,22 @@ do_apply() {
     FB_FILES=""
     FB_PKG="$TMPDIR/fb"
     mkdir -p "$FB_PKG/bin" 2>/dev/null
-    # the scripts and the CA bundle are in the package only: unpacked alone, then the package goes
+    # the scripts and the CA bundle: prefer the small scripts.tar.gz when published, else
+    # extract only scripts and config from hub_ota.tar.gz and drop the archive right away
     if [ "$_use_bundle" = 0 ]; then
-      if ! download_retry "${REPO}/hub_ota.tar.gz?_=${TIMESTAMP}" "$TMPDIR/hub_ota.tar.gz" 35 3 signed ||
-         ! verify_files "hub_ota.tar.gz=$TMPDIR/hub_ota.tar.gz" ||
-         ! $TAR -xzf "$TMPDIR/hub_ota.tar.gz" -C "$FB_PKG" scripts config 2>/dev/null; then
+      if grep -q '"scripts\.tar\.gz"' "$TMPDIR/manifest.json" 2>/dev/null && \
+         download_retry "${REPO}/scripts.tar.gz?_=${TIMESTAMP}" "$TMPDIR/scripts.tar.gz" 20 3 signed && \
+         verify_files "scripts.tar.gz=$TMPDIR/scripts.tar.gz" && \
+         $TAR -xzf "$TMPDIR/scripts.tar.gz" -C "$FB_PKG" scripts config 2>/dev/null; then
+        rm -f "$TMPDIR/scripts.tar.gz"
+      elif ! download_retry "${REPO}/hub_ota.tar.gz?_=${TIMESTAMP}" "$TMPDIR/hub_ota.tar.gz" 35 3 signed ||
+           ! verify_files "hub_ota.tar.gz=$TMPDIR/hub_ota.tar.gz" ||
+           ! $TAR -xzf "$TMPDIR/hub_ota.tar.gz" -C "$FB_PKG" scripts config 2>/dev/null; then
         rm -rf "$TMPDIR" 2>/dev/null
         echo "[-] The scripts of the release (hub_ota.tar.gz) are missing or do not match the signed manifest. Nothing was changed: run the update again."
         return 1
       fi
-      rm -f "$TMPDIR/hub_ota.tar.gz"
+      rm -f "$TMPDIR/hub_ota.tar.gz" "$TMPDIR/scripts.tar.gz"
     fi
     if download_retry "${REPO}/www.tar.gz?_=${TIMESTAMP}" "$TMPDIR/www.tar.gz" 30 3 signed; then
       FB_FILES="$FB_FILES www.tar.gz=$TMPDIR/www.tar.gz"
@@ -2631,15 +2747,20 @@ do_apply() {
       ln "$TMPDIR/libbearssl.so.0" "$FB_PKG/lib/libbearssl.so.0" 2>/dev/null || \
         cp "$TMPDIR/libbearssl.so.0" "$FB_PKG/lib/libbearssl.so.0"
     fi
+    FB_HAS_WWW=0
     if [ -f "$TMPDIR/www.tar.gz" ]; then
       mkdir -p "$FB_PKG/www" 2>/dev/null
-      $TAR -xzf "$TMPDIR/www.tar.gz" -C "$FB_PKG/www" 2>/dev/null || rm -rf "$FB_PKG/www"
+      if $TAR -xzf "$TMPDIR/www.tar.gz" -C "$FB_PKG/www" 2>/dev/null; then
+        FB_HAS_WWW=1
+        rm -f "$TMPDIR/www.tar.gz" 2>/dev/null || true
+      else
+        rm -rf "$FB_PKG/www" 2>/dev/null
+      fi
     fi
     if ! install_room_check "$FB_PKG" over || ! kernel6_store; then
       rm -rf "$TMPDIR" 2>/dev/null
       return 1
     fi
-    rm -rf "$FB_PKG/www" 2>/dev/null
     # Verified: prepare the flash (nothing is touched before this point)
     mkdir -p /data/harmony/bin /cache/bin /cache/www 2>/dev/null
     # Prune redundant/bloated binaries to ensure flash space
@@ -2676,15 +2797,14 @@ do_apply() {
       rm -f "$TMPDIR/libbearssl.so.0" "$FB_PKG/lib/libbearssl.so.0" 2>/dev/null || true
       rm -rf "$FB_PKG/lib" 2>/dev/null || true
     fi
-    if [ -f "$TMPDIR/www.tar.gz" ]; then
+    if [ "$FB_HAS_WWW" = 1 ] || [ -f "$TMPDIR/www.tar.gz" ]; then
       mkdir -p /cache/www 2>/dev/null
       [ -d /data/harmony/www ] && [ ! -L /data/harmony/www ] && rm -rf /data/harmony/www 2>/dev/null || true
       ln -sfn /cache/www /data/harmony/www 2>/dev/null || true
-      # Unpacked in RAM, then file by file (install_file): a failed write leaves each installed file
-      # whole. The start pages go last, so they never name a script that is not there
-      mkdir -p "$FB_PKG/www" 2>/dev/null
+      # Already unpacked once above (www.tar.gz deleted to save tmpfs); install file by file
+      # (install_file): a failed write leaves each installed file whole. Start pages go last.
       FB_WWW_OK=0
-      if $TAR -xzf "$TMPDIR/www.tar.gz" -C "$FB_PKG/www" 2>/dev/null; then
+      if [ "$FB_HAS_WWW" = 1 ] || { mkdir -p "$FB_PKG/www" 2>/dev/null && $TAR -xzf "$TMPDIR/www.tar.gz" -C "$FB_PKG/www" 2>/dev/null; }; then
         rm -f "$TMPDIR/www.tar.gz" 2>/dev/null || true
         (cd "$FB_PKG/www" && find . -type f) | sed 's#^\./##' > "$TMPDIR/www.names"
         {

@@ -113,7 +113,7 @@ describe('DiagnoseScreen', () => {
     await install.retry();
     expect(backend.start).toHaveBeenLastCalledWith(
       '/bundle/tools/install_hub.py',
-      { device: 'remote', skipBackup: false },
+      { device: 'remote', skipBackup: false, ubootNg: true },
       expect.any(Function),
     );
   });

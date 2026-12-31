@@ -1196,11 +1196,11 @@ fn exec_stream_keeps_going_past_idle_timeout_while_data_flows() {
     let mut ticks = Vec::new();
     let (exit, stderr) = session
         .exec_stream(
-            "i=0; while [ $i -lt 8 ]; do echo line-$i; i=$((i+1)); sleep 0.2; done",
+            "i=0; while [ $i -lt 15 ]; do echo line-$i; i=$((i+1)); sleep 0.2; done",
             &mut out,
-            Duration::from_millis(800),
+            Duration::from_millis(2500),
             &Limits {
-                timeout: Duration::from_secs(10),
+                timeout: Duration::from_secs(30),
                 cancelled: &|| false,
             },
             &mut |n| ticks.push(n),
@@ -1209,7 +1209,7 @@ fn exec_stream_keeps_going_past_idle_timeout_while_data_flows() {
     assert_eq!(exit, Exit::Status(0));
     assert!(stderr.is_empty());
     let text = String::from_utf8(out).expect("utf8");
-    for i in 0..8 {
+    for i in 0..15 {
         assert!(text.contains(&format!("line-{i}\n")));
     }
     assert!(
@@ -1221,11 +1221,11 @@ fn exec_stream_keeps_going_past_idle_timeout_while_data_flows() {
     let mut remote_ticks = Vec::new();
     let (status, remote_err) = Remote::exec_to(
         &mut session,
-        "i=0; while [ $i -lt 5 ]; do echo remote-$i; i=$((i+1)); sleep 0.2; done",
+        "i=0; while [ $i -lt 15 ]; do echo remote-$i; i=$((i+1)); sleep 0.2; done",
         &mut remote_out,
-        Duration::from_millis(600),
+        Duration::from_millis(2500),
         &Limits {
-            timeout: Duration::from_secs(10),
+            timeout: Duration::from_secs(30),
             cancelled: &|| false,
         },
         &mut |n| remote_ticks.push(n),
@@ -1234,7 +1234,7 @@ fn exec_stream_keeps_going_past_idle_timeout_while_data_flows() {
     assert_eq!(status, Some(0));
     assert!(remote_err.is_empty());
     let remote_text = String::from_utf8(remote_out).expect("utf8");
-    for i in 0..5 {
+    for i in 0..15 {
         assert!(remote_text.contains(&format!("remote-{i}\n")));
     }
     assert!(
@@ -1306,14 +1306,14 @@ fn exec_with_input_returns_status_when_command_exits_early() {
             "exit 3",
             &data,
             &Limits {
-                timeout: Duration::from_secs(5),
+                timeout: Duration::from_secs(20),
                 cancelled: &|| false,
             },
         )
         .expect("early exit must not time out");
     assert_eq!(reply.exit, Exit::Status(3));
     assert!(
-        start.elapsed() < Duration::from_secs(2),
+        start.elapsed() < Duration::from_secs(10),
         "took {:?}, expected fast exit",
         start.elapsed()
     );

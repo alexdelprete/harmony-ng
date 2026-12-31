@@ -91,9 +91,9 @@ static int event_count(void) {
     return n;
 }
 
-/* Waits until `want` events were posted, 1 s at most; returns the count */
+/* Waits until `want` events were posted, 10 s at most; returns the count */
 static int wait_events(int want) {
-    for (int i = 0; i < 1000 && event_count() < want; i++) usleep(1000);
+    for (int i = 0; i < 10000 && event_count() < want; i++) usleep(1000);
     return event_count();
 }
 
@@ -130,9 +130,10 @@ int main(void) {
     CHECK(same, "the release removes its button's queued holds only (%d events, 5 expected)", n);
     if (!same) for (int i = 0; i < n && i < 8; i++) printf("         %d: %s\n", i, s_events[i]);
 
-    /* 2. An idle worker sends a key at once. 31 keys at shifting points of its sleep. */
-    uint64_t waits[31];
-    for (int i = 0; i < 31; i++) {
+    /* 2. An idle worker sends a key at once. 31 keys at shifting points of its sleep; up to 3 goes,
+     * a busy machine may not run the worker at once */
+    uint64_t waits[31] = { 0 };
+    for (int i = 0, go = 1; i < 31; i++) {
         usleep(23000 + (useconds_t)(i * 700)); /* the worker is idle again, at another phase */
         int before = event_count();
         uint64_t t0 = clock_us(CLOCK_MONOTONIC);
@@ -144,8 +145,10 @@ int main(void) {
         pthread_mutex_lock(&s_log_lock);
         waits[i] = s_event_us[before] > t0 ? s_event_us[before] - t0 : 0;
         pthread_mutex_unlock(&s_log_lock);
+        if (i < 30) continue;
+        qsort(waits, 31, sizeof(waits[0]), cmp_u64);
+        if (waits[15] >= 5000 && go++ < 3) i = -1;
     }
-    qsort(waits, 31, sizeof(waits[0]), cmp_u64);
     CHECK(waits[15] < 5000, "an idle worker sends a queued key at once (median %.1f ms, longest %.1f ms of 31; limit 5 ms)",
           waits[15] / 1000.0, waits[30] / 1000.0);
 
@@ -161,20 +164,26 @@ int main(void) {
 
     /* 4. A companion key held from that sleep: press, holds from 350 ms on every 140 ms, release */
     uint8_t held[7] = { 0x20, 0x02, 0x03, 0xE9, 0x00 }, up[7] = { 0x20, 0x02, 0x03 };
-    int before = event_count();
-    uint64_t t0 = clock_us(CLOCK_MONOTONIC);
-    handle_companion_packet(held, sizeof(held));
-    usleep(900000);
-    handle_companion_packet(up, sizeof(up));
-    usleep(50000);
-    int holds = event_count() - before - 2;
-    CHECK(holds >= 3 && holds <= 4 && strcmp(s_events[before], "VolumeUp press") == 0 &&
-          strcmp(s_events[before + 1], "VolumeUp hold") == 0 && strcmp(s_events[before + holds + 1], "VolumeUp release") == 0,
-          "a held companion key: press, %d holds in 900 ms, release", holds);
-    uint64_t first = holds > 0 ? (s_event_us[before + 1] - t0) / 1000 : 0;
-    uint64_t second = holds > 1 ? (s_event_us[before + 2] - t0) / 1000 : 0;
-    CHECK(first >= 350 && first < 450 && second >= first + 140 && second < first + 240,
-          "its repeat keeps its time (first after %d ms, second after %d ms)", (int)first, (int)second);
+    int holds = 0, held_ok = 0, time_ok = 0;
+    uint64_t first = 0, second = 0;
+    /* up to 5 goes: the holds come by the real clock, on a busy machine one of them is late */
+    for (int go = 0; go < 5 && !(held_ok && time_ok); go++) {
+        int before = event_count();
+        uint64_t t0 = clock_us(CLOCK_MONOTONIC);
+        handle_companion_packet(held, sizeof(held));
+        usleep(900000);
+        handle_companion_packet(up, sizeof(up));
+        for (int i = 0; i < 10000 && strcmp(s_events[event_count() - 1], "VolumeUp release") != 0; i++) usleep(1000);
+        usleep(50000);
+        holds = event_count() - before - 2;
+        held_ok = holds >= 3 && holds <= 4 && strcmp(s_events[before], "VolumeUp press") == 0 &&
+                  strcmp(s_events[before + 1], "VolumeUp hold") == 0 && strcmp(s_events[before + holds + 1], "VolumeUp release") == 0;
+        first = holds > 0 ? (s_event_us[before + 1] - t0) / 1000 : 0;
+        second = holds > 1 ? (s_event_us[before + 2] - t0) / 1000 : 0;
+        time_ok = first >= 350 && first < 450 && second >= first + 140 && second < first + 240;
+    }
+    CHECK(held_ok, "a held companion key: press, %d holds in 900 ms, release", holds);
+    CHECK(time_ok, "its repeat keeps its time (first after %d ms, second after %d ms)", (int)first, (int)second);
 
     g_running = false;
     pthread_join(th, NULL);

@@ -10,11 +10,12 @@
  * The daemon and the radio are stubs.
  *
  * Build: gcc -Wall -O2 -Ipayload/source tests/test_rf_sleep.c payload/source/rf_sleep.c \
- *            payload/source/cJSON.c -lpthread -lm
+ *            payload/source/cJSON.c -Wl,--wrap=pthread_create -lpthread -lm
  */
 #include "rf_sleep.h"
 #include "rf_spi.h"
 #include "sleep_timer.h"
+#include "workers.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -80,6 +81,19 @@ static void reset(int status, const char *resp) {
     pthread_mutex_unlock(&s_lock);
 }
 
+static int nsent(void) {
+    pthread_mutex_lock(&s_lock);
+    int n = s_nsent;
+    pthread_mutex_unlock(&s_lock);
+    return n;
+}
+
+/* The frames sent once the notifier and the worker are through */
+static int settle(void) {
+    CHECK(workers_done(10000), "the senders end");
+    return nsent();
+}
+
 /* The request a remote in slot 2 sends; waits for the status the worker thread sends back */
 static int request(uint16_t minutes) {
     rf_frame_t f;
@@ -90,14 +104,7 @@ static int request(uint16_t minutes) {
     f.payload[1] = (uint8_t)(minutes >> 8);
     memcpy(&f.payload[2], "1", 1);
     rf_sleep_request(&f);
-    for (int i = 0; i < 200; i++) {
-        pthread_mutex_lock(&s_lock);
-        int n = s_nsent;
-        pthread_mutex_unlock(&s_lock);
-        if (n) return n;
-        usleep(5000);
-    }
-    return 0;
+    return settle();
 }
 
 static int left(void) { return s_sent.payload[1] | (s_sent.payload[2] << 8); }
@@ -109,25 +116,6 @@ static long long mono_now(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (long long)ts.tv_sec;
-}
-
-static int nsent(void) {
-    pthread_mutex_lock(&s_lock);
-    int n = s_nsent;
-    pthread_mutex_unlock(&s_lock);
-    return n;
-}
-
-/* The frames the notifier sent: waits until their count stays the same for 100 ms */
-static int settle(void) {
-    int n = nsent();
-    for (int i = 0; i < 40; i++) {
-        usleep(25000);
-        int m = nsent();
-        if (m == n && i >= 3) break;
-        n = m;
-    }
-    return n;
 }
 
 static void write_state(const char *path, long long ends, const char *act) {

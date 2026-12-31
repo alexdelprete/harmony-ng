@@ -18,8 +18,14 @@
 #define s_lock hubside_fix_lock
 #define s_last hubside_fix_last
 #include "../payload/source/rf_fix.c"
-#undef s_lock
 #include "rf_hub_side.h"
+bool hubside_busy(void) {
+    pthread_mutex_lock(&s_lock);
+    bool busy = s_running;
+    pthread_mutex_unlock(&s_lock);
+    return busy;
+}
+#undef s_lock
 
 uint8_t g_tx_seq;
 int g_rf_fd = 1;

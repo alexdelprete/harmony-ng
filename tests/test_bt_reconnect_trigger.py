@@ -34,6 +34,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_harness import HubHarness, SAMPLE_CONFIG  # noqa: E402
+from wait_helpers import wait_stable  # noqa: E402
 
 PORT = 9266
 MEDIA_BOX = "00:11:22:33:44:88"
@@ -142,7 +143,7 @@ class Log:
         self.pos = 0
 
     def new_lines(self):
-        time.sleep(0.4)
+        wait_stable(lambda: os.path.getsize(self.path), quiet=0.4)
         with open(self.path, "rb") as f:
             f.seek(self.pos)
             data = f.read()
@@ -179,7 +180,7 @@ def switch(hub, activity, sending_ok=False):
 
 
 def wait_for(hub, activity, sending_ok=False):
-    for _ in range(60):
+    for _ in range(200):
         st, a = hub.http_get("/api/activity")
         if isinstance(a, dict) and str(a.get("activity")) == activity and not a.get("busy") and \
                 (sending_ok or not a.get("sending")):

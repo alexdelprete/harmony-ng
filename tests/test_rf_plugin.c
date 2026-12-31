@@ -16,6 +16,7 @@
 #include "rf_plugin.h"
 #include "rf_proto.h"
 #include "rf_state.h"
+#include "workers.h"
 
 static int failed;
 #define CHECK(c, what) do { if (c) printf("  PASS %s\n", what); else { printf("  FAIL %s (line %d)\n", what, __LINE__); failed++; } } while (0)
@@ -64,6 +65,7 @@ static rf_frame_t s_reply[16];
 static int s_nreply;
 static int s_lost_frame, s_lost_lists; /* this frame of the next so many lists does not arrive */
 static rf_frame_t s_last_req;
+static volatile bool s_hold, s_on_air; /* its answer waits until the test lets go */
 /* A remote whose app ends some launches after it was told to stop */
 static bool s_app_remote;
 static volatile bool s_app_runs, s_stop_asked;
@@ -79,6 +81,11 @@ int rf_send_frame_acked(rf_frame_t *frame, int timeout_ms) {
     (void)timeout_ms;
     s_last_req = *frame;
     if (s_hold_ms) usleep(s_hold_ms * 1000);
+    while (s_hold) {
+        s_on_air = true;
+        usleep(1000);
+    }
+    s_on_air = false;
     if (s_app_remote && frame->payload[0] == RF_PLUGIN_OP_LAUNCH) note_launch((const char *)&frame->payload[2]);
     if (s_app_remote && frame->payload[0] == RF_PLUGIN_OP_STOP) {
         s_stops++;
@@ -136,20 +143,14 @@ static void app_remote(bool other_runs, int ends_after) {
 static bool open_and_wait(const char *id, bool other_runs, int ends_after) {
     app_remote(other_runs, ends_after);
     if (!rf_plugin_open_app(1, id)) return false;
-    int launches, quiet = 0;
-    do {
-        launches = s_launches;
-        usleep(200 * 1000);
-        quiet = s_launches == launches ? quiet + 1 : 0;
-    } while (quiet < 2);
-    return true;
+    return workers_done(30000);
 }
 
 static int s_listed;
 static void *list_slot_1(void *arg) {
     rf_plugin_entry_t e[RF_PLUGIN_LIST_MAX];
     (void)arg;
-    s_listed = rf_plugin_list(1, e, RF_PLUGIN_LIST_MAX, 1000);
+    s_listed = rf_plugin_list(1, e, RF_PLUGIN_LIST_MAX, 10000);
     return NULL;
 }
 
@@ -303,13 +304,13 @@ int main(void) {
     s_lost_frame = 3; /* the end */
     s_lost_lists = 1;
     CHECK(rf_plugin_open_app(1, "weather"), "the end of the list is lost once");
-    usleep(3600 * 1000);
+    workers_done(30000);
     CHECK(s_stops == 1 && !s_app_runs, "it opens too");
     int listed = s_nreply;
     s_nreply = 0;
     app_remote(true, 0);
     CHECK(rf_plugin_open_app(1, "weather"), "a remote that does not say what it has");
-    usleep(6400 * 1000);
+    workers_done(30000);
     CHECK(s_launches == 1 && s_stops == 0 && s_app_runs, "keeps the app that runs");
     s_nreply = listed;
     s_lost_stops = 3; /* one request, on the air three times */
@@ -317,34 +318,36 @@ int main(void) {
 
     /* the last app asked for counts */
     app_remote(false, 0);
-    s_hold_ms = 300;
+    s_hold = true;
     CHECK(rf_plugin_open_app(1, "roon"), "a key");
-    usleep(100 * 1000);
+    CHECK(WAIT_UNTIL(s_on_air, 10000), "its first request goes out");
     CHECK(rf_plugin_open_app(1, "doom") && rf_plugin_open_app(1, "weather"), "and two more while its app opens");
-    usleep(900 * 1000);
+    s_hold = false;
+    workers_done(30000);
     CHECK(strcmp(s_asked, " roon weather") == 0 && s_launches == 2, "the first opens, then the last");
     app_remote(false, 0);
+    s_hold = true;
     CHECK(rf_plugin_open_app(1, "roon"), "a key");
-    usleep(100 * 1000);
+    CHECK(WAIT_UNTIL(s_on_air, 10000), "its first request goes out");
     CHECK(rf_plugin_open_app(1, "weather") && rf_plugin_open_app(1, "roon"), "another, and the first again");
-    usleep(900 * 1000);
+    s_hold = false;
+    workers_done(30000);
     CHECK(s_launches == 1 && strcmp(s_asked, " roon") == 0, "it opens, and nothing after it");
     app_remote(false, 0);
     CHECK(rf_plugin_open_app(1, "roon") && rf_plugin_open_app(1, "weather") && rf_plugin_open_app(1, "roon"), "the same without a pause");
-    usleep(900 * 1000);
+    workers_done(30000);
     CHECK(s_launches >= 1 && strcmp(&s_asked[strlen(s_asked) - 5], " roon") == 0, "ends in the last one too");
-    s_hold_ms = 0;
     app_remote(true, 1000);
     CHECK(rf_plugin_open_app(1, "roon"), "an app that waits for another one to end");
-    usleep(500 * 1000);
+    (void)WAIT_UNTIL(strstr(s_asked, " roon"), 10000);
     CHECK(rf_plugin_open_app(1, "weather"), "and a key for a third");
-    usleep(400 * 1000);
+    (void)WAIT_UNTIL(strstr(s_asked, " weather"), 10000);
     CHECK(s_app_runs && strcmp(s_asked, " roon weather") == 0, "waits in its place");
     CHECK(rf_plugin_open_app(1, "doom"), "a key for an app the remote does not have");
     usleep(400 * 1000);
     CHECK(s_app_runs && strcmp(s_asked, " roon weather") == 0, "does not take that place");
     s_ends_after = 0;
-    usleep(400 * 1000);
+    workers_done(30000);
     CHECK(!s_app_runs && strcmp(s_asked, " roon weather") == 0, "and opens once the other one has ended");
     CHECK(open_and_wait("roon", false, 0) && s_launches == 1, "and once it is done, a press opens an app again");
 
@@ -353,7 +356,7 @@ int main(void) {
     s_hold_ms = 200;
     pthread_create(&th, NULL, list_slot_1, NULL);
     usleep(50 * 1000);
-    n = rf_plugin_list(2, e, RF_PLUGIN_LIST_MAX, 1000);
+    n = rf_plugin_list(2, e, RF_PLUGIN_LIST_MAX, 10000);
     pthread_join(th, NULL);
     s_hold_ms = 0;
     CHECK(n == 2 && s_listed == 3, "a key and the web app ask for the lists of two remotes at once");

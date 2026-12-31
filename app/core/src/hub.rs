@@ -13,6 +13,7 @@ pub mod root;
 pub mod ssh_key;
 pub mod status;
 pub mod stock_export;
+pub mod system;
 pub mod unit_id;
 pub mod wifi;
 

@@ -303,12 +303,12 @@ static inline void ota_no_way_back_message(const char *installed, int kind, char
     ota_version_base(installed, base, sizeof(base));
     if (kind == OTA_CH_BETA)
         snprintf(out, sz, "v%s is a development build, and the Beta channel has no release of v%s or newer yet: "
-                 "nothing is offered. Install a release with the release bundle (deploy_hub.py), or wait for v%s.",
-                 installed, base, base);
+                 "nothing is offered. Install v%s or newer with the release bundle (deploy_hub.py), or wait for v%s.",
+                 installed, base, base, base);
     else
         snprintf(out, sz, "v%s is a development build, and the Stable channel has no release of v%s or newer yet: "
-                 "nothing is offered. While v%s is a pre-release, choose the Beta channel; otherwise install a release "
-                 "with the release bundle (deploy_hub.py).", installed, base, base);
+                 "nothing is offered. While v%s is a pre-release, choose the Beta channel; otherwise install v%s "
+                 "or newer with the release bundle (deploy_hub.py).", installed, base, base, base);
 }
 
 #endif /* OTA_CHANNEL_H */

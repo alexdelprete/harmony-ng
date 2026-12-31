@@ -24,6 +24,11 @@ on:
         required: false
         default: false
         type: boolean
+      testers_only:
+        description: 'Test build for people on nightly builds: a GitHub pre-release with a warning, on no update channel (not beta either), and never moved to the stable channel by release-promote.yml'
+        required: false
+        default: false
+        type: boolean
       draft:
         description: 'Draft release (also beta channel only). Publishing it later as a full release offers it to every Hub (release-promote.yml)'
         required: false
@@ -317,8 +322,8 @@ jobs:
           ./build/build_minimal_dropbear.sh arm
           WORK="$RUNNER_TEMP/kwork" ./build/build_kernel6_remote.sh
           STAGE="$RUNNER_TEMP/rootfs" ./build/build_rootfs6_remote.sh
-          # U-Boot-NG, the USB recovery bootloader of the remotes: installed only on request
-          # (install_remote_kernel6.py --uboot-ng), and written by the installer app's remote repair
+          # U-Boot-NG, the USB recovery bootloader of the remotes: tools/install_remote.py installs it
+          # by default, and the installer app's remote repair writes it. No image: the cp below fails
           BOARDS=remote WORK="$RUNNER_TEMP/uboot-ng" ./build/build_uboot_ng.sh
           # the bundle's kernel6/: what tools/install_remote_kernel6.py takes from it
           mkdir -p build/output/kernel6_remote_asset
@@ -693,10 +698,13 @@ jobs:
           cat sha256sums.txt
           ls -lh
       - name: Generate Release Notes
+        env:
+          GH_TOKEN: ${{ github.token }}   # the notes skip the tags of test builds
         run: |
           VERSION="${{ needs.prepare-version.outputs.version }}"
           # the Install block lists the installer archives that are there
-          python scripts/generate_release_notes.py --version "$VERSION" --assets release_assets --output release_notes.md
+          python scripts/generate_release_notes.py --version "$VERSION" --assets release_assets --output release_notes.md \
+            ${{ inputs.testers_only && '--testers-only' || '' }}
           cat release_notes.md
 
       # The release first: Hubs are never offered a release that has no page (a draft has none
@@ -707,7 +715,13 @@ jobs:
         run: |
           VERSION="${{ needs.prepare-version.outputs.version }}"
           FLAGS=""
-          [ "${{ github.event.inputs.prerelease }}" = "true" ] && FLAGS="$FLAGS --prerelease"
+          TITLE="Harmony-NG v${VERSION}"
+          if [ "${{ github.event.inputs.testers_only }}" = "true" ]; then
+            FLAGS="$FLAGS --prerelease"
+            TITLE="$TITLE TEST BUILD (not a release, not a beta)"
+          elif [ "${{ github.event.inputs.prerelease }}" = "true" ]; then
+            FLAGS="$FLAGS --prerelease"
+          fi
           [ "${{ github.event.inputs.draft }}" = "true" ] && FLAGS="$FLAGS --draft"
           # a re-run after a failed OTA push finds the release there already: its assets are
           # replaced, so the archives and sha256sums.txt come from the same run
@@ -716,14 +730,16 @@ jobs:
             gh release upload "v${VERSION}" release_assets/* --clobber
           else
             gh release create "v${VERSION}" release_assets/* $FLAGS \
-              --title "Harmony-NG v${VERSION}" \
+              --title "$TITLE" \
               --notes-file release_notes.md
           fi
 
       # A pre-release or a draft goes to the beta channel (branch ota-beta) only. Its signed OTA
       # staging is a release asset: publishing it later as a full release puts that same staging
-      # on the stable channel (release-promote.yml), without a new build.
+      # on the stable channel (release-promote.yml), without a new build. A testers-only build goes to
+      # no channel and gets no staging, so that release-promote.yml has nothing to publish either.
       - name: Publish to OTA Branch
+        if: ${{ !inputs.testers_only }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Ed25519 release key (64 hex characters): signs manifest.json, Hubs refuse unsigned updates

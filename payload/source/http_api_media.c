@@ -10,17 +10,20 @@
 #include "ha_command.h"
 #include "http_util.h"
 #include "hw_action.h"
+#include "media_cover.h"
 #include "media_now_playing.h"
 #include "orchestrator.h"
 #include "plugin_mgr.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -791,6 +794,64 @@ int http_api_media_handle(int client_fd, const char *method, const char *clean_p
         return 1;
     }
 
+    if (strncmp(clean_path, "/api/media/cover/", 17) == 0 && strcmp(method, "GET") == 0) {
+        const char *hash = clean_path + 17;
+        char path[320];
+        if (media_cover_open_path(hash, path, sizeof(path)) != 0) {
+            send_json_error(client_fd, 404, "cover not found");
+            close(client_fd);
+            return 1;
+        }
+        int fd = open(path, O_RDONLY);
+        struct stat st;
+        if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+            st.st_size > 16384) {
+            if (fd >= 0) close(fd);
+            send_json_error(client_fd, 404, "cover not found");
+            close(client_fd);
+            return 1;
+        }
+        unsigned char *buf = (unsigned char *)malloc((size_t)st.st_size);
+        if (!buf) {
+            close(fd);
+            send_json_error(client_fd, 500, "out of memory");
+            close(client_fd);
+            return 1;
+        }
+        size_t sz = (size_t)st.st_size, off = 0;
+        int ok = 1;
+        while (off < sz) {
+            ssize_t r = read(fd, buf + off, sz - off);
+            if (r <= 0) {
+                if (r < 0 && errno == EINTR) continue;
+                ok = 0;
+                break;
+            }
+            off += (size_t)r;
+        }
+        close(fd);
+        if (!ok) {
+            free(buf);
+            send_json_error(client_fd, 404, "cover not found");
+            close(client_fd);
+            return 1;
+        }
+        char hdr[256];
+        int hlen = snprintf(hdr, sizeof(hdr),
+                            "HTTP/1.1 200 OK\r\n"
+                            "Content-Type: image/png\r\n"
+                            "Content-Length: %zu\r\n"
+                            "Cache-Control: private, max-age=86400\r\n"
+                            "Connection: close\r\n\r\n",
+                            sz);
+        if (hlen > 0 && http_send_all(client_fd, hdr, (size_t)hlen) == 0) {
+            (void)http_send_all(client_fd, buf, sz);
+        }
+        free(buf);
+        close(client_fd);
+        return 1;
+    }
+
     if (strcmp(clean_path, "/api/media/control") == 0 && strcmp(method, "POST") == 0) {
         cJSON *params = (body && body[0]) ? cJSON_Parse(body) : NULL;
         media_control_ctx_t mctx;
@@ -1458,11 +1519,15 @@ void http_api_media_tick(void) {
 
     char ws_devs[NP_MAX_WS_WATCHERS][64];
     int nws = 0;
+    char hold_hash[MEDIA_COVER_HASH_LEN + 1] = {0};
     pthread_mutex_lock(&g_media_lock);
     for (int i = 0; i < NP_MAX_WS_WATCHERS && nws < NP_MAX_WS_WATCHERS; i++) {
         if (g_watch.ws[i].fd >= 0 && g_watch.ws[i].device[0]) {
             snprintf(ws_devs[nws++], 64, "%s", g_watch.ws[i].device);
         }
+    }
+    if (g_hold.active && g_hold.cover_hash[0]) {
+        snprintf(hold_hash, sizeof(hold_hash), "%s", g_hold.cover_hash);
     }
     pthread_mutex_unlock(&g_media_lock);
 
@@ -1496,6 +1561,7 @@ void http_api_media_tick(void) {
     if (send_watch) {
         send_watch_datagrams(watch_active, watch_devs, nw);
     }
+    media_cover_tick(watch_active, watch_devs, nw, hold_hash);
 
     if (async_done) {
         if (fire_ctl >= 0 && fire_dev[0]) {

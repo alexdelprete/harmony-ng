@@ -8,10 +8,13 @@ import {
   cataloguePlugin,
 } from '../../test/fixtures/plugins';
 import { HubError } from './http';
+import { sha256Hex } from '../util/sha256';
 import {
   bytesToBase64,
+  callPluginSetup,
   changeRepository,
   compareVersions,
+  fetchPluginSetupSchema,
   getMarketplace,
   installArchive,
   installDevUrl,
@@ -95,6 +98,46 @@ describe('plugin requests', () => {
     );
     expect(await pairPlugin(http, 'demo-tv', { action: 'pin', pin: '1234' })).toEqual(status);
     expect(http.post.mock.calls[0]?.[1]).toEqual({ id: 'demo-tv', action: 'pin', pin: '1234' });
+  });
+});
+
+describe('plugin setup', () => {
+  it('gives the reason of a refusal, from the plugin or from the Hub', async () => {
+    const refused = (data: Record<string, unknown>) =>
+      mockHubHttp<Get, Post>(
+        async () => ({}),
+        async () => {
+          throw new HubError('http', 'refused', { status: 400, data });
+        },
+      );
+    const plugin = refused({ ok: false, reason: 'wrong_pin' });
+    expect(await callPluginSetup(plugin, 'demo-tv', 'login')).toMatchObject({
+      ok: false,
+      reason: 'wrong_pin',
+    });
+    const hub = refused({ ok: false, error: 'Plugin is not running' });
+    expect(await callPluginSetup(hub, 'demo-tv', 'login')).toMatchObject({
+      ok: false,
+      reason: 'Plugin is not running',
+    });
+  });
+
+  it('checks the checksum of a schema from the web, also without Web Crypto', async () => {
+    const text = '{"sections":[]}';
+    const download = async () => new Response(text);
+    const url = 'https://example.com/setup.json';
+    const sum = sha256Hex(new TextEncoder().encode(text));
+    vi.stubGlobal('crypto', {});
+    try {
+      expect(await fetchPluginSetupSchema(url, sum.toUpperCase(), download)).toEqual({
+        sections: [],
+      });
+      await expect(fetchPluginSetupSchema(url, '0'.repeat(64), download)).rejects.toThrow(
+        'checksum mismatch',
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

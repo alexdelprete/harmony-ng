@@ -39,9 +39,14 @@ export type ActionKind =
   | 'help'
   | 'sleep_timer'
   | 'open_app'
+  | 'open_page'
   | 'layer_toggle'
   | 'sequence'
   | 'script';
+
+/** The remote's own pages that `open_page` can open (rf_proto.h RF_PAGE_*). */
+export const REMOTE_PAGES = ['activities', 'devices', 'favorites', 'numpad', 'menu'] as const;
+export type RemotePage = (typeof REMOTE_PAGES)[number];
 
 /** The activity, device or layer whose bindings the page shows. */
 export interface MapContext {
@@ -209,6 +214,10 @@ function describeAction(a: RemoteBindingAction | undefined, names: Names): strin
     const name = names.apps?.find(({ id }) => id === a.app)?.name ?? a.app ?? '';
     return `${t('remote_map.action_open_app')}: ${name}`;
   }
+  if (is(a, 'open_page')) {
+    const page = a.page ?? '';
+    return `${t('remote_map.action_open_page')}: ${page ? t(`remote_map.page_${page}` as never) : ''}`;
+  }
   if (is(a, 'event_only')) return t('remotes.action_event_only');
   if (is(a, 'help')) return t('remotes.action_help');
   if (a.command) {
@@ -268,6 +277,7 @@ const NAMED_KINDS: ActionKind[] = [
   'activity_stop',
   'help',
   'open_app',
+  'open_page',
   'layer_toggle',
   'sequence',
   'script',
@@ -309,6 +319,8 @@ export interface ActionForm {
   sleepMinutes: string | number;
   /** The id of the app the key opens, empty for none. */
   app: string;
+  /** The remote page the key opens, empty for none. */
+  page: string;
   layer: string;
   layerOnDevice: string;
   layerOnCommand: string;
@@ -349,6 +361,7 @@ export function formFor(
       String(startableActivities(activities)[0]?.id ?? ''),
     sleepMinutes: target?.minutes !== undefined ? String(target.minutes) : '',
     app: target?.app ?? '',
+    page: target?.page ?? '',
     layer: target?.layer ?? '',
     layerOnDevice: target?.on?.deviceId ?? '',
     layerOnCommand: target?.on?.command ?? '',
@@ -485,6 +498,8 @@ export function buildAction(
       };
     case 'open_app':
       return form.app ? { type: 'open_app', action: 'open_app', app: form.app } : null;
+    case 'open_page':
+      return form.page ? { type: 'open_page', action: 'open_page', page: form.page } : null;
     case 'layer_toggle':
       return {
         type: 'layer_toggle',

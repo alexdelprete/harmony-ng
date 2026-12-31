@@ -55,6 +55,11 @@
 /* Bidirectional */
 #define RF_MSG_ACK                 0x1E  /* Acknowledge by SEQ */
 #define RF_MSG_PING                0x1F  /* Keepalive */
+/* Remote -> Hub: empty, and never answered. In RF_PM_ACTIVE the remote's radio gets a Hub frame only
+ * in the acknowledgement of one it sends, so a remote that waits for an answer sends this to fetch
+ * it. The Hub drops it as an unknown type, on purpose (it is not in rf_is_valid_frame()): an answer,
+ * as to a ping or a sync query, would queue up before the next one waited for. */
+#define RF_MSG_FETCH               0x51
 
 /* OTA Binary Update */
 #define RF_MSG_OTA_START           0x22  /* Hub -> Remote: start binary OTA */
@@ -183,8 +188,9 @@
 #define RF_MSG_DEVICE_CMD_ICONS    0x46
 #define RF_DEVICE_CMD_ICONS_MAX    7
 
-/* Hub -> Remote: what the device on the remote's volume keys reports (ACK'd, rf_receiver.c); only to
- * remotes that report RF_CAP9_RECEIVER in VERSION_REPORT payload[9].
+/* Hub -> Remote: what the device on the remote's volume keys reports, or a device linked to it
+ * (ACK'd; rf_receiver.c picks it); only to remotes that report RF_CAP9_RECEIVER in VERSION_REPORT
+ * payload[9].
  *   payload[0] = part (RF_RCV_PART_*), payload[1] = seq (groups the parts of one update)
  *   LEVEL:  payload[2] = flags (RF_RCV_*), payload[3] = volume 0..100 or RF_RCV_NO_VOLUME,
  *           payload[4..7] = device id as in RF_MSG_DEVICE_LIST_CHUNK (first 4 bytes, NUL-padded),
@@ -473,6 +479,7 @@ static inline int rf_plugin_id_valid(const char *id) {
 #define RF_BLOB_HAVE               0x08  /* START: the receiver holds this blob (size and CRC32) already: nothing follows */
 #define RF_BLOB_NO_POWER           0x09  /* RF_BLOB_KIND_SYSTEM: only on the cradle or a charger */
 #define RF_BLOB_CLOSED             0x0A  /* RF_BLOB_KIND_PICTURE: the user closed the picture, send no more of them */
+#define RF_BLOB_NO_UBOOTNG         0x0B  /* RF_BLOB_KIND_SYSTEM: only on a remote with U-Boot-NG (USB recovery) */
 /* RF_BLOB_KIND_SYSTEM, payload[2] of RF_BLOB_INSTALL_FAILED: the exit status of the bundle's
  * install.sh (build/kernel6_remote/system_install.sh) */
 #define RF_SYS_ERR_BUNDLE          0x01  /* a file is missing or damaged */
@@ -481,6 +488,7 @@ static inline int rf_plugin_id_valid(const char *id) {
 #define RF_SYS_ERR_UNCONFIRMED     0x04  /* the last update is not confirmed yet */
 #define RF_SYS_ERR_VOLUME          0x05  /* the kernel does not fit its volume */
 #define RF_SYS_ERR_SPACE           0x06
+#define RF_SYS_ERR_NO_UBOOTNG      0x07  /* the remote has no U-Boot-NG: a system update over RF needs it */
 /* Hub -> Remote: send a code of the IR config from the remote's own emitter (ACK'd).
  *   [0] the IR config's version, [1..2] the code's index (little endian), [3] RF_IR_ACT_*,
  *   [4] the toggle bit to send (0/1, 0xFF: the remote's own)
@@ -557,6 +565,69 @@ static inline int rf_plugin_id_valid(const char *id) {
  * (ACK'd, counted as a config chunk). payload[0] = the activity, n of RF_MSG_ACTIVITY_LIST_CHUNK,
  * payload[1..16] = the app's id, NUL-padded. */
 #define RF_MSG_ACT_APP                 0x4E
+
+/* Hub -> Remote: open a page of the remote's own UI for a key bound to {"action": "open_page", "page": name}.
+ * Sent only to a remote that reports RF_CAP13_OPEN_PAGE in VERSION_REPORT payload[13]; no ACK.
+ * payload[0] = RF_PAGE_* (an unknown page falls back to Activities, or Devices without activities). */
+#define RF_MSG_OPEN_PAGE               0x4F
+
+/* Hub -> Remote: push Star (364) and Home (102) touch-key bindings (ACK'd, counted as a config chunk).
+ * Sent only to a remote that reports RF_CAP13_TOUCH_KEYS in VERSION_REPORT payload[13].
+ * Control frames: payload[0] = RF_TOUCH_CTX_CTRL (0xFF), payload[2] = 0 begin staging / 1 commit.
+ * Entry frames: payload[0] = activity index (0..MAX_RF_ACTIVITIES-1) or RF_TOUCH_CTX_OFF (0xFE);
+ * payload[1] = (key & 1) | ((stage & 3) << 1) | (hub_handled ? RF_TOUCH_FLAG_HUB : 0);
+ * payload[2] = RF_TK_*; payload[3] = RF_PAGE_*; payload[4..5] = double_ms LE; payload[6..21] = app id. */
+#define RF_MSG_TOUCH_KEY_BIND          0x50
+
+#define RF_TOUCH_KEY_STAR              0  /* 364 / RF_KEY_STAR (0x0FFB) */
+#define RF_TOUCH_KEY_HOME              1  /* 102 / RF_KEY_HOME (0x0FFC) */
+#define RF_TOUCH_KEY_COUNT             2
+
+#define RF_TOUCH_STAGE_SHORT           0
+#define RF_TOUCH_STAGE_LONG            1  /* Home only; Star hold always opens menu (Guard 2) */
+#define RF_TOUCH_STAGE_DOUBLE          2
+#define RF_TOUCH_STAGE_COUNT           3
+
+#define RF_TK_NONE                     0
+#define RF_TK_PAGE                     1
+#define RF_TK_APP                      2
+#define RF_TK_HUB                      3
+
+#define RF_TOUCH_CTX_OFF               0xFE
+#define RF_TOUCH_CTX_CTRL              0xFF
+#define RF_TOUCH_FLAG_HUB              0x08
+
+#define RF_PAGE_ACTIVITIES             0
+#define RF_PAGE_DEVICES                1
+#define RF_PAGE_FAVORITES              2
+#define RF_PAGE_NUMPAD                 3
+#define RF_PAGE_MENU                   4
+#define RF_PAGE_COUNT                  5
+/* No page names of a map: the Hub's answer to a touch key that has nothing bound right now (a key
+ * bound only in a layer that is off), so the remote does what the key does without a binding */
+#define RF_PAGE_STAR_DEFAULT           0x80
+#define RF_PAGE_HOME_DEFAULT           0x81
+
+static inline int rf_page_from_name(const char *name) {
+    if (!name || !name[0]) return -1;
+    if (strcmp(name, "activities") == 0) return RF_PAGE_ACTIVITIES;
+    if (strcmp(name, "devices") == 0) return RF_PAGE_DEVICES;
+    if (strcmp(name, "favorites") == 0) return RF_PAGE_FAVORITES;
+    if (strcmp(name, "numpad") == 0) return RF_PAGE_NUMPAD;
+    if (strcmp(name, "menu") == 0) return RF_PAGE_MENU;
+    return -1;
+}
+
+static inline const char *rf_page_name(uint8_t page) {
+    switch (page) {
+        case RF_PAGE_ACTIVITIES: return "activities";
+        case RF_PAGE_DEVICES:    return "devices";
+        case RF_PAGE_FAVORITES:  return "favorites";
+        case RF_PAGE_NUMPAD:     return "numpad";
+        case RF_PAGE_MENU:       return "menu";
+        default:                 return NULL;
+    }
+}
 
 /* The screen actions a physical key can do (navKeys in the remote map, RF_ACT_FLAG_NAV_KEYS) */
 #define RF_NAV_ROLE_UP                 0
@@ -707,6 +778,10 @@ static inline const char *rf_nav_legacy_key_name(int role) {
 #define RF_CAP9_ACT_PAGES          0x40  /* takes RF_MSG_ACT_PAGE; an update to it brings a push */
 #define RF_CAP9_ACT_APPS           0x80  /* takes RF_MSG_ACT_APP; an update to it brings a push */
 
+/* VERSION_REPORT payload[13]: a third capability byte. 0 from older remotes. */
+#define RF_CAP13_OPEN_PAGE         0x01  /* takes RF_MSG_OPEN_PAGE (0x4F) */
+#define RF_CAP13_TOUCH_KEYS        0x02  /* takes RF_MSG_TOUCH_KEY_BIND (0x50), sends RF_KEY_STAR / RF_KEY_HOME */
+
 /* The keys of the touch remotes' gesture screen (RF_MSG_BUTTON_PRESS), named by the Hub as the stock
  * remote named them (rf_keymap.c map_button_code()): a key map binds them like any other key */
 #define RF_KEY_SWIPE_UP            0x0FF6
@@ -714,6 +789,9 @@ static inline const char *rf_nav_legacy_key_name(int role) {
 #define RF_KEY_SWIPE_LEFT          0x0FF8
 #define RF_KEY_SWIPE_RIGHT         0x0FF9
 #define RF_KEY_TAP                 0x0FFA
+/* The capacitive touch keys below the screen when bound to a Hub action */
+#define RF_KEY_STAR                0x0FFB
+#define RF_KEY_HOME                0x0FFC
 
 /* Screen timeout of the remote settings, in seconds: 0 kept the screen on (and the remote awake)
  * until the battery was empty. The remote's own Settings screen offers 10 to 120 s. (RF_SCREEN_TIMEOUT_MIN, RF_SCREEN_TIMEOUT_MAX, harmony_limits.h) */
@@ -770,7 +848,8 @@ static inline uint8_t rf_key_counter_next(uint8_t c) {
 #define RF_IS_HUB_SUBID(b) ((b) == RF_SUBID_HUB || (b) == RF_SUBID_HUB_ALT)
 
 /* Helper: validate received frame. A new message type must be added here (the last ones are
-   RF_MSG_STEP_STATE, RF_MSG_FIX_REQUEST, RF_MSG_FIX_STATUS, RF_MSG_ACT_PAGE and RF_MSG_ACT_APP), or the remote drops it before any handler sees it. */
+   RF_MSG_STEP_STATE, RF_MSG_FIX_REQUEST, RF_MSG_FIX_STATUS, RF_MSG_ACT_PAGE, RF_MSG_ACT_APP,
+   RF_MSG_OPEN_PAGE and RF_MSG_TOUCH_KEY_BIND), or the remote drops it before any handler sees it. */
 static inline int rf_is_valid_frame(const uint8_t *raw, size_t len) {
     if (len >= 32 && raw[0] == RF_REPORT_ID && RF_IS_HUB_SUBID(raw[2])) {
         if ((raw[4] & 0xE0) == 0x40 || (raw[4] & 0xE0) == 0x60) {
@@ -780,7 +859,7 @@ static inline int rf_is_valid_frame(const uint8_t *raw, size_t len) {
                    (t >= RF_MSG_OTA_START && t <= RF_MSG_UI_STATE) ||
                    (t >= RF_MSG_BLOB_START && t <= RF_MSG_PLUGIN_DATA) || /* blobs, IR_PLAY (0x43), plugins */
                    (t == RF_MSG_DEVICE_CMD_ICONS) || (t == RF_MSG_KEY_FEEDBACK) || (t == RF_MSG_RECEIVER_INFO) ||
-                   (t >= RF_MSG_STEP_STATE && t <= RF_MSG_ACT_APP) ||
+                   (t >= RF_MSG_STEP_STATE && t <= RF_MSG_TOUCH_KEY_BIND) ||
                    (t >= RF_MSG_HA_DEVICE && t <= RF_MSG_HA_STATE) ||
                    (t == RF_MSG_ACK || t == RF_MSG_PING);
         }
@@ -794,7 +873,7 @@ static inline int rf_is_valid_frame(const uint8_t *raw, size_t len) {
                    (t >= RF_MSG_OTA_START && t <= RF_MSG_UI_STATE) ||
                    (t >= RF_MSG_BLOB_START && t <= RF_MSG_PLUGIN_DATA) || /* blobs, IR_PLAY (0x43), plugins */
                    (t == RF_MSG_DEVICE_CMD_ICONS) || (t == RF_MSG_KEY_FEEDBACK) || (t == RF_MSG_RECEIVER_INFO) ||
-                   (t >= RF_MSG_STEP_STATE && t <= RF_MSG_ACT_APP) ||
+                   (t >= RF_MSG_STEP_STATE && t <= RF_MSG_TOUCH_KEY_BIND) ||
                    (t >= RF_MSG_HA_DEVICE && t <= RF_MSG_HA_STATE) ||
                    (t == RF_MSG_ACK || t == RF_MSG_PING);
         }
@@ -1128,6 +1207,8 @@ static inline const char *rf_short_button_name(uint16_t key_code) {
         case RF_KEY_SWIPE_LEFT:  return "SwipeLeft";
         case RF_KEY_SWIPE_RIGHT: return "SwipeRight";
         case RF_KEY_TAP:         return "Tap";
+        case RF_KEY_STAR:        return "Star";
+        case RF_KEY_HOME:        return "Home";
         default:     return "Unknown";
     }
 }
@@ -1169,6 +1250,8 @@ static inline uint16_t rf_button_name_to_code(const char *name) {
         { "SwipeUp",          RF_KEY_SWIPE_UP }, { "SwipeDown", RF_KEY_SWIPE_DOWN },
         { "SwipeLeft",        RF_KEY_SWIPE_LEFT }, { "SwipeRight", RF_KEY_SWIPE_RIGHT },
         { "Tap",              RF_KEY_TAP },
+        { "Star",             RF_KEY_STAR },
+        { "Home",             RF_KEY_HOME },
     };
     for (size_t i = 0; i < sizeof(tbl) / sizeof(tbl[0]); i++) {
         if (strcasecmp(name, tbl[i].name) == 0) return tbl[i].code;

@@ -14,6 +14,7 @@ on:
       - 'tests/run_mock_suite.sh'
       - 'tests/run_cppcheck.sh'
       - 'tests/sanitize.sh'
+      - 'tests/suite_parallel.sh'
       - 'tests/suite.d/**'
       - '!tests/suite.d/*host-tools*'
       - '!tests/suite.d/README.md'
@@ -42,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Run the C tests under the sanitizers
-        run: SUITE_SANITIZE=1 bash tests/run_mock_suite.sh
+        run: SUITE_JOBS=4 SUITE_SANITIZE=1 bash tests/run_mock_suite.sh
 
   cppcheck:
     name: Static Analysis (cppcheck)

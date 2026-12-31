@@ -674,11 +674,22 @@ class Resume(Base):
         self.assertEqual(len(deploy_calls), 1)
         self.assertIn(moved_ip, deploy_calls[0][1])
 
-    def test_uboot_ng_only_when_asked(self):
+    def test_uboot_ng_by_default(self):
+        """Not with --no-uboot-ng, nor with a warning in a checkout without its build"""
         self.hub.rooted = True
         self.hub.write_backup()
-        self.run_json("--hub-ip", IP, answers=[{"id": "battery", "value": True}])
-        self.assertNotIn("--uboot-ng", self.inst.calls[0][1])
+        image_name = ih.install_kernel6.UBOOTNG_IMAGE
+        for args, image, want in (((), image_name, True), (("--no-uboot-ng",), image_name, False), ((), None, False)):
+            with mock.patch.object(ih.install_kernel6, "find_uboot_ng", return_value=image):
+                self.run_json("--hub-ip", IP, *args, answers=[{"id": "battery", "value": True}])
+            self.assertEqual(self.result["status"], "ok")
+            self.assertEqual("--uboot-ng" in self.inst.calls[0][1], want, (args, image))
+            self.assertEqual(any(e["type"] == "log" and "image is not here" in e["message"] for e in self.events),
+                             image is None)
+
+    def test_uboot_ng_written_or_not(self):
+        self.hub.rooted = True
+        self.hub.write_backup()
         self.hub.kernel6_nothing = True
         self.run_json("--hub-ip", IP, "--uboot-ng", answers=[{"id": "battery", "value": True}])
         self.assertEqual(self.result["status"], "ok")
@@ -705,6 +716,7 @@ class Resume(Base):
     def test_uboot_ng_needs_the_kernel6_step(self):
         with self.assertRaises(SystemExit), mock.patch("sys.stderr", io.StringIO()):
             ih.parse_args(["--uboot-ng", "--no-kernel6"])
+        self.assertIsNone(ih.parse_args(["--no-kernel6"]).uboot_ng, "the default does not stand in its way")
 
     def test_harmony_ng_3_on_the_stock_kernel_upgrades(self):
         self.hub.rooted, self.hub.ng_data = True, True
@@ -1245,7 +1257,8 @@ class Prompts(Base):
         self.assertNotIn("install_kernel6.py", self.tools())
 
     def test_wrong_answers_are_ignored(self):
-        self.run_json(answers=[{"id": "other", "value": "lan"}, {"id": "method", "value": "bluetooth"},
+        self.run_json("--no-uboot-ng",   # no warning of its own about a missing image
+                      answers=[{"id": "other", "value": "lan"}, {"id": "method", "value": "bluetooth"},
                                {"id": "method", "value": "usb"}, {"id": "wifi_setup", "value": "yes"},
                                {"id": "wifi_setup", "value": False}, {"id": "battery", "value": True}])
         self.assertEqual(self.result["status"], "ok")

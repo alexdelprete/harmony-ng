@@ -144,8 +144,8 @@ export class Install {
   stopReason = $state<ResultError | null>(null);
   /** A second-hand Hub: the first deploy leaves the previous owner's setup out (--start-fresh). */
   startFresh = $state(false);
-  /** Opt-in: the Linux 6.18 step also installs U-Boot-NG, USB recovery (--uboot-ng). */
-  ubootNg = $state(false);
+  /** The Linux 6.18 step also installs U-Boot-NG, USB recovery; off: --no-uboot-ng. */
+  ubootNg = $state(true);
   /** The address of the Hub to repair, as typed; empty: the repair looks on USB and the network. */
   recoveryAddress = $state('');
   /** The next run takes no backup (--no-backup): chosen for one device, never kept for another. */
@@ -292,7 +292,8 @@ export class Install {
 
   /** Starts a remote's run: install_remote.py finds the remote on USB and skips what is done. */
   async startRemote(): Promise<void> {
-    await this.#run({ device: 'remote', skipBackup: this.skipBackup });
+    const { skipBackup, ubootNg } = this;
+    await this.#run({ device: 'remote', skipBackup, ubootNg });
   }
 
   /** Repairs the Hub in USB recovery with the Linux 6.18 system of this release. */

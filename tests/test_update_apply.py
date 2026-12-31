@@ -153,7 +153,8 @@ def md5(path: pathlib.Path) -> str:
 
 class UpdateApply(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        # a finished update starts init.sh or safe_reboot.sh in the background: it may still write here
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.root = pathlib.Path(self.tmp.name)
         self.df_dev = ""  # FAKE_DF: the device name it prints ("" = /dev/mtdblock4, 5)
         for d in ("tmp", "data/harmony/bin", "cache/bin", "cache/www/assets", "etc/init.d", "serve/bin/mips", "fakebin", "usr/sbin"):
@@ -228,9 +229,9 @@ class UpdateApply(unittest.TestCase):
         done = f"{self.root}/tmp/restarted"
         return f"#!/bin/sh\n{{ {command}; }} > {done}.part\nmv {done}.part {done}\n"
 
-    def restarted(self) -> str:
-        """What ended the update (it runs in the background), or '' when nothing did"""
-        for _ in range(50):
+    def restarted(self, secs: int = 30) -> str:
+        """What ended the update (it runs in the background), or '' when nothing did within secs"""
+        for _ in range(secs * 10):
             if (self.root / "tmp" / "restarted").exists():
                 return (self.root / "tmp" / "restarted").read_text().strip()
             subprocess.run(["sleep", "0.1"])
@@ -282,7 +283,7 @@ class UpdateApply(unittest.TestCase):
             "UPD_DF_DEV": self.df_dev,
             **(extra_env or {}),
         }
-        return subprocess.run(["sh", str(self.script), "apply", REPO], capture_output=True, text=True, timeout=60, env=env)
+        return subprocess.run(["sh", str(self.script), "apply", REPO], capture_output=True, text=True, timeout=180, env=env)
 
     def version(self) -> str:
         return (self.data / "VERSION").read_text().strip()
@@ -1295,7 +1296,7 @@ done
     def run_repair(self) -> subprocess.CompletedProcess[str]:
         env = {"PATH": f"{self.root / 'fakebin'}:/usr/bin:/bin", "UPD_SERVE": str(self.root / "serve")}
         return subprocess.run(["sh", str(self.script), "repair-tls", REPO], capture_output=True, text=True,
-                              timeout=60, env=env)
+                              timeout=180, env=env)
 
     def serve_repair(self, lib: bool = True, listed: bool = True) -> None:
         """The installed release (OLD_VER) with hub_fetch and the library as files of their own"""

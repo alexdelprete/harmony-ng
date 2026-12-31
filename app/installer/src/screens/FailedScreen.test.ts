@@ -112,7 +112,7 @@ describe('FailedScreen', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(backend.start).toHaveBeenLastCalledWith(
       expect.any(String),
-      { device: 'remote', skipBackup: false },
+      { device: 'remote', skipBackup: false, ubootNg: true },
       expect.any(Function),
     );
   });

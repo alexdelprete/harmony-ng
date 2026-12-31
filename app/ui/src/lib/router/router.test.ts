@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createRouter, type Router, type RouterOptions } from './router.svelte';
+import { createRouter, emptyScreen } from '../../test/harness/router';
+import type { Router, RouterOptions } from './router.svelte';
 import { notFoundRoute } from './routes';
 
 let router: Router | undefined;
@@ -24,9 +25,7 @@ describe('Router', () => {
     const app = create();
     app.start();
 
-    // The first load of the Remote screen's module in this worker may take more than the default
-    // second on a loaded machine: the test is about the route, not that load time.
-    await vi.waitFor(() => expect(app.status).toBe('ready'), { timeout: 5000 });
+    await vi.waitFor(() => expect(app.status).toBe('ready'));
     expect(app.path).toBe('/remote');
     expect(app.route?.name).toBe('remote');
   });
@@ -136,7 +135,6 @@ describe('Router', () => {
 
   it('reaches the error state and can retry the load', async () => {
     let fail = true;
-    const remoteModule = () => import('../../features/remote/RemoteScreen.svelte');
     const app = create({
       routes: [
         {
@@ -147,7 +145,7 @@ describe('Router', () => {
             if (fail) {
               throw new Error('chunk failed');
             }
-            return remoteModule();
+            return emptyScreen();
           },
         },
       ],

@@ -57,6 +57,7 @@ describe('route table', () => {
       'settings-icons',
       'settings-integrations',
       'settings-network',
+      'settings-plugin-setup',
       'settings-plugins',
       'settings-remotes',
       'settings-section',
@@ -249,7 +250,8 @@ describe('legacy redirects', () => {
   });
 });
 
-describe('lazy loading', () => {
+// Whole screens: the first ones take long to load on a loaded machine.
+describe('lazy loading', { timeout: 120_000 }, () => {
   it.each([
     ['remote', 'RemoteScreen'],
     ['activities', 'ActivitiesScreen'],

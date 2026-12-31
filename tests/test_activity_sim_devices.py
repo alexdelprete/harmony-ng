@@ -37,7 +37,7 @@ from sim_devices import NEVER, SimDevice, SimRoom, done  # noqa: E402
 from wait_helpers import wait_for, wait_stable  # noqa: E402
 
 PORT = 9700
-WATCH, LISTEN, GAME, READ, OFF = "30", "31", "32", "33", "-1"
+WATCH, LISTEN, GAME, READ, REFUSED, OFF = "30", "31", "32", "33", "34", "-1"
 failures = []
 
 
@@ -110,6 +110,10 @@ class Room(Requests):
                                verified(self.tv, "InputHdmi2", "input=HDMI 2", 1500, on_fail="retry")]},
             {"id": READ, "name": "Read", "type": "Custom", "deviceIds": ["1"], "stopSequence": [],
              "startSequence": [step(self.tv, "InputHdmi1")]},
+            # Watch, with time for a refusal of its last command to come before the start ends
+            {"id": REFUSED, "name": "Refused", "type": "Custom", "deviceIds": ["1", "2", "3"], "stopSequence": [],
+             "startSequence": [step(self.tv, "InputHdmi2"), step(self.amp, "InputTv"), step(self.box, "Home"),
+                               {"type": "Delay", "delay": 2000}]},
         ]
         SimRoom.__init__(self, PORT, [self.tv, self.amp, self.box, self.player], activities, log_path, **options)
 
@@ -134,7 +138,7 @@ def test_devices(room):
         check(st == 202 and wait_for(lambda: d.received[-1] == (command, "done")),
               "%s silent: done, but no answer (202)" % d.name, (st, r))
         d.silent = False
-        d.answer_delay_s = 0.6
+        d.answer_delay_s = 1.5
         st, _ = room.send(d, command, wait=200)
         check(st == 202, "%s slow: not answered within 200 ms (202)" % d.name, st)
         d.answer_delay_s = 0.0
@@ -275,7 +279,7 @@ def test_failed_steps(room):
     room.amp.fail("InputTv", "refused")
     room.box.fail("Home", "refused")
     ws = room.hub.ws()
-    room.go(WATCH)
+    room.go(REFUSED)
     end, _ = ws.wait_for("activity_progress", 10, lambda m: m.get("failedSteps", -1) >= 0)
     check(end and end["failedSteps"] == 2, "a step that its device refuses (the reply of a plugin, a NACK) counts as failed", end)
     room.check_arrived({"TV": done("PowerToggle", "InputHdmi2"), "Amp": [("PowerOn", "done"), ("InputTv", "refused")],
@@ -547,14 +551,14 @@ def test_restart_in_a_start(room):
 
 
 class LateRoom(Requests):
-    """Two TVs with a discrete power on, whose warm-up is long enough to look into. Nothing confirms the
-    commands of the second one."""
+    """Two TVs with a discrete power on, whose warm-up is long enough to look into, also on a busy
+    machine. Nothing confirms the commands of the second one."""
 
     def __init__(self, log_path):
         self.tv = SimDevice("5", "TV", "plugin", ["PowerOn", "PowerOff"], {"HDMI 1": "InputHdmi1", "HDMI 2": "InputHdmi2"},
-                            "plugin", warm_up_s=1.0, powerOnDelay=3000)
+                            "plugin", warm_up_s=1.0, powerOnDelay=5000)
         self.ir_tv = SimDevice("6", "Set", "ir", ["PowerOn", "PowerOff"], {"HDMI 1": "InputHdmi1", "HDMI 2": "InputHdmi2"},
-                               "ha", warm_up_s=1.0, powerOnDelay=2500)
+                               "ha", warm_up_s=3.2, powerOnDelay=4000)
         SimRoom.__init__(self, PORT, [self.tv, self.ir_tv], [
             {"id": WATCH, "name": "Watch", "type": "Custom", "deviceIds": ["6"], "stopSequence": [],
              "startSequence": [step(self.ir_tv, "InputHdmi2")]},
@@ -570,7 +574,7 @@ def test_late_state(room):
     room.forget()
     asked = time.monotonic()
     room.request(GAME)
-    check(room.wait_activity(GAME) and time.monotonic() - asked < 2.5, "a start without its warm-up", time.monotonic() - asked)
+    check(room.wait_activity(GAME) and time.monotonic() - asked < 4.5, "a start without its warm-up", time.monotonic() - asked)
     room.check_arrived({"TV": done("PowerOn", "InputHdmi2")}, "its power on and its input go out")
     room.send(tv, "PowerOff")
     room.request(OFF)
@@ -585,15 +589,14 @@ def test_late_state(room):
     tv.by_hand("off")
     check(room.hub_state(tv) == ("on", "HDMI 1"), "switched off by hand, and the Hub has not seen it", room.hub_state(tv))
     room.forget()
+    tv.warm_up_s = NEVER   # it is warm when the test says so
     asked = time.monotonic()
     room.request(GAME)
     check(wait_for(lambda: len(tv.received) == 2) and tv.received == [("PowerOn", "done"), ("InputHdmi2", "ignored")],
           "its input command comes while it starts, and is lost", tv.received)
-    tv.show_delay_s = 0.0
-    tv.show_state()   # off, and on 1 s after the power on
-    check(room.wait_state(tv, "on", "HDMI 1"), "the source says off, then on", room.hub_state(tv))
+    check(seen_off_then_on(room, tv), "the source says off, then on", room.hub_state(tv))
     check(len(tv.received) == 2, "the Hub waits the rest of the warm-up", tv.received)
-    check(wait_for(lambda: tv.input == "HDMI 2") and time.monotonic() - asked >= 3.0,
+    check(wait_for(lambda: tv.input == "HDMI 2") and time.monotonic() - asked >= 5.0,
           "then the input command goes out again", (tv.received, time.monotonic() - asked))
     check(room.wait_activity(GAME) and room.wait_state(tv, "on", "HDMI 2"), "the TV is on its input", room.hub_state(tv))
     check(not wait_for(lambda: len(tv.received) > 3, 0.7), "once", tv.received)
@@ -601,28 +604,24 @@ def test_late_state(room):
     check(tv.power == "off", "and goes off with the activity", tv.power)
 
     print("[-] the same, and the source says its old on once more before the off")
-    tv.warm_up_s = 2.0
     off_unseen(room, tv)
     room.request(GAME)
     check(wait_for(lambda: len(tv.received) == 2) and tv.received[1] == ("InputHdmi2", "ignored"), "the input command is lost",
           tv.received)
     time.sleep(1.3)   # its reports go on, and the Hub takes one a second
-    tv.show_delay_s = 0.0
-    tv.show_state()
-    check(wait_for(lambda: tv.input == "HDMI 2", 6), "it goes out again all the same", tv.received)
+    seen_off_then_on(room, tv)
+    check(wait_for(lambda: tv.input == "HDMI 2", 15), "it goes out again all the same", tv.received)
     room.go(OFF)
 
     print("[-] the same, and a power request comes right before the start")
-    tv.warm_up_s = 1.0
     off_unseen(room, tv)
     st, r = room.hub.http_post("/api/device-power", {"device": tv.id, "power": "on"})
     check(st == 200 and (r.get("state"), r.get("reason")) == ("started", "already_on"), "its power on goes out", (st, r))
     room.request(GAME)
     check(wait_for(lambda: ("InputHdmi2", "ignored") in tv.received), "the start takes it over; its input command is lost",
           tv.received)
-    tv.show_delay_s = 0.0
-    tv.show_state()
-    check(wait_for(lambda: tv.input == "HDMI 2", 6), "it goes out again", tv.received)
+    seen_off_then_on(room, tv)
+    check(wait_for(lambda: tv.input == "HDMI 2", 15), "it goes out again", tv.received)
     room.go(OFF)
 
 
@@ -630,6 +629,7 @@ def off_unseen(room, tv):
     """The TV is off, switched off by hand, and its source still says on"""
     tv.show_delay_s = 0.0
     tv.by_hand("on")
+    tv.finish_warm_up()
     tv.by_hand("HDMI 1")
     check(room.wait_state(tv, "on", "HDMI 1"), "the TV is on", room.hub_state(tv))
     tv.show_delay_s = NEVER
@@ -637,10 +637,19 @@ def off_unseen(room, tv):
     room.forget()
 
 
+def seen_off_then_on(room, tv):
+    """The source of the TV, which warms up, says off; then the TV is warm and the source says on.
+    True once the Hub has seen both"""
+    tv.show_delay_s = 0.0
+    tv.show_state()
+    seen = room.wait_state(tv, "off")
+    tv.finish_warm_up()
+    return seen and room.wait_state(tv, "on", "HDMI 1")
+
+
 def test_off_after_late_start(room):
     print("[-] the state said on, but the TV was off: an Off that comes while it starts")
     tv = room.ir_tv
-    tv.warm_up_s = 1.8   # the Off below comes well within it, also on a busy machine
     for how in ("Off", "Off, asked again", "a cancel, then Off"):
         off_unseen(room, tv)
         room.request(WATCH)
@@ -652,7 +661,7 @@ def test_off_after_late_start(room):
         check(wait_for(lambda: ("PowerOff", "ignored") in tv.received), "it does not hear the first power off", tv.received)
         if "again" in how:
             room.request(OFF)
-        check(wait_for(lambda: tv.power == "off", 6) and tv.received[-1] == ("PowerOff", "done"),
+        check(wait_for(lambda: tv.power == "off", 15) and tv.received[-1] == ("PowerOff", "done"),
               "a second one at the end of its warm-up switches it off", (tv.power, tv.received))
         tv.show_delay_s = 0.0
         tv.show_state()

@@ -87,6 +87,10 @@ bool rf_keymap_volume_device(uint8_t slot, const char *act_id, char *out, size_t
     if (out_len) out[0] = '\0';
     return false;
 }
+bool rf_device_reports_state(const char *dev_id) { (void)dev_id; return false; }
+bool rf_activity_has_device(const char *act_id, const char *dev_id) { (void)act_id; (void)dev_id; return false; }
+bool rf_devices_linked(const char *a, const char *b) { (void)a; (void)b; return false; }
+void rf_keymap_read_config(void) {}
 
 static void write_file(const char *path, const char *content) {
     FILE *f = fopen(path, "w");

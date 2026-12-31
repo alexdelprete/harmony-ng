@@ -9,6 +9,7 @@
  */
 
 #include <stddef.h>
+#include "cmd_mqtt.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -43,14 +44,21 @@ int hub_mqtt_publish_plain(const char *topic, const char *payload);
 /* Publishes a command reply on <base>/cmd/response for the request req (nothing when req has no
  * "id"); used for replies that come later than the request (hub_cmd_poll) */
 void hub_mqtt_deliver_reply(const struct cJSON *req, const struct cJSON *reply);
-/* MQTT-type devices: publish "1" on the device's topic template (placeholders {base_topic},
- * {device}, {command}; topic_in overrides the device's), then "0" after the pulse. Returns 0
- * when published, -1 when MQTT is off or disconnected; the resolved topic and pulse are
- * reported even then (used by POST /api/device-mqtt-test). */
+/* MQTT-type devices: publish an arbitrary topic/payload in single-publish or pulse mode
+ * (with optional off_payload, pulse_ms, qos 0/1, retain). Returns 0 when published,
+ * HW_MQTT_NO_BROKER when MQTT is off, -1 when disconnected. */
+int mqtt_dispatch_command(const char *dev_id, const char *dev_name_in, const char *cmd_name,
+                          const cmd_mqtt_opts_t *opts,
+                          char *out_topic, size_t out_topic_len,
+                          char *out_payload, size_t out_payload_len,
+                          char *out_off_payload, size_t out_off_len,
+                          int *out_mode, int *out_pulse_ms);
+/* Backwards-compatible wrapper for pulse-only callers. */
 int mqtt_dispatch_button_pulse_topic(const char *dev_id, const char *dev_name_in, const char *cmd_name,
                                      const char *topic_in, int req_pulse_ms,
                                      char *out_topic, size_t out_topic_len, int *out_pulse_ms);
-int daemon_mqtt_button_handler(const char *device_id, const char *dev_name, const char *command);
+int daemon_mqtt_button_handler(const char *device_id, const char *dev_name, const char *command,
+                               const cmd_mqtt_opts_t *opts);
 /* hold_by_class: hold_secs is a default, not a length the sender asked for, so the command's class
  * still decides (hw_hold_t.by_class) */
 int hub_mqtt_queue_commands(const char *dev, int is_id, const char cmd_list[32][64], int cmd_count,

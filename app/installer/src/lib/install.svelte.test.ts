@@ -15,7 +15,7 @@ describe('Install', () => {
     const install = await started(backend);
     expect(backend.start).toHaveBeenCalledWith(
       READY.script,
-      { device: 'hub', hubIp: null, startFresh: false, skipBackup: false, ubootNg: false },
+      { device: 'hub', hubIp: null, startFresh: false, skipBackup: false, ubootNg: true },
       expect.any(Function),
     );
     expect(install.screen).toBe('run');
@@ -99,7 +99,7 @@ describe('Install', () => {
         hubIp: LIVING_ROOM.address,
         startFresh: false,
         skipBackup: false,
-        ubootNg: false,
+        ubootNg: true,
       },
       expect.any(Function),
     );
@@ -292,7 +292,7 @@ describe('Install', () => {
     await install.start();
     expect(backend.start).toHaveBeenLastCalledWith(
       READY.script,
-      { device: 'hub', hubIp: '192.0.2.10', startFresh: false, skipBackup: false, ubootNg: false },
+      { device: 'hub', hubIp: '192.0.2.10', startFresh: false, skipBackup: false, ubootNg: true },
       expect.any(Function),
     );
     // A stop in kernel6 names the Hub as well.
@@ -302,7 +302,7 @@ describe('Install', () => {
     await install.start();
     expect(backend.start).toHaveBeenLastCalledWith(
       READY.script,
-      { device: 'hub', hubIp: '192.0.2.20', startFresh: false, skipBackup: false, ubootNg: false },
+      { device: 'hub', hubIp: '192.0.2.20', startFresh: false, skipBackup: false, ubootNg: true },
       expect.any(Function),
     );
   });
@@ -318,7 +318,7 @@ describe('Install', () => {
     await install.start();
     expect(backend.start).toHaveBeenLastCalledWith(
       READY.script,
-      { device: 'hub', hubIp: null, startFresh: false, skipBackup: false, ubootNg: false },
+      { device: 'hub', hubIp: null, startFresh: false, skipBackup: false, ubootNg: true },
       expect.any(Function),
     );
   });
@@ -331,7 +331,7 @@ describe('Install', () => {
     await install.start();
     expect(backend.start).toHaveBeenLastCalledWith(
       READY.script,
-      { device: 'hub', hubIp: null, startFresh: false, skipBackup: false, ubootNg: false },
+      { device: 'hub', hubIp: null, startFresh: false, skipBackup: false, ubootNg: true },
       expect.any(Function),
     );
   });
@@ -604,7 +604,7 @@ describe('Install', () => {
       const install = await remote(backend);
       expect(backend.start).toHaveBeenCalledWith(
         READY.script,
-        { device: 'remote', skipBackup: false },
+        { device: 'remote', skipBackup: false, ubootNg: true },
         expect.any(Function),
       );
       expect(install.device).toBe('remote');
@@ -621,7 +621,7 @@ describe('Install', () => {
       await install.retry();
       expect(backend.start).toHaveBeenLastCalledWith(
         READY.script,
-        { device: 'remote', skipBackup: false },
+        { device: 'remote', skipBackup: false, ubootNg: true },
         expect.any(Function),
       );
       await install.start();

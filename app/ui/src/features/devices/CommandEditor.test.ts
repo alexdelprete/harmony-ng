@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { routerContext } from '../../lib/router/context';
-import { createRouter } from '../../lib/router/router.svelte';
+import { createRouter } from '../../test/harness/router';
 import { HubError, type HubHttpClient } from '../../lib/services/http';
 import type { Device, DeviceCommand } from '../../lib/services/types';
 import { btStatusFixture } from '../../test/fixtures/btStatus';

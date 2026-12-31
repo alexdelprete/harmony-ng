@@ -36,6 +36,7 @@ MIPS_LIST=(
     test_rf_frame_fuzz          # broken RF frames: reads past the end, wrong alignment
     test_mdns_packet            # mDNS packets, network byte order
     test_timezone_db            # the time zone rules uClibc-ng takes
+    hub_cover_test              # JPEG decode, palette PNG encoder, and SHA-256 on 32-bit big-endian MIPS
 )
 MIPS_TESTS="${SUITE_MIPS_TESTS:-${MIPS_LIST[*]}}"
 MIPS_TC="$REPO_ROOT/build/toolchains/mips32--uclibc--stable-2026.08-1"

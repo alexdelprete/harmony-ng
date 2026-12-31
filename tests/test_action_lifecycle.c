@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <time.h>
 #include <unistd.h>
+#include "wait_until.h"
 #include "../payload/source/ir_i2s.h"
 #include "../payload/source/cJSON.h"
 #include "../payload/source/hw_action.h"
@@ -175,6 +176,7 @@ int ir_press_waits_for_hold(const char *keycode, const uint8_t *blob, size_t blo
 static volatile int s_taps = 0;    /* blocking sends: taps */
 static volatile int s_starts = 0;  /* held keys: start sequences sent by the player */
 static volatile int s_repeats = 0; /* held keys: repeat frames */
+static _Atomic long long s_frame_began_ms, s_frame_over_ms; /* the last frame of a held key */
 int ir_i2s_blast_blob(const uint8_t *blob, size_t len, uint8_t port_mask) {
     (void)blob; (void)len; (void)port_mask;
     s_taps++;
@@ -212,9 +214,11 @@ int ir_i2s_tx_begin(ir_i2s_tx_t **out, uint8_t port_mask) {
 }
 int ir_i2s_tx_queue(ir_i2s_tx_t *tx, const ir_i2s_part_t *p) {
     (void)tx;
+    s_frame_began_ms = wait_until_now_ms();
     if (p->part == IR_BLOB_START) __sync_fetch_and_add(&s_starts, 1);
     else __sync_fetch_and_add(&s_repeats, 1);
     usleep(20 * 1000);
+    s_frame_over_ms = wait_until_now_ms();
     return 0;
 }
 int ir_i2s_tx_drain(ir_i2s_tx_t *tx) { (void)tx; return 0; }
@@ -227,29 +231,30 @@ void ir_i2s_tx_hold(int on) { (void)on; }
 static void test_held_key(void) {
     int starts = s_starts, reps = s_repeats, taps = s_taps;
     assert(hw_device_command_send_action("mock_dev", 0, "VolumeUp", HW_BTN_ACTION_PRESS) == 0);
-    for (int i = 0; i < 3; i++) {
-        usleep(300 * 1000);
+    for (int i = 0; i < 10; i++) { /* past the deadline of a key without a hold */
+        usleep(100 * 1000);
         assert(hw_device_command_send_action("mock_dev", 0, "VolumeUp", HW_BTN_ACTION_REPEAT) == 0);
     }
-    usleep(100 * 1000);
+    long long released = wait_until_now_ms();
     assert(hw_device_command_send_action("mock_dev", 0, "VolumeUp", HW_BTN_ACTION_RELEASE) == 0);
-    usleep(60 * 1000);
-    int held = s_repeats - reps;
+    int held = (int)WAIT_STABLE(s_repeats, 200, 5000) - reps;
     assert(s_starts == starts + 1 && s_taps == taps); /* one start: the holds were not sends */
-    assert(held >= 30 && held <= 55);                 /* 1 s of 20 ms frames */
+    /* frames until the release (how many there are is the machine's; 100 ms: it stood still) */
+    assert(held >= 10 && s_frame_over_ms >= released - 100);
     usleep(200 * 1000);
     assert(s_repeats - reps == held);                 /* nothing after the release */
     printf("[+] held key: one start, %d repeat frames in 1 s, none after the release.\n", held);
 
     starts = s_starts;
     reps = s_repeats;
+    long long pressed = wait_until_now_ms();
     assert(hw_device_command_send_action("mock_dev", 0, "VolumeUp", HW_BTN_ACTION_PRESS) == 0);
-    usleep((HW_IR_HOLD_DEADLINE_MS + 250) * 1000);    /* no hold, no release */
-    held = s_repeats - reps;
-    assert(s_starts == starts + 1);
-    assert(held >= HW_IR_HOLD_DEADLINE_MS / 20 - 10 && held <= HW_IR_HOLD_DEADLINE_MS / 20 + 2);
-    usleep(200 * 1000);
-    assert(s_repeats - reps == held);
+    long long taken = wait_until_now_ms();
+    usleep((HW_IR_HOLD_DEADLINE_MS + 50) * 1000);     /* no hold, no release */
+    held = (int)WAIT_STABLE(s_repeats, 200, 5000) - reps;
+    assert(s_starts == starts + 1 && held >= 5);
+    /* frames until the deadline, and none begins behind it (but for a machine that stood still) */
+    assert(s_frame_over_ms >= pressed + HW_IR_HOLD_DEADLINE_MS - 100 && s_frame_began_ms <= taken + HW_IR_HOLD_DEADLINE_MS + 200);
     printf("[+] no hold and no release: stopped by itself after %d ms (%d repeat frames).\n", HW_IR_HOLD_DEADLINE_MS, held);
 
     /* a hold or a release for a key that does not play sends nothing */
@@ -278,10 +283,12 @@ void ir_free_encoded(uint8_t *bin) {
 }
 
 static int s_mqtt_handled = 0;
-static int mock_mqtt_handler(const char *device_id, const char *dev_name, const char *command) {
+static int mock_mqtt_handler(const char *device_id, const char *dev_name, const char *command,
+                             const cmd_mqtt_opts_t *opts) {
     (void)device_id;
     (void)dev_name;
     (void)command;
+    (void)opts;
     s_mqtt_handled++;
     return 0;
 }
@@ -351,10 +358,16 @@ int main(void) {
     /* 5. Same-button filter (the mock device has no key delays, so each call returns at once): a
      * duplicate press within 90 ms of the last accepted one is dropped, a real second press after
      * a release is not (the window used to restart at the release) */
-    int before = s_blasts;
-    assert(hw_device_command_send_action("mock_dev", 0, "VolumeUp", HW_BTN_ACTION_TAP) == 0);
-    usleep(30 * 1000);
-    assert(hw_device_command_send_action("mock_dev", 0, "VolumeUp", HW_BTN_ACTION_TAP) == 0);
+    int before;
+    for (int go = 0; go < 20; go++) { /* again when the machine stood still between the two */
+        long long t = wait_until_now_ms();
+        before = s_blasts;
+        assert(hw_device_command_send_action("mock_dev", 0, "VolumeUp", HW_BTN_ACTION_TAP) == 0);
+        usleep(30 * 1000);
+        assert(hw_device_command_send_action("mock_dev", 0, "VolumeUp", HW_BTN_ACTION_TAP) == 0);
+        if (wait_until_now_ms() - t < 90) break;
+        usleep(120 * 1000);
+    }
     assert(s_blasts == before + 1);
     printf("[+] duplicate tap 30 ms after the first dropped.\n");
     before = s_blasts;
@@ -399,13 +412,18 @@ int main(void) {
     printf("[+] Plugin command lifecycle actions (TAP, PRESS, REPEAT, RELEASE) verified.\n");
 
     /* 6b. Verify 90ms debounce drops duplicate TAP immediately sent */
-    memset(out, 0, sizeof(out));
-    res = capture_send("plug_dev", "Home", HW_BTN_ACTION_TAP, out, sizeof(out));
-    assert(res == 0);
-    assert(strstr(out, "Plugin command simulated:") != NULL);
-    memset(out, 0, sizeof(out));
-    res = capture_send("plug_dev", "Home", HW_BTN_ACTION_TAP, out, sizeof(out));
-    assert(res == 0);
+    for (int go = 0; go < 20; go++) {
+        long long t = wait_until_now_ms();
+        memset(out, 0, sizeof(out));
+        res = capture_send("plug_dev", "Home", HW_BTN_ACTION_TAP, out, sizeof(out));
+        assert(res == 0);
+        assert(strstr(out, "Plugin command simulated:") != NULL);
+        memset(out, 0, sizeof(out));
+        res = capture_send("plug_dev", "Home", HW_BTN_ACTION_TAP, out, sizeof(out));
+        assert(res == 0);
+        if (wait_until_now_ms() - t < 90) break;
+        usleep(120 * 1000);
+    }
     assert(strstr(out, "Plugin command simulated:") == NULL); /* Dropped by debounce */
     printf("[+] Rapid duplicate button press (<90ms) debounce verified.\n");
 

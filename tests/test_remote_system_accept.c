@@ -23,9 +23,18 @@ static int fake_statvfs(const char *path, struct statvfs *sv) {
     sv->f_bavail = strcmp(path, "/tmp") == 0 ? s_tmp_kb : s_flash_kb;
     return 0;
 }
+static const char *s_kernel_name = "U-Boot-NG v2026.10 remote";
 static FILE *fake_fopen(const char *path, const char *mode) {
     static char text[128];
-    (void)path;
+    if (strncmp(path, "/sys/class/ubi/", 15) == 0) {   /* ubi0_0 is "rootfs", ubi0_1 "kernel" */
+        snprintf(text, sizeof(text), "%s\n", strstr(path, "ubi0_1/") ? "kernel" : "rootfs");
+        return strstr(path, "ubi0_0/") || strstr(path, "ubi0_1/") ? fmemopen(text, strlen(text), mode) : NULL;
+    }
+    if (strcmp(path, "/dev/ubi0_1") == 0) {
+        memset(text, 0, sizeof(text));
+        snprintf(text + 32, 32, "%s", s_kernel_name);
+        return fmemopen(text, 64, mode);
+    }
     snprintf(text, sizeof(text), "MemTotal: 60000 kB\nMemFree: 1000 kB\nMemAvailable: %lu kB\n", s_ram_kb);
     return fmemopen(text, strlen(text), mode);
 }
@@ -83,6 +92,8 @@ int main(void) {
     s_unconfirmed_file = 1;
     expect("the last update not confirmed yet", RF_BLOB_BUSY);
     s_unconfirmed_file = 0;
+    s_kernel_name = "Linux-6.18.65-harmony";
+    expect("a remote without U-Boot-NG", RF_BLOB_NO_UBOOTNG);
     s_release = "2.6.37";
     expect("the stock kernel", RF_BLOB_BAD_KIND);
     printf(s_failures ? "test_remote_system_accept: %d FAILED\n" : "test_remote_system_accept: OK\n", s_failures);

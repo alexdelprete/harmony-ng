@@ -17,8 +17,8 @@ typedef enum { CMD_CONTROL_NONE = 0, CMD_CONTROL_SLIDER, CMD_CONTROL_SELECT } cm
 typedef struct {
     cmd_control_kind_t kind;
     const char *state_field;  /* "none": drawn without a state */
-    double min, max, step;    /* slider, in its own unit; a percentage is 0, 100, 1 */
-    const char *unit;         /* NULL for a percentage and for a select */
+    double min, max, step;    /* slider, in its own unit; a percentage is 0, 100, 1; a colour 0, 360, 1 */
+    const char *unit;         /* NULL for a percentage, a light's white or colour, and a select */
     const cJSON *options;     /* select: the array of the manifest */
 } cmd_control_t;
 
@@ -47,26 +47,57 @@ static inline int cmd_control_text_ok(const cJSON *text, size_t max) {
 
 /* Reads stateField, or takes the default of the kind. NULL, or what is wrong */
 static inline const char *cmd_control_read_state_field(const cJSON *entry, cmd_control_t *out) {
+    static const char *const of_slider[] = { "level", "volume", "color_temp", "hue", "none", NULL };
+    static const char *const of_select[] = { "mode", "fan_mode", "none", NULL };
     int slider = out->kind == CMD_CONTROL_SLIDER;
-    const char *first = slider ? "level" : "mode", *second = slider ? "volume" : "fan_mode";
     const cJSON *field = cmd_control_field(entry, "stateField");
     out->state_field = slider ? "level" : "none";
     if (!field) return NULL;
-    if (!cJSON_IsString(field) || (strcmp(field->valuestring, first) != 0 &&
-                                   strcmp(field->valuestring, second) != 0 &&
-                                   strcmp(field->valuestring, "none") != 0))
-        return slider ? "stateField of a slider must be level, volume or none"
-                      : "stateField of a select must be mode, fan_mode or none";
-    out->state_field = field->valuestring;
+    for (const char *const *name = slider ? of_slider : of_select; *name; name++) {
+        if (!cJSON_IsString(field) || strcmp(field->valuestring, *name) != 0) continue;
+        out->state_field = *name;
+        return NULL;
+    }
+    return slider ? "stateField of a slider must be level, volume, color_temp, hue or none"
+                  : "stateField of a select must be mode, fan_mode or none";
+}
+
+/* A whole number of kelvin a remote can get: 16 bits (RF_MSG_HA_STATE) */
+static inline int cmd_control_kelvin_ok(const cJSON *number) {
+    return cJSON_IsNumber(number) && number->valuedouble >= 1 && number->valuedouble <= 65535 &&
+           number->valuedouble == (double)(int)number->valuedouble;
+}
+
+/* A light's white, in whole kelvin from the warmest to the coldest. NULL, or what is wrong */
+static inline const char *cmd_control_read_white(const cJSON *range, cmd_control_t *out) {
+    const cJSON *warmest = cJSON_IsArray(range) ? cJSON_GetArrayItem(range, 0) : NULL;
+    const cJSON *coldest = cJSON_IsArray(range) ? cJSON_GetArrayItem(range, 1) : NULL;
+    if (cJSON_GetArraySize(range) != 2 || !cmd_control_kelvin_ok(warmest) || !cmd_control_kelvin_ok(coldest) ||
+        warmest->valuedouble >= coldest->valuedouble)
+        return "a slider with stateField color_temp needs a range of two whole numbers from 1 to 65535, the lower one first";
+    out->min = warmest->valuedouble;
+    out->max = coldest->valuedouble;
+    out->step = 1;
     return NULL;
 }
 
-/* Reads range, step and unit of a slider: all three, or a percentage. NULL, or what is wrong */
+/* Reads range, step and unit of a slider: all three, or a percentage; a light's white has the range
+ * alone, its colour none. NULL, or what is wrong */
 static inline const char *cmd_control_read_slider(const cJSON *entry, cmd_control_t *out) {
     const cJSON *range = cmd_control_field(entry, "range");
     const cJSON *step = cmd_control_field(entry, "step");
     const cJSON *unit = cmd_control_field(entry, "unit");
     if (cmd_control_field(entry, "options")) return "options are only for a select";
+
+    int white = strcmp(out->state_field, "color_temp") == 0, colour = strcmp(out->state_field, "hue") == 0;
+    if ((white || colour) && (step || unit)) return "a slider with stateField color_temp or hue has no step or unit";
+    if (white) return cmd_control_read_white(range, out);
+    if (colour) {
+        if (range) return "a slider with stateField hue has no range: it is 0 to 360 degrees";
+        out->max = 360;
+        out->step = 1;
+        return NULL;
+    }
 
     out->min = 0;
     out->max = 100;

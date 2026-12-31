@@ -107,7 +107,14 @@ for (const [width, height] of [
       const { at } = await strip(page);
       await back.click();
       await expect.poll(async () => (await strip(page)).at).toBeLessThan(at);
-      await page.waitForTimeout(400);
+      // It glides: until the row stands still, the arrow may be gone before the next click.
+      await expect
+        .poll(async () => {
+          const moving = (await strip(page)).at;
+          await page.waitForTimeout(400);
+          return (await strip(page)).at - moving;
+        })
+        .toBe(0);
     }
     await expect(back).toHaveCount(0);
     expect((await strip(page)).fades).toEqual([false, true]);

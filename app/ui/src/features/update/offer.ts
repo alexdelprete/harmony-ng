@@ -1,9 +1,10 @@
 import { t } from '../../lib/i18n/index.svelte';
 import type { RolledBackUpdate } from '../../lib/services/types';
-import type { UpdateOffer } from '../../lib/services/update';
+import { waitsForUbootNg, type UpdateOffer } from '../../lib/services/update';
 
 /** The offer in the user's words, for the banner and the Hub page. */
 export function offerMessage(offer: UpdateOffer): string {
+  if (waitsForUbootNg(offer)) return t('update.needs_uboot_ng', { version: offer.version });
   switch (offer.kind) {
     case 'repair':
       return t(offer.incomplete ? 'update.repair_incomplete' : 'update.repair');

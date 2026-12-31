@@ -37,6 +37,11 @@ import test_update_apply as tua  # noqa: E402
 
 REPO_DIR = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = REPO_DIR / "payload" / "scripts" / "update.sh"
+# /proc/mtd up to its first partition, of a Hub with U-Boot-NG: without it an update writes no system
+# image (kernel6_needs_uboot_ng)
+NG_MTD = 'dev:    size   erasesize  name\nmtd0: 00050000 00010000 "u-boot-ng"\n'
+GATE = ("kernel6_in_flash", "kernel6_in_release", "has_uboot_ng", "kernel6_needs_uboot_ng", "tests_dev_builds",
+        "version_fields")
 
 
 def function_text(name: str) -> str:
@@ -53,7 +58,7 @@ class ApplyKernel6(unittest.TestCase):
         for d in ("proc", "cache/kernel6", "tmpdir", "serve", "stub", "tmp", "data/harmony"):
             (r / d).mkdir(parents=True)
         (r / "proc/mtd").write_text(
-            'dev:    size   erasesize  name\nmtd1: 000f0000 00010000 "kernel"\n'
+            NG_MTD + 'mtd1: 000f0000 00010000 "kernel"\n'
             'mtd2: 000f0000 00010000 "kernel2"\nmtd3: 00400000 00010000 "root"\n')
         (r / "proc/mounts").write_text("overlay / overlay rw 0 0\n")
         (r / "tmpdir/manifest.json").write_text(
@@ -100,7 +105,7 @@ class ApplyKernel6(unittest.TestCase):
             "exit ${FLASH_RC:-0}\n")
         hub_util.chmod(0o755)
         func = "".join(function_text(n) for n in ("ram_total_kb", "low_ram", "flash_reserve_kb", "flash_free_kb", "flash_bytes", "icons_dest", "drop_icons",
-                                                  "flash_holds", "kernel6_same",
+                                                  "flash_holds", "kernel6_same", *GATE,
                                                   "k6_stick_dir", "k6_tmp_drop", "k6_stick_settle",
                                                   "kernel6_fetch", "kernel6_incomplete", "kernel6_not_written",
                                                   "kernel_retry_early", "kernel6_flash", "kernel6_stick", "stage_commit",
@@ -124,6 +129,8 @@ KPKG_INDEX='{r}/usr/lib/kernel6/kpkg.index'
 KPKG_WANTED_FILE='{r}/cache/kernel6/kpkg-wanted'
 KPKG_BUILD=$(tr -d '\r\n ' 2>/dev/null < '{r}/usr/lib/kernel6/kpkg.build')
 NEW_VER=9.9.9
+LOCAL_VER=${{LOCAL_VER:-9.9.8}}
+DEV_CHANNEL=${{DEV_CHANNEL:-0}}
 REPO=http://pkg.invalid
 TIMESTAMP=1
 HUB_UTIL='{r}/stub/hub_util'
@@ -257,6 +264,51 @@ echo "rc=$?"
         (self.root / "tmp/harmony_kernel_incomplete").write_text("")
         self.assertIn("rc=0", self.run_it())
         self.assertFalse((self.root / "tmp/harmony_kernel_incomplete").exists())
+
+    def without_uboot_ng(self):
+        mtd = self.root / "proc/mtd"
+        mtd.write_text("".join(ln for ln in mtd.read_text().splitlines(True) if "u-boot-ng" not in ln))
+
+    def assert_refused(self, out: str):
+        self.assertIn("fetch=1", out)
+        self.assertIn("only on a Hub with U-Boot-NG", out)
+        self.assertIn("Nothing was changed", out)
+        self.assertFalse((self.root / "downloads").exists(), "not even downloaded")
+        self.assertFalse(self.staged().exists())
+        self.assertEqual(self.calls(), [])
+
+    def test_a_new_system_needs_uboot_ng(self):
+        self.without_uboot_ng()
+        self.assert_refused(self.run_it())
+
+    def test_a_hub_that_tests_development_builds_is_only_warned(self):
+        """On a development channel, and on the way back from a development build to a release"""
+        self.without_uboot_ng()
+        for env in ({"DEV_CHANNEL": "1"}, {"LOCAL_VER": "9.9.8.57"}):
+            with self.subTest(env=env):
+                out = self.run_it(**env)
+                self.assertIn("[!] This Hub has no U-Boot-NG", out)
+                self.assertIn("rc=0", out)
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_the_old_flash_layout_is_refused_too(self):
+        """It has no U-Boot-NG: also its programs alone do not go past the system they belong to"""
+        self.without_uboot_ng()
+        mtd = self.root / "proc/mtd"
+        mtd.write_text(mtd.read_text() + 'mtd4: 00500000 00010000 "data"\nmtd5: 00500000 00010000 "cache"\n')
+        self.assert_refused(self.run_it())
+
+    def test_an_incomplete_kernel_is_finished_without_uboot_ng(self):
+        """The Hub does not start with that kernel partition: it is written before a restart"""
+        self.without_uboot_ng()
+        (self.root / "tmp/harmony_kernel_incomplete").write_text("")
+        self.assertIn("rc=0", self.run_it())
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_a_release_without_a_system_image_needs_no_uboot_ng(self):
+        self.without_uboot_ng()
+        (self.root / "tmpdir/manifest.json").write_text('{"files": {}}')
+        self.assertIn("fetch=0", self.run_it())
 
     def test_old_flash_layout_is_left_to_the_install_tool(self):
         mtd = self.root / "proc/mtd"
@@ -763,7 +815,7 @@ class ApplyKernel6Packages(ApplyKernel6):
     def test_same_image_in_one_kernel_partition(self):
         self.flash_holds_the_image()
         r = self.root
-        (r / "proc/mtd").write_text('dev:    size   erasesize  name\nmtd1: 001e0000 00010000 "kernel"\n'
+        (r / "proc/mtd").write_text(NG_MTD + 'mtd1: 001e0000 00010000 "kernel"\n'
                                     'mtd3: 00400000 00010000 "root"\n')
         (r / "dev/mtd1").write_bytes((r / "serve/harmony-hub-flash.uImage").read_bytes() + b"\xff" * 100)
         self.assertIn("not written again", self.run_it())
@@ -940,7 +992,8 @@ class ApplyKernel6Packages(ApplyKernel6):
 K6_HUB_UTIL = """#!/bin/sh
 case "$1" in
   ota-verify) [ $# -eq 3 ] && sed -n 's/.*"version": *"\\([^"]*\\)".*/\\1/p' "$2"; exit 0 ;;
-  flash-image) [ -e "@ROOT@/flash_fail" ] && { echo "flash-image: write failed at 0x30000" >&2; exit 1; }
+  flash-image) echo "$2" >> "@ROOT@/flash_image.log"
+               [ -e "@ROOT@/flash_fail" ] && { echo "flash-image: write failed at 0x30000" >&2; exit 1; }
                [ -e "@ROOT@/flash_rc3" ] && { echo "flash-image: refused before anything was written" >&2; exit 3; }
                exit 0 ;;
 esac
@@ -1041,7 +1094,7 @@ class DoApplyKernel6(unittest.TestCase):
         text = re.sub(r"(?<![\w./])/proc/", f"{r}/proc/", text).replace("find / -xdev", f"find {r} -xdev")
         text = text.replace(" /dev/$_fh_m", f" {r}/dev/$_fh_m")   # flash_holds
         u.script.write_text(text)
-        u.write(r / "proc/mtd", 'dev:    size   erasesize  name\nmtd1: 000f0000 00010000 "kernel"\n'
+        u.write(r / "proc/mtd", NG_MTD + 'mtd1: 000f0000 00010000 "kernel"\n'
                                 'mtd2: 00300000 00010000 "kernel2"\nmtd3: 00500000 00010000 "root"\n')
         u.write(r / "proc/mounts", "overlay / overlay rw 0 0\n")
         u.write(r / "proc/uptime", "500.00 400.00\n")
@@ -1320,6 +1373,23 @@ class DoApplyKernel6(unittest.TestCase):
         self.assertEqual(self.u.version(), tua.NEW_VER)
         self.assertIn("init.sh restart", self.u.restarted(), "no new system: the services restart, no reboot")
 
+    def test_without_uboot_ng_only_the_same_system_image_installs(self):
+        mtd = self.root / "proc/mtd"
+        mtd.write_text(mtd.read_text().replace(NG_MTD, NG_MTD.splitlines(True)[0]))
+        self.flash(root=b"R" * 4095 + b"X")
+        before = self.u.version()
+        a = self.apply()
+        self.assertNotEqual(a.returncode, 0)
+        self.assertIn("only on a Hub with U-Boot-NG", a.stdout)
+        self.assertEqual(self.u.version(), before)
+        self.assertFalse((self.root / "cache/kernel6/rootfs.sqfs").exists())
+        self.assertFalse(self.mark.exists())
+        self.flash()
+        a = self.apply()
+        self.assertEqual(a.returncode, 0, a.stdout + a.stderr)
+        self.assertIn("system image already", a.stdout)
+        self.assertEqual(self.u.version(), tua.NEW_VER)
+
     def test_another_or_unsettled_system_is_written(self):
         """Anything but this very image on flash, with nothing pending, takes the whole path"""
         cases = {
@@ -1343,7 +1413,7 @@ class DoApplyKernel6(unittest.TestCase):
             ),
             "missing mtd partition": lambda: self.u.write(
                 self.root / "proc/mtd",
-                'dev:    size   erasesize  name\nmtd1: 000f0000 00010000 "kernel"\n'
+                NG_MTD + 'mtd1: 000f0000 00010000 "kernel"\n'
                 'mtd2: 00300000 00010000 "kernel2"\n',
             ),
         }
@@ -1488,7 +1558,7 @@ class DoApplyKernel6(unittest.TestCase):
             self.assertEqual(self.u.version(), tua.OLD_VER, how)
             self.assertEqual(self.u.installed(), before, how)
             self.assertIn("state=failed", (self.root / "tmp/hub_update.state").read_text(), how)
-            self.assertEqual(self.u.restarted(), "", how)
+            self.assertEqual(self.u.restarted(5), "", how)
 
     def test_complete_update_settles_the_retry_mark(self):
         """A later update that completes (here a release without a system image) removes the retry
@@ -1682,6 +1752,56 @@ class DoApplyKernel6(unittest.TestCase):
                 self.assertFalse((root.parent / "rootfs.sqfs.new").exists())
                 self.assertTrue(root.exists(), "the root of the kernel in flash stays")
                 self.assertEqual(root.read_bytes(), waiting)
+
+    def test_low_ram_prefers_scripts_tar_gz_over_hub_ota(self):
+        """When scripts.tar.gz is in the manifest, low-RAM modular updates skip the large hub_ota.tar.gz"""
+        import tarfile, io
+        self.low_ram()
+        man = self.root / "serve/manifest.json"
+        self.u.write(man, man.read_text().replace(
+            '"hub_ota.tar.gz": {}, ',
+            '"hub_ota.tar.gz": {}, "scripts.tar.gz": {"size": 1024}, '))
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            for s, body in self.u.new_files.items():
+                if s.startswith("scripts/") or s == "config/cacert.pem":
+                    raw = body.encode() if isinstance(body, str) else body
+                    ti = tarfile.TarInfo(s)
+                    ti.size = len(raw)
+                    tf.addfile(ti, io.BytesIO(raw))
+        (self.root / "serve/scripts.tar.gz").write_bytes(buf.getvalue())
+        a = self.apply()
+        self.assertEqual(a.returncode, 0, a.stdout + a.stderr)
+        d = [x[0] for x in self.downloads()]
+        self.assertIn("scripts.tar.gz", d)
+        self.assertNotIn("hub_ota.tar.gz", d)
+        self.assertEqual((self.u.data / "cacert.pem").read_text(), "new ca\n")
+
+    def test_low_ram_stages_kernel_on_flash_when_ram_tight(self):
+        """When MemAvailable < kernel_kb + 4096 and flash has room, kernel stages in /cache/kernel6/uImage.tmp and is removed"""
+        self.low_ram()
+        r = self.root
+        self.u.write(r / "proc/meminfo", "MemTotal: 28096 kB\nMemAvailable: 3000 kB\n")
+        man = r / "serve/manifest.json"
+        self.u.write(man, man.read_text().replace(
+            '"kernel6/harmony-hub-flash.uImage": {}',
+            '"kernel6/harmony-hub-flash.uImage": {"size": 1500000}'))
+        a = self.apply()
+        self.assertEqual(a.returncode, 0, a.stdout + a.stderr)
+        self.assertIn("staging kernel image on flash", a.stdout)
+        self.assertFalse((r / "cache/kernel6/uImage.tmp").exists())
+        self.assertEqual((r / "flash_image.log").read_text().splitlines(), [str(r / "cache/kernel6/uImage.tmp")])
+
+    def test_apply_purges_stale_remote_ota_files_before_download(self):
+        """Stale remote OTA files in /tmp are deleted before Hub update downloads begin"""
+        self.low_ram()
+        r = self.root
+        for name in ("remote_ui.ota.gz", "remote_manifest.json", "remote_manifest.json.sig", "remote_system.tar"):
+            (r / "tmp" / name).write_text("stale")
+        a = self.apply()
+        self.assertEqual(a.returncode, 0, a.stdout + a.stderr)
+        for name in ("remote_ui.ota.gz", "remote_manifest.json", "remote_manifest.json.sig", "remote_system.tar"):
+            self.assertFalse((r / "tmp" / name).exists(), name)
 
     def test_archive_removed_before_room_check_on_crossing(self):
         """On a v4 -> v4-time64 crossing, hub_ota.tar.gz is removed before install_room_check"""
@@ -1880,7 +2000,7 @@ drop_icons 10 100
             (root / "cache").mkdir()
             (root / "cache/icons.tar.gz").write_bytes(b"FAIL_ICON")
             (root / "proc").mkdir()
-            (root / "proc/mtd").write_text("")
+            (root / "proc/mtd").write_text(NG_MTD)
             (root / "proc/mounts").write_text("")
             (root / "tmp").mkdir()
             (root / "proc/cmdline").write_text("console=none\n")
@@ -1888,7 +2008,7 @@ drop_icons 10 100
                 '{"kernel6/harmony-hub-flash.uImage": {}, "kernel6/harmony-hub-rootfs.sqfs": {}}'
             )
             (root / "tmp/harmony-hub-rootfs.sqfs").write_bytes(b"r" * (200 * 1024))
-            funcs = "".join(function_text(n) for n in ("ram_total_kb", "low_ram", "flash_bytes", "icons_dest", "k6_stick_dir", "k6_tmp_drop", "flash_holds", "kernel6_same", "kernel6_fetch"))
+            funcs = "".join(function_text(n) for n in ("ram_total_kb", "low_ram", "flash_bytes", "icons_dest", "k6_stick_dir", "k6_tmp_drop", "flash_holds", "kernel6_same", *GATE, "kernel6_fetch"))
             funcs = re.sub(r"(?<![\w/.-])/(cache|data|etc|proc)/", lambda m: tmp + m[0], funcs)
             script = f"""
 TMPDIR="{tmp}/tmp"
@@ -1985,7 +2105,8 @@ class InstallRoomKb(unittest.TestCase):
         (home / ".ssh/authorized_keys").write_text(tua.ED_KEY + "\n")
         (self.root / "etc").mkdir(exist_ok=True)
         (self.root / "etc/passwd").write_text(f"root:x:0:0:root:{home}:/bin/sh\n")
-        self.assertEqual(self.run_fn(), 114)
+        # Incompressible files take raw * 1.07 + 128 on JFFS2 (measured on a 32 MB Hub)
+        self.assertEqual(self.run_fn(), 117)
 
     def test_f_compressible_file_counts_its_size_on_flash(self):
         """JFFS2 compresses: a program that gzip shrinks counts gzip size and a quarter plus 128
@@ -1995,16 +2116,16 @@ class InstallRoomKb(unittest.TestCase):
         p.write_bytes(b"D" * 400 * 1024)
         self.assertEqual(self.run_fn(), 64)
         self.put("pkg/bin/hub_rf", 300, "R")
-        self.assertEqual(self.run_fn(), 364, "a file that does not compress counts whole")
+        self.assertEqual(self.run_fn(), 385, "incompressible files include +7% JFFS2 header/summary overhead")
 
     def test_a_icons_unchanged(self):
-        self.assertEqual(self.scenario(False, 310), 676)
+        self.assertEqual(self.scenario(False, 310), 719)
 
     def test_b_icons_changed_applet_links_stay(self):
-        self.assertEqual(self.scenario(True, 310), 2266)
+        self.assertEqual(self.scenario(True, 310), 2420)
 
     def test_c_web_ui_growth_above_the_highest_point(self):
-        self.assertEqual(self.scenario(False, 2300), 2666)
+        self.assertEqual(self.scenario(False, 2300), 2848)
 
 
 if __name__ == "__main__":

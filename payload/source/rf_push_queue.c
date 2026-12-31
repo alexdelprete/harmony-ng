@@ -133,9 +133,15 @@ void push_queue_add(push_queue_t *q, const rf_frame_t *f) {
 }
 
 static bool is_config_chunk(uint8_t msg_type) {
-    return msg_type == RF_MSG_ACTIVITY_LIST_CHUNK || msg_type == RF_MSG_DEVICE_LIST_CHUNK ||
-           msg_type == RF_MSG_DEVICE_CMD_CHUNK || msg_type == RF_MSG_BUTTON_LIST_CHUNK ||
-           msg_type == RF_MSG_STEP_LIST_CHUNK || msg_type == RF_MSG_HA_DEVICE || msg_type == RF_MSG_HA_TEXT;
+    /* Must match the frame types calling sync_touch_chunk() in remote/remote_rf_sync.c */
+    return msg_type == RF_MSG_ACTIVITY_LIST_CHUNK || msg_type == RF_MSG_ACT_PAGE ||
+           msg_type == RF_MSG_ACT_APP || msg_type == RF_MSG_DEVICE_LIST_CHUNK ||
+           msg_type == RF_MSG_ACT_DEVICES_CHUNK || msg_type == RF_MSG_BUTTON_ICON ||
+           msg_type == RF_MSG_NAME_TAIL_CHUNK || msg_type == RF_MSG_DEVICE_CMD_CHUNK ||
+           msg_type == RF_MSG_DEVICE_CMD_ICONS || msg_type == RF_MSG_BUTTON_LIST_CHUNK ||
+           msg_type == RF_MSG_ACT_FLAGS || msg_type == RF_MSG_TOUCH_KEY_BIND ||
+           msg_type == RF_MSG_CONFIRM_KEY || msg_type == RF_MSG_STEP_LIST_CHUNK ||
+           msg_type == RF_MSG_HA_DEVICE || msg_type == RF_MSG_HA_TEXT;
 }
 
 /* Send a remote its queued config, opened by CONFIG_END clear carrying the chunk total.

@@ -116,6 +116,19 @@ uint8_t target_host_pages(void) {
     return BT_PAGES_ALL;
 }
 
+uint32_t target_host_key_hold_ms(void) {
+    if (g_active_host_idx >= 0 && g_active_host_idx < MAX_HOST_CONNS) {
+        return bt_identity_key_hold_ms(bd_addr_to_str(g_hosts[g_active_host_idx].addr));
+    }
+    uint16_t cid = get_target_host_hid_cid();
+    for (int i = 0; cid && i < MAX_HOST_CONNS; i++) {
+        if (g_hosts[i].connected && g_hosts[i].hid_cid == cid) {
+            return bt_identity_key_hold_ms(bd_addr_to_str(g_hosts[i].addr));
+        }
+    }
+    return 40;
+}
+
 uint8_t host_profile_load(const bd_addr_t addr) {
     char tok[16], tok2[16];
     if (host_line_load(addr, tok, tok2) && bt_profile_from_name(tok) == BT_PROFILE_PS3) return BT_PROFILE_PS3;

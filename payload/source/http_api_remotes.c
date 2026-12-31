@@ -187,28 +187,29 @@ static void map_save_end(int saved) {
 
 static uint64_t key_monotonic_ms(void);
 
-static bool binding_opens_app(const cJSON *b) {
+static bool binding_screen_only_action(const cJSON *b) {
     const cJSON *a = cJSON_GetObjectItemCaseSensitive(b, "action");
     if (!a) a = cJSON_GetObjectItemCaseSensitive(b, "type");
-    return cJSON_IsString(a) && strcmp(a->valuestring, "open_app") == 0;
+    return cJSON_IsString(a) && (strcmp(a->valuestring, "open_app") == 0 || strcmp(a->valuestring, "open_page") == 0);
 }
 
-/* Takes the open_app presses out of the keys of an activity or a layer: a remote without a screen
- * runs no apps, and a key left with nothing to do goes, so that the key of Off shows again */
+/* Takes the open_app and open_page presses out of the keys of an activity or a layer: a remote
+ * without a screen runs no apps or pages, and a key left with nothing to do goes, so that the key
+ * of Off shows again */
 static void drop_open_app_keys(cJSON *keys) {
     static const char *const press[][2] = { { "longPress", "longPressMs" }, { "doublePress", "doublePressMs" } };
     for (cJSON *b = keys ? keys->child : NULL, *next; b; b = next) {
         next = b->next;
         if (!cJSON_IsObject(b)) continue;
-        bool dropped = binding_opens_app(b);
+        bool dropped = binding_screen_only_action(b);
         if (dropped) {
-            static const char *const own[] = { "action", "type", "app", "confirm", "deviceId", "command", "commandId" };
+            static const char *const own[] = { "action", "type", "app", "page", "confirm", "deviceId", "command", "commandId" };
             for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++) cJSON_DeleteItemFromObjectCaseSensitive(b, own[i]);
         }
         bool other = false;
         for (int i = 0; i < 2; i++) {
             const cJSON *p = cJSON_GetObjectItemCaseSensitive(b, press[i][0]);
-            if (p && binding_opens_app(p)) {
+            if (p && binding_screen_only_action(p)) {
                 cJSON_DeleteItemFromObjectCaseSensitive(b, press[i][0]);
                 cJSON_DeleteItemFromObjectCaseSensitive(b, press[i][1]);
                 dropped = true;

@@ -31,6 +31,7 @@
 #include "http_api_remotes.h"
 #include "sequence_store.h"
 #include "sleep_timer.h"
+#include "state_watch.h"
 #include <pthread.h>
 
 #include <stdio.h>
@@ -1616,6 +1617,8 @@ static cJSON *execute(const cJSON *req, int role, int origin) {
         invalidate_device_list_cache();
         config_store_init();
         notify_rf_push_config();
+        state_watch_notify_config_changed("devices");
+        state_watch_notify_config_changed("activities");
         return ack(req, action, 1, 200, NULL);
     }
     if (strcmp(action, "ir_raw") == 0) {

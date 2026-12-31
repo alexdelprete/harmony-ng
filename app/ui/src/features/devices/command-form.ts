@@ -23,6 +23,13 @@ import {
   type IrProtocol,
 } from './command-codes';
 import {
+  effectiveMqttMode,
+  mqttPayloadProblem,
+  mqttPulseProblem,
+  mqttTopicProblem,
+  type MqttMode,
+} from './add/mqtt-topic';
+import {
   commandNetTransport,
   commandPlugin,
   commandTransport,
@@ -61,6 +68,14 @@ export interface CommandForm {
   httpHeaders: string;
   tcpPayload: string;
   tcpFormat: 'text' | 'hex';
+  mqttTopic: string;
+  mqttMode: MqttMode;
+  mqttCustomPayload: boolean;
+  mqttPayload: string;
+  mqttOffPayload: string;
+  mqttPulseMs: string | number;
+  mqttQos: '0' | '1';
+  mqttRetain: boolean;
 }
 
 function normalizeHttpMethod(method: string | undefined): (typeof HTTP_METHODS)[number] {
@@ -92,6 +107,42 @@ export function commandForm(command: DeviceCommand): CommandForm {
     httpHeaders: headerLines(command.httpHeaders),
     tcpPayload: command.tcpPayload ?? '',
     tcpFormat: command.tcpFormat === 'hex' ? 'hex' : 'text',
+    mqttTopic: command.mqttTopic ?? '',
+    mqttMode:
+      command.mqttMode === 'publish' || command.mqttMode === 'pulse' ? command.mqttMode : 'auto',
+    mqttCustomPayload: command.mqttPayload !== undefined,
+    mqttPayload: command.mqttPayload ?? '',
+    mqttOffPayload: command.mqttOffPayload ?? '',
+    mqttPulseMs:
+      typeof command.mqttPulseMs === 'number' && command.mqttPulseMs > 0
+        ? String(command.mqttPulseMs)
+        : '',
+    mqttQos: command.mqttQos === 1 ? '1' : '0',
+    mqttRetain: command.mqttRetain === true,
+  };
+}
+
+/** Whether the MQTT command sends a pulse: only then the editor shows the off payload and its time. */
+function sendsPulse(form: CommandForm): boolean {
+  return effectiveMqttMode(form.mqttMode, form.mqttCustomPayload) === 'pulse';
+}
+
+/** Field-by-field MQTT validation problems of the fields shown; empty for non-MQTT commands. */
+export function mqttProblems(
+  transport: DeviceTransport,
+  form: CommandForm,
+): Partial<Record<'topic' | 'payload' | 'offPayload' | 'pulseMs', MessageKey>> {
+  if (transport !== 'mqtt') return {};
+  const topic = mqttTopicProblem(form.mqttTopic.trim());
+  const payload = form.mqttCustomPayload ? mqttPayloadProblem(form.mqttPayload) : null;
+  const pulse = sendsPulse(form);
+  const offPayload = pulse ? mqttPayloadProblem(form.mqttOffPayload) : null;
+  const pulseMs = pulse ? mqttPulseProblem(form.mqttPulseMs) : null;
+  return {
+    ...(topic && { topic }),
+    ...(payload && { payload }),
+    ...(offPayload && { offPayload }),
+    ...(pulseMs && { pulseMs }),
   };
 }
 
@@ -193,7 +244,15 @@ export function formChanged(form: CommandForm, opened: CommandForm): boolean {
     form.httpContentType !== opened.httpContentType ||
     form.httpHeaders !== opened.httpHeaders ||
     form.tcpPayload !== opened.tcpPayload ||
-    form.tcpFormat !== opened.tcpFormat
+    form.tcpFormat !== opened.tcpFormat ||
+    form.mqttTopic !== opened.mqttTopic ||
+    form.mqttMode !== opened.mqttMode ||
+    form.mqttCustomPayload !== opened.mqttCustomPayload ||
+    form.mqttPayload !== opened.mqttPayload ||
+    form.mqttOffPayload !== opened.mqttOffPayload ||
+    String(form.mqttPulseMs ?? '').trim() !== String(opened.mqttPulseMs ?? '').trim() ||
+    form.mqttQos !== opened.mqttQos ||
+    form.mqttRetain !== opened.mqttRetain
   );
 }
 
@@ -263,6 +322,34 @@ export function commandFields(
       ...(form.tcpPayload !== opened.tcpPayload && { tcpPayload: form.tcpPayload }),
       ...(form.tcpFormat !== opened.tcpFormat && { tcpFormat: form.tcpFormat }),
     }),
+    ...(transport === 'mqtt' && {
+      ...(form.mqttTopic.trim() !== opened.mqttTopic.trim() && {
+        mqttTopic: form.mqttTopic.trim() || null,
+      }),
+      ...(form.mqttMode !== opened.mqttMode && {
+        mqttMode: form.mqttMode === 'auto' ? null : form.mqttMode,
+      }),
+      ...((form.mqttCustomPayload !== opened.mqttCustomPayload ||
+        form.mqttPayload !== opened.mqttPayload) && {
+        mqttPayload: form.mqttCustomPayload ? form.mqttPayload : null,
+      }),
+      // Left out while they are hidden: the Hub keeps the stored ones.
+      ...(sendsPulse(form) && {
+        ...(form.mqttOffPayload !== opened.mqttOffPayload && {
+          mqttOffPayload: form.mqttOffPayload === '' ? null : form.mqttOffPayload,
+        }),
+        ...(String(form.mqttPulseMs ?? '').trim() !== String(opened.mqttPulseMs ?? '').trim() && {
+          mqttPulseMs:
+            String(form.mqttPulseMs ?? '').trim() === ''
+              ? null
+              : Number(String(form.mqttPulseMs).trim()),
+        }),
+      }),
+      ...(form.mqttQos !== opened.mqttQos && {
+        mqttQos: (form.mqttQos === '1' ? 1 : 0) as 0 | 1,
+      }),
+      ...(form.mqttRetain !== opened.mqttRetain && { mqttRetain: form.mqttRetain }),
+    }),
     // The Hub keeps only the name of a command that points at Home Assistant (12.3).
     ...(transport !== 'ha' && { commandClass: form.commandClass }),
     ...(form.icon !== opened.icon && { icon: form.icon || null }),
@@ -272,7 +359,10 @@ export function commandFields(
 /** Whether a new command can start from this one: its form shows everything a save must send. */
 export function canDuplicate(device: Device, command: DeviceCommand): boolean {
   const transport = commandTransport(device, command);
-  return !isLockedCommand(device, command) && (editsCode(transport) || transport === 'network');
+  return (
+    !isLockedCommand(device, command) &&
+    (editsCode(transport) || transport === 'network' || transport === 'mqtt')
+  );
 }
 
 /**
@@ -299,8 +389,23 @@ export function duplicateFields(
       ? netCommandFields(netTransport, netForm(form))
       : {
           name: form.name.trim(),
-          ...codeFields(sameCode ? stored : code),
+          ...codeFields(
+            transport === 'mqtt' ? `G:MQTT:${form.name.trim()}` : sameCode ? stored : code,
+          ),
           ...(transport === 'ir' && { repeats: form.repeats, port: form.port }),
+          ...(transport === 'mqtt' && {
+            ...(form.mqttTopic.trim() && { mqttTopic: form.mqttTopic.trim() }),
+            ...(form.mqttMode !== 'auto' && { mqttMode: form.mqttMode }),
+            ...(form.mqttCustomPayload && { mqttPayload: form.mqttPayload }),
+            ...(sendsPulse(form) && {
+              ...(form.mqttOffPayload !== '' && { mqttOffPayload: form.mqttOffPayload }),
+              ...(String(form.mqttPulseMs ?? '').trim() !== '' && {
+                mqttPulseMs: Number(String(form.mqttPulseMs).trim()),
+              }),
+            }),
+            mqttQos: (form.mqttQos === '1' ? 1 : 0) as 0 | 1,
+            mqttRetain: form.mqttRetain,
+          }),
           commandClass: form.commandClass,
         }),
     ...(transport === 'plugin' && sameCode && pluginExtras(source)),

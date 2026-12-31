@@ -15,7 +15,7 @@
  * test_orch_trace <fixtures>            compares
  * test_orch_trace <fixtures> --record   writes the traces (only for a change meant to change them)
  *
- * tests/suite.d/26-unit-tests-b.sh has the build and run lines. To record: the same run line with
+ * tests/suite.d/26-orchestrator-units.sh has the build and run lines. To record: the same run line with
  * --record, then read the diff of the traces and commit it with the change that explains it. Not
  * while the suite or another test runs on the same machine: they write the same files in /tmp (two
  * runs of this test wait for each other).

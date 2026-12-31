@@ -140,6 +140,7 @@ int main(void) {
     WAIT_UNTIL(s_sleepers == 1, 5000); /* the failure light, shown for 5 s */
     CHECK(radio_got().close == 1, "the timeout did not close the radio's lock");
     seconds_pass(5);
+    WAIT_UNTIL(s_sleepers == 0, 5000);
 
     /* The slot chosen for the window that ran out places no remote: pipe 5 stays slot 5 */
     static const uint8_t lock_closed[7] = {0x10, 0xFF, 0x4A};

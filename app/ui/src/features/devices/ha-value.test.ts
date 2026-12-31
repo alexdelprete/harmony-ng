@@ -243,6 +243,31 @@ describe('a plugin’s slider and select (docs/PLUGINS.md)', () => {
     expect(level).toBeNull();
   });
 
+  it('takes a light’s white in kelvin and its colour in degrees', () => {
+    const strip: Device = {
+      id: '42',
+      name: 'Strip',
+      type: 'plugin:strip',
+      plugin: 'strip',
+      commands: [
+        { name: 'White', kind: 'slider', stateField: 'color_temp', range: [2000, 6535] },
+        { name: 'Color', kind: 'slider', stateField: 'hue' },
+      ] as DeviceCommand[],
+    };
+    const [white, color] = strip.commands.map((command) =>
+      haValueSpec(strip, commandOf(command), []),
+    );
+    const kelvin = { low: 2000, high: 6535, step: 1, unit: 'K' };
+    const degrees = { low: 0, high: 360, step: 1, unit: '°' };
+    expect(white).toEqual({ kind: 'slider', range: kelvin, ownUnit: true });
+    expect(color).toEqual({ kind: 'slider', range: degrees, ownUnit: true });
+    expect(valueFromText(white, '2700')).toBe(2700);
+    expect(valueText(white, 2700)).toBe('2700');
+    expect(valueProblem(white, '1999')).toBe('range');
+    expect(valueFromText(color, '359.6')).toBe(360);
+    expect(valueProblem(color, '361')).toBe('range');
+  });
+
   it('knows them on a Combined device by the transport of the command', () => {
     const combinedAircon: Device = {
       id: '41',

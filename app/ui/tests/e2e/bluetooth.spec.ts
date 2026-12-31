@@ -206,6 +206,8 @@ test('pairs a host with a PIN, links a device to it and forgets it', async ({ pa
   await page.getByRole('alertdialog').getByRole('button', { name: 'Forget' }).click();
   await expect(page.getByRole('alertdialog')).toBeHidden();
 
+  // The question closes before the app sends its answer.
+  await expect.poll(() => hub.posts.length).toBe(4);
   expect(hub.posts).toEqual([
     {
       path: '/api/bt-pairing',

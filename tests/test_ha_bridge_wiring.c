@@ -23,6 +23,7 @@
 #include "state_watch.h"
 #include "ws_server.h"
 #include "cJSON.h"
+#include "wait_until.h"
 
 #include <pthread.h>
 #include <time.h>
@@ -60,14 +61,16 @@ static int g_events;
 void hub_events_emit(hub_event_type_t type, cJSON *payload) { (void)type; g_events++; cJSON_Delete(payload); }
 /* hub_rf's loopback route of the bridge's state (docs/HARMONY_RF_PROTOCOL.md 5.3) */
 static pthread_mutex_t g_rf_mu = PTHREAD_MUTEX_INITIALIZER; /* the posts come from the bridge's thread */
-static volatile int g_rf_posts, g_rf_answer = 200, g_rf_delay_ms;
+static volatile int g_rf_posts, g_rf_answer = 200;
+static volatile int g_rf_slow, g_rf_in; /* slow: a post is answered only once this is 0; the posts begun */
 static char g_rf_path[64], g_rf_body[8192];
 static volatile int g_rf_state_posts;
 static size_t g_rf_longest;
 static char g_rf_states[32768]; /* the bodies of POST /api/rf/ha-state, one after another */
 int hub_rf_request(const char *method, const char *path, const char *body) {
     (void)method;
-    if (g_rf_delay_ms) usleep((useconds_t)g_rf_delay_ms * 1000);
+    g_rf_in++;
+    (void)WAIT_UNTIL(!g_rf_slow, 10000);
     pthread_mutex_lock(&g_rf_mu);
     snprintf(g_rf_path, sizeof(g_rf_path), "%s", path ? path : "");
     snprintf(g_rf_body, sizeof(g_rf_body), "%s", body ? body : "");
@@ -206,12 +209,6 @@ static int posts_are(int n) {
     return g_rf_posts == n;
 }
 
-static long now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
-}
-
 /* a hub_daemon that starts posts "connected" and every state once */
 static void test_rf_start(void) {
     rf_forget();
@@ -280,8 +277,8 @@ static void test_rf_states(void) {
 
     /* hub_rf answers slowly: the main loop goes on, and the latest state replaces the ones that wait */
     rf_forget();
-    g_rf_delay_ms = 500;
-    long t0 = now_ms();
+    g_rf_slow = 1;
+    g_rf_in = 0;
     for (int i = 1; i <= 5; i++) {
         char t[160];
         snprintf(t, sizeof(t), "{\"devices\":[{\"device\":\"10\",\"source\":\"ha\",\"available\":true,\"power\":\"on\",\"level\":0.%d}]}", i);
@@ -290,13 +287,12 @@ static void test_rf_states(void) {
         cJSON_Delete(e);
         emit_connected(1);
         ha_bridge_daemon_tick();
-        usleep(20000); /* the first one is on its way */
+        if (i == 1) CHECK(WAIT_UNTIL(g_rf_in == 1, 10000), "a slow hub_rf: the first state is on its way");
     }
-    long took = now_ms() - t0;
-    CHECK(took < 400, "a slow hub_rf: the main loop does not wait for it");
+    CHECK(g_rf_in == 1 && g_rf_posts == 0, "a slow hub_rf: the main loop does not wait for it");
+    g_rf_slow = 0;
     CHECK(posts_are(2) && strstr(g_rf_states, "\"level\":0.1") && strstr(g_rf_states, "\"level\":0.5") &&
           !strstr(g_rf_states, "\"level\":0.3"), "... and gets the first state, then only the latest");
-    g_rf_delay_ms = 0;
 
     /* the post fails: everything again a few seconds later, in posts hub_rf can take whole */
     g_rf_answer = -1;

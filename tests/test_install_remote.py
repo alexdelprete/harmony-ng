@@ -131,6 +131,8 @@ class FakeRemote:
         self.ssh_down = False            # SSH fails from the verify on
         self.root_rc = self.prepare_rc = self.kernel6_rc = self.deploy_rc = 0
         self.kernel6_out = ""            # what install_remote_kernel6.py prints
+        self.uboot_ng_rc = 0             # ... and with --uboot-ng
+        self.uboot_ng_out = ir.install_remote_kernel6.UBOOTNG_WRITING + "\n"
         self.root_backup = True          # setup_remote.py takes the backup
         self.root_out = "[+] SUCCESS\n"  # what setup_remote.py prints
         self.backup_out = ""             # what setup_remote.py --backup prints
@@ -250,6 +252,9 @@ class FakeInstaller(ir.Installer):
         if name == "deploy_remote.py":
             r.ui_running = not r.deploy_rc
             return r.deploy_rc, ""
+        if name == "install_remote_kernel6.py" and "--uboot-ng" in argv:
+            assert r.rel == K6_REL, "U-Boot-NG goes on the 6.18 system only"
+            return r.uboot_ng_rc, r.uboot_ng_out
         if name == "install_remote_kernel6.py":
             if not r.kernel6_rc:
                 r.rel = K6_REL
@@ -299,6 +304,7 @@ class Base(unittest.TestCase):
         mock.patch.object(ir.time, "monotonic", lambda: self.clock[0]).start()
         mock.patch.object(ir.time, "sleep", lambda s: self.clock.__setitem__(0, self.clock[0] + s)).start()
         self.addCleanup(mock.patch.stopall)
+        mock.patch.object(ir.install_kernel6, "find_uboot_ng", return_value=None).start()   # no build of it here
         self.remote = FakeRemote(self.backups / "remote")
         self.remote.stock_hid()
         self.timeline: list = []
@@ -412,6 +418,40 @@ class Kinds(Base):
         self.run_json()
         self.assertTrue(any(e["type"] == "log" and e["level"] == "warn" and "No backup" in e["message"]
                             for e in self.events))
+
+    def with_uboot_ng(self, *args, **kwargs) -> tuple[list[bool], dict]:
+        """A run with the U-Boot-NG image there: --uboot-ng of each kernel tool call, and the step's last event"""
+        with mock.patch.object(ir.install_kernel6, "find_uboot_ng", return_value="u-boot-ng-remote.uImage"):
+            self.assertEqual(self.run_json(*args, **kwargs), 0)
+        self.assertEqual(self.tools()[-1], "deploy_remote.py")
+        return (["--uboot-ng" in argv for name, argv in self.inst.calls if name == "install_remote_kernel6.py"],
+                [e for e in self.events if e["type"] == "step" and e["id"] == "kernel6"][-1])
+
+    def test_uboot_ng_by_default(self):
+        self.remote.opened(K6_REL)
+        calls, step = self.with_uboot_ng()
+        self.assertEqual((calls, step["key"]), ([True], "kernel6.remote_uboot_ng"))
+        self.remote.uboot_ng_out = f"  {ir.install_remote_kernel6.SYSTEM_CURRENT}: no kernel write\n"
+        calls, step = self.with_uboot_ng()
+        self.assertEqual((calls, step["key"]), ([True], "kernel6.remote_unchanged"))
+        calls, step = self.with_uboot_ng("--no-uboot-ng")
+        self.assertEqual((calls, step["key"]), ([False], "kernel6.remote_done"))
+
+    def test_uboot_ng_on_a_stock_remote_follows_the_switch(self):
+        calls, step = self.with_uboot_ng(answers=SWITCH)
+        self.assertEqual((calls, step["key"]), ([False, True], "kernel6.remote_uboot_ng"))
+
+    def test_a_refused_uboot_ng_still_updates_and_deploys(self):
+        self.remote.opened(K6_REL)
+        self.remote.uboot_ng_rc = ir.install_remote_kernel6.UBOOTNG_REFUSED
+        calls, step = self.with_uboot_ng()
+        self.assertEqual((calls, step["key"]), ([True, False], "kernel6.remote_uboot_ng_refused"))
+
+    def test_a_failed_uboot_ng_write_stops(self):
+        self.remote.opened(K6_REL)
+        self.remote.uboot_ng_rc = 1
+        self.run_json("--uboot-ng")
+        self.assertEqual(self.error(), ("kernel6_failed", "kernel6"))
 
     def test_no_kernel6_on_6_18_skips_it(self):
         self.remote.opened(K6_REL)

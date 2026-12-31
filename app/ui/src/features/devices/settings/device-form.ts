@@ -48,6 +48,8 @@ export const PRESS_REPEATS = { min: 0, max: 20, hubDefault: 3 } as const;
 /** The legacy page's bounds, and 0 for no limit; without a value the Hub has none and waits 2 s after the trigger (hw_action.c). */
 export const BT_DURATION_S = { min: 0, max: 120, hubDefault: 0 } as const;
 export const BT_DELAY_S = { min: 0, max: 60, hubDefault: 2 } as const;
+/** Per-device Bluetooth HID tap hold duration (ms); absent/null uses the Hub default of 40 ms. */
+export const BT_KEY_HOLD_MS = { min: 10, max: 1000, hubDefault: 40 } as const;
 
 /** The blasters a port mask drives (docs/API.md 3.1), in the legacy list's order. */
 export const CONTROL_PORTS = [0, 7, 1, 2, 4, 3, 5, 6] as const;
@@ -113,6 +115,8 @@ export interface DeviceForm {
   btAutoReconnect: boolean;
   btReconnectDurationSec: number;
   btReconnectDelaySec: number;
+  /** Tap hold duration (10 to 1000 ms; 40 is the Hub's default). */
+  btKeyHoldMs: number;
   /** `<deviceId>:<command>`, or '' for any key sent to the device. */
   btTrigger: string;
   /** Advertised identity as typed: `0x000D` (hex) or `13` (decimal) gives the SDP vendor or
@@ -347,6 +351,7 @@ export function deviceForm(device: Device): DeviceForm {
         ? device.btReconnectDurationSec!
         : BT_DURATION_S.hubDefault,
     btReconnectDelaySec: delay >= 0 ? delay : BT_DELAY_S.hubDefault,
+    btKeyHoldMs: device.btKeyHoldMs ?? BT_KEY_HOLD_MS.hubDefault,
     btTrigger: triggerOf(device),
     btName: device.btName ?? '',
     btAdapter: device.btAdapter ?? '',
@@ -494,6 +499,10 @@ export function formChanges(
       changes.btReconnectDurationSec = form.btReconnectDurationSec;
     }
     if (changed('btReconnectDelaySec')) changes.btReconnectDelaySec = form.btReconnectDelaySec;
+    if (changed('btKeyHoldMs')) {
+      changes.btKeyHoldMs =
+        form.btKeyHoldMs === BT_KEY_HOLD_MS.hubDefault ? null : form.btKeyHoldMs;
+    }
     if (changed('btTrigger')) {
       const split = form.btTrigger.indexOf(':');
       changes.btTriggerDeviceId = split > 0 ? form.btTrigger.slice(0, split) : '';
@@ -544,6 +553,13 @@ export function formProblem(device: Device, form: DeviceForm): MessageKey | null
     return 'device_inputs.invalid';
   }
   if (kinds.bluetooth) {
+    if (
+      !Number.isInteger(form.btKeyHoldMs) ||
+      form.btKeyHoldMs < BT_KEY_HOLD_MS.min ||
+      form.btKeyHoldMs > BT_KEY_HOLD_MS.max
+    ) {
+      return 'device_settings.bt_key_hold_invalid';
+    }
     if (form.btVendorId.trim() && btIdValue(form.btVendorId) === undefined) {
       return 'device_settings.bt_id_invalid';
     }

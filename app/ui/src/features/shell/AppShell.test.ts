@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { tick } from 'svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appSnackbar } from '../../lib/components/snackbar.svelte.js';
 import { setLocale } from '../../lib/i18n/index.svelte';
 import type { ActivityControl } from '../../lib/services/activity-control.svelte';
@@ -9,6 +9,7 @@ import { HubError } from '../../lib/services/http';
 import type { HubConnectionState, HubStore } from '../../lib/services/hub.svelte';
 import type { HubsStore } from '../../lib/services/hubs.svelte';
 import { SessionStore, type SessionHttp } from '../../lib/services/session.svelte';
+import { notFoundRoute, resolvePath } from '../../lib/router/routes';
 import { LocalStorageStore } from '../../lib/services/storage';
 import { hubSettingsFixture } from '../../test/fixtures/settings';
 import { rfStatusFixture } from '../../test/fixtures/rfStatus';
@@ -192,6 +193,28 @@ function stubLayout(sizes: Record<string, [width: number, height: number]>): voi
 }
 
 let viewport: FakeViewport;
+
+// The screens these tests open load on demand, the first ones for longer than a findBy waits on a
+// loaded machine.
+beforeAll(async () => {
+  const opened = [
+    '/remote',
+    '/activities',
+    '/devices',
+    '/devices/tv-1',
+    '/settings',
+    '/settings/app',
+    '/settings/hubs',
+    '/settings/later',
+    '/settings/users',
+    '/dev/gallery',
+    '/does-not-exist',
+  ].map((path) => {
+    const found = resolvePath(path);
+    return (found.kind === 'route' ? found.route : notFoundRoute).load();
+  });
+  await Promise.all([...opened, import('../settings/hubs/ConnectScreen.svelte')]);
+}, 120_000);
 
 beforeEach(() => {
   window.history.replaceState(null, '', '#/');
@@ -569,9 +592,7 @@ describe('AppShell', () => {
       await openMenu(/^Den$/);
       await userEvent.click(screen.getByRole('menuitemradio', { name: 'Study' }));
       // The tab's page loads first.
-      await waitFor(() => expect(hubs.selectHub).toHaveBeenCalledWith('hub-Study'), {
-        timeout: 4000,
-      });
+      await waitFor(() => expect(hubs.selectHub).toHaveBeenCalledWith('hub-Study'));
       expect(window.location.hash).toBe('#/settings');
     });
 

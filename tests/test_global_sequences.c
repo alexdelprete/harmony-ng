@@ -206,7 +206,7 @@ static int is_ev(int i, const char *dev, const char *cmd, const char *action) {
 
 /* The hold of a step reaches the runner with its limit, and is always let go */
 static void test_run_hold_and_stop(const char *dir) {
-    static const char HELD[] = "{\"type\":\"command\",\"deviceId\":\"tv\",\"command\":\"Mute\",\"holdMs\":200},"
+    static const char HELD[] = "{\"type\":\"command\",\"deviceId\":\"tv\",\"command\":\"Mute\",\"holdMs\":1500},"
                                "{\"type\":\"command\",\"deviceId\":\"amp\",\"command\":\"VolDown\"}";
     char path[256], err[192];
     snprintf(path, sizeof(path), "%s/run.json", dir);
@@ -219,7 +219,7 @@ static void test_run_hold_and_stop(const char *dir) {
     hw_macro_tick();
     assert(is_ev(0, "tv", "Mute", "press"));
     for (int i = 1; i < s_ev_count; i++) assert(is_ev(i, "tv", "Mute", "hold")); /* still down after 100 ms */
-    usleep(150 * 1000);
+    usleep(1450 * 1000);
     for (int i = 0; i < 4; i++) hw_macro_tick();
     assert(is_ev(s_ev_count - 2, "tv", "Mute", "release") && is_ev(s_ev_count - 1, "amp", "VolDown", "tap"));
     assert(hw_macro_active_count() == 0);

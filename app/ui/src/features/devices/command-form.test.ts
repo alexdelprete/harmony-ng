@@ -6,6 +6,7 @@ import {
   commandForm,
   formChanged,
   missingPlugin,
+  mqttProblems,
   netProblems,
   pluginToSend,
   testPress,
@@ -41,6 +42,14 @@ describe('commandForm', () => {
       httpHeaders: '',
       tcpPayload: '',
       tcpFormat: 'text',
+      mqttTopic: '',
+      mqttMode: 'auto',
+      mqttCustomPayload: false,
+      mqttPayload: '',
+      mqttOffPayload: '',
+      mqttPulseMs: '',
+      mqttQos: '0',
+      mqttRetain: false,
     });
   });
 
@@ -347,6 +356,36 @@ describe('commandFields', () => {
     expect(netProblems(null, httpCleared)).toEqual({});
     expect(netProblems('http', { ...httpOpened, httpPath: '/bad path' })).toHaveProperty('path');
     expect(netProblems('tcp', { ...tcpForm, tcpPayload: 'ZZ' })).toHaveProperty('payload');
+  });
+});
+
+describe('mqttProblems', () => {
+  const opened = commandForm({ name: 'Bell' });
+  const wrong = { ...opened, mqttOffPayload: '\u0001', mqttPulseMs: 99999 };
+
+  it('names a wrong off payload and duration while they are shown', () => {
+    for (const mqttMode of ['auto', 'pulse'] as const) {
+      expect(Object.keys(mqttProblems('mqtt', { ...wrong, mqttMode }))).toEqual([
+        'offPayload',
+        'pulseMs',
+      ]);
+    }
+  });
+
+  it('does not stop a save for them while they are hidden, nor send them', () => {
+    const hidden = [
+      { ...wrong, mqttMode: 'publish' as const },
+      { ...wrong, mqttCustomPayload: true, mqttPayload: 'ring' },
+    ];
+    for (const form of hidden) {
+      expect(mqttProblems('mqtt', form)).toEqual({});
+      const sent = commandFields('mqtt', form, opened);
+      expect(sent).not.toHaveProperty('mqttOffPayload');
+      expect(sent).not.toHaveProperty('mqttPulseMs');
+    }
+    expect(
+      commandFields('mqtt', { ...opened, mqttMode: 'pulse', mqttPulseMs: 250 }, opened),
+    ).toMatchObject({ mqttMode: 'pulse', mqttPulseMs: 250 });
   });
 });
 

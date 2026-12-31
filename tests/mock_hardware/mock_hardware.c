@@ -284,6 +284,25 @@ static int mock_stat_impl(const char *pathname, struct stat *st, int ver) {
     return -1;
 }
 
+/* HARMONY_MOCK_SAVE_AFTER=1: a test puts the path of a file into <renamed file>.save_after, and the
+ * next rename onto <renamed file> is followed by a save of that file (its modification time moves on),
+ * once: an editor that saves at one exact point of a write of several files */
+static void save_after(const char *renamed) {
+    char mark[600], path[512];
+    if (!getenv("HARMONY_MOCK_SAVE_AFTER") || snprintf(mark, sizeof(mark), "%s.save_after", renamed) >= (int)sizeof(mark)) return;
+    int fd = real_open(mark, O_RDONLY);
+    if (fd < 0) return;
+    ssize_t n = real_read(fd, path, sizeof(path) - 1);
+    real_close(fd);
+    real_unlink(mark);
+    struct stat st;
+    if (n <= 0) return;
+    path[n] = '\0';
+    if (stat(path, &st) != 0) return;
+    struct timespec t[2] = { st.st_atim, { st.st_mtim.tv_sec + 10, 0 } };
+    utimensat(AT_FDCWD, path, t, 0);
+}
+
 /* rename() of virtualized /data or /cache paths (atomic config writes: write .tmp, rename over) */
 int rename(const char *oldpath, const char *newpath) {
     init_real_functions();
@@ -296,7 +315,9 @@ int rename(const char *oldpath, const char *newpath) {
         errno = ENOSYS;
         return -1;
     }
-    return real_rename(o, n);
+    int rc = real_rename(o, n);
+    if (rc == 0) save_after(n);
+    return rc;
 }
 
 int stat(const char *pathname, struct stat *st) {
@@ -334,6 +355,27 @@ int lstat(const char *pathname, struct stat *st) {
 
 int __lxstat(int ver, const char *pathname, struct stat *st) {
     return mock_lstat_impl(pathname, st, ver);
+}
+
+/* realpath() does not come through the lstat() above: the C library calls its own */
+char *realpath(const char *pathname, char *out) {
+    static char *(*real_realpath)(const char *, char *) = NULL;
+#ifndef __UCLIBC__ /* which has no symbol versions */
+    if (!real_realpath) real_realpath = dlvsym(RTLD_NEXT, "realpath", "GLIBC_2.3");
+#endif
+    if (!real_realpath) real_realpath = dlsym(RTLD_NEXT, "realpath");
+    char resolved[512];
+    int special_type = 0;
+    const char *target = pathname;
+    if (pathname && (strncmp(pathname, "/data/", 6) == 0 || strncmp(pathname, "/cache/", 7) == 0)) {
+        target = resolve_mock_path(pathname, resolved, sizeof(resolved), &special_type);
+    }
+    return real_realpath(target, out);
+}
+
+char *__realpath_chk(const char *pathname, char *out, size_t out_len) {
+    (void)out_len;
+    return realpath(pathname, out);
 }
 
 int unlink(const char *pathname) {
@@ -932,4 +974,13 @@ int chmod(const char *path, mode_t mode) {
         return -1;
     }
     return real_chmod(target, mode);
+}
+
+/* sync() writes out every file system of the machine: seconds on a busy one, longer than a client
+ * waits. The files of a mock Hub need no power-cut safety. */
+void sync(void) {
+    static void (*real_sync)(void) = NULL;
+    if (getenv("HARMONY_MOCK_DIR")) return;
+    if (!real_sync) real_sync = (void (*)(void))dlsym(RTLD_NEXT, "sync");
+    if (real_sync) real_sync();
 }

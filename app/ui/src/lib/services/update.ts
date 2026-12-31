@@ -92,12 +92,19 @@ export function releasePageUrl(version: string): string | null {
  *   (`incomplete`: the kernel partition holds no bootable kernel);
  * - `update`: a newer version, or the way back from a development build; `releaseUrl` when it
  *   installs with the release bundle only (another major version, or a release not published
- *   for an online update); `rolledBack` when the Hub went back from that version by itself;
+ *   for an online update); `needsUbootNg` when it, or the repair, waits for U-Boot-NG on the Hub
+ *   (USB recovery, from the installer app); `rolledBack` when the Hub went back from that version by itself;
  * - `nextMajor`: nothing on this major version, the next one installs with the release bundle.
  */
 export type UpdateOffer =
-  | { kind: 'repair'; version: string; incomplete: boolean }
-  | { kind: 'update'; version: string; releaseUrl: string | null; rolledBack?: true }
+  | { kind: 'repair'; version: string; incomplete: boolean; needsUbootNg?: true }
+  | {
+      kind: 'update';
+      version: string;
+      releaseUrl: string | null;
+      needsUbootNg?: true;
+      rolledBack?: true;
+    }
   | { kind: 'nextMajor'; version: string; releaseUrl: string | null };
 
 export function updateOffer(status: HubUpdateStatus | null): UpdateOffer | null {
@@ -106,7 +113,10 @@ export function updateOffer(status: HubUpdateStatus | null): UpdateOffer | null 
   const remote = plainVersion(status.remote_version);
   if (status.kernel_incomplete) return { kind: 'repair', version: current, incomplete: true };
   if (status.update_available && remote) {
-    if (remote === current) return { kind: 'repair', version: current, incomplete: false };
+    const needsUbootNg = status.needs_uboot_ng === true && { needsUbootNg: true as const };
+    if (remote === current) {
+      return { kind: 'repair', version: current, incomplete: false, ...needsUbootNg };
+    }
     const bundleOnly =
       status.ota_installable === false ||
       (!isDevVersion(remote) && Boolean(current) && majorOf(remote) !== majorOf(current));
@@ -114,6 +124,7 @@ export function updateOffer(status: HubUpdateStatus | null): UpdateOffer | null 
       kind: 'update',
       version: remote,
       releaseUrl: bundleOnly ? releasePageUrl(remote) : null,
+      ...needsUbootNg,
       ...(remote === plainVersion(status.update_rolled_back?.version) && { rolledBack: true }),
     };
   }
@@ -127,6 +138,26 @@ export function updateOffer(status: HubUpdateStatus | null): UpdateOffer | null 
 /** The Hub went back from this version: it can be tried again, but it is no news. */
 export function isRolledBack(offer: UpdateOffer | null): boolean {
   return offer?.kind === 'update' && offer.rolledBack === true;
+}
+
+/** The offer waits for U-Boot-NG on the Hub: the installer app puts it there. */
+export function waitsForUbootNg(offer: UpdateOffer): boolean {
+  return offer.kind !== 'nextMajor' && offer.needsUbootNg === true;
+}
+
+/**
+ * The Hub follows a development channel or runs a development build. Without U-Boot-NG, updates with
+ * a new Linux system install there all the same, with a warning (update.sh tests_dev_builds).
+ */
+export function testsDevBuilds(status: HubUpdateStatus | null): boolean {
+  return (
+    isDevVersion(status?.current_version) || ['nightly', 'dev'].includes(channelChoice(status))
+  );
+}
+
+/** The release a version is, or a development build is based on: its page has the installer app. */
+export function baseReleaseUrl(version: string | undefined): string | null {
+  return releasePageUrl(plainVersion(version).split('.').slice(0, 3).join('.'));
 }
 
 /** An offer the user may hide until a newer version comes; a repair is never hidden. */

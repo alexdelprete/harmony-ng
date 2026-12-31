@@ -625,7 +625,8 @@ class HubBusyboxStagingTests(unittest.TestCase):
         bin_dir = self.base / "hub_bin"
         bin_dir.mkdir()
         (bin_dir / "busybox").write_bytes(self.bb.read_bytes())
-        d = mod.HubDeployer(hub_host="hub.invalid", no_backup=True, webui_only=True, skip_kernel_check=True)
+        d = mod.HubDeployer(hub_host="hub.invalid", no_backup=True, webui_only=True, skip_kernel_check=True,
+                            no_icons=True)   # never asks on the terminal whether to build the icon archive
         d.bin_dir = bin_dir
 
         def fake_ssh(cmd):

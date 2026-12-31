@@ -15,6 +15,9 @@ is on time.monotonic(). Pure stdlib.
       waits until a log file (or a LogFollower) holds `count` matches of `pattern` after
       `since`; returns the count-th re.Match, None at the deadline. A str pattern is plain
       text, a compiled re.Pattern a regular expression.
+  timed(section, check, tries=3)
+      runs section(check) again, up to `tries` times, while one of its checks fails: for checks
+      that measure real time, which a machine that stands still for a moment can spoil.
   LogFollower(path, interval=0.002)
       a thread that reads a log as it grows and stamps each line with the time it was read;
       mark(), since(mark), wait(pattern, timeout, since, count).
@@ -113,6 +116,27 @@ def wait_log(path_or_follower, pattern, timeout=5.0, since=0, count=1):
         time.sleep(min(0.02, remaining))
 
 
+def timed(section, check, tries=3):
+    """Runs section(check) up to `tries` times, until none of its checks fails, and gives the results
+    of the last run to the test's own check(cond, name, detail). Only for a section that measures real
+    time and can be repeated: a broken rule fails every run, a machine that stood still only one.
+
+        def tap(check):
+            took = press()
+            check(took < 0.3, "at once", took)
+        timed(tap, check)
+    """
+    for n in range(1, tries + 1):
+        results = []
+        section(lambda cond, name, detail="": results.append((cond, name, detail)))
+        bad = [(name, detail) for cond, name, detail in results if not cond]
+        if not bad or n == tries:
+            break
+        print("  (run %d of %d, again: %s)" % (n, tries, "; ".join("%s: %s" % b for b in bad)))
+    for result in results:
+        check(*result)
+
+
 class LogFollower(threading.Thread):
     """Reads a log file as it grows and keeps (time.monotonic() when read, line) pairs in
     `lines`. Start it with start() (or use it as a context manager), stop with stop().
@@ -155,7 +179,7 @@ class LogFollower(threading.Thread):
                     f.seek(pos)
                     data = f.read()
                     pos = f.tell()
-                elif f is not None:
+                if f is not None and not data:
                     # truncated (a new start with the same log_path) or replaced: from the top
                     try:
                         st = os.stat(self.path)

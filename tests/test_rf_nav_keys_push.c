@@ -29,6 +29,7 @@
 #include "rf_sync.h"
 #include "rf_api.h"
 #include "rf_config_push.h"
+#include "wait_until.h"
 
 #define MAX_SEEN 64
 typedef struct {
@@ -42,6 +43,7 @@ static int s_radio_fd = -1;
 static volatile int s_stop;
 static seen_t s_seen[MAX_SEEN];
 static int s_seen_count;
+static volatile int s_marks;
 static int s_fail;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("[-] %s\n", msg); s_fail = 1; } else printf("[+] %s\n", msg); } while (0)
 
@@ -51,6 +53,7 @@ static void *radio_worker(void *arg) {
     while (!s_stop) {
         ssize_t n = recv(s_radio_fd, buf, sizeof(buf), 0);
         if (n <= 0) break;
+        if (n == 1) s_marks++;
         if (n >= 30 && buf[0] == 0x12) {
             if ((buf[3] == RF_MSG_ACT_FLAGS || buf[3] == RF_MSG_SETTINGS_PUSH) && s_seen_count < MAX_SEEN) {
                 seen_t *s = &s_seen[s_seen_count++];
@@ -63,6 +66,12 @@ static void *radio_worker(void *arg) {
         }
     }
     return NULL;
+}
+
+/* Every frame hub_rf has sent is in s_seen: a mark behind them came through */
+static void radio_through(void) {
+    int n = s_marks;
+    CHECK(write(g_rf_fd, "", 1) == 1 && WAIT_UNTIL(s_marks > n, 10000), "the radio has read what hub_rf sent");
 }
 
 static void write_file(const char *path, const char *text) {
@@ -528,6 +537,7 @@ int main(void) {
             snprintf(req, sizeof(req), "POST /api/rf/remote-config?slot=3 HTTP/1.1\r\nHost: x\r\nContent-Length: %zu\r\n\r\n%s",
                      strlen(kl[i].body), kl[i].body);
             st = api_body(req, body, sizeof(body));
+            radio_through();
             const seen_t *sent = settings_push(3);
             int got = sent ? (sent->p[24] >> 4) & 7 : -1;
             if (got != kl[i].level) printf("    sent level %d\n", got);

@@ -5,7 +5,7 @@ import { appSnackbar } from '../../../lib/components/snackbar.svelte.js';
 import { HubError } from '../../../lib/services/http';
 import type { HubSnapshot, NetworkStatus } from '../../../lib/services/types';
 import { routerContext } from '../../../lib/router/context';
-import { createRouter } from '../../../lib/router/router.svelte';
+import { createRouter } from '../../../test/harness/router';
 import { networkStatusFixture, wifiScanFixture } from '../../../test/fixtures/network';
 import { hubSettingsFixture } from '../../../test/fixtures/settings';
 import { holdNextCall, mockHubHttp } from '../../../test/mock-hub-http';

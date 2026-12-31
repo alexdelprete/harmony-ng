@@ -23,14 +23,19 @@ extern const struct flash_ops flash_mtd_ops;
 
 uint32_t flash_crc32(uint32_t crc, const uint8_t *p, size_t len);
 
+/* Read len bytes from offset off into buf; returns bytes read (< 0 on error). */
+typedef long (*flash_read_fn)(void *ctx, void *buf, uint32_t len, uint32_t off);
+
 /* 0 when img is a complete uImage with valid header and data CRCs and len covers it. */
 int uimage_check(const uint8_t *img, size_t len, char *err, size_t errlen);
+int uimage_check_stream(flash_read_fn read_fn, void *ctx, size_t len, char *err, size_t errlen);
 
 #define SQUASHFS_XZ   4   /* the Linux 6.18 root file system (build/build_rootfs6.sh) */
 #define SQUASHFS_LZMA 2   /* the stock root */
 
 /* 0 when img is a squashfs 4 image with compression comp whose used size len covers. */
 int squashfs_check(const uint8_t *img, size_t len, int comp, char *err, size_t errlen);
+int squashfs_check_stream(flash_read_fn read_fn, void *ctx, size_t len, int comp, char *err, size_t errlen);
 
 /* Writes img over the partitions, which must follow each other on the flash in the given
  * order. Every erase block is read first and skipped when it already holds the data; others
@@ -42,6 +47,10 @@ int squashfs_check(const uint8_t *img, size_t len, int comp, char *err, size_t e
  * they were. *written counts the blocks that were rewritten. */
 int flash_write_image(const struct flash_part *parts, int nparts, const struct flash_ops *ops,
                       const uint8_t *img, size_t len, int *written, char *err, size_t errlen);
+/* Streaming variant: reads each erase block via read_fn using only 2 * erasesize bytes of RAM. */
+int flash_write_image_stream(const struct flash_part *parts, int nparts, const struct flash_ops *ops,
+                             flash_read_fn read_fn, void *ctx, size_t len, int *written,
+                             char *err, size_t errlen);
 
 /* hub_util flash-image's exit code for a flash_write_image() result: 0 written, 3 nothing erased
  * or written (-2), 1 the flash may have changed (-1). */

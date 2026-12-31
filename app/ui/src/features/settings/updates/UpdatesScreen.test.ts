@@ -298,9 +298,7 @@ describe('UpdatesScreen', () => {
       appSnackbar().clear();
       await setup(current('4.0.0'), testCase.options);
       await userEvent.click(screen.getByRole('button', { name: 'Check' }));
-      await waitFor(() => expect(appSnackbar().current?.message).toBe(testCase.expected), {
-        timeout: 2000,
-      });
+      await waitFor(() => expect(appSnackbar().current?.message).toBe(testCase.expected));
       cleanup();
     }
   });
@@ -354,6 +352,30 @@ describe('UpdatesScreen', () => {
     expect(updates.plugins).not.toBeNull();
     await waitFor(() => expect(resume).toHaveBeenCalledOnce());
     resume.mockRestore();
+  });
+
+  it('says that a Hub has no USB recovery, also with nothing to update', async () => {
+    await setup(current('4.1.0', { uboot_ng: false }));
+    expect(
+      await screen.findByRole('heading', { name: 'This Hub has no USB recovery (U-Boot-NG)' }),
+    ).toBeInTheDocument();
+    cleanup();
+    await setup(current('4.1.0', { uboot_ng: null }));
+    expect(await screen.findByRole('button', { name: 'Update all' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /no USB recovery/ })).not.toBeInTheDocument();
+  });
+
+  it('warns a Hub that tests development builds, and links the installer app of their release', async () => {
+    const link = { name: 'Get the installer app' };
+    await setup(current('4.9.0.61', { uboot_ng: false, channel: 'nightly' }));
+    expect(await screen.findByText(/they install all the same/)).toBeInTheDocument();
+    expect(screen.getByRole('link', link)).toHaveAttribute(
+      'href',
+      'https://github.com/Harmony-NG/harmony-ng/releases/tag/v4.9.0',
+    );
+    cleanup();
+    await setup(current('4.1.0', { uboot_ng: false }));
+    expect(await screen.findByText(/do not install online/)).toBeInTheDocument();
   });
 
   it('says why the Hub went back from an update and what was lost, and lets it be tried again', async () => {

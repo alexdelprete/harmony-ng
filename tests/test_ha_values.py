@@ -85,6 +85,17 @@ def frames(br, mark, n, timeout=3.0, session=None):
     return br.since(mark)
 
 
+def wait_log(path, start, pred, timeout=3.0):
+    deadline = time.monotonic() + timeout
+    delta = ""
+    while time.monotonic() < deadline:
+        delta = T.log_text(path)[start:]
+        if pred(delta):
+            return delta
+        time.sleep(0.05)
+    return T.log_text(path)[start:]
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="ha_values_")
     sock = os.path.join(tmp, "keys.sock")
@@ -93,6 +104,7 @@ def main():
     mqtt_cfg = {"enabled": True, "host": "127.0.0.1", "port": broker.port, "baseTopic": BASE,
                 "clientId": "havalues", "haDiscovery": False}
 
+    mqtt_mark = broker.event_mark()
     print("[-] ha values: fixed values in bindings, the activity rule")
     with HubHarness(port=T.PORT, host=T.HOST, log_path=log,
                     env={"HARMONY_MQTT_LIVE": "1", "HARMONY_TEST_HA_TIMEOUT_MS": str(T.TIMEOUT_MS)},
@@ -382,8 +394,7 @@ def main():
         lt0 = len(T.log_text(log))
         m = br.mark()
         key(1, "tap", light, "Brightness", "high")
-        time.sleep(0.5)
-        delta = T.log_text(log)[lt0:]
+        delta = wait_log(log, lt0, lambda d: "value out of range" in d)
         check(not br.since(m) and "value out of range" in delta,
               "a remote key with a value the slider does not take: nothing sent, logged", delta[-300:])
         # a key saved on an option the catalog does not offer now: its press is checked against the
@@ -392,8 +403,7 @@ def main():
         m = br.mark()
         key(1, "press", tv, "Source", "HDMI 9", button="Input")
         key(1, "release", tv, "Source", "HDMI 9", button="Input")
-        time.sleep(0.5)
-        delta = T.log_text(log)[lt0:]
+        delta = wait_log(log, lt0, lambda d: "value out of range" in d)
         check(not br.since(m) and "value out of range" in delta,
               "a remote key on an option the catalog does not offer now: nothing sent, logged", delta[-300:])
         # a binding saved without a value (decision 2a): its press sends nothing and is logged once
@@ -403,7 +413,8 @@ def main():
         key(1, "hold", tv, "Source", None, button="Input")
         key(1, "hold", tv, "Source", None, button="Input")
         key(1, "release", tv, "Source", None, button="Input")
-        time.sleep(0.8)
+        wait_log(log, lt0, lambda d: "value required" in d)
+        time.sleep(0.3)  # give any erroneous duplicate log from hold/release time to land
         delta = T.log_text(log)[lt0:]
         check(not br.since(m) and delta.count("value required") == 1,
               "a remote key on a select without a value: nothing sent, logged once", delta[-400:])
@@ -432,7 +443,7 @@ def main():
                 key(1, "hold", dev, command, by=by, button="Light")
             time.sleep(0.4)
             key(1, "release", dev, command, by=by, button="Light")
-            steps = [f.get("by") for f in frames(br, m, 1)]
+            steps = [f.get("by") for f in frames(br, m, 3 if dev == light else 1)]
             check(set(steps) == {None if command == "BrightnessUp" else by} and (len(steps) >= 3 if dev == light else len(steps) == 1),
                   "a held key with a by on %s: %s" % (command, "it goes on" if dev == light else "once"), str(steps))
         # the same press twice within 90 ms is a remote's duplicate, not two steps
@@ -474,10 +485,10 @@ def main():
         check([(e.get("command"), e.get("by"), "value" in e) for e in evs] == [("Brightness", -5, False)],
               "device_command: the by of the command, no value", str(evs))
         m = br.mark()
-        job, _ = ws.ask({"action": "send_command", "deviceId": light, "command": ["1", "2"], "delay_secs": 2})
+        job, _ = ws.ask({"action": "send_command", "deviceId": light, "command": ["1", "2"], "delay_secs": 4})
         br.wait_cmds(m, 1)
         ack, _ = ws.ask({"action": "send_command", "deviceId": light, "command": "Brightness", "by": 5})
-        got = [(f.get("commandKey"), f.get("by")) for f in br.wait_cmds(m, 3, 4)]
+        got = [(f.get("commandKey"), f.get("by")) for f in br.wait_cmds(m, 3, 6)]
         check(job and job.get("ok") is True and ack and ack.get("ok") is True and ack.get("state") != "queued"
               and got == [("one", None), ("brightness", 5), ("two", None)],
               "a by while a job runs is sent at once", "%s %s %s" % (job, ack, got))
@@ -523,11 +534,18 @@ def main():
                                          "action": "release"}, session, host="127.0.0.1")
             time.sleep(0.15)
         call("POST", "/api/ir-send", {"deviceId": pdev, "command": "VolumeUp", "value": 7}, session)
-        time.sleep(0.5)
-        with open(log, errors="replace") as fh:
-            fh.seek(mark)
-            plines = [ln for ln in fh.read().splitlines() if "Plugin command simulated" in ln and "KEY_VOLUP" in ln]
-        presses = [ln for ln in plines if "action=press" in ln or "action=tap" in ln]
+        def _plugin_presses(text):
+            pl = [ln for ln in text.splitlines() if "Plugin command simulated" in ln and "KEY_VOLUP" in ln]
+            return pl, [ln for ln in pl if "action=press" in ln or "action=tap" in ln]
+        deadline = time.monotonic() + 3.0
+        plines, presses = [], []
+        while time.monotonic() < deadline:
+            with open(log, errors="replace") as fh:
+                fh.seek(mark)
+                plines, presses = _plugin_presses(fh.read())
+            if len(presses) >= 3:
+                break
+            time.sleep(0.05)
         check(len(presses) == 3 and all("val=7" not in ln for ln in presses[:2]) and "val=7" in presses[2],
               "a remote's integer value on a plugin command is ignored; an API client's reaches the plugin",
               str(plines))
@@ -546,7 +564,7 @@ def main():
               "%s %s" % (rep, got))
         call("POST", "/api/poweroff", {}, session)
         wait_idle(session)
-        time.sleep(1.2)
+        check(broker.wait_hub_ready(mqtt_mark, BASE + "/cmd"), "Hub MQTT connected and subscribed before activity/set")
         mc = MockClient("127.0.0.1", broker.port, "values-mqtt")
         m = br.mark()
         mc.publish(BASE + "/activity/set", "63", qos=1)
@@ -558,12 +576,12 @@ def main():
 
         # ---- the MQTT alias topic <base>/command/<device>/<command>: its payload is the value of
         # a slider (a number) or a select (an option's text, quoted or not); with a broker login
+        mqtt_mark = broker.event_mark()
         st, r = call("POST", "/api/mqtt-save", dict(mqtt_cfg, username="hub", password="pw"), session)
         check(st == 200, "MQTT login saved", "%s %s" % (st, r))
-        time.sleep(1.5)
+        check(broker.wait_hub_ready(mqtt_mark, BASE + "/cmd"), "Hub MQTT reconnected and subscribed after login save")
         mc.close()
         mc = MockClient("127.0.0.1", broker.port, "values-mqtt2")
-        time.sleep(0.3)
 
         def alias(dev, command, payload, n=1):
             m = br.mark()
@@ -588,23 +606,20 @@ def main():
         lt0 = len(T.log_text(log))
         m = br.mark()
         mc.publish("%s/command/%s/%s" % (BASE, light, "Brightness"), "high", qos=1)
-        time.sleep(0.8)
-        delta = T.log_text(log)[lt0:]
+        delta = wait_log(log, lt0, lambda d: "value out of range" in d)
         check(not br.since(m) and "value out of range" in delta,
               "MQTT alias: a text payload to a slider is out of range, nothing sent, logged", delta[-300:])
         lt0 = len(T.log_text(log))
         m = br.mark()
         mc.publish("%s/command/%s/%s" % (BASE, tv, "Source"), "HDMI 9", qos=1)
-        time.sleep(0.8)
-        delta = T.log_text(log)[lt0:]
+        delta = wait_log(log, lt0, lambda d: "value out of range" in d)
         check(not br.since(m) and "value out of range" in delta,
               "MQTT alias: an option the select has not, nothing sent, logged", delta[-300:])
         for dev, command, payload in ((light, "Brightness", "0.4abc"), (tv, "Source", '"HDMI 1"x')):
             lt0 = len(T.log_text(log))
             m = br.mark()
             mc.publish("%s/command/%s/%s" % (BASE, dev, command), payload, qos=1)
-            time.sleep(0.8)
-            delta = T.log_text(log)[lt0:]
+            delta = wait_log(log, lt0, lambda d: "value out of range" in d)
             check(not br.since(m) and "value out of range" in delta,
                   "MQTT alias: a payload with trailing text (%s) is not taken in part" % payload,
                   "%s %s" % (br.since(m), delta[-300:]))

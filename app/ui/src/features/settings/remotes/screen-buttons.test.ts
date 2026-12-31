@@ -608,4 +608,35 @@ describe('a map as the Hub answers it', () => {
       sequenceId: 'seq_lights',
     });
   });
+
+  it('round-trips an open_app screen button only when allowed', () => {
+    const appBtn: ScreenButton = {
+      label: 'Browse Music',
+      type: 'open_app',
+      action: 'open_app',
+      app: 'sonos',
+    };
+    expect(screenButtonForm(appBtn, devices, '').action).toBe('kept');
+    const form = screenButtonForm(appBtn, devices, '', true);
+    expect(form.action).toBe('open_app');
+    expect(form.app).toBe('sonos');
+    expect(
+      screenButtonFromForm(
+        { ...form, label: '' },
+        appBtn,
+        devices,
+        'Sleep',
+        undefined,
+        false,
+        undefined,
+        'Sonos',
+      ),
+    ).toEqual({
+      label: 'Sonos',
+      type: 'open_app',
+      action: 'open_app',
+      app: 'sonos',
+    });
+    expect(screenButtonFromForm({ ...form, app: '' }, appBtn, devices, 'Sleep')).toBeNull();
+  });
 });

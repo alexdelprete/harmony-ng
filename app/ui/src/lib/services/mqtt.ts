@@ -27,14 +27,25 @@ export function requestRediscovery(http: MqttHttp, baseTopic: string): Promise<u
   });
 }
 
-/** One pulse of a device's command, saved or not (docs/API.md 3.8). */
+/** One publish or pulse test of a device's MQTT command, saved or not (docs/API.md 3.8). */
 export interface MqttPulse {
   readonly deviceId: string;
+  readonly commandId?: string;
   /** What `{device}` stands for: the device's name, as its commands publish it (8.1). */
   readonly device: string;
   readonly command: string;
+  /** Optional topic template override. */
+  readonly topic?: string;
+  /** Optional payload override (empty string is a valid zero-byte payload). */
+  readonly payload?: string;
+  /** Optional off payload for pulse mode. */
+  readonly offPayload?: string;
+  /** Optional mode override. */
+  readonly mode?: 'publish' | 'pulse';
   /** The route's own default is 1000 ms, not the device's `mqttPulseMs`. */
   readonly pulseMs?: number;
+  readonly qos?: 0 | 1;
+  readonly retain?: boolean;
 }
 
 /**

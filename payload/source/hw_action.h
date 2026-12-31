@@ -8,6 +8,7 @@
 #include "media_control.h"
 #include "key_trace.h"
 #include "state_rule.h"
+#include "cmd_mqtt.h"
 #include <unistd.h>
 
 #ifndef DEBUG_LOG_CONFIG
@@ -430,7 +431,8 @@ void hw_get_hub_name(char *out, size_t len);
  * Returns 0, HW_MQTT_NO_BROKER when no broker is set up, -1 when one is set up but not connected.
  */
 #define HW_MQTT_NO_BROKER (-2)
-typedef int (*hw_mqtt_button_handler_t)(const char *device_id, const char *dev_name, const char *command);
+typedef int (*hw_mqtt_button_handler_t)(const char *device_id, const char *dev_name, const char *command,
+                                        const cmd_mqtt_opts_t *opts);
 void hw_set_mqtt_button_handler(hw_mqtt_button_handler_t handler);
 
 typedef int (*hw_macro_handler_t)(const char *device_id, const cJSON *macro_cmd);

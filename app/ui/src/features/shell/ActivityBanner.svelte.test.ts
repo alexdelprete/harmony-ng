@@ -224,6 +224,15 @@ describe('ActivityBanner', () => {
   });
 
   describe('sleep timer', () => {
+    /**
+     * Moves the clock, then lets the menu's interval of 30 s run once: every faked interval on the
+     * way would take many seconds of real time.
+     */
+    function pass(ms: number): void {
+      vi.setSystemTime(Date.now() + ms - 30_000);
+      vi.advanceTimersByTime(30_000);
+    }
+
     function withSleepTimer({ hub, push }: Awaited<ReturnType<typeof setup>>): void {
       push({
         snapshot: {
@@ -297,7 +306,7 @@ describe('ActivityBanner', () => {
       push({ sleepTimer: { ...sleepTimerStartedFixture, activity: '1001', remainingS: 1800 } });
 
       const trigger = screen.getByRole('button', { name: 'Off in 30 minutes' });
-      vi.advanceTimersByTime(90_000);
+      pass(90_000);
       await waitFor(() => expect(trigger).toHaveTextContent('Off in 29 minutes'));
       // A new deadline counts from its own event.
       push({ sleepTimer: { ...sleepTimerStartedFixture, activity: '1001', remainingS: 1800 } });
@@ -316,7 +325,7 @@ describe('ActivityBanner', () => {
 
       await rerender({ hideSwitcher: true });
       expect(screen.queryByRole('button', { name: /^Off in/ })).toBeNull();
-      vi.advanceTimersByTime(20 * 60_000);
+      pass(20 * 60_000);
       await rerender({ hideSwitcher: false });
       expect(screen.getByRole('button', { name: 'Off in 10 minutes' })).toBeInTheDocument();
     });

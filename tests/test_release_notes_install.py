@@ -5,11 +5,15 @@ and links to sections of the Hub guide that exist."""
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import pathlib
 import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO_DIR = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_DIR / "scripts"))
@@ -62,6 +66,34 @@ class InstallBlock(unittest.TestCase):
         release = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
         job = release[release.index("  publish-release:"):]
         self.assertIn("if: ${{ !cancelled() && needs.package-release.result == 'success' }}", job)
+
+    def test_a_testers_only_build_reaches_no_update_channel(self):
+        """No OTA branch and no staging asset, which release-promote.yml would put on the stable channel"""
+        release = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        step = release[release.index("      - name: Publish to OTA Branch"):]
+        self.assertTrue(step.splitlines()[1].strip() == "if: ${{ !inputs.testers_only }}", step.splitlines()[1])
+        before = release[:release.index("      - name: Publish to OTA Branch")]
+        self.assertNotIn("ota-staging", before)
+        self.assertNotIn("publish_ota.py --", before)
+        self.assertIn("${{ inputs.testers_only && '--testers-only' || '' }}", before)
+        text = notes.testers_block("v4.9.0")
+        self.assertTrue(text.startswith("> [!CAUTION]\n> ### TEST BUILD: NOT A RELEASE, NOT A BETA"))
+        self.assertIn("serial cable", text)
+
+    def test_the_next_release_starts_at_the_last_real_release(self):
+        """The tag of a test build, known by the title release.yml gives it, is no release before"""
+        release = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        title = re.search(r'TITLE="\$TITLE (.+)"', release)[1]
+        releases = [{"tagName": "v4.9.0", "name": f"Harmony-NG v4.9.0 {title}"},
+                    {"tagName": "v4.1.3", "name": "Harmony-NG v4.1.3"}]
+        tags = ["v4.9.0", "v4.1.3"]
+        with mock.patch.object(notes.subprocess, "check_output", return_value=json.dumps(releases)):
+            skip = notes.test_build_tags("Harmony-NG/harmony-ng")
+        self.assertEqual(notes.find_previous_tag("5.0.0", tags, skip), "v4.1.3")
+        with mock.patch.object(notes.subprocess, "check_output", side_effect=OSError("no gh")), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(notes.test_build_tags("Harmony-NG/harmony-ng"), set())
+        self.assertIn("::warning::", err.getvalue())
 
     def test_lists_only_the_archives_there(self):
         with tempfile.TemporaryDirectory() as tmp:

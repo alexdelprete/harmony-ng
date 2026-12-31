@@ -29,6 +29,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_harness import SAMPLE_CONFIG, HubHarness, WsClient, WsHandshakeError, _http  # noqa: E402
+from wait_helpers import wait_for  # noqa: E402
 
 PORT = 8961
 HOST = "127.0.0.2"  # not trusted as loopback
@@ -757,8 +758,7 @@ def main():
               and lights.get("area") == "Living room" and lights.get("stateSource") == "ha"
               and lights.get("ha", {}).get("key") == LIGHTS["key"] and lights.get("powerOnDelay") == 0,
               "12.3 fields of an exported device", json.dumps(lights)[:300])
-        time.sleep(0.5)
-        check(os.path.exists(sync_flag(hub)) and sync_details(hub).get("ha_only") is True,
+        check(wait_for(lambda: os.path.exists(sync_flag(hub)) and sync_details(hub).get("ha_only") is True),
               "a catalog marks a sync only for remotes that take Home Assistant devices (ha_only)",
               str(sync_details(hub)))
         backup_ha = [dict(d) for d in ha_devices(hub)]  # for the import on a Hub without them, below
@@ -840,8 +840,7 @@ def main():
         check(isinstance(r, dict) and r.get("ok") is True and r.get("changed") is True
               and r.get("keptNames") == [{"key": LIGHTS["key"], "command": "toggle", "name": "PowerToggle", "sent": "Toggle"}],
               "renamed device applied, the command keeps its name (keptNames)", str(r)[:300])
-        time.sleep(0.5)
-        check(sync_details(hub).get("slot") == 0 and "ha_only" not in sync_details(hub),
+        check(wait_for(lambda: sync_details(hub).get("slot") == 0) and "ha_only" not in sync_details(hub),
               "a notice for one remote's settings does not hide a catalog's change: a sync for every remote", str(sync_details(hub)))
         for slot in (2, 3):
             os.unlink(os.path.join(hub.data_dir, "remote_slot%d_version.json" % slot))

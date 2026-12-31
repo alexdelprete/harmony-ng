@@ -3,7 +3,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLocale } from '../../lib/i18n/index.svelte';
 import { routerContext } from '../../lib/router/context';
-import { createRouter } from '../../lib/router/router.svelte';
+import { createRouter } from '../../test/harness/router';
 import type { HubHttpClient } from '../../lib/services/http';
 import { InventoryStore, type InventoryHttp } from '../../lib/services/inventory.svelte';
 import type { RemoteLayout } from '../../lib/services/remote-layouts';

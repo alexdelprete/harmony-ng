@@ -2,13 +2,17 @@
  * What the receiver on a remote's volume keys reports, sent to the remote
  * (payload/source/rf_receiver.c): the device comes from each slot's own VolumeUp key, only remotes
  * that report RF_CAP9_RECEIVER get it, a change of the volume alone is one frame, a device that
- * reports nothing shows nothing, and what a remote did not acknowledge goes again, whole, when it
- * is heard. The maps and the radio are stubs.
+ * reports nothing shows the activity's only linked device that reports a volume, or nothing, and
+ * what a remote did not acknowledge goes again, whole, when it is heard. The maps, the
+ * configuration and the radio are stubs.
  */
 #include "rf_receiver.h"
 #include "rf_keymap.h"
 #include "rf_spi.h"
+#include "workers.h"
 
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,6 +40,48 @@ bool rf_keymap_volume_device(uint8_t slot, const char *act_id, char *out, size_t
     if (!s_vol_dev[slot]) return false;
     snprintf(out, out_len, "%s", s_vol_dev[slot]);
     return true;
+}
+static const char *s_reported = " 1 7 8 30 "; /* the devices whose stateSource is ha or plugin */
+static const char *s_act_devs = "";   /* the running activity's devices: " 4 7 " */
+static const char *s_links = "";      /* the devices linked to 4 */
+bool rf_device_reports_state(const char *dev_id) {
+    char id[80];
+    snprintf(id, sizeof(id), " %s ", dev_id);
+    return strstr(s_reported, id) != NULL;
+}
+bool rf_activity_has_device(const char *act_id, const char *dev_id) {
+    char id[80];
+    snprintf(id, sizeof(id), " %s ", dev_id);
+    return strcmp(act_id, s_act) == 0 && strstr(s_act_devs, id) != NULL;
+}
+bool rf_devices_linked(const char *a, const char *b) {
+    char id[80];
+    snprintf(id, sizeof(id), " %s ", strcmp(a, "4") == 0 ? b : a);
+    return (strcmp(a, "4") == 0 || strcmp(b, "4") == 0) && strstr(s_links, id) != NULL;
+}
+/* The files are read before rf_receiver.c takes its lock: a frame of a remote can come in meanwhile */
+static int s_config_reads;
+static atomic_bool s_heard_done;
+static void *heard_thread(void *arg) {
+    (void)arg;
+    rf_receiver_remote_heard(1, 0); /* slot 1 is not paired: nothing goes to it */
+    s_heard_done = true;
+    return NULL;
+}
+static bool s_heard_during_read = true;
+void rf_keymap_read_config(void) {
+    pthread_t th;
+    s_config_reads++;
+    if (!s_heard_during_read) return; /* it waited once: the test fails already */
+    s_heard_done = false;
+    if (pthread_create(&th, NULL, heard_thread, NULL) != 0) exit(2);
+    for (int i = 0; i < 400 && !s_heard_done; i++) usleep(5000);
+    if (s_heard_done) {
+        pthread_join(th, NULL);
+    } else {
+        s_heard_during_read = false;
+        pthread_detach(th);
+    }
 }
 
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -69,7 +115,7 @@ static int poll_sent(void) {
     s_n = 0;
     pthread_mutex_unlock(&s_lock);
     rf_receiver_poll();
-    usleep(60000);
+    if (!workers_done(10000)) return -1;
     pthread_mutex_lock(&s_lock);
     int n = s_n;
     pthread_mutex_unlock(&s_lock);
@@ -238,10 +284,67 @@ int main(void) {
     state("[{\"device\":\"9\",\"soundMode\":\"abcdefghijklmnopqrstuv\\u00e9\"}]");
     CHECK(poll_sent() == 2 && s_sent[0].payload[3] == RF_RCV_NO_VOLUME && strcmp(text(1), "abcdefghijklmnopqrstuv") == 0,
           "no volume, and a long text ends on a whole character (%s)", text(1));
+
+    /* VolumeUp reaches a device whose state nothing reports, such as a TV on infrared that passes
+     * the volume on to a soundbar */
+    s_vol_dev[2] = "4";
+    s_act_devs = " 4 1 7 8 ";
+    state("[{\"device\":\"1\",\"input\":\"HDMI1\",\"volume\":0.05,\"muted\":false},{\"device\":\"8\",\"volume\":1},{\"device\":\"30\",\"volume\":0.3}]");
+    CHECK(poll_sent() == 1 && flags(0) == 0, "no device is linked to it, such as an infrared receiver beside a TV that reports its own volume: nothing to show");
+    s_links = " 1 7 30 ";
+    n = poll_sent();
+    CHECK(n == 2 && s_sent[0].payload[3] == 5 && s_sent[0].payload[4] == '1' && !s_sent[0].payload[5] && strcmp(text(1), "HDMI1") == 0,
+          "the only linked device of the activity that reports a volume is shown: not a media box without a link, nor a linked device of another activity (%d frames)", n);
+    state("[{\"device\":\"1\",\"input\":\"HDMI1\",\"volume\":0.06,\"muted\":false},{\"device\":\"7\",\"muted\":false}]");
+    CHECK(poll_sent() == 1 && s_sent[0].payload[3] == 6 && (flags(0) & RF_RCV_SAME_TEXTS), "a device that reports no volume does not count");
+    state("[]");
+    CHECK(poll_sent() == 1 && flags(0) == 0, "it is off: nothing to show");
+    state("[{\"device\":\"8\",\"volume\":1}]");
+    CHECK(poll_sent() == 0, "it is off and the media box reports: still nothing");
+    state("[{\"device\":\"1\",\"volume\":0.06},{\"device\":\"7\",\"volumeText\":\"-34 dB\"}]");
+    CHECK(poll_sent() == 0, "two linked devices report a volume: still nothing");
+    state("[{\"device\":\"7\",\"volumeText\":\"-34 dB\"}]");
+    CHECK(poll_sent() == 0, "one of the two is off: the other one's volume does not stand in for it");
+    s_act_devs = " 4 7 ";
+    CHECK(poll_sent() == 1 && s_sent[0].payload[4] == '7' && memcmp(&s_sent[0].payload[8], "-34 dB", 7) == 0, "it left the activity: the other one is shown");
+    s_act_devs = " 4 1 7 8 ";
+    CHECK(poll_sent() == 1 && flags(0) == 0, "it is back: nothing again");
+    s_links = " 7 ";
+    CHECK(poll_sent() == 1 && s_sent[0].payload[4] == '7', "its link is gone: the other one is shown");
+    s_links = " 1 7 30 ";
+    CHECK(poll_sent() == 1 && flags(0) == 0, "linked again: nothing again");
+    s_reported = " 1 30 ";
+    state("[{\"device\":\"1\",\"volume\":0.06}]");
+    CHECK(poll_sent() == 1 && s_sent[0].payload[4] == '1', "the other one's state is no longer reported: it does not count");
+    s_reported = " 1 4 30 ";
+    CHECK(poll_sent() == 1 && flags(0) == 0, "VolumeUp's own device gets a state source and reports no volume yet: nothing to show");
+    state("[{\"device\":\"4\",\"volume\":0.2},{\"device\":\"1\",\"volume\":0.06}]");
+    CHECK(poll_sent() == 1 && s_sent[0].payload[4] == '4' && s_sent[0].payload[3] == 20, "the device VolumeUp reaches comes first");
+    state("[{\"device\":\"1\",\"volume\":0.06}]");
+    CHECK(poll_sent() == 1 && flags(0) == 0, "its state is reported and it is off: no other device takes its place");
+    state("[{\"device\":\"4\",\"muted\":true},{\"device\":\"1\",\"volume\":0.06}]");
+    CHECK(poll_sent() == 1 && flags(0) == (RF_RCV_SHOWN | RF_RCV_MUTED) && s_sent[0].payload[3] == RF_RCV_NO_VOLUME && s_sent[0].payload[4] == '4',
+          "it reports only that it is muted: shown without a level");
+    state("[{\"device\":\"1\",\"volume\":0.06}]");
+    CHECK(poll_sent() == 1 && flags(0) == 0, "and off again");
+    s_reported = " 1 30 ";
+    CHECK(poll_sent() == 1 && s_sent[0].payload[4] == '1', "no longer reported: the other device is shown");
+    s_vol_dev[2] = NULL;
+    CHECK(poll_sent() == 1 && flags(0) == 0, "VolumeUp sends no device command: nothing to show");
+    s_vol_dev[2] = "4";
+    CHECK(poll_sent() == 1 && s_sent[0].payload[4] == '1', "it does again: shown again");
     state("not json");
     CHECK(poll_sent() == 1 && flags(0) == 0, "a file that is not JSON: nothing to show");
     unlink(s_path);
     CHECK(poll_sent() == 0, "no file: still nothing");
+
+    CHECK(s_config_reads > 0 && s_heard_during_read, "a remote is heard while a poll reads the configuration (%d reads)", s_config_reads);
+    s_config_reads = 0;
+    s_blob_busy = true;
+    CHECK(poll_sent() == 0 && s_config_reads == 0, "a poll that waits for the radio reads nothing");
+    s_blob_busy = false;
+    g_remote_versions[1].caps9 = RF_CAP9_DEVICE_ICONS;
+    CHECK(poll_sent() == 0 && s_config_reads == 0, "nor does a Hub whose remotes do not show it");
 
     rf_receiver_set_state_file(NULL);
     printf(failures ? "test_rf_receiver: %d FAILED\n" : "test_rf_receiver: all passed\n", failures);

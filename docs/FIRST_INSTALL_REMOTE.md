@@ -380,6 +380,10 @@ rerun's new backup takes the stock kernel kept on the remote, as the cut `kernel
 read). If the remote restarted first, it runs stock from `kernel2`: run the tool again from
 there, or `rollback_remote_kernel6.py` to write the stock kernel back to `kernel` and stay on stock.
 
+A system update over RF (`POST /api/rf/system-ota-start`) needs U-Boot-NG on the remote (USB recovery,
+below): a remote without it refuses the update and changes nothing. `remote_ui` still updates over RF, and
+the tools over USB are never refused.
+
 On 6.18, everything written to `/` goes to the overlay's writable layer,
 `/mnt/data/kernel6/upper`, which an update keeps. A file put there for one image hides the same
 path of every later image: a module copied by hand, or a script edited in place such as
@@ -416,10 +420,13 @@ cannot run. The tool downloads the v4 remote bundle kept in the GitHub release `
 and checks it against that release's `sha256sums.txt`. Without internet, pass a v4 remote bundle:
 `--runtime harmony-remote-v4.x.y.tar.gz` (or its unpacked folder).
 
-### U-Boot-NG: USB recovery without a serial cable (experimental)
+### U-Boot-NG: USB recovery without a serial cable
 
-On a remote that runs the 6.18 system, `--uboot-ng` installs U-Boot-NG, a current U-Boot with
-USB fastboot recovery and the Harmony-NG logo:
+U-Boot-NG is a current U-Boot with USB fastboot recovery and the Harmony-NG logo. `install_remote.py`
+and the installer app install it by default on the 6.18 system, when the remote has none or an older
+one; `--no-uboot-ng`, or the app's "Install USB recovery" switch turned off, leaves it out. On a stock
+remote it follows the switch to 6.18, with a few more restarts: keep the remote on its cable. When it
+cannot be installed, the remote keeps its 6.18 system and the install goes on. By hand:
 
 ```bash
 BOARDS=remote bash build/build_uboot_ng.sh       # build/output/uboot_ng/u-boot-ng-remote.uImage

@@ -14,6 +14,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <arpa/inet.h>
 #include <time.h>
@@ -57,6 +58,55 @@ static unsigned char *dup_bytes(const unsigned char *p, size_t n)
     unsigned char *d = malloc(n ? n : 1);
     if (d && n) memcpy(d, p, n);
     return d;
+}
+
+/* ---- What a later run can use again: files in a private folder in RAM ----
+ * hub_fetch runs once per request, so the parsed CA bundle and the TLS sessions are kept between
+ * runs here. Everything works without them: a file that is missing or does not fit is ignored. */
+
+#define CACHE_DIR "/tmp/hub_tls"
+#define CACHE_FILE_MAX 65536
+
+/* 0 with the path of a cache file; -1 when the folder is not ours alone (TLS secrets are in it) */
+static int cache_path(char *out, size_t cap, const char *name)
+{
+    const char *dir = getenv("HUB_TLS_CACHE_DIR"); /* the tests' own folder */
+    if (!dir || !dir[0]) dir = CACHE_DIR;
+    struct stat st;
+    mkdir(dir, 0700);
+    if (lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 077)) return -1;
+    return (size_t)snprintf(out, cap, "%s/%s", dir, name) < cap ? 0 : -1;
+}
+
+/* The whole file (the caller frees it), or NULL */
+static unsigned char *cache_read(const char *name, size_t *len)
+{
+    char path[256];
+    if (cache_path(path, sizeof path, name) != 0) return NULL;
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    unsigned char *buf = malloc(CACHE_FILE_MAX);
+    *len = buf ? fread(buf, 1, CACHE_FILE_MAX, f) : 0;
+    fclose(f);
+    return buf;
+}
+
+/* In one step (rename): another hub_fetch may read the file now */
+static void cache_write(const char *name, const void *data, size_t len)
+{
+    char path[256], tmp[280];
+    if (len > CACHE_FILE_MAX || cache_path(path, sizeof path, name) != 0) return;
+    snprintf(tmp, sizeof tmp, "%s.%ld", path, (long)getpid());
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return;
+    int ok = write(fd, data, len) == (ssize_t)len;
+    if (close(fd) != 0 || !ok || rename(tmp, path) != 0) unlink(tmp);
+}
+
+static void cache_drop(const char *name)
+{
+    char path[256];
+    if (cache_path(path, sizeof path, name) == 0) unlink(path);
 }
 
 static br_x509_trust_anchor *g_tas;
@@ -118,6 +168,87 @@ static void add_anchor(const unsigned char *der, size_t len, br_x509_trust_ancho
     (*tas)[(*count)++] = ta;
 }
 
+/* The parsed bundle, file "ca": parsing the PEM takes 0.3 s on the Hub. CA_MAGIC, the SHA-256 of the
+ * PEM file, then for each anchor: flags, key type, curve, the lengths of the name and of the two
+ * key parts (RSA n and e; EC q and nothing) in 2 bytes each, and these three. */
+#define CA_MAGIC "HNGCA01"
+#define CA_HEAD (sizeof CA_MAGIC + 32)
+
+static void ca_cache_save(const unsigned char *hash, const br_x509_trust_anchor *tas, size_t count)
+{
+    bvec v = {0};
+    bvec_append(&v, CA_MAGIC, sizeof CA_MAGIC);
+    bvec_append(&v, hash, 32);
+    for (size_t i = 0; i < count; i++) {
+        const br_x509_trust_anchor *t = &tas[i];
+        int rsa = t->pkey.key_type == BR_KEYTYPE_RSA;
+        const unsigned char *part[3] = { t->dn.data, rsa ? t->pkey.key.rsa.n : t->pkey.key.ec.q, t->pkey.key.rsa.e };
+        size_t len[3] = { t->dn.len, rsa ? t->pkey.key.rsa.nlen : t->pkey.key.ec.qlen, rsa ? t->pkey.key.rsa.elen : 0 };
+        unsigned char h[9] = { (unsigned char)t->flags, t->pkey.key_type, rsa ? 0 : (unsigned char)t->pkey.key.ec.curve };
+        for (int k = 0; k < 3; k++) {
+            if (len[k] > 0xffff) { free(v.buf); return; }
+            h[3 + 2 * k] = (unsigned char)(len[k] >> 8);
+            h[4 + 2 * k] = (unsigned char)len[k];
+        }
+        bvec_append(&v, h, sizeof h);
+        for (int k = 0; k < 3; k++) if (len[k]) bvec_append(&v, part[k], len[k]);
+    }
+    if (!v.oom) cache_write("ca", v.buf, v.len);
+    free(v.buf);
+}
+
+/* The anchors of the PEM file with this hash; 0 when they are not kept */
+static size_t ca_cache_load(const unsigned char *hash, br_x509_trust_anchor **out)
+{
+    size_t len = 0, count = 0, cap = 0;
+    unsigned char *buf = cache_read("ca", &len);
+    br_x509_trust_anchor *tas = NULL;
+    int bad = !buf || len < CA_HEAD || memcmp(buf, CA_MAGIC, sizeof CA_MAGIC) != 0 ||
+              memcmp(buf + sizeof CA_MAGIC, hash, 32) != 0;
+    for (size_t off = CA_HEAD; !bad && off < len; ) {
+        const unsigned char *h = buf + off;
+        if (len - off < 9) { bad = 1; break; }
+        size_t n[3];
+        for (int k = 0; k < 3; k++) n[k] = (size_t)h[3 + 2 * k] << 8 | h[4 + 2 * k];
+        off += 9;
+        if (n[0] + n[1] + n[2] > len - off || (h[1] != BR_KEYTYPE_RSA && h[1] != BR_KEYTYPE_EC)) { bad = 1; break; }
+        if (count == cap) {
+            cap = cap ? cap * 2 : 64;
+            br_x509_trust_anchor *more = realloc(tas, cap * sizeof *more);
+            if (!more) { bad = 1; break; }
+            tas = more;
+        }
+        br_x509_trust_anchor *t = &tas[count];
+        memset(t, 0, sizeof *t);
+        t->flags = h[0];
+        t->pkey.key_type = h[1];
+        t->dn.data = dup_bytes(buf + off, n[0]);
+        t->dn.len = n[0];
+        unsigned char *a = dup_bytes(buf + off + n[0], n[1]);
+        if (h[1] == BR_KEYTYPE_RSA) {
+            t->pkey.key.rsa.n = a;
+            t->pkey.key.rsa.nlen = n[1];
+            t->pkey.key.rsa.e = dup_bytes(buf + off + n[0] + n[1], n[2]);
+            t->pkey.key.rsa.elen = n[2];
+        } else {
+            t->pkey.key.ec.curve = h[2];
+            t->pkey.key.ec.q = a;
+            t->pkey.key.ec.qlen = n[1];
+        }
+        off += n[0] + n[1] + n[2];
+        count++;
+        if (!t->dn.data || !a || (h[1] == BR_KEYTYPE_RSA && !t->pkey.key.rsa.e)) bad = 1;
+    }
+    free(buf);
+    if (bad) {
+        while (count > 0) free_anchor(&tas[--count]);
+        free(tas);
+        return 0;
+    }
+    *out = tas;
+    return count;
+}
+
 static int load_anchors(const char *path)
 {
     if (!path) path = TLS_DEFAULT_CA_BUNDLE;
@@ -127,11 +258,19 @@ static int load_anchors(const char *path)
     if (!f) return -1;
     br_x509_trust_anchor *tas = NULL;
     size_t count = 0, cap = 0;
+    unsigned char hash[32];
+    br_sha256_context hc;
+    br_sha256_init(&hc);
+    unsigned char buf[2048];
+    for (size_t n; (n = fread(buf, 1, sizeof buf, f)) > 0; ) br_sha256_update(&hc, buf, n);
+    br_sha256_out(&hc, hash);
+    count = ca_cache_load(hash, &tas);
+    int cached = count > 0;
+    rewind(f);
     br_pem_decoder_context pc;
     br_pem_decoder_init(&pc);
     bvec der = {0};
-    int in_cert = 0, bad = 0, done = 0;
-    unsigned char buf[2048];
+    int in_cert = 0, bad = 0, done = cached;
     while (!bad && !done) {
         size_t n = fread(buf, 1, sizeof buf, f);
         const unsigned char *p = buf;
@@ -177,6 +316,7 @@ static int load_anchors(const char *path)
         free(tas);
         return -1;
     }
+    if (!cached) ca_cache_save(hash, tas, count);
     for (size_t i = 0; i < g_ta_count; i++) free_anchor(&g_tas[i]);
     free(g_tas);
     g_tas = tas;
@@ -266,6 +406,7 @@ typedef struct {
     int have_key;
     int pin_mismatch;
     const char *expect;
+    const char *ca;     /* NET_TLS_VERIFY: the CA bundle */
     char pin_hex[NET_PIN_HEX_LEN + 1];
     /* NET_TLS_VERIFY of an IPv4 address: BearSSL checks the chain without a name, end_chain the
      * address against the first certificate (der) and its common name */
@@ -274,6 +415,8 @@ typedef struct {
     br_name_element cn;
     char cn_buf[64];
 } cert_check;
+
+static void set_validation_time(br_x509_minimal_context *mini);
 
 #define CERT_MAX_DER 16384 /* a longer one is not searched for the address */
 
@@ -284,7 +427,20 @@ static void cc_start_chain(const br_x509_class **ctx, const char *server_name)
     c->have_key = 0;
     c->pin_mismatch = 0;
     c->pin_hex[0] = '\0';
-    if (c->mode == NET_TLS_VERIFY) c->mini.vtable->start_chain(&c->mini.vtable, server_name);
+    if (c->mode != NET_TLS_VERIFY) return;
+    /* read only now: a resumed session has no certificate. start_tls has read it already for a
+     * connection that cannot resume, to name a missing bundle in its error */
+    int have = load_anchors(c->ca) == 0;
+    br_x509_minimal_init_full(&c->mini, g_tas, have ? g_ta_count : 0);
+    set_validation_time(&c->mini);
+    if (c->ip) {
+        static const unsigned char cn_oid[] = { 3, 0x55, 0x04, 0x03 };
+        c->cn.oid = cn_oid;
+        c->cn.buf = c->cn_buf;
+        c->cn.len = sizeof c->cn_buf;
+        br_x509_minimal_set_name_elements(&c->mini, &c->cn, 1);
+    }
+    c->mini.vtable->start_chain(&c->mini.vtable, server_name);
 }
 
 static void cc_start_cert(const br_x509_class **ctx, uint32_t length)
@@ -388,6 +544,7 @@ struct net_conn {
     br_sslio_context io;
     unsigned char iobuf[BR_SSL_BUFSIZE_BIDI];
 #endif
+    int resumed;      /* TLS: no full handshake was needed */
     const char *code; /* NET_ERR_* of a failed handshake */
     char err[160];
 };
@@ -672,13 +829,67 @@ static int run_handshake(net_conn *c)
 #endif /* NET_NO_TLS */
 
 #ifndef NET_NO_TLS
-/* The TLS part of a connection: c->fd is connected. NULL (c is gone) with err on failure. */
-static net_conn *start_tls(net_conn *c, const char *host, const net_conn_opts *opts,
+/* ---- TLS sessions, kept for the next run ----
+ * A server that still knows the session skips the certificate and the key exchange: about 12 ms
+ * instead of 75 to 120 on the Hub. The certificate is not checked again then, so a session is used
+ * for SESSION_MAX_S after its full handshake and no longer. */
+
+#define SESSION_MAGIC "HNGSES1"
+#define SESSION_MAX_S 3600
+#define SESSION_SLOTS 16 /* files s0 to sf; two servers in one slot take turns */
+
+typedef struct {
+    char magic[8];
+    int64_t made;                    /* CLOCK_MONOTONIC s: SNTP may still move the clock */
+    unsigned char key[32];           /* SHA-256 of the mode, the port, the host and the CA bundle */
+    char pin[NET_PIN_HEX_LEN + 1];   /* the server key the full handshake showed */
+    br_ssl_session_parameters params;
+} tls_session;
+
+static int64_t mono_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec;
+}
+
+/* The slot and key for this server in s; 1 when it also holds a session to resume */
+static int session_load(tls_session *s, char slot[4], const char *host, int port, const net_conn_opts *opts)
+{
+    char id[32];
+    const char *ca = opts->verify != NET_TLS_VERIFY ? "" : opts->ca_bundle ? opts->ca_bundle : TLS_DEFAULT_CA_BUNDLE;
+    br_sha256_context hc;
+    snprintf(id, sizeof id, "%d %d ", opts->verify, port);
+    br_sha256_init(&hc);
+    br_sha256_update(&hc, id, strlen(id));
+    br_sha256_update(&hc, host, strlen(host) + 1);
+    br_sha256_update(&hc, ca, strlen(ca));
+    memset(s, 0, sizeof *s);
+    br_sha256_out(&hc, s->key);
+    snprintf(slot, 4, "s%x", s->key[0] % SESSION_SLOTS);
+
+    /* a key to be reported for the first time comes from a full handshake */
+    if (opts->verify == NET_TLS_PIN && (!opts->pin || !opts->pin[0])) return 0;
+    size_t len = 0;
+    tls_session *f = (tls_session *)(void *)cache_read(slot, &len);
+    int64_t age = f && len == sizeof *f ? mono_s() - f->made : -1;
+    int ok = age >= 0 && age < SESSION_MAX_S && memcmp(f->magic, SESSION_MAGIC, sizeof f->magic) == 0 &&
+             memcmp(f->key, s->key, sizeof f->key) == 0 && f->pin[NET_PIN_HEX_LEN] == '\0' &&
+             f->params.session_id_len > 0 && f->params.session_id_len <= sizeof f->params.session_id &&
+             (opts->verify != NET_TLS_PIN || strcasecmp(f->pin, opts->pin) == 0);
+    if (ok) *s = *f;
+    free(f);
+    return ok;
+}
+
+/* The TLS part of a connection: c->fd is connected. NULL (c is gone) with err on failure.
+ * resume: a session to try, or NULL. */
+static net_conn *start_tls(net_conn *c, const char *host, const net_conn_opts *opts, const tls_session *resume,
                            char *pin_out, char *err, size_t err_sz)
 {
     int mode = opts->verify;
     if (opts->code) *opts->code = NET_ERR_TLS;
-    if (mode == NET_TLS_VERIFY && load_anchors(opts->ca_bundle) != 0) {
+    if (mode == NET_TLS_VERIFY && !resume && load_anchors(opts->ca_bundle) != 0) {
         if (opts->code) *opts->code = NET_ERR_CA_FILE;
         snprintf(err, err_sz, "TLS: cannot read the CA bundle %s",
                  opts->ca_bundle ? opts->ca_bundle : TLS_DEFAULT_CA_BUNDLE);
@@ -690,28 +901,21 @@ static net_conn *start_tls(net_conn *c, const char *host, const net_conn_opts *o
     c->xc.vtable = &cert_check_vtable;
     c->xc.mode = mode;
     c->xc.expect = opts->pin;
+    c->xc.ca = opts->ca_bundle;
     if (mode == NET_TLS_VERIFY) {
         /* a checked certificate means a current server: no TLS 1.0 / 1.1 (pin and insecure
          * modes are for old LAN devices) */
         br_ssl_engine_set_versions(&c->sc.eng, BR_TLS12, BR_TLS12);
-        br_x509_minimal_init_full(&c->xc.mini, g_tas, g_ta_count);
-        set_validation_time(&c->xc.mini);
         struct in_addr a4;
-        if (inet_pton(AF_INET, host, &a4) == 1) {
-            static const unsigned char cn_oid[] = { 3, 0x55, 0x04, 0x03 };
-            c->xc.ip = host;
-            c->xc.cn.oid = cn_oid;
-            c->xc.cn.buf = c->xc.cn_buf;
-            c->xc.cn.len = sizeof c->xc.cn_buf;
-            br_x509_minimal_set_name_elements(&c->xc.mini, &c->xc.cn, 1);
-        }
+        if (inet_pton(AF_INET, host, &a4) == 1) c->xc.ip = host;
     }
     br_ssl_engine_set_x509(&c->sc.eng, &c->xc.vtable);
     br_ssl_engine_set_buffer(&c->sc.eng, c->iobuf, sizeof c->iobuf, 1);
     /* No SNI for an IP address: cert_check compares an IPv4 address itself. Any other host is
      * always passed in verify mode: without a name BearSSL skips the name check. */
     const char *sni = c->xc.ip || (mode != NET_TLS_VERIFY && is_ip_literal(host)) ? NULL : host;
-    if (!br_ssl_client_reset(&c->sc, sni, 0)) {
+    if (resume) br_ssl_engine_set_session_parameters(&c->sc.eng, &resume->params);
+    if (!br_ssl_client_reset(&c->sc, sni, resume != NULL)) {
         snprintf(err, err_sz, "TLS: engine reset failed");
         net_conn_close(c);
         return NULL;
@@ -720,6 +924,11 @@ static net_conn *start_tls(net_conn *c, const char *host, const net_conn_opts *o
     int hs = run_handshake(c);
     free(c->xc.der.buf);
     memset(&c->xc.der, 0, sizeof c->xc.der);
+    /* no certificate came: the session was resumed, with the key of its full handshake */
+    if (hs == 0 && resume && !c->xc.pin_hex[0]) {
+        c->resumed = 1;
+        snprintf(c->xc.pin_hex, sizeof c->xc.pin_hex, "%s", resume->pin);
+    }
     if (pin_out && c->xc.pin_hex[0]) snprintf(pin_out, NET_PIN_HEX_LEN + 1, "%s", c->xc.pin_hex);
     if (hs != 0) {
         set_tls_error(c);
@@ -743,7 +952,7 @@ net_conn *net_conn_start_tls(int fd, const char *host, const net_conn_opts *opts
     }
     c->fd = fd;
     set_timeouts(fd, opts->timeout_ms > 0 ? opts->timeout_ms : 5000);
-    return start_tls(c, host, opts, pin_out, err, err_sz);
+    return start_tls(c, host, opts, NULL, pin_out, err, err_sz);
 }
 
 /* A short read or write of a non-blocking socket: more than 0, 0 to try again later, -1 the end */
@@ -848,7 +1057,26 @@ net_conn *net_conn_open(const char *host, int port, const net_conn_opts *opts,
         return NULL;
     }
 #ifndef NET_NO_TLS
-    if (tls) return start_tls(c, host, opts, pin_out, err, err_sz);
+    if (tls) {
+        tls_session ses;
+        char slot[4];
+        int have = session_load(&ses, slot, host, port, opts);
+        c = start_tls(c, host, opts, have ? &ses : NULL, pin_out, err, err_sz);
+        if (!c && have) {
+            /* a server may choke on an old session instead of refusing it. Nothing was sent yet:
+             * once more without it (net_conn_open finds none now) */
+            cache_drop(slot);
+            return net_conn_open(host, port, opts, pin_out, err, err_sz);
+        }
+        if (c && !c->resumed) {
+            br_ssl_engine_get_session_parameters(&c->sc.eng, &ses.params);
+            memcpy(ses.magic, SESSION_MAGIC, sizeof ses.magic);
+            memcpy(ses.pin, c->xc.pin_hex, sizeof ses.pin);
+            ses.made = mono_s();
+            if (ses.params.session_id_len > 0) cache_write(slot, &ses, sizeof ses);
+        }
+        memset(&ses, 0, sizeof ses);
+    }
 #endif
     return c;
 }
@@ -918,6 +1146,15 @@ int net_conn_wait_readable(net_conn *c, int ms)
 void net_conn_close(net_conn *c)
 {
     if (!c) return;
+#ifndef NET_NO_TLS
+    if (c->tls && !(br_ssl_engine_current_state(&c->sc.eng) & BR_SSL_CLOSED)) {
+        /* close_notify, if it fits: many servers forget a session that ends without it */
+        size_t len;
+        br_ssl_engine_close(&c->sc.eng);
+        unsigned char *b = br_ssl_engine_sendrec_buf(&c->sc.eng, &len);
+        if (b) (void)!send(c->fd, b, len, MSG_NOSIGNAL | MSG_DONTWAIT);
+    }
+#endif
     if (c->fd >= 0) close(c->fd);
     free(c);
 }

@@ -388,7 +388,8 @@ int main(void) {
         CHECK(remote_plugin_proc_uid(getpid()) == getuid(), "the /proc reader finds the uid of a process");
         pid_t z = fork();
         if (z == 0) _exit(0);
-        usleep(100000); /* not reaped yet: a zombie */
+        siginfo_t ended;
+        CHECK(waitid(P_PID, z, &ended, WEXITED | WNOWAIT) == 0, "it ended"); /* not reaped: a zombie */
         CHECK(remote_plugin_proc_uid(z) == (uid_t)-1, "a zombie has no uid (what is left of it can do nothing)");
         waitpid(z, NULL, 0);
         CHECK(remote_plugin_proc_uid(z) == (uid_t)-1, "nor a process that is gone");

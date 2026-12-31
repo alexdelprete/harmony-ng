@@ -431,7 +431,7 @@ void send_host_mouse_click(uint8_t button) {
     send_host_mouse_report(g_host_mouse_buttons, 0, 0, 0);
     g_host_pending_cid = cid;
     g_host_pending_release_type = 4;
-    arm_host_key_release_timer(40);
+    arm_host_key_release_timer(target_host_key_hold_ms());
 }
 
 /* A BD Remote key to the target (a PS3 host): press now, release after the hold time */
@@ -452,7 +452,7 @@ static void send_host_ps3_key(const ps3_key_t *key) {
     bt_hid_send_report(cid, press, sizeof(press));
     g_host_pending_cid = cid;
     g_host_pending_release_type = 5;
-    arm_host_key_release_timer(g_host_send_hold_mode ? HOST_KEY_HOLD_MAX_MS : 40);
+    arm_host_key_release_timer(g_host_send_hold_mode ? HOST_KEY_HOLD_MAX_MS : target_host_key_hold_ms());
     g_keys_sent++;
     update_bthid_status();
 }
@@ -524,7 +524,7 @@ void send_host_keyboard_report(uint8_t modifier, uint8_t keycode) {
     bt_hid_send_report(cid, press, sizeof(press));
     g_host_pending_cid = cid;
     g_host_pending_release_type = 1;
-    arm_host_key_release_timer(g_host_send_hold_mode ? HOST_KEY_HOLD_MAX_MS : 40);
+    arm_host_key_release_timer(g_host_send_hold_mode ? HOST_KEY_HOLD_MAX_MS : target_host_key_hold_ms());
     g_keys_sent++;
     update_bthid_status();
 }
@@ -562,7 +562,7 @@ void send_host_consumer_report(uint16_t usage_id) {
     bt_hid_send_report(cid, press, sizeof(press));
     g_host_pending_cid = cid;
     g_host_pending_release_type = 2;
-    arm_host_key_release_timer(g_host_send_hold_mode ? HOST_KEY_HOLD_MAX_MS : 40);
+    arm_host_key_release_timer(g_host_send_hold_mode ? HOST_KEY_HOLD_MAX_MS : target_host_key_hold_ms());
     g_keys_sent++;
     update_bthid_status();
 }

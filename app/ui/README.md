@@ -42,9 +42,10 @@ browser download), set `E2E_BROWSER_CHANNEL=chrome`.
 The end-to-end test starts `vite preview` on port 4173 itself, so run `npm run build` before
 `npm run test:e2e`.
 
-`tests/e2e/a11y.spec.ts` runs axe-core on the four tabs and their main sub-pages, in Light and
-Dark at 360 and 1440 px, against a Hub that answers with the unit test fixtures
-(`tests/e2e/support/a11y-hub.ts`). It fails on a critical or serious WCAG 2.2 A or AA violation.
+`tests/e2e/a11y.spec.ts` runs axe-core on the four tabs and their main sub-pages, in every theme
+at 360 and 1440 px, against a Hub that answers with the unit test fixtures
+(`tests/e2e/support/a11y-hub.ts`). On a pull request, CI checks 1440 px in Light only. It fails on
+a critical or serious WCAG 2.2 A or AA violation.
 
 ## Contract check against a real Hub
 
@@ -119,7 +120,9 @@ The `Content-Security-Policy` meta tag in `index.html` restricts code, styles an
 same origin, with exceptions for `data:` images and inline styles. Connections allow `http:`,
 `https:`, `ws:` and `wss:` so the REST client and WebSocket can reach a configured Hub origin,
 including during development and multi-Hub switching. The offline rule above remains an
-application requirement; CSP does not restrict connections to local Hubs. Any additional CSP
+application requirement; CSP does not restrict connections to local Hubs. Frames allow `http:`
+and `https:` for the same reason: a plugin's setup page comes from the Hub's address, with a
+policy and a sandbox of its own. Any additional CSP
 set by the Tauri shell is enforced together with this meta policy and can only restrict it
 further.
 

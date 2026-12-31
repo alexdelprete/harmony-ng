@@ -19,22 +19,33 @@
 
 #define PLUGIN_IPC_MAX_PENDING 64
 #define PLUGIN_IPC_REQ_TTL_MS 15000
-#define PLUGIN_IPC_MAX_DGRAM 8192
 #define PLUGIN_IPC_MAX_POLL_BATCH 64
 
 typedef struct {
     int used;
     int done;
     int ok;
+    int want_data;
     char id[PLUGIN_IPC_REQ_ID_MAX];
     char plugin_id[64];
     char device_id[64];
     char command[64];
     char reason[PLUGIN_IPC_REASON_MAX];
+    char *data_json;
     long long created_ms;
     plugin_ipc_reply_fn fn; /* who is told (plugin_ipc_on_reply), NULL: somebody asks */
     void *arg;
 } plugin_ipc_req_t;
+
+static void clear_req_slot_locked(plugin_ipc_req_t *r) {
+    if (r->data_json) {
+        free(r->data_json);
+        r->data_json = NULL;
+    }
+    r->used = 0;
+    r->done = 0;
+    r->want_data = 0;
+}
 
 static int s_fd = -1;
 static char s_sock_path[128];
@@ -45,9 +56,21 @@ static plugin_ipc_req_t s_reqs[PLUGIN_IPC_MAX_PENDING];
 static uint64_t s_next_id = 1;
 static unsigned s_run_tag = 0;
 static __thread int t_track_wait = 0; /* 1 tracked, 2 only with a free slot */
+static __thread int t_track_data = 0;
+static plugin_ipc_mqtt_handler_t s_mqtt_handler = NULL;
+
+void plugin_ipc_set_mqtt_handler(plugin_ipc_mqtt_handler_t handler) {
+    s_mqtt_handler = handler;
+}
 
 void plugin_ipc_track_begin(void) {
     t_track_wait = 1;
+    t_track_data = 0;
+}
+
+void plugin_ipc_track_begin_data(void) {
+    t_track_wait = 1;
+    t_track_data = 1;
 }
 
 void plugin_ipc_track_spare(void) {
@@ -56,6 +79,7 @@ void plugin_ipc_track_spare(void) {
 
 void plugin_ipc_track_end(void) {
     t_track_wait = 0;
+    t_track_data = 0;
 }
 
 static long long mono_ms(void) {
@@ -90,6 +114,9 @@ static void sanitize_reason(const char *in, char *out, size_t out_sz) {
 int plugin_ipc_init(void) {
     pthread_mutex_lock(&s_lock);
     ensure_cond_init_locked();
+    for (int i = 0; i < PLUGIN_IPC_MAX_PENDING; i++) {
+        clear_req_slot_locked(&s_reqs[i]);
+    }
     memset(s_reqs, 0, sizeof(s_reqs));
     pthread_mutex_unlock(&s_lock);
 
@@ -222,9 +249,11 @@ int plugin_ipc_alloc_req(const char *plugin_id, const char *device_id, const cha
     plugin_ipc_req_t *r = &s_reqs[slot];
     plugin_ipc_reply_fn old_fn = r->used ? r->fn : NULL;
     void *old_arg = r->arg;
+    clear_req_slot_locked(r);
     memset(r, 0, sizeof(*r));
     r->used = 1;
     r->done = 0;
+    r->want_data = t_track_data ? 1 : 0;
     r->created_ms = now;
     snprintf(r->id, sizeof(r->id), "%s", out_id);
     snprintf(r->plugin_id, sizeof(r->plugin_id), "%s", plugin_id);
@@ -250,11 +279,13 @@ int plugin_ipc_on_reply(const char *req_id, plugin_ipc_reply_fn fn, void *arg) {
     return rc;
 }
 
-int plugin_ipc_wait_reply(const char *req_id, int timeout_ms, int *out_ok,
-                          char *out_reason, size_t reason_sz) {
+static int wait_reply_impl(const char *req_id, int timeout_ms, int max_timeout_ms,
+                           int *out_ok, char *out_reason, size_t reason_sz,
+                           char **out_data_json) {
+    if (out_data_json) *out_data_json = NULL;
     if (!req_id || !req_id[0]) return -1;
     if (timeout_ms <= 0) timeout_ms = 2000;
-    if (timeout_ms > 2000) timeout_ms = 2000;
+    if (timeout_ms > max_timeout_ms) timeout_ms = max_timeout_ms;
 
     struct timespec deadline;
     clock_gettime(CLOCK_MONOTONIC, &deadline);
@@ -282,7 +313,11 @@ int plugin_ipc_wait_reply(const char *req_id, int timeout_ms, int *out_ok,
             if (out_reason && reason_sz > 0) {
                 snprintf(out_reason, reason_sz, "%s", s_reqs[found].reason);
             }
-            s_reqs[found].used = 0;
+            if (out_data_json && s_reqs[found].data_json) {
+                *out_data_json = s_reqs[found].data_json;
+                s_reqs[found].data_json = NULL;
+            }
+            clear_req_slot_locked(&s_reqs[found]);
             rc = 0;
             break;
         }
@@ -291,7 +326,7 @@ int plugin_ipc_wait_reply(const char *req_id, int timeout_ms, int *out_ok,
             /* Clean up slot on timeout if still present */
             for (int i = 0; i < PLUGIN_IPC_MAX_PENDING; i++) {
                 if (s_reqs[i].used && strcmp(s_reqs[i].id, req_id) == 0) {
-                    s_reqs[i].used = 0;
+                    clear_req_slot_locked(&s_reqs[i]);
                     break;
                 }
             }
@@ -305,6 +340,17 @@ int plugin_ipc_wait_reply(const char *req_id, int timeout_ms, int *out_ok,
     return rc;
 }
 
+int plugin_ipc_wait_reply(const char *req_id, int timeout_ms, int *out_ok,
+                          char *out_reason, size_t reason_sz) {
+    return wait_reply_impl(req_id, timeout_ms, 2000, out_ok, out_reason, reason_sz, NULL);
+}
+
+int plugin_ipc_wait_reply_data(const char *req_id, int timeout_ms, int *out_ok,
+                               char *out_reason, size_t reason_sz, char **out_data_json) {
+    return wait_reply_impl(req_id, timeout_ms, PLUGIN_IPC_REQ_TTL_MS,
+                           out_ok, out_reason, reason_sz, out_data_json);
+}
+
 int plugin_ipc_check_reply(const char *req_id, int *out_ok, char *out_reason, size_t reason_sz) {
     if (!req_id || !req_id[0]) return -1;
     int rc = -1;
@@ -315,7 +361,7 @@ int plugin_ipc_check_reply(const char *req_id, int *out_ok, char *out_reason, si
         if (s_reqs[i].done) {
             if (out_ok) *out_ok = s_reqs[i].ok;
             if (out_reason && reason_sz > 0) snprintf(out_reason, reason_sz, "%s", s_reqs[i].reason);
-            s_reqs[i].used = 0;
+            clear_req_slot_locked(&s_reqs[i]);
             rc = 0;
         }
         break;
@@ -330,8 +376,8 @@ int plugin_ipc_take_back(const char *req_id) {
     pthread_mutex_lock(&s_lock);
     for (int i = 0; i < PLUGIN_IPC_MAX_PENDING; i++) {
         if (s_reqs[i].used && strcmp(s_reqs[i].id, req_id) == 0) {
-            s_reqs[i].used = 0;
             heard = s_reqs[i].fn != NULL;
+            clear_req_slot_locked(&s_reqs[i]);
             break;
         }
     }
@@ -355,7 +401,11 @@ static void request_end(const char *req_id, int ok, const char *reason, const cJ
             snprintf(s_reqs[i].reason, sizeof(s_reqs[i].reason), "%s", reason);
             fn = s_reqs[i].fn;
             arg = s_reqs[i].arg;
-            if (fn) s_reqs[i].used = 0;
+            if (s_reqs[i].want_data && data && !fn) {
+                free(s_reqs[i].data_json);
+                s_reqs[i].data_json = cJSON_PrintUnformatted(data);
+            }
+            if (fn) clear_req_slot_locked(&s_reqs[i]);
             if (s_cond_init) pthread_cond_broadcast(&s_cond);
             break;
         }
@@ -421,6 +471,103 @@ static void handle_state_datagram(const cJSON *obj) {
     cJSON_Delete(ans);
 }
 
+static void mqtt_warn_throttled(const char *reporter, const char *why) {
+    static struct {
+        char id[64];
+        long long ms;
+    } warned[16];
+    long long now = mono_ms();
+    int k = 0;
+    for (int i = 0; i < 16; i++) {
+        if (strcmp(warned[i].id, reporter) == 0) { k = i; break; }
+        if (warned[i].ms < warned[k].ms) k = i;
+    }
+    if (strcmp(warned[k].id, reporter) != 0 || !warned[k].ms || now - warned[k].ms >= 60000) {
+        printf("[!] Plugin '%s' mqtt_publish refused: %s\n", reporter, why);
+        snprintf(warned[k].id, sizeof(warned[k].id), "%s", reporter);
+        warned[k].ms = now ? now : 1;
+    }
+}
+
+static void handle_mqtt_datagram(const cJSON *obj) {
+    const char *reporter = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(obj, "reporter"));
+    if (!reporter || !plugin_mgr_is_safe_id(reporter)) return;
+
+    const cJSON *jtop = cJSON_GetObjectItemCaseSensitive(obj, "topic");
+    if (!cmd_mqtt_topic_ok(jtop)) {
+        mqtt_warn_throttled(reporter, "topic must be 1..255 bytes without control characters or wildcards (+, #)");
+        return;
+    }
+    const cJSON *jpl = cJSON_GetObjectItemCaseSensitive(obj, "payload");
+    if (jpl && !cJSON_IsNull(jpl) && !cmd_mqtt_payload_ok(jpl)) {
+        mqtt_warn_throttled(reporter, "payload must be a string up to 2048 bytes without control characters");
+        return;
+    }
+    const cJSON *joff = cJSON_GetObjectItemCaseSensitive(obj, "offPayload");
+    if (joff && !cJSON_IsNull(joff) && !cmd_mqtt_payload_ok(joff)) {
+        mqtt_warn_throttled(reporter, "offPayload must be a string up to 2048 bytes without control characters");
+        return;
+    }
+    int mode = CMD_MQTT_MODE_PUBLISH; /* IPC defaults to single publish */
+    const cJSON *jmode = cJSON_GetObjectItemCaseSensitive(obj, "mode");
+    if (jmode && !cJSON_IsNull(jmode) && !(cJSON_IsString(jmode) && !jmode->valuestring[0])) {
+        int m = cJSON_IsString(jmode) ? cmd_mqtt_mode_from_name(jmode->valuestring) : -1;
+        if (m < 0) {
+            mqtt_warn_throttled(reporter, "mode must be publish or pulse");
+            return;
+        }
+        mode = m;
+    }
+    int pulse_ms = 1000;
+    const cJSON *jpms = cJSON_GetObjectItemCaseSensitive(obj, "pulseMs");
+    if (jpms && !cJSON_IsNull(jpms)) {
+        if (!cmd_mqtt_pulse_ok(jpms, &pulse_ms)) {
+            mqtt_warn_throttled(reporter, "pulseMs must be an integer between 1 and 60000");
+            return;
+        }
+    }
+    int qos = 0;
+    const cJSON *jq = cJSON_GetObjectItemCaseSensitive(obj, "qos");
+    if (jq && !cJSON_IsNull(jq)) {
+        if (!cmd_mqtt_qos_ok(jq, &qos)) {
+            mqtt_warn_throttled(reporter, "qos must be 0 or 1");
+            return;
+        }
+    }
+    int retain = 0;
+    const cJSON *jr = cJSON_GetObjectItemCaseSensitive(obj, "retain");
+    if (jr && !cJSON_IsNull(jr)) {
+        if (!cJSON_IsBool(jr)) {
+            mqtt_warn_throttled(reporter, "retain must be a boolean");
+            return;
+        }
+        retain = cJSON_IsTrue(jr) ? 1 : 0;
+    }
+
+    if (!s_mqtt_handler) {
+        mqtt_warn_throttled(reporter, "MQTT handler not registered");
+        return;
+    }
+
+    cmd_mqtt_opts_t opts;
+    memset(&opts, 0, sizeof(opts));
+    opts.topic = jtop->valuestring;
+    opts.payload = (jpl && cJSON_IsString(jpl)) ? jpl->valuestring : NULL;
+    opts.off_payload = (joff && cJSON_IsString(joff)) ? joff->valuestring : NULL;
+    opts.mode = mode;
+    opts.pulse_ms = pulse_ms;
+    opts.qos = qos;
+    opts.retain = retain;
+    opts.expand = 0; /* literal topic/payload from plugin binaries */
+
+    int rc = s_mqtt_handler(reporter, &opts);
+    if (rc == -3) {
+        mqtt_warn_throttled(reporter, "topic is subscribed by the Hub");
+    } else if (rc != 0) {
+        mqtt_warn_throttled(reporter, "MQTT broker not connected or disabled");
+    }
+}
+
 void plugin_ipc_poll(void) {
     if (s_fd < 0) return;
 
@@ -440,7 +587,10 @@ void plugin_ipc_poll(void) {
             continue;
         }
 
-        if (cJSON_GetObjectItemCaseSensitive(obj, "id")) {
+        const char *action = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(obj, "action"));
+        if (action && strcmp(action, "mqtt_publish") == 0) {
+            handle_mqtt_datagram(obj);
+        } else if (cJSON_GetObjectItemCaseSensitive(obj, "id")) {
             handle_reply_datagram(obj);
         } else if (cJSON_GetObjectItemCaseSensitive(obj, "reporter") &&
                    cJSON_GetObjectItemCaseSensitive(obj, "states")) {
@@ -457,7 +607,7 @@ void plugin_ipc_tick(void) {
     pthread_mutex_lock(&s_lock);
     for (int i = 0; i < PLUGIN_IPC_MAX_PENDING; i++) {
         if (s_reqs[i].used && !s_reqs[i].done && now - s_reqs[i].created_ms > PLUGIN_IPC_REQ_TTL_MS) {
-            s_reqs[i].used = 0;
+            clear_req_slot_locked(&s_reqs[i]);
         }
     }
     pthread_mutex_unlock(&s_lock);

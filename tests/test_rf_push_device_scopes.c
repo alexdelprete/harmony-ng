@@ -32,6 +32,7 @@
 #include "rf_spi.h"
 #include "rf_config_push.h"
 #include "rf_cmdstate.h"
+#include "workers.h"
 
 #define MAX_FRAMES 4096
 
@@ -65,6 +66,12 @@ static void *radio_worker(void *arg) {
     return NULL;
 }
 
+/* The ACK of a remote that hears is waited for as long as it takes: a slow machine sends no frame twice */
+int __real_rf_send_frame_acked(rf_frame_t *f, int timeout_ms);
+int __wrap_rf_send_frame_acked(rf_frame_t *f, int timeout_ms) {
+    return __real_rf_send_frame_acked(f, s_deaf ? timeout_ms : 20000);
+}
+
 static void write_file(const char *path, const char *text) {
     FILE *f = fopen(path, "w");
     if (!f) { perror(path); exit(1); }
@@ -80,7 +87,7 @@ static void radio_on(void) {
     if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, s_sv) != 0) { perror("socketpair"); exit(1); }
     g_rf_fd = s_sv[0];
     s_radio_fd = s_sv[1];
-    pthread_create(&s_radio_th, NULL, radio_worker, NULL);
+    test_thread(&s_radio_th, NULL, radio_worker, NULL);
 }
 
 static void radio_off(void) {
@@ -97,11 +104,14 @@ static void run_push(void) {
     radio_off();
 }
 
+static int s_fail;
+#define CHECK(cond, msg) do { if (!(cond)) { printf("[-] %s\n", msg); s_fail = 1; } else printf("[+] %s\n", msg); } while (0)
+
 /* The items of the state frames slot 1 gets (and acknowledges) after one look at the state file */
 static int states_sent(void) {
     radio_on();
     rf_cmdstate_poll();
-    usleep(500000); /* the sender is a thread of its own */
+    CHECK(workers_done(30000), "states: the sender is through");
     radio_off();
     int n = 0;
     for (int i = 0; i < s_frame_count[1]; i++) {
@@ -109,9 +119,6 @@ static int states_sent(void) {
     }
     return n;
 }
-
-static int s_fail;
-#define CHECK(cond, msg) do { if (!(cond)) { printf("[-] %s\n", msg); s_fail = 1; } else printf("[+] %s\n", msg); } while (0)
 
 /* The device ids of the device list sent to slot, in its order, as "a,b,c" */
 static void device_list(int slot, char *out, size_t len) {

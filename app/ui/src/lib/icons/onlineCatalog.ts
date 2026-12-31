@@ -62,25 +62,68 @@ export interface SearchOnlineIconsOptions {
  * The companion catalog repository (Harmony-NG/icon-catalog), through the jsDelivr CDN: cached
  * near the user and not limited as GitHub's raw host is.
  */
-export const ICON_CATALOG_BASE_URL = 'https://cdn.jsdelivr.net/gh/Harmony-NG/icon-catalog@main';
+export const ICON_CATALOG_BASE_URL = 'https://cdn.jsdelivr.net/gh/Harmony-NG/icon-catalog@v2';
 
 /** The same files from GitHub itself, read when the CDN does not answer. */
 export const ICON_CATALOG_FALLBACK_URL =
-  'https://raw.githubusercontent.com/Harmony-NG/icon-catalog/main';
+  'https://raw.githubusercontent.com/Harmony-NG/icon-catalog/v2';
 
 export const ICON_CATALOG_MANIFEST_URL = `${ICON_CATALOG_BASE_URL}/manifest.json`;
 
 /** Soft cache TTL for downloaded catalog indexes: 7 days. */
 export const CATALOG_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+const DEFAULT_RETRY_AFTER_S = 60;
+const MIN_RETRY_AFTER_S = 5;
+const MAX_RETRY_AFTER_S = 300;
+
 const CACHE_DB_NAME = 'harmony-ng-icon-catalog';
 const CACHE_STORE_NAME = 'catalog';
 const CACHE_KEY_DATA = 'index_v2';
+
+/** In-memory cooldown timestamp (epoch ms) set on HTTP 429 responses. */
+let retryAfterUntil = 0;
 
 interface CachedCatalogRecord {
   fetchedAt: number;
   manifest: CatalogManifest;
   items: OnlineIconItem[];
+  manifestBase?: string;
+  manifestEtag?: string;
+  etags?: Record<string, string>;
+  retryAfterUntil?: number;
+}
+
+function hostLabel(base: string): string {
+  if (base.includes('jsdelivr')) return 'jsDelivr';
+  if (base.includes('githubusercontent.com')) return 'GitHub';
+  try {
+    return new URL(base).hostname;
+  } catch {
+    return base;
+  }
+}
+
+function parseRetryAfterMs(header: string | null, now = Date.now()): number {
+  if (header) {
+    const trimmed = header.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const seconds = Math.min(MAX_RETRY_AFTER_S, Math.max(MIN_RETRY_AFTER_S, Number(trimmed)));
+      return seconds * 1000;
+    }
+    const parsedDate = Date.parse(trimmed);
+    if (!Number.isNaN(parsedDate)) {
+      const rawSeconds = Math.ceil((parsedDate - now) / 1000);
+      const seconds = Math.min(MAX_RETRY_AFTER_S, Math.max(MIN_RETRY_AFTER_S, rawSeconds));
+      return seconds * 1000;
+    }
+  }
+  return DEFAULT_RETRY_AFTER_S * 1000;
+}
+
+function rateLimitError(until: number, now = Date.now()): Error {
+  const waitSeconds = Math.max(1, Math.ceil((until - now) / 1000));
+  return new Error(`Rate limited (HTTP 429). Try again in ${waitSeconds}s.`);
 }
 
 function openCacheDb(): Promise<IDBDatabase> {
@@ -204,26 +247,82 @@ function normalizeSourceItems(
   return items;
 }
 
+async function recordRateLimit(
+  cached: CachedCatalogRecord | null,
+  retryAfterMs: number,
+): Promise<void> {
+  const until = Date.now() + retryAfterMs;
+  retryAfterUntil = Math.max(retryAfterUntil, until);
+  if (cached) {
+    await writeCacheRecord({ ...cached, retryAfterUntil });
+  }
+}
+
+type ManifestReadResult = {
+  base: string;
+  manifest: CatalogManifest;
+  etag?: string;
+  notModified: boolean;
+};
+
 /**
  * The manifest from the CDN, or from GitHub when the CDN cannot give it; the indexes and their
  * relative image addresses are then read from the same place.
+ * GitHub's raw host lets a page neither send `If-None-Match` nor read `ETag` and `Retry-After`:
+ * in a browser only the CDN's ETags are ever stored, and a 429 from GitHub gives the default wait.
  */
 async function readManifest(
   doFetch: typeof fetch,
   signal: AbortSignal | undefined,
-): Promise<{ base: string; manifest: CatalogManifest }> {
-  let failure: unknown;
+  cached: CachedCatalogRecord | null,
+): Promise<ManifestReadResult> {
+  const errors: string[] = [];
+  let maxRetryAfterMs = 0;
+
   for (const base of [ICON_CATALOG_BASE_URL, ICON_CATALOG_FALLBACK_URL]) {
+    const label = hostLabel(base);
+    const matchingEtag =
+      cached && cached.manifestBase === base && cached.manifestEtag && cached.items.length > 0
+        ? cached.manifestEtag
+        : undefined;
     try {
-      const res = await doFetch(`${base}/manifest.json`, { signal });
-      if (res.ok) return { base, manifest: (await res.json()) as CatalogManifest };
-      failure = new Error(`Catalog manifest request failed (HTTP ${res.status})`);
+      const res = await doFetch(
+        `${base}/manifest.json`,
+        matchingEtag ? { signal, headers: { 'If-None-Match': matchingEtag } } : { signal },
+      );
+      if (res.status === 304 && matchingEtag && cached) {
+        return {
+          base,
+          manifest: cached.manifest,
+          etag: res.headers.get('ETag') ?? matchingEtag,
+          notModified: true,
+        };
+      }
+      if (res.ok) {
+        return {
+          base,
+          manifest: (await res.json()) as CatalogManifest,
+          etag: res.headers.get('ETag') ?? undefined,
+          notModified: false,
+        };
+      }
+      if (res.status === 429) {
+        maxRetryAfterMs = Math.max(
+          maxRetryAfterMs,
+          parseRetryAfterMs(res.headers.get('Retry-After')),
+        );
+      }
+      errors.push(`${label}: HTTP ${res.status}`);
     } catch (error) {
       if (signal?.aborted) throw error;
-      failure = error;
+      errors.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  throw failure;
+
+  if (maxRetryAfterMs > 0) {
+    await recordRateLimit(cached, maxRetryAfterMs);
+  }
+  throw new Error(`Catalog manifest request failed (${errors.join('; ')})`);
 }
 
 /**
@@ -235,27 +334,67 @@ async function readManifest(
 export async function loadOnlineCatalog(
   options: { forceRefresh?: boolean; signal?: AbortSignal; fetchImpl?: typeof fetch } = {},
 ): Promise<{ manifest: CatalogManifest; items: OnlineIconItem[]; fromCache: boolean }> {
-  if (!options.forceRefresh) {
-    const cached = await readCacheRecord();
-    if (cached && Date.now() - cached.fetchedAt < CATALOG_CACHE_TTL_MS) {
-      return { manifest: cached.manifest, items: cached.items, fromCache: true };
-    }
+  const cached = await readCacheRecord();
+  if (!options.forceRefresh && cached && Date.now() - cached.fetchedAt < CATALOG_CACHE_TTL_MS) {
+    return { manifest: cached.manifest, items: cached.items, fromCache: true };
+  }
+
+  const cooldownUntil = Math.max(retryAfterUntil, cached?.retryAfterUntil ?? 0);
+  if (cooldownUntil > Date.now()) {
+    throw rateLimitError(cooldownUntil);
   }
 
   const doFetch = options.fetchImpl ?? globalThis.fetch;
-  const { base, manifest } = await readManifest(doFetch, options.signal);
-  const allItems: OnlineIconItem[] = [];
-  let failure: unknown;
+  const manifestResult = await readManifest(doFetch, options.signal, cached);
 
+  const { base, manifest, etag: manifestEtag } = manifestResult;
+  const allItems: OnlineIconItem[] = [];
+  const nextEtags: Record<string, string> = {};
+  let failure: unknown;
+  let maxRetryAfterMs = 0;
+  let unchanged = manifestResult.notModified;
+
+  // An unchanged manifest says nothing about the indexes: the CDN caches each file on its own.
   for (const source of SOURCES) {
     const meta = manifest.sources?.[source];
     if (!meta?.indexUrl) continue;
+    const indexUrl = resolveIndexUrl(meta.indexUrl, base);
+    const cachedEtag = cached?.etags?.[indexUrl];
+    // The cached items hold image addresses made with the pattern of that time.
+    const cachedSourceItems =
+      cached &&
+      cached.manifestBase === base &&
+      cached.manifest?.sources?.[source]?.urlPattern === meta.urlPattern
+        ? cached.items.filter((item) => item.source === source)
+        : [];
+    const sendEtag = cachedEtag && cachedSourceItems.length > 0 ? cachedEtag : undefined;
     try {
-      const res = await doFetch(resolveIndexUrl(meta.indexUrl, base), { signal: options.signal });
-      if (!res.ok) throw new Error(`Catalog index ${source} request failed (HTTP ${res.status})`);
+      const res = await doFetch(
+        indexUrl,
+        sendEtag
+          ? { signal: options.signal, headers: { 'If-None-Match': sendEtag } }
+          : { signal: options.signal },
+      );
+      if (res.status === 304 && sendEtag) {
+        nextEtags[indexUrl] = res.headers.get('ETag') ?? sendEtag;
+        for (const item of cachedSourceItems) allItems.push(item);
+        continue;
+      }
+      unchanged = false;
+      if (!res.ok) {
+        if (res.status === 429) {
+          maxRetryAfterMs = Math.max(
+            maxRetryAfterMs,
+            parseRetryAfterMs(res.headers.get('Retry-After')),
+          );
+        }
+        throw new Error(`Catalog index ${source} request failed (HTTP ${res.status})`);
+      }
       const items = normalizeSourceItems(source, await res.json(), base, meta.urlPattern);
       // Such as a new index with an old manifest from the CDN, which has no address pattern yet.
       if (items.length === 0) throw new Error(`Catalog index ${source} has no usable entries`);
+      const etag = res.headers.get('ETag');
+      if (etag) nextEtags[indexUrl] = etag;
       for (const item of items) allItems.push(item);
     } catch (error) {
       if (options.signal?.aborted) throw error;
@@ -263,16 +402,24 @@ export async function loadOnlineCatalog(
     }
   }
 
-  if (failure && allItems.length === 0) throw failure;
+  if (failure && allItems.length === 0) {
+    // One limited source must not block the others, so only a load without any icons waits.
+    if (maxRetryAfterMs > 0) await recordRateLimit(cached, maxRetryAfterMs);
+    throw failure;
+  }
   if (!failure) {
+    retryAfterUntil = 0;
     await writeCacheRecord({
       fetchedAt: Date.now(),
       manifest,
       items: allItems,
+      manifestBase: base,
+      manifestEtag,
+      etags: nextEtags,
     });
   }
 
-  return { manifest, items: allItems, fromCache: false };
+  return { manifest, items: allItems, fromCache: unchanged && !failure };
 }
 
 /** Extracts sorted unique country codes from the loaded catalog items. */

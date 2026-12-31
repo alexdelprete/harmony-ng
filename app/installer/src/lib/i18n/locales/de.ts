@@ -26,9 +26,9 @@ const de: InstallerCatalog = {
     fresh: 'Gebrauchter Hub: ohne Geräte und Aktivitäten beginnen',
     fresh_hint:
       'Lässt die Logitech-Einrichtung des Vorbesitzers aus Harmony-NG heraus. Vor der ersten Installation wählen: in dieser App nicht rückgängig zu machen.',
-    uboot_ng: 'Auch USB-Wiederherstellung installieren (U-Boot-NG)',
+    uboot_ng: 'USB-Wiederherstellung installieren (U-Boot-NG)',
     uboot_ng_hint:
-      'Fügt einen Bootloader hinzu, mit dem ein Hub, der nicht mehr startet, über USB oder, beim Hub Pro 2400, über das Netzwerk repariert werden kann, ohne serielles Kabel. Optional: Der Hub läuft auch ohne ihn genauso. Damit startet die beim Einschalten gehaltene Pair-Taste die USB-Wiederherstellung statt des Zurücksetzens auf Werkseinstellungen.',
+      'Empfohlen. Ein Bootloader, mit dem ein Hub, der nicht mehr startet, über USB oder, beim Hub Pro 2400, über das Netzwerk repariert werden kann, ohne serielles Kabel. Online-Updates mit einem neuen Linux-System brauchen ihn. Damit startet die beim Einschalten gehaltene Pair-Taste die USB-Wiederherstellung statt des Zurücksetzens auf Werkseinstellungen. Ein Hub, der diese Version schon hat, bleibt unverändert.',
     stopped: 'Die Installation wurde angehalten.',
     network: 'Hubs in Ihrem Netzwerk',
     searching: 'Hubs in Ihrem Netzwerk werden gesucht…',
@@ -177,6 +177,8 @@ const de: InstallerCatalog = {
       'Eine Fernbedienung mit Original-Firmware, einmal: gibt diesem Computer Zugriff und sichert ihre Originaldateien.',
     kernel6_hint:
       'Das System, auf dem die Harmony-NG-Oberfläche läuft: beim ersten Mal 10 bis 40 Minuten mit der Sicherung; mit jeder neuen Version aktualisiert.',
+    uboot_ng_hint:
+      'Empfohlen. Ein Bootloader, mit dem eine Fernbedienung, die nicht mehr startet, über USB repariert werden kann. Systemupdates über den Hub brauchen ihn. Er schafft auch mehr Platz für Daten. Beim ersten Mal dauert es länger, und die Fernbedienung startet einige Male neu: Lassen Sie sie am USB-Kabel.',
     deploy_hint: 'Die Oberfläche der Fernbedienung, mit jeder neuen Version aktualisiert.',
     next_remote:
       'Eine weitere Fernbedienung: diese abstecken, die nächste anstecken und erneut starten. Installieren Sie mit jeder neuen Harmony-NG-Version jede Fernbedienung erneut: Schritte, die sie schon hat, werden übersprungen.',
@@ -400,6 +402,12 @@ const de: InstallerCatalog = {
       remote_preparing: 'Was der Wechsel braucht, wird auf dem Original-Kernel installiert',
       remote_done: 'Auf der Fernbedienung läuft das Linux-6.18-System',
       remote_unchanged: 'Die Fernbedienung hat diesen Kernel und dieses Root-Dateisystem bereits',
+      remote_uboot_ng:
+        'Auf der Fernbedienung läuft das Linux-6.18-System, mit USB-Wiederherstellung (U-Boot-NG)',
+      remote_uboot_ng_refused:
+        'Auf der Fernbedienung läuft das Linux-6.18-System; die USB-Wiederherstellung (U-Boot-NG) wurde nicht installiert',
+      remote_uboot_ng_installing:
+        'USB-Wiederherstellung (U-Boot-NG) wird installiert: Lassen Sie die Fernbedienung am Kabel',
     },
     deploy: {
       deploying: 'Harmony-NG wird installiert',
@@ -458,7 +466,7 @@ const de: InstallerCatalog = {
       remote_driver:
         'Den USB-Netzwerktreiber für die Fernbedienung jetzt installieren? Windows fragt nach Administratorrechten.',
       remote_switch:
-        'Die Fernbedienung startet mit dem Linux-6.18-System neu. Lassen Sie sie geladen und am USB-Kabel, bis sie zurück ist (10 bis 40 Minuten mit ihrer Sicherung). Fortfahren?',
+        'Die Fernbedienung startet mit dem Linux-6.18-System neu, mit USB-Wiederherstellung (U-Boot-NG) einige Male. Lassen Sie sie geladen und am USB-Kabel, bis sie zurück ist (10 bis 40 Minuten mit ihrer Sicherung, länger mit USB-Wiederherstellung). Fortfahren?',
     },
     error: {
       recovery_not_found:

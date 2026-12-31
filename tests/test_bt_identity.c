@@ -136,6 +136,56 @@ int main(void) {
           out.product_id == 0x5678 && strcmp(out.name, "Other TV") == 0,
           "a saved devices.json is read again");
 
+    /* per-host tap hold duration (btKeyHoldMs, 10..1000 ms, default 40 ms) */
+    uint16_t hold = 0;
+    n = cJSON_CreateNumber(10);
+    CHECK(hub_bt_key_hold_json(n, &hold) == 1 && hold == 10, "btKeyHoldMs 10 accepted");
+    cJSON_Delete(n);
+    n = cJSON_CreateNumber(1000);
+    CHECK(hub_bt_key_hold_json(n, &hold) == 1 && hold == 1000, "btKeyHoldMs 1000 accepted");
+    cJSON_Delete(n);
+    n = cJSON_CreateString(" 120 ");
+    CHECK(hub_bt_key_hold_json(n, &hold) == 1 && hold == 120, "btKeyHoldMs numeric string accepted");
+    cJSON_Delete(n);
+    n = cJSON_CreateNumber(9);
+    CHECK(hub_bt_key_hold_json(n, &hold) == -1, "btKeyHoldMs 9 refused");
+    cJSON_Delete(n);
+    n = cJSON_CreateNumber(1001);
+    CHECK(hub_bt_key_hold_json(n, &hold) == -1, "btKeyHoldMs 1001 refused");
+    cJSON_Delete(n);
+    n = cJSON_CreateNumber(40.5);
+    CHECK(hub_bt_key_hold_json(n, &hold) == -1, "btKeyHoldMs fraction refused");
+    cJSON_Delete(n);
+    n = cJSON_CreateBool(1);
+    CHECK(hub_bt_key_hold_json(n, &hold) == -1, "btKeyHoldMs boolean refused");
+    cJSON_Delete(n);
+    n = cJSON_CreateString("abc");
+    CHECK(hub_bt_key_hold_json(n, &hold) == -1, "btKeyHoldMs non-numeric string refused");
+    cJSON_Delete(n);
+    n = cJSON_CreateString("");
+    CHECK(hub_bt_key_hold_json(n, &hold) == 0, "btKeyHoldMs empty string removes field");
+    cJSON_Delete(n);
+    n = cJSON_CreateNull();
+    CHECK(hub_bt_key_hold_json(n, &hold) == 0, "btKeyHoldMs null removes field");
+    cJSON_Delete(n);
+    CHECK(hub_bt_key_hold_json(NULL, &hold) == 0, "btKeyHoldMs absent uses default");
+
+    write_devices("{\"devices\":["
+                  "{\"id\":\"1\",\"name\":\"TV\",\"type\":\"BT\",\"bdaddr\":\"AA:BB:CC:DD:EE:01\",\"btKeyHoldMs\":120},"
+                  "{\"id\":\"2\",\"name\":\"Box\",\"type\":\"BT\",\"bdaddr\":\"AA:BB:CC:DD:EE:02\"},"
+                  "{\"id\":\"3\",\"name\":\"Bad\",\"type\":\"BT\",\"bdaddr\":\"AA:BB:CC:DD:EE:03\",\"btKeyHoldMs\":5000}]}");
+    bt_identity_load(TEST_DEVICES);
+    CHECK(bt_identity_key_hold_ms("AA:BB:CC:DD:EE:01") == 120, "per-host btKeyHoldMs returned");
+    CHECK(bt_identity_key_hold_ms("aa:bb:cc:dd:ee:01") == 120, "lower-case address matches btKeyHoldMs");
+    CHECK(bt_identity_key_hold_ms("AA:BB:CC:DD:EE:02") == HUB_BT_KEY_HOLD_MS_DEFAULT, "unset btKeyHoldMs defaults to 40");
+    CHECK(bt_identity_key_hold_ms("AA:BB:CC:DD:EE:03") == HUB_BT_KEY_HOLD_MS_DEFAULT, "invalid btKeyHoldMs defaults to 40");
+    CHECK(bt_identity_key_hold_ms("AA:BB:CC:DD:EE:99") == HUB_BT_KEY_HOLD_MS_DEFAULT, "unknown host defaults to 40");
+
+    /* reload after file update without bt_identity_load() */
+    write_devices("{\"devices\":["
+                  "{\"id\":\"1\",\"name\":\"TV\",\"type\":\"BT\",\"bdaddr\":\"AA:BB:CC:DD:EE:01\",\"btKeyHoldMs\":85}]}");
+    CHECK(bt_identity_key_hold_ms("AA:BB:CC:DD:EE:01") == 85, "re-read devices.json updates btKeyHoldMs");
+
     unlink(TEST_DEVICES);
     if (s_fail) {
         printf("bt identity checks failed\n");

@@ -216,7 +216,7 @@ export type StartOptions =
       startFresh: boolean;
       /** No stock backup; the installer asks before it goes without one. */
       skipBackup: boolean;
-      /** Opt-in: also install U-Boot-NG, the USB recovery bootloader (a Pro 2400: over the network). */
+      /** Install U-Boot-NG, the USB recovery bootloader (a Pro 2400: over the network). */
       ubootNg: boolean;
     }
   /** install_remote.py, beside install_hub.py: every remote answers at the same address. */
@@ -224,6 +224,8 @@ export type StartOptions =
       device: 'remote';
       /** No new backup; the installer asks when none of this remote is on the computer. */
       skipBackup: boolean;
+      /** Install U-Boot-NG, the USB recovery bootloader. */
+      ubootNg: boolean;
     }
   /**
    * The repair of a Hub in USB recovery, with the Linux 6.18 system of the release of the script:

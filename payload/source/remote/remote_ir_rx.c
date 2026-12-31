@@ -6,8 +6,8 @@
  * /dev/i2s receiver gives it. It is read with raw ALSA ioctls (no alsa-lib on the remote) and
  * decoded with the Hub's decoder (ir_rx_decode.h).
  *
- * Not verified on hardware yet: the rate, the byte order and the
- * polarity. REMOTE_IR_RX_FORMAT_FILE overrides them without a new build:
+ * The receiver looks out of the remote's back. The rate, the byte order and the polarity below are
+ * verified on an Elite (38 kHz codes). REMOTE_IR_RX_FORMAT_FILE overrides them without a new build:
  *   "<rate Hz> <swap16 0|1> <invert 0|1>"   e.g. "22050 1 1"
  */
 #define _GNU_SOURCE
@@ -58,8 +58,8 @@ static void rx_cfg_read(rx_cfg_t *c) {
 bool remote_ir_rx_available(void) {
     struct utsname un;
     if (uname(&un) != 0 || strncmp(un.release, "2.", 2) == 0) return false; /* stock kernel: not known */
-    /* not verified yet: only where the format file was put by hand (remote_ir_rx.h) */
-    return access(REMOTE_IR_RX_DEVICE, R_OK) == 0 && access(REMOTE_IR_RX_FORMAT_FILE, R_OK) == 0;
+    /* remote_ui is updated without the kernel: one older than v4.1.0 has the device, but no clock */
+    return access(REMOTE_IR_RX_DEVICE, R_OK) == 0 && access(REMOTE_IR_RX_CLOCK_NODE, F_OK) == 0;
 }
 
 /* ---- raw ALSA ---- */

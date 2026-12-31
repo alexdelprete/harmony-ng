@@ -18,7 +18,6 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <sys/socket.h>
-#include <poll.h>
 #include "rf_state.h"
 #include "rf_spi.h"
 #include "rf_keymap.h"
@@ -28,7 +27,7 @@
 #include "rf_receiver.h"
 #include "rf_cmdstate.h"
 #include "cJSON.h"
-#include "wait_until.h"
+#include "workers.h"
 
 static int s_failures;
 #define CHECK(cond, ...) do { if (!(cond)) { printf("  [FAIL] " __VA_ARGS__); printf("\n"); s_failures++; } } while (0)
@@ -97,10 +96,18 @@ static const char *body_str(const char *key) {
     return out;
 }
 
-/* The state frames sent to slot 1 in the next ms milliseconds, each acknowledged as a remote does */
-static int state_frames(int ms) {
+/* Its ACK is waited for as long as it takes: a slow machine sends no frame twice */
+int __real_rf_send_frame_acked(rf_frame_t *f, int timeout_ms);
+int __wrap_rf_send_frame_acked(rf_frame_t *f, int timeout_ms) {
+    (void)timeout_ms;
+    return __real_rf_send_frame_acked(f, 20000);
+}
+
+/* The state frames sent to slot 1, each acknowledged as a remote does, until the senders are through */
+static int state_frames(void) {
     int n = 0;
-    for (int t = 0; t < ms; t += 5) {
+    for (int t = 0, senders = 1; senders && t < 10000; t += 5) {
+        senders = __atomic_load_n(&s_workers, __ATOMIC_SEQ_CST);
         uint8_t r[64];
         ssize_t l;
         while ((l = recv(s_radio, r, sizeof(r), MSG_DONTWAIT)) > 0) {
@@ -115,6 +122,27 @@ static int state_frames(int ms) {
 }
 
 void hub_rf_wire_cmdstate(void); /* rf_main.c: what main() sets up for rf_cmdstate.c */
+
+/* The same for the receiver's state; same: one says the texts are as before; mode: the sound mode sent */
+static int receiver_frames(int *same, char mode[24]) {
+    int n = 0;
+    *same = 0;
+    memset(mode, 0, 24);
+    for (int t = 0, senders = 1; senders && t < 10000; t += 5) {
+        senders = __atomic_load_n(&s_workers, __ATOMIC_SEQ_CST);
+        uint8_t r[64];
+        ssize_t l;
+        while ((l = recv(s_radio, r, sizeof(r), MSG_DONTWAIT)) > 0) {
+            if (l < 30 || r[0] != 0x12 || r[3] != RF_MSG_RECEIVER_INFO) continue;
+            n++;
+            if (r[5] == RF_RCV_PART_LEVEL && (r[7] & RF_RCV_SAME_TEXTS)) *same = 1;
+            if (r[5] == RF_RCV_PART_MODE) memcpy(mode, &r[7], 23);
+            rf_signal_ack_from(r[1] & 0x0F, r[2] & 0x0F, 0, NULL);
+        }
+        usleep(5000);
+    }
+    return n;
+}
 
 static void test_restart_seen(void) {
     static char dir[] = "/tmp/test_rf_frame_fields_XXXXXX";
@@ -136,29 +164,29 @@ static void test_restart_seen(void) {
     rf_cmdstate_set_targets(1, 9, &l);
     rf_ui_targets_free(&l);
     rf_cmdstate_poll();
-    CHECK(state_frames(300) == 1, "control: the state goes to the remote after the push");
+    CHECK(state_frames() == 1, "control: the state goes to the remote after the push");
     rf_cmdstate_poll();
-    CHECK(state_frames(100) == 0, "control: and once only");
+    CHECK(state_frames() == 0, "control: and once only");
 
     frame(1, RF_MSG_VERSION_REPORT, 0, vr, sizeof(vr));
-    CHECK(state_frames(300) == 1, "a version report (remote_ui started) brings the state again");
+    CHECK(state_frames() == 1, "a version report (remote_ui started) brings the state again");
 
     /* another remote is being updated: noted now, sent after the update */
     g_rf_ota.in_progress = true;
     frame(1, RF_MSG_VERSION_REPORT, 0, vr, sizeof(vr));
     rf_cmdstate_poll();
-    CHECK(state_frames(200) == 0, "a state frame was sent while an update runs");
+    CHECK(state_frames() == 0, "a state frame was sent while an update runs");
     g_rf_ota.in_progress = false;
     rf_cmdstate_poll();
-    CHECK(state_frames(300) == 1, "a restart during the update of another remote was missed: no state after it");
+    CHECK(state_frames() == 1, "a restart during the update of another remote was missed: no state after it");
 
     /* the version report was lost: the unit id that follows it tells of the restart */
     uint8_t uid[25] = {0};
     frame(1, RF_MSG_UNIT_ID, 0, uid, sizeof(uid));
-    CHECK(state_frames(200) == 0, "a unit id right after its version report is no second restart");
+    CHECK(state_frames() == 0, "a unit id right after its version report is no second restart");
     g_remote_versions[0].last_report_ms = get_monotonic_ms() - 6000;
     frame(1, RF_MSG_UNIT_ID, 0, uid, sizeof(uid));
-    CHECK(state_frames(300) == 1, "a restart whose version report was lost: no state after the unit id");
+    CHECK(state_frames() == 1, "a restart whose version report was lost: no state after the unit id");
 
     rf_cmdstate_forget(1);
     CHECK(access(targets, F_OK) != 0, "the targets file stayed");
@@ -177,7 +205,7 @@ int main(void) {
     }
     g_has_paired_device = true;
     pthread_t rx;
-    pthread_create(&rx, NULL, rx_worker, NULL);
+    test_thread(&rx, NULL, rx_worker, NULL);
 
     /* 1. DEVICE_CMD_REQUEST: a screen button that is not in the map (flags bit 0) sends nothing */
     uint8_t sb[25] = {0};
@@ -383,21 +411,11 @@ int main(void) {
         rf_receiver_set_state_file(rcv_path);
 
         while (recv(s_radio, out, sizeof(out), MSG_DONTWAIT) > 0) {}
-        /* Poll, drain & ACK any RF_MSG_RECEIVER_INFO frames from slot 1 */
-        int rcv_n = 0, rcv_same = 0;
-        uint8_t mode_txt[24] = {0};
-        struct pollfd pfd = { .fd = s_radio, .events = POLLIN };
+        int rcv_same = 0;
+        char mode_txt[24] = "";
         rf_receiver_poll();
-        while (poll(&pfd, 1, 200) > 0) {
-            ssize_t rn = recv(s_radio, out, sizeof(out), MSG_DONTWAIT);
-            if (rn >= 30 && out[0] == 0x12 && out[3] == RF_MSG_RECEIVER_INFO) {
-                rcv_n++;
-                if (out[5] == RF_RCV_PART_LEVEL && (out[7] & RF_RCV_SAME_TEXTS)) rcv_same = 1;
-                if (out[5] == RF_RCV_PART_MODE) memcpy(mode_txt, &out[7], 23);
-                rf_signal_ack_from(out[1] & 0x0F, out[2] & 0x0F, 0, NULL);
-            }
-        }
-        CHECK(rcv_n == 2 && !rcv_same && strcmp((char *)mode_txt, "Stereo") == 0,
+        int rcv_n = receiver_frames(&rcv_same, mode_txt);
+        CHECK(rcv_n == 2 && !rcv_same && strcmp(mode_txt, "Stereo") == 0,
               "initial receiver info: expected 2 whole frames, got %d (same=%d, mode='%s')", rcv_n, rcv_same, mode_txt);
 
         /* A unit id right after a version report sends nothing more */
@@ -405,33 +423,17 @@ int main(void) {
         g_remote_versions[0].last_report_ms = get_monotonic_ms();
         frame(1, RF_MSG_UNIT_ID, 0, uid, sizeof(uid));
         while (recv(s_radio, out, sizeof(out), MSG_DONTWAIT) > 0) {}
-        rcv_n = 0;
         rf_receiver_poll();
-        while (poll(&pfd, 1, 200) > 0) {
-            ssize_t rn = recv(s_radio, out, sizeof(out), MSG_DONTWAIT);
-            if (rn >= 30 && out[0] == 0x12 && out[3] == RF_MSG_RECEIVER_INFO) {
-                rcv_n++;
-                rf_signal_ack_from(out[1] & 0x0F, out[2] & 0x0F, 0, NULL);
-            }
-        }
+        rcv_n = receiver_frames(&rcv_same, mode_txt);
         CHECK(rcv_n == 0, "unit id after a recent version report resent %d receiver frame(s)", rcv_n);
 
         /* A unit id whose version report was lost resends the whole receiver state */
         g_remote_versions[0].last_report_ms = get_monotonic_ms() - 60000;
         frame(1, RF_MSG_UNIT_ID, 0, uid, sizeof(uid));
         while (recv(s_radio, out, sizeof(out), MSG_DONTWAIT) > 0) {}
-        rcv_n = 0; rcv_same = 0; memset(mode_txt, 0, sizeof(mode_txt));
         rf_receiver_poll();
-        while (poll(&pfd, 1, 200) > 0) {
-            ssize_t rn = recv(s_radio, out, sizeof(out), MSG_DONTWAIT);
-            if (rn >= 30 && out[0] == 0x12 && out[3] == RF_MSG_RECEIVER_INFO) {
-                rcv_n++;
-                if (out[5] == RF_RCV_PART_LEVEL && (out[7] & RF_RCV_SAME_TEXTS)) rcv_same = 1;
-                if (out[5] == RF_RCV_PART_MODE) memcpy(mode_txt, &out[7], 23);
-                rf_signal_ack_from(out[1] & 0x0F, out[2] & 0x0F, 0, NULL);
-            }
-        }
-        CHECK(rcv_n == 2 && !rcv_same && strcmp((char *)mode_txt, "Stereo") == 0,
+        rcv_n = receiver_frames(&rcv_same, mode_txt);
+        CHECK(rcv_n == 2 && !rcv_same && strcmp(mode_txt, "Stereo") == 0,
               "unit id with lost version report: expected 2 whole frames, got %d (same=%d, mode='%s')", rcv_n, rcv_same, mode_txt);
 
         rf_receiver_set_state_file(NULL);

@@ -190,7 +190,7 @@ export function widthOf(button: ScreenButton): ScreenButtonWidth {
  * (`dispatch_screen_stage()` in rf_keymap.c: an activity, Off, help, a layer...); the editor
  * offers none of those, and `kept` leaves such an action as stored.
  */
-export type ScreenButtonAction = 'command' | 'sleep_timer' | 'sequence' | 'kept';
+export type ScreenButtonAction = 'command' | 'sleep_timer' | 'sequence' | 'open_app' | 'kept';
 
 /** The fields of the button editor. */
 export interface ScreenButtonForm {
@@ -204,6 +204,8 @@ export interface ScreenButtonForm {
   /** Empty opens the remote's Sleep Timer screen; 0 cancels the timer. */
   sleepMinutes: string | number;
   sequenceId: string;
+  /** The installed app id when `action === 'open_app'`. */
+  app: string;
   width: ScreenButtonWidth;
   /** The icon's file, as the Hub stores it (a stock or an uploaded icon); empty for none. */
   icon: string;
@@ -214,11 +216,18 @@ export interface ScreenButtonForm {
 export const isSleepTimer = (button: ScreenButton): boolean => button.action === 'sleep_timer';
 export const isSequenceButton = (button: ScreenButton): boolean =>
   button.action === 'sequence' || (!button.command && Boolean(button.sequenceId));
+export const isOpenAppButton = (button: ScreenButton): boolean =>
+  button.action === 'open_app' || button.type === 'open_app';
 
 /** Whether a button does something the editor does not offer, such as starting an activity. */
-export function keepsAction(button: ScreenButton): boolean {
+export function keepsAction(button: ScreenButton, allowOpenApp = false): boolean {
   const kind = actionKindOf(button);
-  return kind !== 'command' && kind !== 'sleep_timer' && kind !== 'sequence';
+  return (
+    kind !== 'command' &&
+    kind !== 'sleep_timer' &&
+    kind !== 'sequence' &&
+    !(allowOpenApp && kind === 'open_app')
+  );
 }
 
 /** The editor's fields for `button`; a new one points at `deviceId`'s first command. */
@@ -226,6 +235,7 @@ export function screenButtonForm(
   button: ScreenButton,
   devices: readonly Device[],
   deviceId: string,
+  allowOpenApp = false,
 ): ScreenButtonForm {
   // The Hub reads `targetDevice` when a button has no `deviceId` (rf_keymap.c).
   const target = button.deviceId ?? button.targetDevice ?? deviceId;
@@ -233,13 +243,15 @@ export function screenButtonForm(
   const index = button.command ? commandIndex(commandsOf(device), button) : firstOffered(device);
   return {
     label: button.label ?? '',
-    action: keepsAction(button)
+    action: keepsAction(button, allowOpenApp)
       ? 'kept'
       : isSleepTimer(button)
         ? 'sleep_timer'
         : isSequenceButton(button)
           ? 'sequence'
-          : 'command',
+          : allowOpenApp && isOpenAppButton(button)
+            ? 'open_app'
+            : 'command',
     deviceId: target,
     commandIndex: index >= 0 ? String(index) : '',
     value: button.command
@@ -247,6 +259,7 @@ export function screenButtonForm(
       : '',
     sleepMinutes: button.minutes === undefined ? '' : String(button.minutes),
     sequenceId: button.sequenceId ?? '',
+    app: typeof button.app === 'string' ? button.app : '',
     width: widthOf(button),
     icon: button.icon ?? '',
     iconOnly: Boolean(button.iconOnly),
@@ -265,6 +278,7 @@ const TARGET_FIELDS = [
   'plugin',
   'sequenceId',
   'minutes',
+  'app',
   'value',
   'by',
   'activityId',
@@ -292,6 +306,8 @@ export function screenButtonFromForm(
   hasCommandIcon = false,
   /** Friendly name of the selected global sequence when `form.action === 'sequence'`. */
   sequenceLabel?: string,
+  /** Friendly name of the selected remote app when `form.action === 'open_app'`. */
+  appLabel?: string,
 ): ScreenButton | null {
   const next: ScreenButton = { ...button };
   if (form.action !== 'kept') for (const field of TARGET_FIELDS) delete next[field];
@@ -307,6 +323,12 @@ export function screenButtonFromForm(
     next.type = 'sequence';
     next.sequenceId = form.sequenceId;
     name = sequenceLabel || form.sequenceId;
+  } else if (form.action === 'open_app') {
+    if (!form.app) return null;
+    next.action = 'open_app';
+    next.type = 'open_app';
+    next.app = form.app;
+    name = appLabel || form.app;
   } else if (form.action === 'command') {
     const commands = commandsOf(deviceById(devices, form.deviceId));
     const index = Number(form.commandIndex);

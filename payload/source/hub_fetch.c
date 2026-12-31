@@ -23,7 +23,8 @@
  * "Name: value" per line), --data-file f (request body / TCP bytes), --max bytes,
  * --no-redirect, --ca file, --insecure, --pin HEX (the server key must have this SHA-256),
  * --pin-any (any key, reported), --tls (TCP), --read bytes (TCP: answer bytes to keep),
- * --status-file f (writes status=, fingerprint=, sent=, error= lines; for the caller), --connect-to
+ * --status-file f (writes status=, fingerprint=, sent=, error= lines; for the caller. HTTP: also
+ * retry_after= when the answer has a Retry-After in seconds), --connect-to
  * ADDR[,ADDR...] (numeric addresses to connect to instead of resolving the host, which still
  * names the server for SNI, the certificate and Host; the first request only, not a redirect).
  * Exit 0 on a 2xx answer (TCP: sent), 1 on any other answer or error (one line on stderr, the
@@ -78,12 +79,14 @@ static char *read_file(const char *path, size_t max, size_t *len)
     return buf;
 }
 
-static void write_status(const char *path, int status, const char *pin, int sent, const char *err)
+static void write_status(const char *path, int status, const char *pin, int sent, int retry_after, const char *err)
 {
     if (!path) return;
     FILE *f = fopen(path, "w");
     if (!f) return;
-    fprintf(f, "status=%d\nfingerprint=%s\nsent=%d\nerror=%s\n", status, pin ? pin : "", sent, err ? err : "");
+    fprintf(f, "status=%d\nfingerprint=%s\nsent=%d\n", status, pin ? pin : "", sent);
+    if (retry_after >= 0) fprintf(f, "retry_after=%d\n", retry_after);
+    fprintf(f, "error=%s\n", err ? err : "");
     fclose(f);
 }
 
@@ -285,7 +288,7 @@ int main(int argc, char **argv)
     int rc;
     char err[160] = "";
     char fp[NET_PIN_HEX_LEN + 1] = "";
-    int status = 0, sent = 0;
+    int status = 0, sent = 0, retry_after = -1;
     if (tcp) {
         /* TCP: connect (TLS with --tls), send the data, keep up to --read bytes of the answer */
         req.conn.tls = tcp_tls;
@@ -309,6 +312,7 @@ int main(int argc, char **argv)
         rc = http_request(arg1, &req, &resp);
         status = resp.status;
         sent = resp.sent;
+        retry_after = resp.retry_after;
         snprintf(fp, sizeof(fp), "%s", resp.pin);
         snprintf(err, sizeof(err), "%s", resp.err);
         if (rc == 0 && resp.truncated) {
@@ -324,7 +328,7 @@ int main(int argc, char **argv)
         rc = -1;
         snprintf(err, sizeof(err), "cannot write %s", out);
     }
-    write_status(status_path, status, fp, sent, rc == 0 ? "" : err);
+    write_status(status_path, status, fp, sent, retry_after, rc == 0 ? "" : err);
     free(hbuf);
     free(body);
     if (rc != 0) {

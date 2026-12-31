@@ -39,7 +39,7 @@ is not on the Hub yet, and the installer copies it next. When the installer was 
 
 ### With U-Boot-NG (USB recovery)
 
-A Hub with U-Boot-NG (installed with `--uboot-ng`) shows these lights before the order above:
+A Hub with U-Boot-NG (the installer installs it by default) shows these lights before the order above:
 
 | Light at power on | Meaning | What to do |
 |---|---|---|

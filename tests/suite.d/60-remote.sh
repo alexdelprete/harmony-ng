@@ -110,7 +110,7 @@ rm -rf "$VIS_DIR"
 
 # Activity Pages: the activity list as a Watch and a Music page, by touch, keys and config push
 build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/remote" -o "$BUILD_DIR/test_remote_activity_pages" \
-    "$SCRIPT_DIR/test_remote_activity_pages.c" "${REMOTE_TEST_SRCS[@]}" -Wl,--wrap=fb_can_animate,--wrap=fb_present,--wrap=remote_plugin_app_foreground -lpthread -lm
+    "$SCRIPT_DIR/test_remote_activity_pages.c" "${REMOTE_TEST_SRCS[@]}" -Wl,--wrap=fb_can_animate,--wrap=fb_present,--wrap=remote_plugin_app_foreground,--wrap=get_monotonic_ms -lpthread -lm
 PAGES_DIR="$(mktemp -d /tmp/hng_activity_pages.XXXXXX)"
 mkdir -p "$PAGES_DIR/data"
 HARMONY_MOCK_DIR="$PAGES_DIR" LD_PRELOAD="$BUILD_DIR/libmock_hardware.so" "$BUILD_DIR/test_remote_activity_pages"

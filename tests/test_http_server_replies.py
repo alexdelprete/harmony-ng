@@ -5,7 +5,7 @@ arrive whole are refused, request targets must start with '/', status lines and 
 reply are right, and the static file cache notices a changed file. Runs hub_daemon_test on its
 own mock root (port 9100, clients bound to 127.0.0.2).
 
- 1  a large reply reaches a client that starts reading after 3 s
+ 1  a large reply reaches a client that starts reading after 2.7 s
  2  a body shorter than its Content-Length (sender stopped) is answered 400 and not used;
     a negative Content-Length too
  3  "GET .bak/x.txt" (no leading slash) does not read a file next to the web root
@@ -34,6 +34,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_harness import HubHarness  # noqa: E402
+from wait_helpers import timed  # noqa: E402
 
 PORT = 9100
 HOST = "127.0.0.2"
@@ -118,11 +119,15 @@ def test_slow_reader():
     print("[-] 1  a large reply reaches a slow client whole")
     layout = json.dumps({"layouts": {"big": "x" * 470000}})
     with HubHarness(port=PORT, host=HOST, extra_data_files={"web_remote_layouts.json": layout}):
-        status, hdrs, body = request("GET", "/export/ui-remote-layout", rcvbuf=4096, wait_before_read=3.5)
-        want = int(hdrs.get("content-length", "-1"))
-        check(status.startswith("HTTP/1.1 200"), "export answered 200", status)
-        check(want == len(layout) and len(body) == want, "the whole body arrived",
-              "Content-Length %d, got %d bytes" % (want, len(body)))
+        def export(check):
+            # the first block of the reply takes the Hub 2 s, its send timeout; it closes the connection
+            # when nothing of the next one is taken for 2 s more
+            status, hdrs, body = request("GET", "/export/ui-remote-layout", rcvbuf=4096, wait_before_read=2.7)
+            want = int(hdrs.get("content-length", "-1"))
+            check(status.startswith("HTTP/1.1 200"), "export answered 200", status)
+            check(want == len(layout) and len(body) == want, "the whole body arrived",
+                  "Content-Length %d, got %d bytes" % (want, len(body)))
+        timed(export, check)
 
 
 def test_cut_body():

@@ -274,9 +274,7 @@ describe('ActivitiesScreen', () => {
     const card = await screen.findByRole('region', { name: 'Watch TV' });
     await userEvent.click(within(card).getByRole('button', { name: 'Turn off' }));
 
-    expect(
-      await screen.findByRole('heading', { name: 'Everything’s off' }, { timeout: 2000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Everything’s off' })).toBeInTheDocument();
     expect(fetchState).toHaveBeenCalledWith('/api/activity', { timeoutMs: 3000 });
   });
 

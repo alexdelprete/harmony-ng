@@ -157,7 +157,14 @@ int device_state_select_now_playing(const char *media_device,
 
 /* Update a device's coverHash (PR 2 hook). If cover_url matches the device's current cover URL,
  * stores cover_hash (16 lowercase hex chars, or NULL/"" to clear) and marks the entry dirty. */
+#define DS_COVER_URL_MAX 512
+#define DS_COVER_HASH_LEN 16
 int device_state_set_cover_hash(const char *device, const char *cover_url, const char *cover_hash);
+
+/* Internal PR 2 helpers: copy a device's current cover URL (NEVER emit or log), and list
+ * coverHash values currently referenced by device_state entries for cache eviction. */
+int device_state_copy_cover_url(const char *device, char *out, size_t out_sz);
+int device_state_cover_hashes_in_use(char hashes[][DS_COVER_HASH_LEN + 1], int max_hashes);
 
 /* Read-only snapshot of a device's media fields for /api/media endpoints (never exposes cover URL). */
 typedef struct {

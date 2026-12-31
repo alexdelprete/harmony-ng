@@ -28,6 +28,7 @@
   import { isRecord } from '../../../lib/util/guards';
   import { errorMessage } from '../../../lib/util/errors';
   import { needsCommands } from '../add/add-command';
+  import { takeDeviceConfig } from '../../settings/plugins/device-wizard';
   import DetailsStep from './DetailsStep.svelte';
   import {
     choosePlugin,
@@ -179,6 +180,7 @@
         }
         choosePlugin(draft, plugin);
         initial = $state.snapshot(draft);
+        Object.assign(draft.config[plugin.id], takeDeviceConfig(plugin.id));
         open(1);
       });
     });

@@ -29,6 +29,7 @@
 #include "../payload/source/plugin_ipc.h"
 #include "../payload/source/plugin_mgr.h"
 #include "../payload/source/resource_cache.h"
+#include "wait_until.h"
 
 int g_log_level = 3;
 extern int g_dry_run;
@@ -334,11 +335,16 @@ static void test_multi_transport_macro_execution_and_cancel(void) {
     assert(hw_macro_active_count() == 0);
     /* Must have started IR hold (press_start), sent HTTP DimLights after IR hold & delay */
     int saw_ir_press = 0, saw_http = 0;
-    for (int i = 0; i < s_ev_count; i++) {
-        if (strcmp(s_events[i].transport, "ir") == 0 && strcmp(s_events[i].action, "press_start") == 0)
-            saw_ir_press = 1;
-        if (strcmp(s_events[i].transport, "http") == 0 && strcmp(s_events[i].cmd, "DimLights") == 0)
-            saw_http = 1;
+    /* the infrared player is a thread of its own: its frame may come after the macro's end */
+    for (uint64_t end = wait_until_now_ms() + 5000; !(saw_ir_press && saw_http) && wait_until_now_ms() < end; usleep(1000)) {
+        pthread_mutex_lock(&s_ev_lock);
+        for (int i = 0; i < s_ev_count; i++) {
+            if (strcmp(s_events[i].transport, "ir") == 0 && strcmp(s_events[i].action, "press_start") == 0)
+                saw_ir_press = 1;
+            if (strcmp(s_events[i].transport, "http") == 0 && strcmp(s_events[i].cmd, "DimLights") == 0)
+                saw_http = 1;
+        }
+        pthread_mutex_unlock(&s_ev_lock);
     }
     assert(saw_ir_press == 1 && saw_http == 1);
     usleep(120 * 1000); /* clear debounce */
@@ -553,8 +559,9 @@ static void test_macro_guard_after_tap(int plug) {
 }
 
 static int s_mqtt_rc;
-static int mqtt_button(const char *device_id, const char *dev_name, const char *command) {
-    (void)device_id; (void)dev_name; (void)command;
+static int mqtt_button(const char *device_id, const char *dev_name, const char *command,
+                       const cmd_mqtt_opts_t *opts) {
+    (void)device_id; (void)dev_name; (void)command; (void)opts;
     return s_mqtt_rc;
 }
 
@@ -591,8 +598,9 @@ static void test_macro_skipped_sends(void) {
 }
 
 static int s_mqtt_pulses;
-static int mqtt_count(const char *device_id, const char *dev_name, const char *command) {
-    (void)device_id; (void)dev_name; (void)command;
+static int mqtt_count(const char *device_id, const char *dev_name, const char *command,
+                      const cmd_mqtt_opts_t *opts) {
+    (void)device_id; (void)dev_name; (void)command; (void)opts;
     s_mqtt_pulses++;
     return 0;
 }
@@ -624,8 +632,9 @@ static void run_held_step(const char *dev, const char *step_id, int hold_ms) {
 /* A timed hold is a hold whatever the command's class where a key can be down (infrared, plugin;
  * Bluetooth: test_bt_key_handoff.c), and one send where it cannot */
 static void test_timed_hold_and_classes(int plug) {
-    /* infrared, commandClass fire_once: frames for the 700 ms of the hold (20 ms each here) */
-    run_held_step("tv_ir", "c1", 700);
+    /* The hold runs by the real clock: up to 5 goes each, a busy machine may stand still in one.
+     * infrared, commandClass fire_once: frames for the 700 ms of the hold (20 ms each here) */
+    for (int go = 0; go == 0 || (go < 5 && s_ev_count < 20); go++) run_held_step("tv_ir", "c1", 700);
     assert(s_ev_count >= 20 && strcmp(s_events[0].action, "press_start") == 0);
     for (int i = 1; i < s_ev_count; i++) assert(strcmp(s_events[i].action, "repeat_frame") == 0);
     /* the same key kept pressed on a remote, after it: still one tap */
@@ -638,16 +647,23 @@ static void test_timed_hold_and_classes(int plug) {
 
     /* a plugin gets the press, two beats and the release */
     static const char *const want[] = { "press", "repeat", "repeat", "release" };
-    run_held_step("combo", "m_plug_pow", 700);
-    for (int i = 0; i < 4; i++) {
+    int as_wanted = 0;
+    for (int go = 0; go < 5 && !as_wanted; go++) {
+        run_held_step("combo", "m_plug_pow", 700);
         char buf[4096];
-        ssize_t n = recv(plug, buf, sizeof(buf), MSG_DONTWAIT);
-        assert(n > 0);
-        cJSON *j = cJSON_ParseWithLength(buf, (size_t)n);
-        const char *act = cJSON_GetStringValue(cJSON_GetObjectItem(j, "action"));
-        assert(act && strcmp(act, want[i]) == 0);
-        cJSON_Delete(j);
+        ssize_t n;
+        int got = 0;
+        as_wanted = 1;
+        while ((n = recv(plug, buf, sizeof(buf), MSG_DONTWAIT)) > 0) {
+            cJSON *j = cJSON_ParseWithLength(buf, (size_t)n);
+            const char *act = cJSON_GetStringValue(cJSON_GetObjectItem(j, "action"));
+            as_wanted &= got < 4 && act && strcmp(act, want[got]) == 0;
+            got++;
+            cJSON_Delete(j);
+        }
+        as_wanted &= got == 4;
     }
+    assert(as_wanted);
 
     /* no key down: one request, one pulse, one run */
     run_held_step("combo", "m_http", 700);

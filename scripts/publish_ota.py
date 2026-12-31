@@ -429,6 +429,33 @@ def package_ota(output_dir: Path, version: str, ota_installable: bool = True, ch
         "sha256": sha
     }
 
+    # Small scripts + config bundle for low-RAM modular updates (avoids downloading hub_ota.tar.gz)
+    scripts_tar = output_dir / "scripts.tar.gz"
+    with tarfile.open(scripts_tar, "w:gz") as star:
+        scripts_dir = REPO_ROOT / "payload" / "scripts"
+        if scripts_dir.is_dir():
+            for f in sorted(scripts_dir.iterdir()):
+                if f.is_file():
+                    star.add(f, arcname=f"scripts/{f.name}")
+        if major >= 4:
+            data = (build_platform() + "\n").encode("ascii")
+            info = tarfile.TarInfo("scripts/platform")
+            info.size = len(data)
+            info.mode = 0o644
+            info.mtime = int(time.time())
+            star.addfile(info, io.BytesIO(data))
+        config_dir = REPO_ROOT / "payload" / "config"
+        if config_dir.is_dir():
+            for f in sorted(config_dir.iterdir()):
+                if f.is_file():
+                    star.add(f, arcname=f"config/{f.name}")
+    smd5, ssha = get_file_hashes(scripts_tar)
+    manifest_files["scripts.tar.gz"] = {
+        "size": scripts_tar.stat().st_size,
+        "md5": smd5,
+        "sha256": ssha
+    }
+
     # MD5 checksum files expected by Hub OTA updater
     (output_dir / "hub_ota.tar.gz.md5").write_text(f"{md5}  hub_ota.tar.gz\n", encoding="utf-8")
     (output_dir / "hub_ota.md5").write_text(f"{md5}\n", encoding="utf-8")

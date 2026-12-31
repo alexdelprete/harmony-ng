@@ -341,6 +341,7 @@ void rf_perform_unpair_cleanup(bool notify_hub) {
 
     unlink(RF_CONFIG_FILE);
     unlink(ACTIVITY_JSON_FILE);
+    remote_touch_keys_clear(); /* Guard 18: unpair removes touch key bindings */
 
     g_has_hub_config = false;
     g_activity_count = 0;
@@ -525,6 +526,36 @@ void remote_rf_note_key_ack(uint8_t seq) {
     if (retry_acked) link_tx_acked(get_monotonic_ms());
 }
 
+/* An empty frame the Hub does not answer: it fetches one frame the Hub has queued (RF_MSG_FETCH) */
+void rf_send_fetch(void) {
+    rf_frame_t f;
+    rf_build_frame(&f, g_remote_slot, RF_MSG_FETCH, 0, 0, NULL, 0);
+    rf_send_frame(&f);
+}
+
+/* A key with a long or double press runs its short press at the release or when the time for a second
+ * press is over, and no later frame of the key brings what the Hub sends then (RF_MSG_OPEN_PAGE).
+ * One fetch for each; with a longer double press set, the next sync query brings it. Main loop only. */
+static uint64_t s_key_fetch_ms[2];
+
+static void key_fetch_after_release(void) {
+    uint64_t now = get_monotonic_ms();
+    s_key_fetch_ms[0] = now + KEY_FETCH_MARGIN_MS;
+    s_key_fetch_ms[1] = now + TOUCH_KEY_DEFAULT_DOUBLE_MS + KEY_FETCH_MARGIN_MS;
+}
+
+void remote_rf_fetch_tick(uint64_t now_ms) {
+    for (int i = 0; i < 2; i++) {
+        if (!s_key_fetch_ms[i] || now_ms < s_key_fetch_ms[i]) continue;
+        s_key_fetch_ms[i] = 0;
+        if (g_rf_link_connected && !g_is_ota_updating && !g_is_syncing_config) rf_send_fetch();
+    }
+}
+
+uint64_t remote_rf_fetch_next_ms(void) {
+    return s_key_fetch_ms[0] ? s_key_fetch_ms[0] : s_key_fetch_ms[1];
+}
+
 void rf_send_button_event(uint16_t key_code, int value) {
     if (key_code == 0 || g_rf_fd < 0) return;
     if (value < 0 || value > 2) return;
@@ -547,10 +578,10 @@ void rf_send_button_event(uint16_t key_code, int value) {
     }
 
     /* Key event counter (rf_proto.h RF_KEY_COUNTER_OFF): one step per key frame, never reset
-     * while remote_ui runs (a resume from suspend keeps it). Key frames are sent once and not
-     * acknowledged; the Hub counts the gaps. The number and the write stay under one lock: the
-     * main loop sends presses and releases, the repeat thread sends holds, and two frames
-     * written out of order would be counted as lost. */
+     * while remote_ui runs (a resume from suspend keeps it). The Hub counts the gaps; it takes a
+     * press or release sent again (keyAckEnabled) once, by this number. The number and the write
+     * stay under one lock: the main loop sends presses and releases, the repeat thread sends
+     * holds, and two frames written out of order would be counted as lost. */
     static pthread_mutex_t s_key_lock = PTHREAD_MUTEX_INITIALIZER;
 
     static uint8_t s_key_counter = 0;
@@ -577,12 +608,25 @@ void rf_send_button_event(uint16_t key_code, int value) {
     /* The bars light now; the UI loop draws them, the frame doesn't wait for that */
     link_tx_sent(value, want_ack, get_monotonic_ms());
     rf_send_frame(&f);
+    if (value == 0) key_fetch_after_release();
     if (want_ack) {
-        pthread_mutex_lock(&s_key_ack_lock);
+        /* The radio hands over the ACK only with the next frame the remote sends (RF_PM_ACTIVE,
+           docs/HARMONY_RF_PROTOCOL.md 4.2): without the fetches this wait ran out on nearly every
+           key, and the key frame sent again was what fetched it. */
         struct timespec dl = mono_deadline(LINK_TX_ACK_MS);
-        while (!s_key_ack_got) {
-            if (pthread_cond_timedwait(&s_key_ack_cv, &s_key_ack_lock, &dl) == ETIMEDOUT) break;
+        for (int n = 0; n <= LINK_TX_FETCHES; n++) {
+            struct timespec next = mono_deadline(LINK_TX_FETCH_MS);
+            const struct timespec *until = n < LINK_TX_FETCHES ? &next : &dl;
+            pthread_mutex_lock(&s_key_ack_lock);
+            while (!s_key_ack_got) {
+                if (pthread_cond_timedwait(&s_key_ack_cv, &s_key_ack_lock, until) == ETIMEDOUT) break;
+            }
+            bool done = s_key_ack_got;
+            pthread_mutex_unlock(&s_key_ack_lock);
+            if (done) break;
+            if (n < LINK_TX_FETCHES) rf_send_fetch();
         }
+        pthread_mutex_lock(&s_key_ack_lock);
         bool got = s_key_ack_got;
         /* Still waiting for the retry's acknowledgement, without blocking: remote_rf_note_key_ack().
            A retry that is never acknowledged leaves s_key_ack_waiting set until the next key frame
@@ -605,6 +649,22 @@ void rf_send_button_event(uint16_t key_code, int value) {
     printf("[*] RF TX BUTTON_PRESS: 0x%04X %s %s dev=%s #%u\n", key_code,
            state == 0x01 ? "press" : (state == 0x02 ? "hold" : "release"), short_name, dev_ctx[0] ? dev_ctx : "none",
            counter);
+}
+
+bool rf_send_touch_key(uint16_t key_code, uint8_t state, uint8_t *seq_out) {
+    if (key_code == 0 || g_rf_fd < 0 || !g_rf_link_connected) return false;
+    uint8_t payload[25] = {0};
+    payload[0] = (uint8_t)(key_code >> 8);
+    payload[1] = (uint8_t)(key_code & 0xFF);
+    payload[2] = state;
+    strncpy((char *)&payload[3], rf_short_button_name(key_code), 16);
+
+    rf_frame_t f;
+    uint8_t seq = ++g_tx_seq;
+    rf_build_frame(&f, g_remote_slot, RF_MSG_BUTTON_PRESS, seq, state == 0x01 ? RF_FLAG_ACK_REQ : 0, payload, sizeof(payload));
+    if (seq_out) *seq_out = seq;
+    if (state == 0x00) key_fetch_after_release();
+    return rf_send_frame(&f) == 32;
 }
 
 void rf_send_activity_request(const char *act_id, uint8_t flags) {
@@ -959,10 +1019,11 @@ void send_version_report_rf(void) {
     payload[10] = remote_plugin_api_version();
     payload[11] = remote_theme_api_version();
     payload[12] = (uint8_t)(MAX_RF_ACTIVITIES <= 255 ? MAX_RF_ACTIVITIES : 255);
-    rf_build_frame(&f, g_remote_slot, RF_MSG_VERSION_REPORT, ++g_tx_seq, 0, payload, 13);
+    payload[13] = RF_CAP13_OPEN_PAGE | RF_CAP13_TOUCH_KEYS;
+    rf_build_frame(&f, g_remote_slot, RF_MSG_VERSION_REPORT, ++g_tx_seq, 0, payload, 14);
     rf_send_frame(&f);
-    printf("[*] Sent 24h version report over RF: v%u.%u.%u (cfg=%u, libc %u, caps9=0x%02X, max_acts=%u)\n", maj, min, pat,
-           g_config_version, payload[6], payload[9], payload[12]);
+    printf("[*] Sent 24h version report over RF: v%u.%u.%u (cfg=%u, libc %u, caps9=0x%02X, caps13=0x%02X, max_acts=%u)\n", maj, min, pat,
+           g_config_version, payload[6], payload[9], payload[13], payload[12]);
     /* A Hub without RF_MSG_UNIT_ID drops the frame like any unknown type: no cost */
     send_unit_id_rf();
     /* and the battery right after: a Hub that restarted asks for the version first */

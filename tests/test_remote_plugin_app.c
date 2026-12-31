@@ -1005,7 +1005,7 @@ int main(void) {
     CHECK(escaped > 0 && !gone(escaped), "its child runs in a session of its own");
     CHECK(remote_plugin_app_stop_id("game") == 0, "the Hub stops the app");
     RUN_UNTIL(!remote_plugin_app_running("game"), 4000);
-    for (int i = 0; i < 50 && escaped > 0 && !gone(escaped); i++) usleep(20000);
+    for (int i = 0; i < 500 && escaped > 0 && !gone(escaped); i++) usleep(20000);
     CHECK(!remote_plugin_app_running("game") && escaped > 0 && gone(escaped), "the child is gone too");
     if (escaped > 0 && !gone(escaped)) kill(escaped, SIGKILL);
 
@@ -1029,13 +1029,13 @@ int main(void) {
         execle("/bin/sleep", "sleep", "30", (char *)NULL, envp);
         _exit(127);
     }
-    for (int i = 0; i < 50 && remote_plugin_proc_uid(left) != game; i++) usleep(20000);
+    for (int i = 0; i < 500 && remote_plugin_proc_uid(left) != game; i++) usleep(20000);
     CHECK(left > 0 && remote_plugin_proc_uid(left) == game, "a process of the app's uid is left over");
 
     /* too little room on /data or /tmp stops the app */
     s_nsent = 0;
     CHECK(remote_plugin_app_launch("game", 0, NULL, true) == 0, "an app starts");
-    for (int i = 0; i < 50 && left > 0 && !gone(left); i++) usleep(20000);
+    for (int i = 0; i < 500 && left > 0 && !gone(left); i++) usleep(20000);
     CHECK(left > 0 && gone(left), "the start ended the leftover process of its uid");
     if (left > 0) { kill(left, SIGKILL); waitpid(left, NULL, 0); }
     RUN_UNTIL(has("msg 81"), 3000);
@@ -1152,14 +1152,14 @@ int main(void) {
             execle("/bin/sleep", "sleep", "30", (char *)NULL, envp);
             _exit(127);
         }
-        for (int i = 0; i < 50 && remote_plugin_proc_uid(lp) != game; i++) usleep(20000);
+        for (int i = 0; i < 500 && remote_plugin_proc_uid(lp) != game; i++) usleep(20000);
         mkdir(RPLUGIN_DATA_DIR "/game/locked", 0700);
         put(RPLUGIN_DATA_DIR "/game/locked/f", "x");
         chmod(RPLUGIN_DATA_DIR "/game/locked", 0500);
         char row[48];
         snprintf(row, sizeof(row), "game %u\n", (unsigned)game);
         CHECK(remote_plugin_remove("game") == RF_PLUGIN_ERR_IO, "data that cannot be deleted: the removal says so");
-        for (int i = 0; i < 50 && !gone(lp); i++) usleep(20000);
+        for (int i = 0; i < 500 && !gone(lp); i++) usleep(20000);
         CHECK(gone(lp), "the app's processes ended before the delete");
         CHECK(strstr(uid_table(), row) != NULL, "its uid row stays while the data is there");
         kill(lp, SIGKILL);

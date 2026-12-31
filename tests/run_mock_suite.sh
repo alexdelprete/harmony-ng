@@ -17,11 +17,21 @@ echo "==========================================================="
 echo "  Harmony Automated Full-Stack User-Space Test Suite       "
 echo "==========================================================="
 
+# SUITE_JOBS=<n> runs n test group files at the same time, each isolated (tests/suite_parallel.sh).
+# SUITE_PART=<file> is set by that script: this run is one of those files, and what they share is built.
+SUITE_JOBS="${SUITE_JOBS:-1}"
+SUITE_PART="${SUITE_PART:-}"
+case "$SUITE_JOBS" in ''|*[!0-9]*|0*) echo "[-] SUITE_JOBS must be a number from 1"; exit 1 ;; esac
+[ "$SUITE_JOBS" -eq 1 ] || [ "${SUITE_MIPS:-}" != 1 ] || { echo "[-] SUITE_MIPS=1 runs without SUITE_JOBS"; exit 1; }
+[ "$SUITE_JOBS" -eq 1 ] || [ -z "$SUITE_PART" ] || { echo "[-] SUITE_PART runs one file: without SUITE_JOBS"; exit 1; }
+
 # 1. Compile Mock Hardware Interceptor Shared Library
-echo "[-] Compiling libmock_hardware.so..."
-gcc -Wall -O2 -fPIC -shared \
-    "$SCRIPT_DIR/mock_hardware/mock_hardware.c" \
-    -ldl -o "$BUILD_DIR/libmock_hardware.so"
+if [ -z "$SUITE_PART" ]; then
+    echo "[-] Compiling libmock_hardware.so..."
+    gcc -Wall -O2 -fPIC -shared \
+        "$SCRIPT_DIR/mock_hardware/mock_hardware.c" \
+        -ldl -o "$BUILD_DIR/libmock_hardware.so"
+fi
 
 # SUITE_SANITIZE=1: only the C tests, each under AddressSanitizer and UndefinedBehaviorSanitizer
 [ "${SUITE_SANITIZE:-}" != 1 ] || . "$SCRIPT_DIR/sanitize.sh"
@@ -47,6 +57,7 @@ if [ -n "$SUITE_GROUP" ] || [ -n "$SUITE_GROUPS" ]; then
     [ -n "$group_files" ] || { echo "[-] group $SUITE_GROUP of $SUITE_GROUPS has no test files"; exit 1; }
 fi
 parts_run=0
+parallel_parts=()
 for suite_part in "$SCRIPT_DIR"/suite.d/*.sh; do
     [ -e "$suite_part" ] || continue
     part_name=$(basename "$suite_part" .sh)
@@ -58,14 +69,26 @@ for suite_part in "$SCRIPT_DIR"/suite.d/*.sh; do
     if [ -n "$SUITE_GROUP" ] && ! printf '%s\n' "$group_files" | grep -qxF -- "$part_name"; then
         continue
     fi
-    echo "[-] Test group $part_name"
+    [ -z "$SUITE_PART" ] || [ "$SUITE_PART" = "$part_name" ] || continue
     parts_run=$((parts_run + 1))
+    if [ "$SUITE_JOBS" -gt 1 ]; then parallel_parts+=("$part_name"); continue; fi
+    echo "[-] Test group $part_name"
     . "$suite_part"
 done
+if [ -n "$SUITE_PART" ]; then
+    [ "$parts_run" -eq 1 ] || { echo "[-] no test group file $SUITE_PART"; exit 1; }
+    exit 0
+fi
 if [ -n "$SUITE_GROUP" ] && [ "$parts_run" -ne "$(printf '%s\n' "$group_files" | wc -l)" ]; then
     echo "[-] group $SUITE_GROUP of $SUITE_GROUPS: $parts_run test files ran, not the ones tests/suite_groups.sh names"; exit 1
 fi
 [ "${SUITE_MIPS:-}" != 1 ] || mips_check_all_ran
+if [ "$SUITE_JOBS" -gt 1 ]; then
+    # what most files use, built once before they start: each file sees it in its own copy of the checkout
+    [ "${SUITE_SANITIZE:-}" = 1 ] || python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import hub_harness; hub_harness.build_hub_daemon_test(); hub_harness.build_hub_fetch_test()' "$SCRIPT_DIR"
+    . "$SCRIPT_DIR/suite_parallel.sh"
+    suite_parallel "$SUITE_JOBS" "${parallel_parts[@]}"
+fi
 
 echo "==========================================================="
 if [ -n "$SUITE_GROUP" ]; then

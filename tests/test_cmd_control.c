@@ -43,6 +43,8 @@ static void refused(const char *defaults, const char *optionals, const char *wan
 }
 
 #define TEMP "\"name\": \"T\", \"kind\": \"slider\", \"unit\": \"C\", "
+#define WHITE "\"name\": \"W\", \"kind\": \"slider\", \"stateField\": \"color_temp\", "
+#define COLOUR "\"name\": \"H\", \"kind\": \"slider\", \"stateField\": \"hue\""
 #define MODE "\"name\": \"M\", \"kind\": \"select\", "
 
 /* The value a slider of these fields sends for value is want; NAN: it is refused */
@@ -71,6 +73,8 @@ static void test_entries(void) {
              "{\"name\": \"Timer\", \"kind\": \"slider\", \"stateField\": \"none\", \"range\": [0, 12], \"step\": 0.5, \"unit\": \"h\"},"
              "{\"name\": \"Bass\", \"kind\": \"slider\", \"stateField\": \"none\", \"range\": [-10, 10], \"step\": 1, \"unit\": \"dB\"}",
              "more sliders without a state");
+    accepted("{\"name\": \"L\", \"kind\": \"slider\"}, {" WHITE "\"range\": [2000, 6535]}, {" COLOUR "}", "", "a light: level, white and colour");
+    accepted("{" WHITE "\"range\": [1, 65535]}", "", "the widest white");
     accepted("{\"name\": \"A\", \"keyCode\": \"X\"}, {\"name\": \"B\", \"keyCode\": \"X\"}", "", "plain buttons may share a keyCode");
     accepted("{\"name\": \"A\", \"options\": 5, \"stateField\": 1}", "", "the fields of a plain command are not looked at");
 
@@ -93,6 +97,23 @@ static void test_entries(void) {
             "unit must", "a unit of 16 bytes");
     refused("{" TEMP "\"range\": [0, 100], \"step\": 1, \"stateField\": \"volume\"}", "", "is a percentage", "a volume with step and unit");
     refused("{\"name\": \"V\", \"kind\": \"slider\", \"stateField\": \"volume\", \"range\": [0, 50]}", "", "is a percentage", "a volume to 50");
+    refused("{" MODE "\"stateField\": \"color_temp\", \"options\": [\"a\"]}", "", "stateField of a select", "a select with a white");
+    refused("{" MODE "\"stateField\": \"hue\", \"options\": [\"a\"]}", "", "stateField of a select", "a select with a colour");
+    refused("{\"name\": \"W\", \"kind\": \"slider\", \"stateField\": \"color_temp\"}", "", "needs a range", "a white without a range");
+    refused("{" WHITE "\"range\": 2000}", "", "needs a range", "a white whose range is a number");
+    refused("{" WHITE "\"range\": [2000]}", "", "needs a range", "a white with one number");
+    refused("{" WHITE "\"range\": [2000, 6535, 1]}", "", "needs a range", "a white with three numbers");
+    refused("{" WHITE "\"range\": {\"a\": 2000, \"b\": 6535}}", "", "needs a range", "a white with an object as range");
+    refused("{" WHITE "\"range\": [6535, 2000]}", "", "needs a range", "a white the wrong way round");
+    refused("{" WHITE "\"range\": [2000, 2000]}", "", "needs a range", "an empty white");
+    refused("{" WHITE "\"range\": [0, 6535]}", "", "needs a range", "a white from 0");
+    refused("{" WHITE "\"range\": [2000, 65536]}", "", "needs a range", "a white past 16 bits");
+    refused("{" WHITE "\"range\": [2000.5, 6535]}", "", "needs a range", "a white with a fraction");
+    refused("{" WHITE "\"range\": [2000, 6535], \"step\": 1}", "", "no step or unit", "a white with a step");
+    refused("{" WHITE "\"range\": [2000, 6535], \"unit\": \"K\"}", "", "no step or unit", "a white with a unit");
+    refused("{" COLOUR ", \"range\": [0, 360]}", "", "has no range", "a colour with a range");
+    refused("{" COLOUR ", \"step\": 1}", "", "no step or unit", "a colour with a step");
+    refused("{" COLOUR ", \"options\": [\"a\"]}", "", "only for a select", "a colour with options");
     refused("{\"name\": \"A\", \"kind\": \"slider\", \"options\": [\"a\"]}", "", "only for a select", "a slider with options");
     refused("{\"name\": \"A\", \"kind\": \"select\"}", "", "1 to 16", "no options");
     refused("{" MODE "\"options\": []}", "", "1 to 16", "empty options");
@@ -114,6 +135,7 @@ static void test_unique(void) {
     refused("{\"name\": \"A\", \"kind\": \"slider\"}", "{\"name\": \"B\", \"kind\": \"slider\"}", "stateField", "two sliders with the default level");
     refused("{\"name\": \"A\", \"kind\": \"select\", \"stateField\": \"mode\", \"options\": [\"a\"]},"
             "{\"name\": \"B\", \"kind\": \"select\", \"stateField\": \"mode\", \"options\": [\"a\"]}", "", "stateField", "two selects with mode");
+    refused("{" COLOUR "}", "{\"name\": \"B\", \"kind\": \"slider\", \"stateField\": \"hue\"}", "stateField", "two colours");
     accepted("{\"name\": \"A\", \"kind\": \"slider\"}, {\"name\": \"B\", \"kind\": \"slider\", \"stateField\": \"volume\"}", "", "level and volume");
 }
 
@@ -123,6 +145,8 @@ static void test_values(void) {
     const char *four = ", \"range\": [16, 30], \"step\": 4, \"unit\": \"C\"";
     const char *odd = ", \"range\": [0.25, 5.25], \"step\": 1, \"unit\": \"m\"";
     const char *bass = ", \"range\": [-10, 10], \"step\": 2.5, \"unit\": \"dB\"";
+    const char *white = ", \"stateField\": \"color_temp\", \"range\": [2000, 6535]";
+    const char *colour = ", \"stateField\": \"hue\"";
     printf("[-] the value a slider sends\n");
     sends(half, 21.5, 21.5, "a value on a step");
     sends(half, 21.3, 21.5, "21.3 is moved to 21.5");
@@ -144,6 +168,19 @@ static void test_values(void) {
     sends("", 35.4, 35, "a percentage is a whole number");
     sends("", 100, 100, "all of a percentage");
     sends("", 100.4, NAN, "above a percentage");
+    sends(white, 2700, 2700, "a white in kelvin");
+    sends(white, 2701, 2701, "every kelvin");
+    sends(white, 2700.4, 2700, "a white is a whole number");
+    sends(white, 2000, 2000, "the warmest");
+    sends(white, 6535, 6535, "the coldest");
+    sends(white, 1999, NAN, "warmer than the light");
+    sends(white, 6536, NAN, "colder than the light");
+    sends(colour, 0, 0, "red");
+    sends(colour, 47, 47, "every degree");
+    sends(colour, 239.6, 240, "a colour is a whole number of degrees");
+    sends(colour, 360, 360, "red at the other end");
+    sends(colour, 361, NAN, "more than the whole wheel");
+    sends(colour, -1, NAN, "less than none of it");
 
     cmd_control_t control;
     cJSON *entry = cJSON_Parse("{" MODE "\"options\": [\"Auto\", \"Cool\"]}");

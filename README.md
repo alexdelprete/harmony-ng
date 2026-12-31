@@ -26,7 +26,7 @@ Harmony-NG 4.0.0 brings a **custom modern Linux 6.18 LTS kernel**, upstream wire
       <td width="35%" align="center">
         <b>Harmony Touchscreen Remote</b><br>
         <i>Real-time native framebuffer UI (240x320 RGB565)</i><br><br>
-        <img src="docs/images/elite_remote.png" alt="Harmony Remote Interface" width="220px">
+        <img src="docs/images/remote_touch_home.png" alt="Harmony Remote Interface" width="220px">
       </td>
     </tr>
   </table>
@@ -287,14 +287,14 @@ Harmony-NG supports all major Logitech Harmony physical remotes:
    <div align="center">
      <table>
        <tr>
-         <td align="center"><b>Activities</b><br><br><img src="docs/images/remote_activities.png" alt="Activities Screen" width="160px"></td>
-         <td align="center"><b>Devices</b><br><br><img src="docs/images/remote_devices.png" alt="Devices Screen" width="160px"></td>
-         <td align="center"><b>Commands</b><br><br><img src="docs/images/remote_commands.png" alt="Commands Screen" width="160px"></td>
-         <td align="center"><b>Settings</b><br><br><img src="docs/images/remote_settings.png" alt="Settings Screen" width="160px"></td>
+         <td align="center"><b>Activities</b><br><br><img src="docs/images/remote_touch_home.png" alt="Activities Screen" width="160px"></td>
+         <td align="center"><b>Devices</b><br><br><img src="docs/images/remote_touch_devices.png" alt="Devices Screen" width="160px"></td>
+         <td align="center"><b>Commands</b><br><br><img src="docs/images/remote_touch_receiver.png" alt="Commands Screen" width="160px"></td>
+         <td align="center"><b>Settings</b><br><br><img src="docs/images/remote_touch_settings.png" alt="Settings Screen" width="160px"></td>
        </tr>
        <tr>
-         <td align="center"><b>Number pad</b><br><br><img src="docs/images/remote_numpad.png" alt="Number Pad Screen" width="160px"></td>
-         <td align="center"><b>Favorites</b><br><br><img src="docs/images/remote_favorites.png" alt="Favorites Screen" width="160px"></td>
+         <td align="center"><b>Number pad</b><br><br><img src="docs/images/remote_touch_numpad.png" alt="Number Pad Screen" width="160px"></td>
+         <td align="center"><b>Favorites</b><br><br><img src="docs/images/remote_touch_favorites.png" alt="Favorites Screen" width="160px"></td>
        </tr>
      </table>
    </div>
@@ -398,6 +398,7 @@ A busy controller can drop a keystroke. The Hub never queues typing for reconnec
 │   ├── TEST_COVERAGE.md    # Test coverage map: features, the tests that prove them, gaps
 │   ├── PARITY_REPORT.md    # New app parity audit: proof per inventory row, gaps, what needs hardware
 │   └── TRANSLATIONS.md     # Web UI languages: keys, checks, machine translations to check
+├── container/              # Container image with the Hub install tools, for a computer that has only Docker
 ├── drivers/windows/rndis/  # Windows RNDIS driver package for the remote's USB network
 ├── remote/                 # Remote userspace binaries and deployment tools
 │   ├── bootstrap_serial.py # Hardware serial bootstrap

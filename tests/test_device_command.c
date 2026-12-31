@@ -12,6 +12,7 @@
 #include "ha_command.h"
 #include "hub_events.h"
 #include "hw_action.h"
+#include "wait_until.h"
 
 __thread ha_send_ctx_t *g_ha_ctx;
 
@@ -87,13 +88,18 @@ static void test_held(void) {
     send_one("Key0", HW_BTN_ACTION_RELEASE);
     CHECK(held() == -1); /* its press is used up */
 
-    /* a second press within 90 ms is the first one seen twice */
-    send_one("Ok", HW_BTN_ACTION_PRESS);
-    usleep(60000);
-    dcmd_begin("3", "TV", "Ok", "c_1", HW_BTN_ACTION_PRESS);
-    dcmd_drop();
-    usleep(60000);
-    send_one("Ok", HW_BTN_ACTION_RELEASE);
+    /* a second press within 90 ms is the first one seen twice; again when it came later than that
+     * (a busy machine) */
+    for (int go = 0, late = 1; go < 20 && late; go++) {
+        long long first = wait_until_now_ms();
+        send_one("Ok", HW_BTN_ACTION_PRESS);
+        usleep(60000);
+        dcmd_begin("3", "TV", "Ok", "c_1", HW_BTN_ACTION_PRESS);
+        dcmd_drop();
+        late = wait_until_now_ms() - first >= 90;
+        usleep(60000);
+        send_one("Ok", HW_BTN_ACTION_RELEASE);
+    }
     CHECK(held() >= 120);
     /* a tap leaves nothing to release */
     send_one("Ok", HW_BTN_ACTION_TAP);

@@ -130,7 +130,7 @@ def main():
         m = re.match(r"^uuid:([0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})::" + re.escape(URN) + "$", usn)
         check(m is not None, "USN uuid v5 :: harmony URN", usn)
         uuid_v5 = m.group(1) if m else ""
-        r2_all = msearch_all("ssdp:all", timeout=0.8, max_replies=5)
+        r2_all = msearch_all("ssdp:all", timeout=2.0, max_replies=5)
         r2_by_st = {headers(r)[1].get("ST"): headers(r)[1] for r in r2_all}
         expected_all = {
             "upnp:rootdevice": "uuid:%s::upnp:rootdevice" % uuid_v5,

@@ -61,7 +61,7 @@ describe('RemoteScreen', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Install on this remote' }));
     expect(backend.start).toHaveBeenCalledWith(
       READY.script,
-      { device: 'remote', skipBackup: true },
+      { device: 'remote', skipBackup: true, ubootNg: true },
       expect.any(Function),
     );
     backend.emit({ kind: 'event', event: { type: 'result', status: 'ok' } });
@@ -69,12 +69,25 @@ describe('RemoteScreen', () => {
     expect(install.skipBackup).toBe(false);
   });
 
+  it('installs USB recovery unless told not to', async () => {
+    const { backend } = await show();
+    const recovery = screen.getByRole('switch', { name: /USB recovery/ });
+    expect(recovery).toBeChecked();
+    await userEvent.click(recovery);
+    await userEvent.click(start());
+    expect(backend.start).toHaveBeenCalledWith(
+      READY.script,
+      { device: 'remote', skipBackup: false, ubootNg: false },
+      expect.any(Function),
+    );
+  });
+
   it('starts install_remote.py through the window’s install_hub.py', async () => {
     const { backend, install } = await show();
     await userEvent.click(start());
     expect(backend.start).toHaveBeenCalledWith(
       READY.script,
-      { device: 'remote', skipBackup: false },
+      { device: 'remote', skipBackup: false, ubootNg: true },
       expect.any(Function),
     );
     expect(install.screen).toBe('run');

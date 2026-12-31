@@ -622,6 +622,53 @@ class InstallUbootNg(unittest.TestCase):
                 self.assertLess(steady[0], next(i for i, c in enumerate(hub.cmds) if "init.sh start" in c))
 
 
+class UbootNgOnTheHub(unittest.TestCase):
+    """--uboot-ng on a Hub that has U-Boot-NG: written when it is older, else the services keep running"""
+    @staticmethod
+    def image(time: int, body: bytes = b"u" * 300, name: str = "U-Boot-NG v2026.10 hub") -> bytes:
+        return (b"\x27\x05\x19\x56" + bytes(4) + time.to_bytes(4, "big") + bytes(20) +
+                name.encode().ljust(32, b"\0") + body)
+
+    def run_install(self, there: bytes, ours: bytes):
+        import contextlib
+        import hashlib
+        import io
+
+        class Hub(FakeHub):
+            def run(self, remote, check=True, timeout=600):
+                self.cmds.append(remote)
+                if m := re.match(r"dd if=/dev/mtd1 bs=(\d+) count=1 2>/dev/null \| (md5sum|od)", remote):
+                    part = there[:int(m[1])]
+                    return hashlib.md5(part).hexdigest() + "  -\n" if m[2] == "md5sum" else part.hex(" ") + "\n"
+                return "ubootng-install: U-Boot-NG updated\nrc=0\n" if "ubootng-install" in remote else ""
+
+            def mtd_if_any(self, name):
+                return "/dev/mtd1" if name == "u-boot-ng" else ""
+        hub, out = Hub(), io.StringIO()
+        with tempfile.TemporaryDirectory() as d:
+            image = pathlib.Path(d) / "u-boot-ng-hub.uImage"
+            image.write_bytes(ours)
+            inst = ik.Installer(hub, pathlib.Path("files"), pathlib.Path("scripts"), None, pathlib.Path("bk"))
+            with contextlib.redirect_stdout(out):
+                self.assertFalse(inst.install_uboot_ng(image), "no restart")
+            inst.unsafe.close()
+        return any("ubootng-install" in c for c in hub.cmds), any("killall" in c for c in hub.cmds), out.getvalue()
+
+    def test_the_same_or_a_newer_one_stays(self):
+        ours = self.image(200)
+        for there, said in ((ours + b"\xff" * 50, "current"), (self.image(300, b"n" * 300), "newer")):
+            written, stopped, out = self.run_install(there, ours)
+            self.assertFalse(written or stopped, said)
+            self.assertIn(said, out)
+            self.assertNotIn("=== U-Boot-NG", out, "install_hub.py takes that line for an install")
+
+    def test_an_older_or_a_cut_one_is_written(self):
+        ours = self.image(200)
+        for there in (self.image(100, b"o" * 300), self.image(200, b"o" * 300), b"\xff" * 400,
+                      self.image(300, name="Linux-6.18.65")):
+            self.assertEqual(self.run_install(there, ours)[:2], (True, True), there[:40])
+
+
 class RunAgain(unittest.TestCase):
     """The tool says "run this tool again" after a failed kernel write: the second run must get
     to the kernel write, with the image the first run staged."""

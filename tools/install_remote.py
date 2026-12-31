@@ -16,7 +16,8 @@ Runs the existing remote tools one after the other, each as it runs on its own:
            remote opened before). Nothing more is written to the remote before this step is done
   kernel6  tools/install_remote_kernel6.py: the switch to the Linux 6.18 system on the stock kernel
            (deploy_remote.py first installs the BusyBox and scripts the switch needs there), the
-           update on 6.18
+           update on 6.18; and U-Boot-NG, the USB recovery bootloader, when the remote has none or an
+           older one (its data volume then takes all the free space), not with --no-uboot-ng
   deploy   remote/deploy_remote.py: remote_ui, its programs and themes
   verify   remote_ui runs, /data/remote_ui is the one of this release, and whether the remote is
            paired with a Hub
@@ -565,11 +566,14 @@ class Installer(ToolSteps):
                                                     "system"))
             return
         argv = [REMOTE_IP, *self.key_args(), *self.backup_args()]
-        if self.stock:
+        uboot_ng = self.wants_uboot_ng()
+        switched, refused, out = self.stock, False, ""
+        if switched:
             if not self.ui.prompt("switch", "confirm",
-                                  text("prompt.remote_switch", "The remote restarts on the Linux 6.18 system. Keep it "
-                                       "charged and on its USB cable until it is back (10 to 40 minutes with its "
-                                       "backup). Continue?"), default=False):
+                                  text("prompt.remote_switch", "The remote restarts on the Linux 6.18 system, a few "
+                                       "times with USB recovery (U-Boot-NG). Keep it charged and on its USB cable "
+                                       "until it is back (10 to 40 minutes with its backup, longer with USB "
+                                       "recovery). Continue?"), default=False):
                 raise Cancelled("switch")
             self.ui.step("kernel6", "start", text("kernel6.remote_preparing", "Installing what the switch needs on "
                                                   "the original kernel"))
@@ -577,21 +581,52 @@ class Installer(ToolSteps):
             if rc != 0:
                 raise deploy_failed(rc)
             self.ui.step("kernel6", "progress", text("kernel6.switching", "Switching to the Linux 6.18 system"))
-            argv.append("--yes")
+            self.kernel6_tool([*argv, "--yes"])
+            self.mode = install_remote_kernel6.CURRENT
+            if uboot_ng:
+                self.ui.step("kernel6", "progress", text("kernel6.remote_uboot_ng_installing", "Installing USB "
+                                                         "recovery (U-Boot-NG): keep the remote on its cable"))
         else:
             self.ui.step("kernel6", "start", text("kernel6.updating", "Updating the Linux 6.18 system"))
             argv += ["--force"] if self.args.force else []
-        self.kernel_write = True
-        rc, out = self.run_tool(self.tool(KERNEL6), argv)
-        if rc != 0:
-            raise StepFailed("kernel6_failed", text("error.remote_kernel6_failed", "install_remote_kernel6.py stopped "
-                                                    "(exit status {status}); see its output.", status=rc))
-        if install_remote_kernel6.SYSTEM_CURRENT in out:   # no kernel write, no restart
+        if uboot_ng:   # on the 6.18 system only, so after the switch of a stock remote
+            rc, out = self.kernel6_tool([*argv, "--uboot-ng"], refusable=True)
+            refused = rc != 0
+        if not switched and (refused or not uboot_ng):
+            _, out = self.kernel6_tool(argv)
+        if refused:   # the remote runs without it: the deploy goes on
+            self.ui.log("warn", "U-Boot-NG was not installed; see the output above.")
+            self.ui.step("kernel6", "done", text("kernel6.remote_uboot_ng_refused", "The remote runs the Linux 6.18 "
+                                                 "system; USB recovery (U-Boot-NG) was not installed"))
+        elif install_remote_kernel6.UBOOTNG_WRITING in out:
+            self.ui.step("kernel6", "done", text("kernel6.remote_uboot_ng", "The remote runs the Linux 6.18 system, "
+                                                 "with USB recovery (U-Boot-NG)"))
+        elif not switched and install_remote_kernel6.SYSTEM_CURRENT in out:   # no kernel write, no restart
             self.ui.step("kernel6", "skipped", text("kernel6.remote_unchanged", "The remote already runs this "
                                                     "kernel and root file system"))
-            return
-        self.mode = install_remote_kernel6.CURRENT
-        self.ui.step("kernel6", "done", text("kernel6.remote_done", "The remote runs the Linux 6.18 system"))
+        else:
+            self.ui.step("kernel6", "done", text("kernel6.remote_done", "The remote runs the Linux 6.18 system"))
+
+    def wants_uboot_ng(self) -> bool:
+        """By default when its image is here: a checkout may have no build of it"""
+        if self.args.uboot_ng is None and not self.uboot_ng_image():
+            self.ui.log("warn", "U-Boot-NG (USB recovery) is not installed: its image is not here "
+                                "(BOARDS=remote build/build_uboot_ng.sh).")
+            return False
+        return self.args.uboot_ng is not False
+
+    def uboot_ng_image(self) -> pathlib.Path | None:
+        repo = HERE.parent
+        return install_kernel6.find_uboot_ng(repo / "kernel6", repo, install_remote_kernel6.UBOOTNG_IMAGE)
+
+    def kernel6_tool(self, argv: list[str], refusable: bool = False) -> tuple[int, str]:
+        """install_remote_kernel6.py; its failure ends the step, except a refused U-Boot-NG when refusable"""
+        self.kernel_write = True
+        rc, out = self.run_tool(self.tool(KERNEL6), argv)
+        if rc != 0 and not (refusable and rc == install_remote_kernel6.UBOOTNG_REFUSED):
+            raise StepFailed("kernel6_failed", text("error.remote_kernel6_failed", "install_remote_kernel6.py stopped "
+                                                    "(exit status {status}); see its output.", status=rc))
+        return rc, out
 
     def step_deploy(self) -> None:
         self.ui.step("deploy", "start", text("deploy.deploying", "Deploying Harmony-NG"))
@@ -652,6 +687,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--no-kernel6", action="store_true", help="do not update the 6.18 system of a remote that runs it")
     p.add_argument("--force", "-f", action="store_true",
                    help="write the 6.18 kernel and restart the remote even when it runs this release's system already")
+    p.add_argument("--uboot-ng", action=argparse.BooleanOptionalAction, default=None,
+                   help="U-Boot-NG, the USB recovery bootloader: installed by default when the remote has none or an "
+                        "older one. The remote's data volume then takes all the free space: its files are copied to "
+                        "the backup folder and put back")
     p.add_argument("--no-screen", action="store_true", help="passed to deploy_remote.py: a remote with a broken screen")
     p.add_argument("--skip-fw-check", action="store_true", help="no Logitech firmware check when the remote is opened")
     p.add_argument("--no-backup", action="store_true",

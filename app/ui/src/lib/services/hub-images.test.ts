@@ -66,7 +66,7 @@ describe('HubImages', () => {
     scrolledAway.abort();
     await givenUp;
     answer();
-    await settled();
+    await vi.waitFor(() => expect(asked()).toHaveLength(5));
     answer();
     await Promise.all(loads.filter((_, index) => index !== 4));
     expect(asked()).toEqual(['/0.png', '/1.png', '/2.png', '/3.png', '/5.png']);

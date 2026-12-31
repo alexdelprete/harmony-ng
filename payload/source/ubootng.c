@@ -72,8 +72,9 @@ static long s_pwrite(int fd, const void *buf, uint32_t len, uint32_t off) {
 
 static const struct flash_ops shifted_ops = { s_erase, s_pread, s_pwrite };
 
-int ubootng_write_at(const struct flash_part *parts, int nparts, uint32_t off, const struct flash_ops *ops,
-                     const uint8_t *img, size_t len, int *written, char *err, size_t errlen) {
+int ubootng_write_at_stream(const struct flash_part *parts, int nparts, uint32_t off,
+                            const struct flash_ops *ops, flash_read_fn read_fn, void *ctx,
+                            size_t len, int *written, char *err, size_t errlen) {
     struct flash_part p[4];
     *written = 0;
     if (nparts < 1 || nparts > 4 || parts[0].erasesize == 0 || off % parts[0].erasesize ||
@@ -90,9 +91,29 @@ int ubootng_write_at(const struct flash_part *parts, int nparts, uint32_t off, c
     inner = ops;
     shifted_fd = p[0].fd;
     shift = off;
-    int rc = flash_write_image(p, used, &shifted_ops, img, len, written, err, errlen);
+    int rc = flash_write_image_stream(p, used, &shifted_ops, read_fn, ctx, len, written, err, errlen);
     shifted_fd = -1;
     return rc;
+}
+
+struct ubn_buf_ctx {
+    const uint8_t *img;
+    size_t len;
+};
+
+static long ubn_buf_read(void *ctx, void *buf, uint32_t len, uint32_t off) {
+    const struct ubn_buf_ctx *b = (const struct ubn_buf_ctx *)ctx;
+    if (off >= b->len) return 0;
+    size_t avail = b->len - off;
+    size_t take = len < avail ? len : avail;
+    memcpy(buf, b->img + off, take);
+    return (long)take;
+}
+
+int ubootng_write_at(const struct flash_part *parts, int nparts, uint32_t off, const struct flash_ops *ops,
+                     const uint8_t *img, size_t len, int *written, char *err, size_t errlen) {
+    struct ubn_buf_ctx ctx = { img, len };
+    return ubootng_write_at_stream(parts, nparts, off, ops, ubn_buf_read, &ctx, len, written, err, errlen);
 }
 
 int ubootng_kernel_marked(const uint8_t *hdr) {

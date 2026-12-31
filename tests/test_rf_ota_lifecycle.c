@@ -10,6 +10,8 @@
  *    SHA-256 mismatch, valid).
  * 5. Verifies pre-staged builds purge stale manifest and skip manifest check.
  * 6. Verifies the 2-hour purge also removes the image's channel record.
+ * 7. Verifies that no remote update starts during a Hub update, and that what a killed one left
+ *    does not block.
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -18,6 +20,7 @@
 #include <unistd.h>
 #include <assert.h>
 #include <pthread.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 
 #include "rf_state.h"
@@ -104,6 +107,10 @@ bool rf_keymap_volume_device(uint8_t slot, const char *act_id, char *out, size_t
     if (out_len) out[0] = '\0';
     return false;
 }
+bool rf_device_reports_state(const char *dev_id) { (void)dev_id; return false; }
+bool rf_activity_has_device(const char *act_id, const char *dev_id) { (void)act_id; (void)dev_id; return false; }
+bool rf_devices_linked(const char *a, const char *b) { (void)a; (void)b; return false; }
+void rf_keymap_read_config(void) {}
 
 static void write_file(const char *path, const char *content) {
     FILE *f = fopen(path, "w");
@@ -615,6 +622,47 @@ int main(void) {
         g_rf_image_platform = platform0;
         g_rf_image_libc = image_libc0;
         s_mock_ack_res = 0;
+    }
+
+    /* 7d. A Hub update that runs refuses both workers; what a killed update.sh left does not */
+    {
+        char pid[24], line[512] = "", start[24] = "";
+        FILE *pf = fopen("/proc/self/stat", "r");
+        if (pf) { if (!fgets(line, sizeof(line), pf)) line[0] = '\0'; fclose(pf); }
+        char *p = strrchr(line, ')'); /* field 22, as update.sh's proc_start */
+        int field = 2;
+        for (p = p ? strtok(p + 1, " ") : NULL; p; p = strtok(NULL, " "))
+            if (++field == 22) snprintf(start, sizeof(start), "%s", p);
+        snprintf(pid, sizeof(pid), "%d\n", (int)getpid());
+        CHECK(start[0] && !rf_ota_hub_updating(), "no Hub update at first");
+        mkdir("/tmp/ota_update.lock", 0755);
+        write_file("/tmp/ota_update.lock/pid", pid);
+        write_file("/tmp/ota_update.lock/start", start);
+        CHECK(rf_ota_hub_updating(), "a lock whose owner runs: a Hub update");
+        write_file("/tmp/remote_ui.ota.gz", "staged");
+        g_rf_ota.status_code = 0;
+        rf_ota_sender_worker((void *)(uintptr_t)1);
+        CHECK(g_rf_ota.status_code == -1 && strcmp(g_rf_ota.error_msg, RF_OTA_HUB_UPDATING_TEXT) == 0,
+              "remote_ui update refused during a Hub update");
+        CHECK(access("/tmp/remote_ui.ota.gz", F_OK) == 0, "the staged image stays");
+        g_rf_ota.status_code = 0;
+        rf_system_ota_worker((void *)(uintptr_t)1);
+        CHECK(g_rf_ota.status_code == -1 && strcmp(g_rf_ota.error_msg, RF_OTA_HUB_UPDATING_TEXT) == 0,
+              "system update refused during a Hub update");
+        CHECK(access(REMOTE_OTA_ACTIVE_FLAG, F_OK) != 0, "a refused update leaves no active mark");
+        write_file("/tmp/ota_update.lock/start", "1");
+        CHECK(!rf_ota_hub_updating(), "a lock whose pid is another process now: no update");
+        write_file("/tmp/ota_update.lock/pid", "99999999\n");
+        CHECK(!rf_ota_hub_updating(), "a lock whose owner is gone: no update");
+        unlink("/tmp/ota_update.lock/pid");
+        unlink("/tmp/ota_update.lock/start");
+        rmdir("/tmp/ota_update.lock");
+        write_file("/tmp/hub_updating.flag", "");
+        CHECK(rf_ota_hub_updating(), "a new flag: a Hub update starts");
+        struct timeval old[2] = { { time(NULL) - 1801, 0 }, { time(NULL) - 1801, 0 } };
+        utimes("/tmp/hub_updating.flag", old);
+        CHECK(!rf_ota_hub_updating(), "a flag older than 30 minutes: no update");
+        unlink("/tmp/hub_updating.flag");
     }
 
     /* 8. Clean up */

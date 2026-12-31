@@ -201,6 +201,7 @@ int parse_bd_addr(const char *str, bd_addr_t addr) {
 void host_mode_save(const bd_addr_t addr, uint8_t profile, uint8_t paired, uint8_t pages) { UNUSED(addr); UNUSED(profile); UNUSED(paired); UNUSED(pages); }
 uint8_t host_pages_effective(const host_conn_t *h) { UNUSED(h); return BT_PAGES_ALL; }
 uint8_t target_host_pages(void) { return BT_PAGES_ALL; }
+uint32_t target_host_key_hold_ms(void) { return 40; }
 bool bt_pages_report_ok(const uint8_t *r, int len) { UNUSED(r); UNUSED(len); return true; }
 typedef uint8_t link_key_t[16];
 typedef int link_key_type_t;

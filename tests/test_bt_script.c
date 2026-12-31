@@ -16,7 +16,7 @@ int g_dry_run = 0;
 
 /* ---- bt_ack.c, played by the test ---- */
 static uint32_t s_req;          /* the last request id; 0: an older hub_btstack, no answers */
-static int s_pending;           /* waits that end without an answer before it comes */
+static volatile int s_pending;  /* waits that end without an answer before it comes */
 static bt_ack_state_t s_answer = BT_ACK_ACKED;
 static int s_nack_at;           /* the request refused, 0 none */
 static const char *s_nack_reason = "no_link";
@@ -66,6 +66,17 @@ static int wait_done(int ms) {
     return bt_script_active_count() == 0;
 }
 
+/* A step has gone out; the script's thread may start late */
+static void wait_step(void) {
+    for (int i = 0; i < 2000; i++) {
+        pthread_mutex_lock(&s_out_lock);
+        int out = s_out[0] != '\0';
+        pthread_mutex_unlock(&s_out_lock);
+        if (out) return;
+        usleep(5000);
+    }
+}
+
 int main(void) {
     CHECK(bt_script_start("2", HOST, "# search\r\n\r\n  key ctrl+f \r\nTEXT a  b\nWAIT 10\nKEY HID:07:0028") == 0, "the script did not start");
     CHECK(wait_done(3000), "the script does not end");
@@ -104,7 +115,7 @@ int main(void) {
     CHECK(bt_script_start("3", "00:11:22:33:44:55", "KEY down") == HW_ERR_BT_SCRIPT_BUSY, "a second script on the same host was not refused");
     CHECK(bt_script_start("4", "00:11:22:33:44:66", "WAIT 10000") == 0, "a script on another host was refused");
     bt_script_cancel("2");
-    usleep(300 * 1000);
+    for (int i = 0; i < 2000 && bt_script_active_count() > 1; i++) usleep(5000);
     CHECK(bt_script_active_count() == 1, "cancelling one device left %d scripts, expected 1", bt_script_active_count());
     bt_script_cancel(NULL);
     CHECK(wait_done(1000), "cancel does not end a wait");
@@ -114,7 +125,7 @@ int main(void) {
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     CHECK(bt_script_start("2", HOST, "TEXT 0123456789\nKEY up") == 0, "the text did not start");
-    usleep(50 * 1000);
+    wait_step();
     bt_script_cancel("2");
     CHECK(wait_done(2000), "the text does not end");
     clock_gettime(CLOCK_MONOTONIC, &t1);
@@ -131,11 +142,13 @@ int main(void) {
 
     /* answers: the request id goes with the address; a key waits for its host */
     s_req = 100;
-    s_pending = 3;
+    s_pending = 1000;
     s_out[0] = '\0';
     CHECK(bt_script_start("2", HOST, "KEY a\nTEXT b") == 0, "the answered script did not start");
-    usleep(150 * 1000);
+    wait_step();
+    usleep(100 * 1000);
     CHECK(strcmp(s_out, HOST " req=101 KEY a\n") == 0, "the next step did not wait for the answer:\n%s", s_out);
+    s_pending = 0;
     CHECK(wait_done(2000), "the answered script does not end");
     CHECK(strcmp(s_out, HOST " req=101 KEY a\n" HOST " req=102 TEXT b\n") == 0, "answered steps:\n%s", s_out);
     CHECK(s_released == 2, "%d requests released, expected 2", s_released);
@@ -159,10 +172,11 @@ int main(void) {
     s_out[0] = '\0';
     s_nack_at = 106;
     CHECK(bt_script_start("2", HOST, "KEY a\nTEXT b") == 0, "the script behind a kept key did not start");
-    usleep(300 * 1000);
+    wait_step();
+    usleep(200 * 1000);
     CHECK(strcmp(s_out, HOST " req=106 KEY a\n") == 0 && bt_script_active_count() == 1, "before the host connected:\n%s", s_out);
     s_linked = 1;
-    usleep(1500 * 1000);
+    usleep(1000 * 1000);
     CHECK(strcmp(s_out, HOST " req=106 KEY a\n") == 0, "sent before the kept key went out:\n%s", s_out);
     CHECK(wait_done(3000), "the script behind a kept key does not end");
     CHECK(strcmp(s_out, HOST " req=106 KEY a\n" HOST " req=107 KEY a\n" HOST " req=108 TEXT b\n") == 0, "after the host connected:\n%s", s_out);
@@ -170,7 +184,7 @@ int main(void) {
     s_out[0] = '\0';
     s_nack_at = 109;
     CHECK(bt_script_start("2", HOST, "KEY a") == 0, "the script of a host that stays off did not start");
-    usleep(50 * 1000);
+    wait_step();
     bt_script_cancel(NULL);
     CHECK(wait_done(1000) && strcmp(s_out, HOST " req=109 KEY a\n") == 0, "a cancel does not end the wait for the link:\n%s", s_out);
 
@@ -209,8 +223,9 @@ int main(void) {
 
     /* a cancel ends the wait for a disconnected host */
     s_pending = 1000;
+    s_out[0] = '\0';
     CHECK(bt_script_start("2", HOST, "KEY a\nKEY c") == 0, "the waiting key did not start");
-    usleep(50 * 1000);
+    wait_step();
     bt_script_cancel(NULL);
     CHECK(wait_done(1000), "cancel does not end the wait for an answer");
     s_pending = 0;

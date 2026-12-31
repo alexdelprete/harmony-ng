@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_harness import HubHarness, BUILD_DIR, SAMPLE_CONFIG, build_hub_daemon_test  # noqa: E402
 from mock_mqtt import MockBroker, MockClient  # noqa: E402
 from test_live_key_gaps import devices_with_bt  # noqa: E402
+from wait_helpers import wait_for  # noqa: E402
 
 PORT = 9108
 BROKER_PORT = 9105
@@ -64,6 +65,12 @@ def clients(hub, stop, acks):
         stop.wait(0.1)
     mq.close()
     ws.close()
+
+
+def answered(acks):
+    """Single commands, a job and a cancel were answered"""
+    n = [a for a in list(acks) if a]
+    return len([a for a in n if a < 1000]) >= 5 and any(1000 < a < 2000 for a in n) and any(a > 3000 for a in n)
 
 
 def main():
@@ -106,13 +113,15 @@ def main():
                                                 "legacy_enabled": i % 2 == 0})
                 time.sleep(0.15)
             time.sleep(1.0)
+            wait_for(lambda: answered(acks), 30)
             stop.set()
             sender.join(15)
-            online = [t for t, v in broker.retained.items() if t.endswith("/status") and v == b"online"]
+            online = wait_for(lambda: [t for t, v in list(broker.retained.items())
+                                       if t.endswith("/status") and v == b"online"], 15)
     finally:
         broker.close()
     acks = [a for a in acks if a]
-    if len([a for a in acks if a < 1000]) < 5 or not any(1000 < a < 2000 for a in acks) or not any(a > 3000 for a in acks):
+    if not answered(acks):
         print("  FAIL the client's commands were not answered: %s" % acks)
         sys.exit(1)
     if not online:

@@ -699,8 +699,10 @@ static void http_process_request(int client_fd, const char *req) {
     /* Requests from other web sites (a page opened in a browser on the LAN) are refused before
      * any route runs: forms, images and scripts of another site must not drive the Hub. The
      * OpenID Connect callback is the exception: the provider's page sends the browser there, and
-     * its one-time state value ties it to a login this Hub started (http_oidc.c). */
-    if (http_request_is_cross_site(req) && !http_oidc_is_cross_site_route(method, clean_path)) {
+     * its one-time state value ties it to a login this Hub started (http_oidc.c). So is the setup
+     * page of a plugin in a frame of the app, which has a one-time ticket instead. */
+    int by_ticket = http_api_plugins_take_page_ticket(method, clean_path, query);
+    if (http_request_is_cross_site(req) && !by_ticket && !http_oidc_is_cross_site_route(method, clean_path)) {
         const char *refused =
             "HTTP/1.1 403 Forbidden\r\n"
             "Content-Type: application/json\r\n"
@@ -724,8 +726,8 @@ static void http_process_request(int client_fd, const char *req) {
 
     /* Check HTTP authentication & RBAC permissions */
     if (strcmp(clean_path, "/api/auth/token") == 0 || http_oidc_is_open_route(method, clean_path) ||
-        (strcmp(method, "GET") == 0 && strcmp(clean_path, "/api/auth/providers") == 0)) {
-        /* Open login endpoints */
+        (strcmp(method, "GET") == 0 && strcmp(clean_path, "/api/auth/providers") == 0) || by_ticket) {
+        /* Open login endpoints, and the setup page an admin got a ticket for */
     } else if (strncmp(clean_path, "/api/", 5) == 0 || strcmp(clean_path, "/wifi") == 0 ||
         strcmp(clean_path, "/ethernet") == 0 || strcmp(clean_path, "/import") == 0 ||
         strncmp(clean_path, "/export/", 8) == 0 || strncmp(clean_path, "/ir/", 4) == 0 ||

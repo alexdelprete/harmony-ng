@@ -621,6 +621,8 @@
           {loadRenderer}
           {apps}
           opensApps={hub.snapshot?.hub.capabilities.includes('open_app_key') === true}
+          opensPages={hub.snapshot?.hub.capabilities.includes('open_page_key') === true &&
+            remote.open_page === true}
           bind:activityId
           button={hub.lastButton ?? null}
         >

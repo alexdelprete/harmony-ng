@@ -79,8 +79,10 @@ static const char *const k_capabilities[] = {
     "activity_pages",      /* page of an activity: the pages of a touchscreen remote's activity list (API.md 4.6) */
     "global_sequences",    /* /api/sequences and the sequenceId of a binding (API.md 5.6) */
     "open_app_key",        /* a key bound to {"action": "open_app"} opens an app on its remote (API.md 7.6) */
+    "open_page_key",       /* a key bound to {"action": "open_page"} opens a page on its remote (API.md 7.6) */
     "plugin_controls",     /* a plugin command's kind, slider or select: its fields in the device lists, its
                             * value from bindings and sends, "assumed" states (PLUGINS.md, API.md 5.1, 12.4, 13.4) */
+    "plugin_light_color",  /* a plugin's slider may have stateField color_temp or hue (PLUGINS.md) */
 #if HARMONY_NOW_PLAYING_V2
     "now_playing",         /* Now Playing & Media Sources (docs/NOW_PLAYING_DESIGN.md) */
 #endif

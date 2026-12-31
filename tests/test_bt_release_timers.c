@@ -74,6 +74,7 @@ int get_pinned_host_target(bd_addr_t addr) { UNUSED(addr); return 0; }
 uint16_t get_target_host_hid_cid(void) { return s_target; }
 uint8_t target_host_profile(void) { return 0; } /* every host a keyboard */
 uint8_t target_host_pages(void) { return BT_PAGES_ALL; }
+uint32_t target_host_key_hold_ms(void) { return 40; }
 uint8_t host_pages_effective(const host_conn_t *h) { (void)h; return BT_PAGES_ALL; }
 void start_host_reconnect(const bd_addr_t target, int max_attempts) { UNUSED(target); UNUSED(max_attempts); }
 void try_connect_host(void) {}

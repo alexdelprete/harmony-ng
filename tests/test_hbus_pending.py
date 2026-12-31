@@ -63,7 +63,7 @@ def main():
     tv = next(d for d in devs["devices"] if d["id"] == "1")
     devs["devices"].append(dict(tv, id="20", name="Projector", powerOnDelay=0, powerOnSequence=[
         {"type": "Command", "deviceId": "20", "command": "PowerOn"},
-        {"type": "Delay", "delay": 1500},
+        {"type": "Delay", "delay": 4000},
         {"type": "Command", "deviceId": "20", "command": "InputHdmi1"}]))
     print("[-] a replaced runactivity request is forgotten")
     with HubHarness(port=PORT, args=["--legacy-port", str(LEGACY_PORT), "--ssdp-port", "0"],
