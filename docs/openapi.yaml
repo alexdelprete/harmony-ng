@@ -218,7 +218,7 @@ paths:
             example: {type: rf_status, seq: 21, ts: 1762387200, ok: true, slots: []}
           mqtt_status:
             description: MQTT client state, sent when it changes (docs/API.md 10.13a)
-            example: {type: mqtt_status, seq: 23, ts: 1762387200, enabled: true, connected: true, broker: 192.168.1.50, port: 1883, baseTopic: harmony/hub, haDiscovery: true, tls: false}
+            example: {type: mqtt_status, seq: 23, ts: 1762387200, enabled: true, connected: true, broker: 192.168.1.50, port: 1883, baseTopic: harmony/hub, haDiscovery: true, commandRole: admin, tls: false}
           button:
             description: First press and release of a physical key on an RF remote, with the mapped device command when any. Also sent for keys of a Bluetooth remote (source bt_remote), for a key a client presses for a remote slot (source activity_key, POST /api/activity-key; tap, press and release), for POST /api/button-press (the source the caller gave, else api) and for a command sent to an MQTT-type device (source api); slot is present only for a key of an RF remote or a slot.
             example: {type: button, seq: 22, ts: 1762387200, slot: 1, button: VolumeUp, action: press, source: remote_rf, deviceId: "70321456", command: VolumeUp}
@@ -253,13 +253,13 @@ paths:
             description: First frame after the upgrade and the reply to get_snapshot
             example:
               type: snapshot
-              hub: {hub_id: "20140101120000-000001", hub_name: Living Room Hub, version: 2.2.0, api_version: 2, capabilities: [events, snapshot, ws_auth, ws_keepalive, ir_raw, ir_capture, mdns, legacy, mqtt_v2, rf_wake, update_state, sleep_timer, device_state, device_state_reports, input_switching, plugin_reply, plugin_state, bt_ack, device_inputs, device_power, activity_help_fix, activity_keys, favorites, ha_bridge, sleep_timer_actions, device_command, device_state_media, fsm, step_conditions, ha_light_color, ha_climate, plugin_events, linked_devices, activity_target, ha_value_by, activity_pages, global_sequences, open_app_key, plugin_controls, plugin_light_color], ir_outputs: 3, auth_enabled: false, uptime_sec: 34821, boot_time: 1762352379, legacy_enabled: false, mdns_enabled: false, ir_capture: false, updating: false, update_state: idle, update_available: false, remote_version: v2.2.0, last_check: 1762380000}
+              hub: {hub_id: "20140101120000-000001", hub_name: Living Room Hub, version: 2.2.0, api_version: 2, capabilities: [events, snapshot, ws_auth, ws_keepalive, ir_raw, ir_capture, mdns, legacy, mqtt_v2, rf_wake, update_state, sleep_timer, device_state, device_state_reports, input_switching, plugin_reply, plugin_state, bt_ack, device_inputs, device_power, activity_help_fix, activity_keys, favorites, ha_bridge, sleep_timer_actions, device_command, device_state_media, fsm, step_conditions, ha_light_color, ha_climate, plugin_events, linked_devices, activity_target, ha_value_by, activity_pages, device_groups, global_sequences, open_app_key, plugin_controls, plugin_light_color, plugin_value_by], ir_outputs: 3, auth_enabled: false, uptime_sec: 34821, boot_time: 1762352379, legacy_enabled: false, mdns_enabled: false, ir_capture: false, updating: false, update_state: idle, update_available: false, remote_version: v2.2.0, last_check: 1762380000}
               activity_state: {type: activity_state, activity: "-1", state: 0, stateName: idle, busy: false, sending: false, queued: null, seq: 3, ts: 1762387100}
               bt_status: null
               rf_status: null
               sleep_timer: {active: false, activity: null, minutes: null, endsAt: null, remainingS: null}
               ha_bridge: {connected: false, instance: null, name: null, since: null, devices: 0, notExported: 0}
-              mqtt_status: {type: mqtt_status, seq: 2, ts: 1762387100, enabled: false, connected: false, broker: "", port: 1883, baseTopic: harmony/hub, haDiscovery: true, tls: false}
+              mqtt_status: {type: mqtt_status, seq: 2, ts: 1762387100, enabled: false, connected: false, broker: "", port: 1883, baseTopic: harmony/hub, haDiscovery: true, commandRole: admin, tls: false}
               config: {files: {devices: 1762387000, activities: 1762387000, settings: 1762380000, remote_map: 1762387000}}
               device_state: [{device: "5", source: bt_link, available: true, power: "on", input: null, since: 1762387000, age: 200}]
               seq: 42
@@ -294,7 +294,7 @@ paths:
                 version: 2.2.0
                 commit: abc1234
                 api_version: 2
-                capabilities: [events, snapshot, ws_auth, ws_keepalive, ir_raw, ir_capture, mdns, legacy, mqtt_v2, rf_wake, update_state, sleep_timer, device_state, device_state_reports, input_switching, plugin_reply, plugin_state, bt_ack, device_inputs, device_power, activity_help_fix, activity_keys, favorites, ha_bridge, sleep_timer_actions, device_command, device_state_media, fsm, step_conditions, ha_light_color, ha_climate, plugin_events, linked_devices, activity_target, ha_value_by, activity_pages, global_sequences, open_app_key, plugin_controls, plugin_light_color]
+                capabilities: [events, snapshot, ws_auth, ws_keepalive, ir_raw, ir_capture, mdns, legacy, mqtt_v2, rf_wake, update_state, sleep_timer, device_state, device_state_reports, input_switching, plugin_reply, plugin_state, bt_ack, device_inputs, device_power, activity_help_fix, activity_keys, favorites, ha_bridge, sleep_timer_actions, device_command, device_state_media, fsm, step_conditions, ha_light_color, ha_climate, plugin_events, linked_devices, activity_target, ha_value_by, activity_pages, device_groups, global_sequences, open_app_key, plugin_controls, plugin_light_color, plugin_value_by]
                 legacy_enabled: false
                 mdns_enabled: true
                 ir_capture: false
@@ -1817,7 +1817,7 @@ paths:
                 powerOnSequence: {type: array, items: {type: object}}
                 powerOffSequence: {type: array, items: {type: object}}
                 bdaddr: {type: string, description: "Bluetooth host address of a Bluetooth device (older name btHost)"}
-                btAutoReconnect: {type: boolean, default: true, description: "Connect the Bluetooth host when an activity that uses the device starts (not with a trigger command set), when a command is sent to it, or when the trigger command is sent"}
+                btAutoReconnect: {type: boolean, default: true, description: "Connect the Bluetooth host when an activity that uses the device starts (not with a trigger command set), when a command is sent to it, or when the trigger command is sent. When false/0, the Hub also skips automatic reconnect on Hub restart, when the link closes, and when exiting pairing mode (on-demand connect on command/button press only)."}
                 btReconnectDurationSec: {type: integer, description: "The Hub tries to connect the host for this many seconds (0 or missing: as long as the activity runs, at most 120 s for the connect at the activity start)"}
                 btReconnectDelaySec: {type: integer, description: "Seconds before the reconnect starts after the trigger command (2 when missing); a power off meanwhile ends the wait"}
                 btTriggerDeviceId: {type: string, description: "Device whose command starts the reconnect"}
@@ -1826,6 +1826,7 @@ paths:
                 btProductId: {oneOf: [{type: integer, minimum: 0, maximum: 65535}, {type: string, description: "\"0xC52B\" (hex) or decimal digits, 0 to 65535"}, {type: "null"}], description: "Product id of the Device ID SDP record advertised to this Bluetooth host (docs/API.md 3.2): as btVendorId; default 0xC52B"}
                 btName: {oneOf: [{type: string}, {type: "null"}], description: "Bluetooth name advertised to this host in the GAP name and HID SDP record (docs/API.md 3.2): 1 to 63 bytes of printable text, outer spaces trimmed. null, \"\" or left out with no stored value: the Hub default (\"Harmony Keyboard\", or the name the last pairing used); left out, the stored value is kept; a value that cannot be used answers 400"}
                 btKeyHoldMs: {oneOf: [{type: integer, minimum: 10, maximum: 1000}, {type: string, description: "Numeric string 10 to 1000"}, {type: "null"}], description: "Per-device Bluetooth HID tap hold duration in milliseconds (docs/API.md 3.2): applies to keyboard, consumer, PS3, mouse click, and raw pipe taps (not explicit holds). null, \"\" or left out with no stored value: default 40 ms; left out, the stored value is kept; invalid or out of range answers 400"}
+                btKeepBond: {oneOf: [{type: boolean}, {type: integer, enum: [0, 1]}, {type: string, description: "\"true\", \"false\", \"1\", \"0\" or \"\""}, {type: "null"}], description: "When true, keep the local SSP bonding flag even if this Bluetooth host sends auth_req=0x00 (No Bonding) during pairing (docs/API.md 3.2). false, null or \"\" removes the setting (default false); left out, the stored value is kept; invalid values answer 400"}
                 plugin: {type: string, description: "Id of the plugin this device belongs to (a safe id: letters, digits, - and _; 400 otherwise). Only this field or a type plugin:<id> makes a device a plugin device; it then has no controlPort."}
                 plugins: {oneOf: [{type: object}, {type: "null"}], description: "Combined devices: object mapping <plugin_id> to its config object for multiple plugins on one device."}
                 config: {oneOf: [{type: object}, {type: string}], description: "Plugin device settings (the plugin's config_fields), an object or that object as a JSON string. A top-level key is copied into config only for a plugin device and only when its config_fields declare it."}
@@ -3526,7 +3527,7 @@ paths:
                   minimum: -65535
                   maximum: 65535
                   not: {const: 0}
-                  description: "Instead of value, for a HomeAssistant slider its catalog marks with by (API.md 12.4, capability ha_value_by): how much to change it, in its own unit (percent, or the unit of its range). 400 for 0, a number out of range, both by and value, a select, or a slider without that mark; ignored for a button or switch"
+                  description: "Instead of value, for a HomeAssistant slider its catalog marks with by (API.md 12.4, capability ha_value_by) or a plugin's slider its manifest marks with by (capability plugin_value_by): how much to change it, in its own unit (percent, or the unit of its range). 400 for 0, a number out of range, both by and value, a select, or a slider without that mark; ignored for a button or switch"
                 origin:
                   type: string
                   enum: [remote, bt_remote]
@@ -3606,7 +3607,7 @@ paths:
         '500':
           description: The send failed ("error":"IR transmit failed")
         '409':
-          description: The command of a combined device names a transport or plugin the device no longer lists, or command matches multiple (transport, plugin) slots without commandId/transport (with live true the first match is sent instead); a command of a HomeAssistant device or an ha command that Home Assistant no longer exports ("error":"not exported by Home Assistant", API.md 12.3); an infrared command whose keyCode and raw are empty ("error":"The command has no code to send", API.md 5.1); a saved Bluetooth script with a line that is no step
+          description: The command of a combined device names a transport or plugin the device no longer lists, or command matches multiple (transport, plugin) slots without commandId/transport (with live true the first match is sent instead); a command of a HomeAssistant device or an ha command that Home Assistant no longer exports ("error":"not exported by Home Assistant", API.md 12.3); an infrared command whose keyCode and raw are empty ("error":"The command has no code to send", API.md 5.1); a command of an HTTP or TCP device without a host or a valid port ("error":"The device has no host or port", API.md 5.1); a saved Bluetooth script with a line that is no step
         '503':
           description: |
             The command of an HTTP or TCP device found their send queue (16 sends) full ("error":"send queue full");
@@ -4190,6 +4191,10 @@ paths:
                   minItems: 1
                   items: {type: string, enum: [keyboard, media, mouse]}
                   description: "HID pages a keyboard-profile host gets (default every page): SDP record, class of device and reports follow them; a key of a missing page goes as the other page's key of the same meaning, else it is dropped. Kept per host (hosts[].paired_pages, the record it paired with; hosts[].pages, the pages switched on). The reply names them as a list (pages)."
+                keepBond:
+                  type: boolean
+                  default: false
+                  description: "When true, keep the local SSP bonding flag for this pairing session even if the host sends auth_req=0x00 (No Bonding). Returned as keepBond: true when enabled."
             example:
               enable: true
               name: Harmony Keyboard
@@ -4205,7 +4210,7 @@ paths:
                 pairing: true
                 profile: keyboard
         '400':
-          description: enable true without a device (Target device is required for Bluetooth pairing), a profile other than keyboard and ps3, or pages not a non-empty array of keyboard, media, mouse
+          description: enable true without a device (Target device is required for Bluetooth pairing), a profile other than keyboard and ps3, pages not a non-empty array of keyboard, media, mouse, or non-boolean keepBond
 
   /api/bt-pairing-pin:
     post:
@@ -4654,6 +4659,7 @@ paths:
                     skin: null
                     equad_id: 16422
                     has_screen: false
+                    device_groups: false
                     gestures: false
                     device_icons: false
                     supports_ota: false
@@ -4692,6 +4698,7 @@ paths:
                     skin: 100
                     equad_id: 16417
                     has_screen: true
+                    device_groups: true
                     gestures: true
                     device_icons: true
                     supports_ota: true
@@ -5271,7 +5278,7 @@ paths:
         night_end, nav_key, nav_mode, usbeth, confirm_act, touch_sensitivity, remote_mode,
         no_screen, debug_logging, power_debug). theme and layout are present only when set.
         navKeysActive is added: true while the slot's button map gives a navigation key
-        (navKeys, the home layout is then a list) and its remote reports that it takes them.
+        (navKeys) and its remote reports that it takes them.
         For a Companion slot the reply is
         {"slot": N, "model": "companion", "has_screen": false, "supports_ota": false, "in_sync": true}.
       parameters:
@@ -5705,7 +5712,7 @@ paths:
       tags:
         - RF & Remote
       summary: Save physical remote button mapping (Elite / Ultimate, Companion, Smart Control)
-      description: The body is stored as remote_slot<N>_map.json and the slot is marked as waiting for a push (sync_pending in the RF status). The body may be up to 256 KB (other routes 64 KB).
+      description: The body is stored as remote_slot<N>_map.json and the slot is marked as waiting for a push (sync_pending in the RF status). The body may be up to 256 KB (other routes 64 KB). On a touchscreen remote's slot the top-level deviceOrder, deviceGroups, hiddenDevices and hiddenActivities say what the remote's lists show (docs/API.md 7.6).
       parameters:
         - name: slot
           in: query
@@ -5800,7 +5807,8 @@ paths:
             missing until the settings were saved once. Its clientId is harmony-local-mqtt when the
             stored file has none. defaultClientId is the id a first save stores when it sends none:
             harmony_hub_ and the last 11 letters or digits of hub_id (harmony_hub alone when the Hub
-            has no id). tls: the connection uses TLS. While the Hub cannot connect, error is a code
+            has no id). commandRole: the role commands from the broker run with, admin unless user was
+            saved. tls: the connection uses TLS. While the Hub cannot connect, error is a code
             (docs/API.md 8.1) and errorMessage its English text.
           content:
             application/json:
@@ -5811,6 +5819,7 @@ paths:
                 port: 1883
                 baseTopic: harmony/hub
                 v2: true
+                commandRole: admin
                 tls: false
                 defaultClientId: harmony_hub_35959123456
                 config: {enabled: true, host: 192.168.1.50, port: 1883, username: homeassistant, baseTopic: harmony/hub, clientId: harmony_hub_35959123456, discoveryPrefix: homeassistant, haDiscovery: true, has_password: true}
@@ -5851,6 +5860,11 @@ paths:
                     harmony-local-mqtt, the id it connects with. docs/API.md 8.1.
                 discoveryPrefix: {type: string, default: homeassistant}
                 haDiscovery: {type: boolean, default: true, description: "publish the Home Assistant discovery entities; off clears them"}
+                commandRole:
+                  type: string
+                  enum: [admin, user]
+                  default: admin
+                  description: "what commands from the broker may do: everything, or what the user role may (docs/API.md 8.1)"
                 tls: {type: boolean, default: false, description: "connect with TLS 1.2, never in clear; brokers mostly use port 8883 for it"}
                 tlsVerify:
                   type: string
@@ -5877,7 +5891,7 @@ paths:
                 ok: true
                 message: MQTT settings saved
         '400':
-          description: No usable body (Invalid parameters), or TLS settings that cannot work (docs/API.md 8.1); nothing saved
+          description: No usable body (Invalid parameters), TLS settings that cannot work or an unknown commandRole (docs/API.md 8.1); nothing saved
         '500':
           description: The settings could not be saved
 
@@ -6001,6 +6015,26 @@ paths:
                     frequency: 2412
                     security: WPA2
                     flags: "[WPA2-PSK-CCMP][ESS]"
+
+  /api/hubs:
+    get:
+      tags:
+        - Network & MQTT
+      summary: The other Harmony-NG Hubs of the network
+      description: |
+        The Hub asks its network over mDNS (docs/API.md 1.11) and reads the answers for 2 s. At most
+        16 Hubs, sorted by name, without this one. A request during a search gets the result of that
+        search.
+      responses:
+        '200':
+          description: The Hubs found, none for an empty list
+          content:
+            application/json:
+              example: {ok: true, hubs: [{name: Bedroom, address: 192.168.1.21, port: 8089, version: 4.1.1}]}
+        '500':
+          description: The question could not be sent (no network address)
+        '503':
+          description: A search is running and enough requests wait for it already
 
   /api/wifi-test:
     post:
@@ -7417,6 +7451,35 @@ paths:
       responses:
         '200':
           description: Catalog entries (plugins) and repositories; ok false with error when none could be read
+  /api/remote-plugins/package:
+    get:
+      tags:
+        - Remote Plugins
+      summary: A package of the remote plugin catalog, checked against its SHA-256
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The package (.tar.gz)
+          content:
+            application/gzip:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: No valid id
+        '404':
+          description: Not in the catalog
+        '409':
+          description: An official id that only an added repository has
+        '413':
+          description: The package is larger than 4 MB
+        '502':
+          description: The catalog or the package could not be fetched, or the SHA-256 does not match
   /api/remote-plugins/repositories:
     post:
       tags:

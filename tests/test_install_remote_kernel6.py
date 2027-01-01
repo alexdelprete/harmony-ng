@@ -1042,7 +1042,7 @@ class ToolMain(MainRun):
         put = []
         with mock.patch.object(irk, "backup_folder", return_value=backups), \
                 mock.patch.object(irk.Installer, "restore_data", autospec=True,
-                                  side_effect=lambda inst, tar: put.append((tar.name, len(inst.r.log)))):
+                                  side_effect=lambda inst, tar, **kw: put.append((tar.name, len(inst.r.log)))):
             r = self.run_main(self.ED25519, files={irk.RESTORE_MARK: b"x.tar\n", **self.current_system()})
         self.assertEqual([n for n, _ in put], ["x.tar"])
         self.assertLessEqual(put[0][1], r.log.index("uname -r"), "before the probe")
@@ -2171,8 +2171,8 @@ class GrowData(Base):
         with mock.patch.object(self.inst, "data_room", return_value=room), \
                 mock.patch.object(self.inst, "copy_data", side_effect=copy), \
                 mock.patch.object(self.inst, "restart", side_effect=restart), \
-                mock.patch.object(self.inst, "wait_back", side_effect=lambda: steps.append("back")), \
-                mock.patch.object(self.inst, "restore_data", side_effect=lambda t: steps.append(f"restore {t.name}")), \
+                mock.patch.object(self.inst, "wait_back", side_effect=lambda **kw: steps.append("back")), \
+                mock.patch.object(self.inst, "restore_data", side_effect=lambda t, **kw: steps.append(f"restore {t.name}")), \
                 mock.patch.object(self.inst, "reinstall", side_effect=lambda: steps.append("reinstall")), \
                 mock.patch.object(r, "run", side_effect=run):
             self.inst.grow_data()
@@ -2293,6 +2293,57 @@ class GrowData(Base):
     def test_no_free_space_no_grow(self):
         self.assertEqual(self.grow(room=0), [])
         self.assertEqual(self.inst.r.log, [])
+
+    def test_wait_back_allows_rootfs_mismatch_only_with_restore_mark(self):
+        """After growdata formats data, a rootfs mismatch warns and lets restore_data + reinstall
+        redeploy it; without RESTORE_MARK it still fails with the exact details."""
+        self.inst.r = FakeRemote({
+            "/mnt/data/kernel6/rootfs.sqfs": b"stale-rootfs",
+            "/sys/class/block/loop*/loop/backing_file": b"/mnt/data/kernel6/rootfs.sqfs\n",
+            "/proc/mounts": b"overlay / overlay rw 0 0\n",
+            irk.RESTORE_MARK: b"x.tar\n",
+        }, release="6.18.65-harmony")
+        self.inst.r.files["/mnt/data/kernel6/rootfs.unconfirmed"] = b""
+        with mock.patch.object(irk.time, "sleep"), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.inst._wait_back(allow_rootfs_mismatch=True)
+        self.assertIn("redeploying it now", out.getvalue())
+        self.assertIn("booted=rootfs.sqfs", out.getvalue())
+        self.assertIn(md5(b"stale-rootfs"), out.getvalue())
+        self.assertIn("root file system not confirmed yet", out.getvalue())
+        self.assertNotIn("root file system confirmed", out.getvalue())
+        self.assertIn("/mnt/data/kernel6/rootfs.unconfirmed", self.inst.r.files)
+
+        del self.inst.r.files[irk.RESTORE_MARK]
+        with mock.patch.object(irk.time, "sleep"), self.assertRaises(SystemExit) as e:
+            self.inst._wait_back(allow_rootfs_mismatch=True)
+        msg = str(e.exception)
+        self.assertIn("booted=rootfs.sqfs", msg)
+        self.assertIn(md5(b"stale-rootfs"), msg)
+
+    def test_restore_data_allows_only_rootfs_mismatch_when_reinstalling(self):
+        files = dict(DATA_FILES, **{"./kernel6/rootfs.sqfs": b"rootfs"})
+        sums = {n: hashlib.md5(d).hexdigest() for n, d in files.items()}
+        tar = self.backups / "x.tar"
+        self.backups.mkdir()
+        tar.write_bytes(data_tar(files))
+        self.inst.r.files[irk.RESTORE_MARK] = b"x.tar\n"
+        ok = subprocess.CompletedProcess([], 0, b"", b"")
+        bad_rootfs = dict(sums, **{"./kernel6/rootfs.sqfs": md5(b"other")})
+        with mock.patch.object(irk.ssh_hostkeys, "run_with_input", return_value=ok), \
+                mock.patch.object(self.inst, "data_sums", return_value=bad_rootfs), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.inst.restore_data(tar, allow_rootfs_mismatch=True)
+        self.assertIn("reinstalling it now", out.getvalue())
+        self.assertNotIn(irk.RESTORE_MARK, self.inst.r.files)
+
+        self.inst.r.files[irk.RESTORE_MARK] = b"x.tar\n"
+        bad_both = dict(bad_rootfs, **{"./data/remote_ui": md5(b"other")})
+        with mock.patch.object(irk.ssh_hostkeys, "run_with_input", return_value=ok), \
+                mock.patch.object(self.inst, "data_sums", return_value=bad_both):
+            with self.assertRaises(SystemExit) as e:
+                self.inst.restore_data(tar, allow_rootfs_mismatch=True)
+        self.assertIn("./data/remote_ui", str(e.exception))
+        self.assertIn(irk.RESTORE_MARK, self.inst.r.files)
 
 
 if __name__ == "__main__":

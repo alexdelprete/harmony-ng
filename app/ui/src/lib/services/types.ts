@@ -291,6 +291,8 @@ export interface BtPairingRequest {
   profile: BtProfile;
   /** `keyboard` profile only. */
   pages?: BtPage[];
+  /** Keep the local SSP bonding flag even if the host asks for none (docs/API.md 6.2). */
+  keepBond?: boolean;
 }
 
 /** A Bluetooth LE remote the last scan found (docs/API.md 6.6). */
@@ -422,6 +424,8 @@ export interface RfSlot {
   open_page?: boolean;
   /** The remote takes RF_MSG_TOUCH_KEY_BIND (0x50) for Star (364) and Home (102). */
   touch_keys?: boolean;
+  /** Its device list can have groups (docs/API.md 7.6). */
+  device_groups?: boolean;
   supports_ota?: boolean;
   active: boolean;
   in_sync?: boolean;
@@ -516,6 +520,8 @@ export interface MqttStatus {
   v2?: boolean;
   /** The connection is encrypted; absent on a Hub that knows no TLS for MQTT. */
   tls?: boolean;
+  /** What commands from the broker may do; absent on a Hub that always lets them do everything. */
+  commandRole?: MqttCommandRole;
   /** Why the Hub cannot connect: a code (docs/API.md 8.1) and an English text. */
   error?: string;
   errorMessage?: string;
@@ -1062,6 +1068,8 @@ export interface Device {
   btReconnectDelaySec?: number;
   /** Per-device Bluetooth HID tap hold duration (10 to 1000 ms; default 40 ms, docs/API.md 3.2). */
   btKeyHoldMs?: number;
+  /** Keep the local SSP bonding flag even if the host asks for none (docs/API.md 3.2). */
+  btKeepBond?: boolean;
   btTriggerDeviceId?: string;
   btTriggerCommandName?: string;
   /** Identity the Hub advertises to this host: Device ID SDP record and Bluetooth name (docs/API.md 3.2). */
@@ -1596,6 +1604,21 @@ export interface WifiScanResponse {
   networks: WifiNetwork[];
 }
 
+/** Another Harmony-NG Hub on the Hub's network, of `GET /api/hubs` (docs/API.md 1.11). */
+export interface OtherHub {
+  name: string;
+  /** Its IPv4 address. */
+  address: string;
+  port: number;
+  /** Its firmware version; may be empty. */
+  version: string;
+}
+
+export interface OtherHubsResponse {
+  ok: boolean;
+  hubs: OtherHub[];
+}
+
 /** `POST /api/wifi-test` and `POST /api/wifi-save` (docs/API.md 8.2). */
 export interface WifiRequest {
   ssid: string;
@@ -1622,6 +1645,9 @@ export interface WifiSaveRequest extends WifiRequest {
 /** How the Hub checks the broker's certificate (docs/API.md 8.1). */
 export type MqttTlsVerify = 'verify' | 'ca' | 'insecure';
 
+/** The role commands from the broker run with (docs/API.md 8.1). */
+export type MqttCommandRole = 'admin' | 'user';
+
 /** The stored MQTT settings (`mqtt.json`, docs/API.md 8.1), without the password. */
 export interface MqttConfig {
   enabled: boolean;
@@ -1632,6 +1658,7 @@ export interface MqttConfig {
   clientId: string;
   discoveryPrefix: string;
   haDiscovery: boolean;
+  commandRole: MqttCommandRole;
   tls: boolean;
   tlsVerify: MqttTlsVerify;
   /** The PEM certificate(s) that `tlsVerify` `ca` trusts. */

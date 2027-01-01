@@ -26,7 +26,7 @@ static volatile uint16_t s_stream_contig;
 static volatile uint8_t s_stream_slot; /* slot of the streamed push in progress, 0 = none */
 
 void push_note_stream_ack(uint8_t slot, const uint8_t *payload) {
-    if (!payload || payload[4] != RF_PUSH_STREAMED) return;
+    if (!rf_ack_is_stream_only(payload)) return;
     if (!s_stream_slot || (slot & 0x0F) != s_stream_slot) return;
     uint16_t c = (uint16_t)(payload[2] | (payload[3] << 8));
     if (c > s_stream_contig) s_stream_contig = c; /* ACKs can arrive out of order */
@@ -141,7 +141,8 @@ static bool is_config_chunk(uint8_t msg_type) {
            msg_type == RF_MSG_DEVICE_CMD_ICONS || msg_type == RF_MSG_BUTTON_LIST_CHUNK ||
            msg_type == RF_MSG_ACT_FLAGS || msg_type == RF_MSG_TOUCH_KEY_BIND ||
            msg_type == RF_MSG_CONFIRM_KEY || msg_type == RF_MSG_STEP_LIST_CHUNK ||
-           msg_type == RF_MSG_HA_DEVICE || msg_type == RF_MSG_HA_TEXT;
+           msg_type == RF_MSG_HA_DEVICE || msg_type == RF_MSG_HA_TEXT ||
+           msg_type == RF_MSG_DEV_GROUP;
 }
 
 /* Send a remote its queued config, opened by CONFIG_END clear carrying the chunk total.

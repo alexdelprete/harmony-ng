@@ -664,8 +664,7 @@ static void render_settings_view(settings_subview_t page, int selected) {
                      tr(STR_DETAIL_OFF) : (g_btn_backlight_mode == 1 ? tr(STR_DETAIL_ON) : tr(STR_DETAIL_NIGHT)));
             snprintf(values[SETTINGS_DISPLAY_KEYS_LEVEL], sizeof(values[0]), tr(STR_DETAIL_FORMAT_LVL_D), g_btn_backlight_level);
             snprintf(values[SETTINGS_DISPLAY_FONT], sizeof(values[0]), "%s", font_val);
-            snprintf(values[SETTINGS_DISPLAY_LAYOUT], sizeof(values[0]), "%s",
-                     nav_keys_lock_list() ? tr(STR_DETAIL_LIST) : layouts[g_home_layout]);
+            snprintf(values[SETTINGS_DISPLAY_LAYOUT], sizeof(values[0]), "%s", layouts[g_home_layout]);
             snprintf(values[SETTINGS_DISPLAY_THEME], sizeof(values[0]), "%s", g_theme.label);
             snprintf(values[SETTINGS_DISPLAY_SNAP_ROWS], sizeof(values[0]), "%s",
                      g_snap_rows ? tr(STR_DETAIL_ON) : tr(STR_DETAIL_OFF));

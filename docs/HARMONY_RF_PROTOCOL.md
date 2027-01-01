@@ -273,7 +273,7 @@ All application messages are encapsulated in the payload section of Report `0x12
 | `0x3C` | `RF_MSG_HA_BRIDGE` | Hub -> Remote | Whether the Home Assistant bridge is connected, and the icons chosen for Home Assistant (ACK'd); only to remotes that report `RF_CAP_HA_DEVICES` (5.3) |
 | `0x3D` | `RF_MSG_HA_VALUE` | Remote -> Hub | Send a Home Assistant `slider` or `select` command with a value from the device pages (ACK'd, 5.3) |
 | `0x3E` | `RF_MSG_HA_STATE` | Hub -> Remote | A Home Assistant device's state: availability, power, level, volume, mute, input, a light's white and colour, and a thermostat's mode, fan speed and room temperature (ACK'd); only to remotes that report `RF_CAP_HA_DEVICES` (5.3) |
-| `0x3F` | (reserved) | | Taken by a proposal not on main yet (avias8's Now Playing, #959); not to be used for anything else |
+| `0x3F` | `RF_MSG_NOW_PLAYING` | Hub -> Remote | Now Playing session text parts (`0x00`..`0x04`), `META` (`0x05`), and `TIME` (`0x06`) (ACK'd); only to remotes that report `RF_CAP_NOW_PLAYING` (`docs/NOW_PLAYING_DESIGN.md` §7) |
 | `0x40` | `RF_MSG_BLOB_START` | Both | Start of a blob transfer (ACK'd), a plugin package (remote plugins, only to remotes that report a theme or plugin API in `payload[10..11]` of the version report) or an IR kind: kind, format, size, CRC-32; the ACK says how the data may come and where to resume. See "Blob transfer and infrared from the remote" below |
 | `0x41` | `RF_MSG_BLOB_CHUNK` | Both | A blob's chunk by index, up to 22 bytes (ACK'd, stop-and-wait); Hub to remote, the windowed OTA data frames may carry the blob instead |
 | `0x42` | `RF_MSG_BLOB_END` | Both | End of a blob: the first 20 bytes of its SHA-256 (ACK'd); the receiver checks and installs it before the ACK |
@@ -282,6 +282,7 @@ All application messages are encapsulated in the payload section of Report `0x12
 | `0x45` | `RF_MSG_PLUGIN_DATA` | Both | Remote plugins: fragments of one gateway message between an app on the remote and the Hub (ACK'd) |
 | `0x46` | `RF_MSG_DEVICE_CMD_ICONS` | Hub -> Remote | Icons and `icon_only`/`confirm` flags for up to 7 consecutive device-page entries (ACK'd, not a config chunk); only to remotes that report `RF_CAP9_DEVICE_ICONS` in `VERSION_REPORT` `payload[9]` |
 | `0x47` | `RF_MSG_KEY_FEEDBACK` | Hub -> Remote | A key's long press fired: the remote gives a pulse of its vibration motor (issue #748). Sent once, no ACK; only to remotes that report `RF_CAP_KEY_FEEDBACK` |
+| `0x48` | `RF_MSG_MEDIA_CONTROL` | Remote -> Hub | Send a standard media control (`0..12`) for the device shown on the Now Playing screen (ACK'd: `0x00` sent, `0x01` no device, `0x02` unsupported, `0x03` unavailable; `docs/NOW_PLAYING_DESIGN.md` §7) |
 | `0x49` | `RF_MSG_RECEIVER_INFO` | Hub -> Remote | Volume, mute, sound mode, input and incoming signal of the device on the remote's volume keys, or of a device linked to it (ACK'd); only to remotes that report `RF_CAP9_RECEIVER` in `VERSION_REPORT` `payload[9]` |
 | `0x4A` | `RF_MSG_STEP_STATE` | Hub -> Remote | The step a running activity switch is at, and its result (no ACK); only to remotes that report `RF_CAP9_STEP_STATE` in `VERSION_REPORT` `payload[9]` |
 | `0x4B` | `RF_MSG_FIX_REQUEST` | Remote -> Hub | Help: the list of single fixes of the running activity, or one fix of it |
@@ -291,6 +292,8 @@ All application messages are encapsulated in the payload section of Report `0x12
 | `0x4F` | `RF_MSG_OPEN_PAGE` | Hub -> Remote | Open a page of the remote's own screen (no ACK); only to remotes that report `RF_CAP13_OPEN_PAGE` in `VERSION_REPORT` `payload[13]` |
 | `0x50` | `RF_MSG_TOUCH_KEY_BIND` | Hub -> Remote | The bindings of the touch keys Star and Home (ACK'd); only to remotes that report `RF_CAP13_TOUCH_KEYS` in `VERSION_REPORT` `payload[13]` |
 | `0x51` | `RF_MSG_FETCH` | Remote -> Hub | Empty, never answered: fetches a frame the Hub has queued (see `RF_MSG_BUTTON_PRESS`) |
+| `0x52` | `RF_MSG_DEV_GROUP` | Hub -> Remote | A group of the device list: its name, its icon and its devices (ACK'd); only to remotes that report `RF_CAP13_DEV_GROUPS` in `VERSION_REPORT` `payload[13]` |
+| `0x53` | `RF_MSG_ACT_SWIPE_ORDER` | Hub -> Remote | Custom activity swipe order (ACK'd); only to remotes reporting `RF_CAP13_ACT_SWIPE_ORDER` |
 
 The remote sets no ACK request flag on `RF_MSG_BATTERY_STATUS`, `RF_MSG_REMOTE_CONFIG_BACKUP`, `RF_MSG_VERSION_REPORT`, `RF_MSG_UNIT_ID` and `RF_MSG_OTA_REQUEST`; the Hub answers each of them with `RF_MSG_ACK` all the same (not the first two while an RF OTA runs).
 
@@ -359,8 +362,9 @@ The remote sets no ACK request flag on `RF_MSG_BATTERY_STATUS`, `RF_MSG_REMOTE_C
     and draws the reported state of commands on its buttons and device rows.
   - `0x04` (`RF_CAP_HA_DEVICES`, `0x040000`): takes Home Assistant devices in the config push
     and sends their values (5.3).
-  - `0x08`: reserved for a proposal not on main yet (avias8's Now Playing, #959); not
-    to be used for anything else.
+  - `0x08` (`RF_CAP_NOW_PLAYING`, `0x080000`): supports `RF_MSG_NOW_PLAYING` (`0x3F`),
+    `RF_MSG_MEDIA_CONTROL` (`0x48`), `RF_ATYPE_NOW_PLAYING` (`0x06`), and streamed cover icons
+    (icon type `3`, `RF_PUSH_STREAMED` in `RF_PM_TRANSFER`, RAM cache `/tmp/media_covers`).
   - `0x10` (`RF_CAP_NAV_KEYS`, `0x100000`): takes navigation keys per activity
     (`RF_ACT_FLAG_NAV_KEYS` of `RF_MSG_ACT_FLAGS`) and the value `2` of `SETTINGS_PUSH`
     `payload[23]`. Only such a remote gets `2`.
@@ -401,13 +405,15 @@ The remote sets no ACK request flag on `RF_MSG_BATTERY_STATUS`, `RF_MSG_REMOTE_C
   to a remote whose number is at least the manifest's `api` (`theme_api` for a theme).
 - `payload[12]`: `MAX_RF_ACTIVITIES` (maximum activities the remote stores, currently `32`; `0` from
   older remotes). When non-zero and smaller than the Hub's activity count, the Hub syncs only the
-  first `payload[12]` activities (and masks `RF_MSG_ACT_PAGE` bits accordingly) so it does not
+  first `payload[12]` activities of that remote's list, the hidden ones last (`RF_ACT_FLAG_HIDDEN`), so it does not
   waste airtime pushing entries the remote would drop. Such a remote sends at least 13 bytes.
 - `payload[13]`: Capabilities, a third bit mask (`RF_CAP13_*`), `0` from older remotes:
   `0x01` (`RF_CAP13_OPEN_PAGE`) takes `RF_MSG_OPEN_PAGE`; `0x02` (`RF_CAP13_TOUCH_KEYS`) takes
-  `RF_MSG_TOUCH_KEY_BIND` and sends the keys `0x0FFB` and `0x0FFC`.
+  `RF_MSG_TOUCH_KEY_BIND` and sends the keys `0x0FFB` and `0x0FFC`; `0x04` (`RF_CAP13_DEV_GROUPS`) takes
+  `RF_MSG_DEV_GROUP` and knows `RF_ACT_FLAG_HIDDEN` of `RF_MSG_ACT_FLAGS`. `0x08`
+  (`RF_CAP13_ACT_SWIPE_ORDER`) takes `RF_MSG_ACT_SWIPE_ORDER`. An update that brings one of them makes the Hub push again.
 
-The remote sends this report when its link first comes up, every 24 hours, and before each full config request, so a Hub that restarted learns the capabilities before it builds the push. The Hub keeps them in `/data/harmony/remote_slot<N>_version.json` (`caps`, and `caps9`, `plugin_api`, `theme_api` and `max_activities` when they are not 0). A remote drops frame types it doesn't know without an ACK, so the Hub must not send newer frame types to a remote that doesn't report them. The config push depends on the capabilities (Warmup steps, Help keys, device-page icons, Home Assistant pages): when a known remote reports other capabilities (`caps`, or `RF_CAP9_DEVICE_ICONS`, `RF_CAP9_HA_LIGHT_COLOR`, `RF_CAP9_HA_OWN_ORDER` or `RF_CAP9_HA_CLIMATE` of `caps9`, or another number of activities, `0` as 24) with the current config version (an update, or `init.sh` falling back to `remote_ui.bak`), the Hub raises its config version, so the remote asks for a new push. An update of the Hub that pushes something new about the same settings raises it too: `hub_rf` keeps the number `RF_PUSH_REVISION` (`rf_config_push.h`) behind the config version in `/data/harmony/config_version` and raises the version once at its start when that number is another one or missing.
+The remote sends this report when its link first comes up, every 24 hours, and before each full config request, so a Hub that restarted learns the capabilities before it builds the push. The Hub keeps them in `/data/harmony/remote_slot<N>_version.json` (`caps`, and `caps9`, `caps13`, `plugin_api`, `theme_api` and `max_activities` when they are not 0). A remote drops frame types it doesn't know without an ACK, so the Hub must not send newer frame types to a remote that doesn't report them. The config push depends on the capabilities (Warmup steps, Help keys, device-page icons, Home Assistant pages): when a known remote reports other capabilities (`caps`, or `RF_CAP9_DEVICE_ICONS`, `RF_CAP9_HA_LIGHT_COLOR`, `RF_CAP9_HA_OWN_ORDER` or `RF_CAP9_HA_CLIMATE` of `caps9`, or `RF_CAP13_OPEN_PAGE`, `RF_CAP13_TOUCH_KEYS`, `RF_CAP13_DEV_GROUPS` or `RF_CAP13_ACT_SWIPE_ORDER` of `caps13`, or another number of activities, `0` as 24) with the current config version (an update, or `init.sh` falling back to `remote_ui.bak`), the Hub raises its config version, so the remote asks for a new push. An update of the Hub that pushes something new about the same settings raises it too: `hub_rf` keeps the number `RF_PUSH_REVISION` (`rf_config_push.h`) behind the config version in `/data/harmony/config_version` and raises the version once at its start when that number is another one or missing.
 
 #### `RF_MSG_DEVICE_CMD_ICONS` (`0x46`, Hub -> Remote, ACK'd)
 Sent only to remotes reporting `RF_CAP9_DEVICE_ICONS` (`0x01` in `VERSION_REPORT` `payload[9]`), and only for runs of consecutive entries that have an icon or a flag. Each frame follows the `RF_MSG_DEVICE_CMD_CHUNK` (`0x12`) frames of the entries it covers: the Hub sends a run when a later entry with an icon or a flag does not follow it directly, after its seventh entry, or at the end of the page, so the frame can come between the `0x12` frames of one device (for entries 0 to 6, after entry 7's `0x12`):
@@ -490,7 +496,10 @@ music activity, in the config push after the button list; only to remotes that r
   `0x40` (`RF_ACT_FLAG_MUSIC`): a music activity, by its `type` in `activities.json`, or by its icon
   and name when the type names no kind (`rf_activity_is_music()`); the remote's **Activity Pages**
   setting puts these on a page of their own. Sent for an activity the slot's map does not list too;
-  an older remote keeps the bit with its config and does nothing with it
+  an older remote keeps the bit with its config and does nothing with it. `0x80` (`RF_ACT_FLAG_HIDDEN`):
+  the slot's map hides the activity on this remote (`hiddenActivities`, docs/API.md 7.6): it is not in the
+  activity list, and shown only while it runs. Such activities come after the others in
+  `RF_MSG_ACTIVITY_LIST_CHUNK`, and only a remote that reports `RF_CAP13_DEV_GROUPS` gets them
 - `payload[13..24]`, with `0x20` only: six big-endian 16-bit RF key codes (the codes of
   `RF_MSG_BUTTON_PRESS`), in the order Up, Down, Left (previous page), Right (next page), Select,
   Back (`RF_NAV_ROLE_UP`..`RF_NAV_ROLE_BACK`); `0` for a role without a key. The frame is then 25
@@ -532,6 +541,25 @@ bindings until the commit, which replaces them all; begin and commit alone clear
 - `payload[2]`: `1` a page, `2` an app, `3` the Hub; `payload[3]`: the page (`RF_PAGE_*`)
 - `payload[4..5]`: time for a double press in ms, little-endian, `0` for the default
 - `payload[6..21]`: the app's id, NUL-padded
+
+#### `RF_MSG_DEV_GROUP` (`0x52`)
+Hub -> remote, in the config push after the devices, one frame per group of this remote's device list
+(`deviceGroups` of the slot's map, docs/API.md 7.6) that has a device on it; only to remotes that report `RF_CAP13_DEV_GROUPS`:
+- `payload[0]`: the group's place among the slot's, below 16 (`RF_DEV_GROUPS_MAX`); one left out has no device here
+- `payload[1..4]`: its devices, little-endian, bit `n` for device `n` of `RF_MSG_DEVICE_LIST_CHUNK`
+- `payload[5..6]`: its icon id, little-endian, as a device's; `0` for none: the remote draws its first device's
+- `payload[7..24]`: its name, UTF-8, NUL-padded
+
+A custom icon is sent with those of the devices. The groups of an earlier push go with its `CONFIG_END` clear.
+
+#### `RF_MSG_ACT_SWIPE_ORDER` (`0x53`)
+Hub -> remote, ACK'd, after the activity list, for activities with a valid custom `swipeOrder`.
+Only sent to remotes reporting `RF_CAP13_ACT_SWIPE_ORDER` (bit `0x08` in VERSION_REPORT
+`payload[13]`).
+- `payload[0]`: The index from the activity's `RF_MSG_ACTIVITY_LIST_CHUNK`.
+- `payload[1]`: Three page IDs in bits 0..1, 2..3 and 4..5 in swipe order. The IDs are
+  `0` for commands, `1` for number pad and `2` for favourites. Each must occur exactly once.
+  A new activity list clears any previous order, and missing, invalid or explicitly default orders use the theme’s default navigation.
 
 #### `RF_MSG_CONFIRM_KEY` (`0x36`)
 Hub -> remote, in the config push after `RF_MSG_ACT_FLAGS`; only to remotes that report
@@ -850,8 +878,8 @@ The remote shows its own estimate, as before, until the first of these frames co
 #### `RF_MSG_DEVICE_LIST_CHUNK` (`0x0C`)
 - Hub transmits list of Hub devices during config push (ACK'd), in this remote's order: first
   the devices the slot map's `deviceOrder` names, then the others in `devices.json` order
-  (docs/API.md 7.6). Every index into the device list in the same push (`RF_MSG_ACT_DEVICES_CHUNK`,
-  `RF_MSG_DEVICE_CMD_CHUNK`, a `Warmup` step, and `RF_MSG_HA_DEVICE` and `RF_MSG_HA_TEXT` of 5.3)
+  (docs/API.md 7.6), without the ones its `hiddenDevices` names. Every index into the device list in the same push (`RF_MSG_ACT_DEVICES_CHUNK`,
+  `RF_MSG_DEVICE_CMD_CHUNK`, a `Warmup` step, `RF_MSG_DEV_GROUP`, and `RF_MSG_HA_DEVICE` and `RF_MSG_HA_TEXT` of 5.3)
   refers to this order; frames from the remote name devices by id, so the order needs nothing of
   the remote.
   - `payload[0]`: Device 0-based index.
@@ -902,7 +930,7 @@ The remote shows its own estimate, as before, until the first of these frames co
   - Both radios go back to `RF_PM_ACTIVE` at the end. The Hub does this when the remote has every
     frame or the push fails; the remote does it 3 s after the last stream frame. Until then it still
     answers a resend after its last ACK was lost.
-- Limits of a push: 32 activities (`RF_MAX_ACTIVITIES`; older remotes keep the first 16 or 24), 32 devices (`RF_MAX_DEVICES`; 16 to a remote without `RF_CAP_ACT_UI_OPTS`), 15 start/stop and Help keys plus 32 Sleep Timer keys (`RF_BUTTON_TRIGGERS_MAX`, `RF_SLEEP_TRIGGERS_MAX`; older remotes keep only 15 or 15+24 of these keys, so they drop extra Sleep Timer keys first), 32 devices per activity, 255 commands per device, 255 button entries (`RF_BUTTON_LIST_MAX`), 64 steps. A device ID longer than 4 characters is cut to 4 in the device list, so the remote's device pages cannot address that device. Home Assistant devices come after the others and fill only the room they leave (5.3).
+- Limits of a push: 32 activities (`RF_MAX_ACTIVITIES`; older remotes keep the first 16 or 24), 32 devices (`RF_MAX_DEVICES`; 16 to a remote without `RF_CAP_ACT_UI_OPTS`), 15 start/stop and Help keys plus 32 Sleep Timer keys (`RF_BUTTON_TRIGGERS_MAX`, `RF_SLEEP_TRIGGERS_MAX`; older remotes keep only 15 or 15+24 of these keys, so they drop extra Sleep Timer keys first), 32 devices per activity, 255 commands per device, 255 button entries (`RF_BUTTON_LIST_MAX`), 16 device groups (`RF_DEV_GROUPS_MAX`), 64 steps. A device ID longer than 4 characters is cut to 4 in the device list, so the remote's device pages cannot address that device. Home Assistant devices come after the others and fill only the room they leave (5.3).
 - A chunk frame that arrives without a clear opens a sync by itself (with no total, so the 30 s limit below applies) and is stored and ACKed like any other. A complete that arrives outside a sync is ACKed only when it carries the version the remote already holds (a resend after a lost ACK); with another version it is ignored and not ACKed. The remote applies the config and adopts the version on complete.
 - If no frame arrives for 15 s (30 s when the clear carried no total), the remote abandons the push and restores its last complete config. It then waits 10 s (3 s when it has no config yet) before requesting a full sync on its own again.
 
@@ -952,7 +980,7 @@ The remote shows its own estimate, as before, until the first of these frames co
   - `payload[14..24]`: Step name (11 bytes).
     An `If` step (`docs/API.md` 4.6c) is one entry: its name is the first device of its condition, cut to 11 bytes on a character (`If` when the Hub does not have that device, or when its name is `Switched`, which marks the end of the list), its delay 250. The steps of its branches are not in the list: which branch runs is known only when the Hub gets there, and `RF_MSG_STEP_STATE` (`0x4A`) then names its steps.
   - `payload[21]`, only in a step named `Warmup`: 1 + the device's index in the device list.
-- Warmup: before the start sequence the Hub waits the longest `powerOnDelay` (1500 ms when a device has none) of the devices it powers on: devices of the new activity that the leaving activity does not use, that are not `isPowerAlwaysOn` and that the start sequence does not power on (`PowerOn`, `PowerToggle` or `Power`). Only the leaving activity is unknown at push time, so a start sequence begins with one `Warmup` step per such device (at most 4, longest first, capped at 60000 ms), and the remote keeps the longest one whose device the leaving activity does not use (`RF_MSG_ACT_DEVICES_CHUNK`). Only remotes that report `RF_CAP_SWITCH_START` get these steps; an older remote gets the list without them, its step numbers counted without them. They fill only the room the other steps leave of the remote's 64: an activity gets all its Warmup steps or none, the first activities first.
+- Warmup: before the start sequence the Hub waits the longest `powerOnDelay` (1500 ms when a device has none) of the devices it powers on: devices of the new activity that the leaving activity does not use, that are not `isPowerAlwaysOn` and that the start sequence does not power on (`PowerOn`, `PowerToggle` or `Power`). Only the leaving activity is unknown at push time, so a start sequence begins with one `Warmup` step per such device (at most 4, longest first, capped at 60000 ms), and the remote keeps the longest one whose device the leaving activity does not use (`RF_MSG_ACT_DEVICES_CHUNK`). Only remotes that report `RF_CAP_SWITCH_START` get these steps; an older remote gets the list without them, its step numbers counted without them. They fill only the room the other steps leave of the remote's 64: an activity gets all its Warmup steps or none, the first activities first. Only the step of a device this remote hides (`hiddenDevices`, docs/API.md 7.6) is left out alone.
 
 #### `RF_MSG_ACTIVITY_REQUEST` (`0x15`)
 - Remote transmits to start an activity or power off (no ACK flag):
@@ -1017,7 +1045,7 @@ every remote, because the Hub sends the command.
   while a binding names it (12.3, "Leaving the export") is sent, with the kind `0xF` below, so the
   indexes still match the device's `commands`.
 - Which devices: the other devices first, then the `HomeAssistant` devices in `devices.json`
-  order, up to 32 in all (`RF_MAX_DEVICES`). Those past the limit are left out, with a log line,
+  order, up to 32 in all (`RF_MAX_DEVICES`), without the ones every touchscreen remote hides. Those past the limit are left out, with a log line,
   so a Hub with many exported entities never pushes a real device out of the remote's Devices
   view. The slot map's `deviceOrder` (docs/API.md 7.6) then arranges the devices chosen, as for
   any device (`RF_MSG_DEVICE_LIST_CHUNK`), and every index below (`RF_MSG_HA_DEVICE`,
@@ -1030,8 +1058,8 @@ every remote, because the Hub sends the command.
 - In `RF_MSG_DEVICE_LIST_CHUNK` a `HomeAssistant` device with no icon of its own and no keyword in
   its name gets the icon type `0`, not `1` (the TV default of the other devices), so the remote
   draws the icon of its group (below).
-- A `HomeAssistant` device gets no `Warmup` step (5.2): an activity's steps are the same for
-  every remote, and a remote without the bit would lose all of the activity's `Warmup` steps for
+- A `HomeAssistant` device gets no `Warmup` step (5.2): but for what a remote hides, an activity's
+  steps are the same for every remote, and a remote without the bit would lose all of the activity's `Warmup` steps for
   a device it does not have.
 
 #### `RF_MSG_HA_DEVICE` (`0x3A`)

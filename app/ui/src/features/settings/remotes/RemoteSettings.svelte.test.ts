@@ -324,13 +324,12 @@ describe('RemoteSettings, on the remotes’ page', () => {
     expect(save()).toBeEnabled();
   });
 
-  it('keeps the home layout a list while the button map has navigation keys', async () => {
+  it('keeps the chosen home layout editable while the button map has navigation keys', async () => {
     setup({ answers: [{ ...remoteConfigFixture, navKeysActive: true }] });
     await ready();
 
-    expect(row(/Home layout/)).toHaveTextContent('List');
-    expect(row(/Home layout/)).toHaveTextContent('A list while the button map has navigation keys');
-    expect(row(/Home layout/)).toBeDisabled();
+    expect(row(/Home layout/)).toHaveTextContent('Grid');
+    expect(row(/Home layout/)).toBeEnabled();
     // The switch is gone: the keys are set per activity in the button map.
     expect(form().queryByRole('switch', { name: /Physical button navigation/ })).toBeNull();
   });

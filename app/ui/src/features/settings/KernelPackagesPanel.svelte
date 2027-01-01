@@ -35,11 +35,16 @@
   let destroyed = false;
   let asked = false; // the Hub took an install or remove, and no status has answered since
 
+  // usb-storage is fetched on demand by the USB stick tools and legacy recovery; only show it
+  // once installed (so unused copies can be removed) or when a legacy stick still needs it.
   const shown = $derived(
     status && status.build
       ? names
           .map((n) => status!.packages.find((p) => p.name === n))
-          .filter((p): p is KernelPackage => Boolean(p))
+          .filter(
+            (p): p is KernelPackage =>
+              Boolean(p) && (p!.name !== 'usb-storage' || p!.installed || p!.needed),
+          )
       : [],
   );
 

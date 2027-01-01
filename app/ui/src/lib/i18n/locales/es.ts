@@ -207,8 +207,7 @@ const es: Catalog = {
       'En pasos de {step}, hasta {max} {unit}, a partir del valor que tenga entonces el dispositivo.',
     by_range:
       'Un número de hasta {max} {unit}, mayor que 0. Mientras tanto se guarda sin valor y el Hub no envía nada.',
-    no_by:
-      'Home Assistant no ofrece pasos para este comando ahora. El Hub no envía nada hasta que los ofrezca.',
+    no_by: 'Este comando no ofrece pasos ahora. El Hub no envía nada hasta que los ofrezca.',
   },
   device_new: {
     add: 'Añadir dispositivo',
@@ -635,7 +634,7 @@ const es: Catalog = {
     token_kept:
       'El Hub no pudo eliminar el token de acceso anterior de esta app: un administrador puede revocarlo en Usuarios y acceso.',
     web_only:
-      'Esta página solo habla con el Hub que la sirve. Para usar otro Hub, abre su propia dirección o la app Harmony-NG.',
+      'Esta página solo habla con el Hub que la sirve. Al elegir otro Hub se abre su propia página.',
   },
   scan: {
     title: 'En esta red',
@@ -648,6 +647,9 @@ const es: Catalog = {
       other: '{checked} de {total} direcciones comprobadas · {count} Hubs encontrados',
     },
     none: 'No se encontró ningún Hub. Comprueba que está encendido o escribe su dirección.',
+    none_other:
+      'No se encontró ningún otro Hub. Comprueba que está encendido, en la misma red y con la detección activada.',
+    failed: 'El Hub no pudo buscar en la red.',
     cancelled: 'Búsqueda detenida.',
     add: 'Añadir',
     add_named: 'Añadir {name}',
@@ -1063,6 +1065,8 @@ const es: Catalog = {
     clear_map_title: '¿Borrar el mapa de la ranura {slot}?',
     clear_map_message:
       'Todas las teclas, botones en pantalla, favoritos y capas de esta ranura se quitan en el editor. El Hub conserva su mapa hasta que guardes; Revertir lo recupera.',
+    clear_keeps_lists:
+      'Los grupos de dispositivos y los dispositivos y actividades ocultos se conservan.',
     no_remote_paired:
       'No hay ningún mando emparejado con el Hub. Aun así puedes configurar las teclas de cualquier ranura: un mando emparejado allí más tarde las usará.',
     no_buttons: 'No hay teclas asignadas.',
@@ -1087,6 +1091,8 @@ const es: Catalog = {
     copy_mappings: 'Mapa de teclas',
     copy_settings: 'Ajustes del mando',
     copy_settings_detail: 'Brillo, tiempo de espera, tema y los demás ajustes de ese mando.',
+    copy_lists:
+      'Con los grupos de dispositivos y lo que oculta ese mando, en lugar de los de este.',
     copy_screenless:
       'Este mando no tiene pantalla: la copia omite los botones en pantalla, los favoritos, los gestos y las páginas de dispositivos.',
     copy_nothing: 'Elige qué copiar.',
@@ -1140,12 +1146,15 @@ const es: Catalog = {
     view_buttons: 'Botones',
     view_devices: 'Dispositivos',
     numpad: 'Teclado numérico',
-    numpad_hint: 'Una página de la pantalla de la actividad: en el mando, desliza a la izquierda.',
+    numpad_hint:
+      'Desliza hacia la izquierda o la derecha en el mando para acceder al teclado numérico.',
     numpad_on: 'Teclado numérico en esta actividad',
     numpad_off_remote: 'Desactivado en los ajustes del mando, para todas las actividades.',
     start_page: 'Se abre en',
+    swipe_order: 'Orden de las páginas',
+    swipe_order_hint: 'Se omiten las páginas no disponibles.',
     start_page_hint:
-      'La página en la que empieza la actividad. Los deslizamientos mantienen su orden (comandos, teclado numérico, favoritos); una página desactivada o vacía abre los comandos.',
+      'La página en la que empieza la actividad. Una página desactivada o vacía abre los comandos.',
     start_page_commands: 'Comandos',
     start_page_numpad: 'Teclado numérico',
     start_page_favorites: 'Favoritos',
@@ -1957,7 +1966,6 @@ const es: Catalog = {
     layout_list: 'Lista',
     layout_grid: 'Cuadrícula',
     layout_carousel: 'Carrusel',
-    layout_locked: 'Una lista mientras el mapa de teclas tenga teclas de navegación',
     font_size: 'Tamaño del texto',
     font_normal: 'Normal',
     font_large: 'Grande',
@@ -2512,6 +2520,9 @@ const es: Catalog = {
     bt_key_hold_hint:
       'Cuánto tiempo se mantiene pulsada cada tecla Bluetooth antes de soltarla (10–1000 ms, 40 ms por defecto). No afecta a pulsaciones prolongadas explícitas.',
     bt_key_hold_invalid: 'Introduce un número entero entre 10 y 1000 ms.',
+    bt_keep_bond: 'Mantener vinculación aunque el host no la pida',
+    bt_keep_bond_detail:
+      'Mantiene el indicador de vinculación SSP del Hub si este host envía sin vinculación al emparejar, para que ambos lados guarden la clave.',
     calibrate: 'Medir la espera',
     calibrate_intro:
       'Apaga el dispositivo e inicia: el Hub envía el comando de abajo y mide cuánto tarda el host en conectarse.',
@@ -3452,6 +3463,15 @@ const es: Catalog = {
     fail_cert_name: 'El certificado del broker es para otra dirección que la de arriba.',
     fail_clock:
       'El reloj del Hub aún no está en hora y no puede comprobar el certificado. Lo vuelve a intentar solo.',
+    command_role: 'Los comandos por MQTT pueden',
+    command_role_admin: 'Hacer todo',
+    command_role_user: 'Hacer solo lo que puede un usuario',
+    command_role_hint:
+      'Un usuario controla los dispositivos y las actividades, no los ajustes del Hub. Las entidades de Home Assistant que necesitan más se eliminan.',
+    trust_hint_user:
+      'Quien pueda publicar en el broker puede usar los dispositivos y las actividades, y la conexión no está cifrada: usa un broker en una red de confianza.',
+    trust_hint_user_tls:
+      'Quien pueda publicar en el broker puede usar los dispositivos y las actividades: da cuentas solo a personas y dispositivos de confianza.',
   },
   ha: {
     title: 'Home Assistant',
@@ -3680,6 +3700,9 @@ const es: Catalog = {
     pages: 'Lo que el Hub envía al host',
     pages_hint:
       'Teclado, teclas de mando y multimedia (flechas, volumen, reproducción) y ratón. Deja el teclado desactivado para un televisor que oculta su teclado en pantalla mientras hay un teclado conectado.',
+    keep_bond: 'Mantener vinculación aunque el host no la pida',
+    keep_bond_detail:
+      'Mantiene el indicador de vinculación SSP del Hub si el host envía sin vinculación durante este emparejamiento, para que ambos lados guarden la clave.',
     page_keyboard: 'Teclado',
     page_media: 'Teclas de mando y multimedia',
     page_mouse: 'Ratón',
@@ -4167,7 +4190,7 @@ const es: Catalog = {
     quota: '{count} / {maxCount} iconos · {usedKb} / {maxKb} KB',
     limits_title: 'Límites de almacenamiento',
     limits_flash_note:
-      'La memoria interna usa límites fijos seguros (16 KB por icono, 128 iconos, 512 KB en total). Activa el almacenamiento USB para personalizarlos.',
+      'La memoria interna usa límites fijos seguros (16 KB por icono, 128 iconos, 512 KB en total). Arranca desde una memoria USB para personalizarlos.',
     limits_rf_note:
       'Los iconos mayores de 16 KB funcionan en la app web, pero los mandos RF solo aceptan iconos de hasta 16 KB.',
     limits_usb_free: 'Espacio USB libre: {freeMb} MB',
@@ -4254,6 +4277,35 @@ const es: Catalog = {
     reset_done: 'Icono estándar restablecido. Un mando suspendido lo recibe al despertar.',
     save_failed: 'No se pudo cambiar el icono: {error}',
     load_failed: 'El Hub no envió los iconos: {error}',
+  },
+  device_groups: {
+    title: 'Grupos de dispositivos',
+    hint: 'Un grupo es una fila de la lista de dispositivos de este mando y muestra sus dispositivos al abrirlo. También puede tener dispositivos de Home Assistant.',
+    unsupported:
+      'El software de este mando es demasiado antiguo para mostrar grupos. Actualiza primero el mando.',
+    add: 'Añadir grupo',
+    empty: 'Sin dispositivos',
+    full: 'Un mando puede tener {max} grupos.',
+    name: 'Nombre',
+    name_missing: 'Escribe un nombre.',
+    name_long: 'Este nombre es demasiado largo para el mando. Acórtalo.',
+    name_invalid: 'El nombre no puede contener < ni >.',
+    name_taken: 'Otro grupo tiene este nombre.',
+    icon: 'Icono',
+    icon_first: 'Icono del primer dispositivo',
+    use: 'Usar este icono',
+    devices: 'Dispositivos',
+    in_other: 'Ahora en {name}',
+    delete_title: '¿Eliminar {name}?',
+    delete_message: 'Sus dispositivos siguen en el Hub y vuelven a la lista de dispositivos.',
+  },
+  remote_hidden: {
+    title: 'Ocultos en este mando',
+    hint: 'El mando no los muestra en sus listas. Los demás mandos sí, y las teclas de este siguen funcionando.',
+    devices: 'Dispositivos ocultos',
+    activities: 'Actividades ocultas',
+    none: 'Nada oculto',
+    message: 'Marca lo que este mando no debe mostrar.',
   },
   errors: {
     generic: 'Algo ha ido mal: {error}',

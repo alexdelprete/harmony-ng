@@ -26,9 +26,11 @@
     resolveBinding,
     startAppOf,
     startPageOf,
+    swipeOrderOf,
     withActivityKey,
     withBinding,
     withStartPage,
+    withSwipeOrder,
   } from './binding-source';
   import ButtonMapContext from './ButtonMapContext.svelte';
   import {
@@ -40,6 +42,7 @@
     withActivityDeviceOrder,
     withSlotDeviceOrder,
   } from './device-order';
+  import { hiddenOf } from './remote-lists';
   import DeviceOrderList from './DeviceOrderList.svelte';
   import {
     copyOf,
@@ -87,7 +90,7 @@
     activities: Activity[];
     devices: readonly Device[];
     sequences?: readonly GlobalSequence[];
-    http: Pick<HubHttpClient, 'get' | 'baseUrl'>;
+    http: Pick<HubHttpClient, 'get' | 'getBlob' | 'baseUrl'>;
     loadRenderer?: typeof loadRemoteRenderer;
     /** The apps on the slot's remote, null while the Hub has not said. */
     apps?: readonly RemoteApp[] | null;
@@ -273,9 +276,11 @@
 
   const activityOption = (name: string): unknown => map.activities[activityId]?.[name];
 
+  /** The devices this remote lists. */
+  const shownDevices = $derived(remoteDevices(devices, hiddenOf(map, 'devices')));
   /** The devices the remote is pushed, in its order (docs/API.md 7.6 "deviceOrder"). */
   const slotRows = $derived(
-    devicesInSlotOrder(map, remoteDevices(devices)).map((device) => ({
+    devicesInSlotOrder(map, shownDevices).map((device) => ({
       id: String(device.id),
       title: device.name,
     })),
@@ -284,7 +289,7 @@
   const activityRows = $derived.by(() => {
     const activity = activities.find(({ id }) => String(id) === activityId);
     if (!activity) return [];
-    const shown = new Map(remoteDevices(devices).map((device) => [String(device.id), device]));
+    const shown = new Map(shownDevices.map((device) => [String(device.id), device]));
     return activityDeviceIds(map, activity)
       .filter((id) => shown.has(id))
       .map((id) => ({ id, title: shown.get(id)!.name }));
@@ -363,12 +368,14 @@
       numpadEnabled={!(config['numpadEnabled'] === false || config['numpad_enabled'] === 0)}
       numpadDisabled={Boolean(activityOption('numpadDisabled'))}
       startPage={startPageOf(map, activityId)}
+      swipeOrder={swipeOrderOf(map, activityId)}
       numpadDevice={String(activityOption('numpadDevice') ?? '')}
       onnumpad={(name, value) => (map = withActivityKey(map, activityId, name, value || null))}
       onstartpage={(page) => (map = withStartPage(map, activityId, page))}
       startApp={startAppOf(map, activityId)}
       onstartapp={(id) => (map = withActivityKey(map, activityId, 'startApp', id || null))}
       {apps}
+      onswipeorder={(order) => (map = withSwipeOrder(map, activityId, order))}
       {http}
       {activities}
       {devices}

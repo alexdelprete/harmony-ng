@@ -68,7 +68,8 @@ bool remote_release_held_rf_key(int code) {
 const activity_trigger_btn_t *remote_key_trigger(uint16_t rf_code) {
     for (int t = 0; t < g_act_trigger_count; t++) {
         /* A Help or Sleep Timer key counts in its own activity; elsewhere the Hub maps the key */
-        if ((g_act_triggers[t].atype == 0x04 || g_act_triggers[t].atype == RF_ATYPE_SLEEP_MENU) &&
+        if ((g_act_triggers[t].atype == 0x04 || g_act_triggers[t].atype == RF_ATYPE_SLEEP_MENU ||
+             g_act_triggers[t].atype == RF_ATYPE_NOW_PLAYING) &&
             strcmp(g_act_triggers[t].target_act_id, g_active_activity_id) != 0) continue;
         if ((g_act_triggers[t].rf_key_code != 0 && g_act_triggers[t].rf_key_code == rf_code) ||
             strcasecmp(g_act_triggers[t].button_name, rf_short_button_name(rf_code)) == 0) {
@@ -116,6 +117,12 @@ static bool confirm_off_resend(uint16_t rf_code) {
     return false;
 }
 
+/* The name the switch screen gets for a key's activity, one its list leaves out too */
+static const char *switch_target_name(const char *id) {
+    const rf_activity_t *act = strcmp(id, "-1") ? rf_activity_by_id(id) : NULL;
+    return act ? act->name : "PowerOff";
+}
+
 void remote_key_trigger_press(const activity_trigger_btn_t *trig, uint16_t rf_code) {
     if (trig->atype == 0x04) {
         ui_help_start();
@@ -124,6 +131,11 @@ void remote_key_trigger_press(const activity_trigger_btn_t *trig, uint16_t rf_co
     }
     if (trig->atype == RF_ATYPE_SLEEP_MENU) {
         ui_sleep_open();
+        g_screen_dirty = true;
+        return;
+    }
+    if (trig->atype == RF_ATYPE_NOW_PLAYING) {
+        ui_now_playing_open();
         g_screen_dirty = true;
         return;
     }
@@ -142,16 +154,7 @@ void remote_key_trigger_press(const activity_trigger_btn_t *trig, uint16_t rf_co
 
     if (!confirm_rf_key_if_needed(rf_code, true)) return;
 
-    const char *target_name = "PowerOff";
-    if (strcmp(target_id, "-1") != 0) {
-        for (int a = 0; a < g_activity_count; a++) {
-            if (strcmp(g_activities[a].id, target_id) == 0) {
-                target_name = g_activities[a].name;
-                break;
-            }
-        }
-    }
-    trigger_activity_switch(target_id, target_name);
+    trigger_activity_switch(target_id, switch_target_name(target_id));
 }
 
 bool remote_key_down(uint16_t rf_code) {
@@ -435,6 +438,16 @@ void handle_screen_touch_tap(int x, int y) {
         if (is_tap) ui_apps_handle_tap(x, y);
         return;
     }
+    if (ui_now_playing_active()) {
+        if (is_tap) ui_now_playing_tap(x, y);
+        else if (ui_now_playing_touch_up(x, y)) {
+            /* seek completed */
+        } else if (dx >= h_thresh && dx >= (abs(dy) * 3 / 2)) {
+            ui_now_playing_close();
+            render_screen();
+        }
+        return;
+    }
     if (ui_sleep_active()) {
         if (is_tap) ui_sleep_handle_tap(x, y);
         else if (dx >= h_thresh && dx >= (abs(dy) * 3 / 2)) { /* left to right goes back, as elsewhere */
@@ -479,13 +492,21 @@ void handle_screen_touch_tap(int x, int y) {
      * (activities, or their Watch and Music pages -> commands -> number pad -> favorites -> device browser -> settings) */
     if (!is_tap && abs(dx) >= h_thresh && abs(dx) >= (abs(dy) * 3 / 2) && y < FB_HEIGHT) {
         if (dx > 0 && ui_go_back()) render_screen();
-        else if (dx < 0) {
+        else if (dx < 0 && activity_swipe_order()) {
+            if (ui_go_forward()) render_screen();
+        } else if (dx < 0) {
             bool changed = false;
             if (g_theme.footer_navigation && g_current_view != VIEW_NOT_PAIRED) {
                 /* Original uses the footer and menu for pages beyond the keypad. */
                 if (g_current_view == VIEW_ACTIVITIES) changed = home_next_page() || app_page_open() || ui_open_running_activity();
                 else if (g_current_view == VIEW_APP) changed = ui_open_running_activity();
                 else if (g_current_view == VIEW_DEVICES) changed = numpad_open();
+                /* but the device list, where that is home */
+                if (!changed && home_lists_nothing() &&
+                    (g_current_view == VIEW_APP || g_current_view == VIEW_DEVICES || g_current_view == VIEW_NUMPAD)) {
+                    open_device_browser();
+                    changed = true;
+                }
             } else if (g_current_view == VIEW_ACTIVITIES) {
                 if (!home_next_page() && !app_page_open() && !ui_open_running_activity()) {
                     open_device_browser();
@@ -631,6 +652,12 @@ void handle_screen_touch_tap(int x, int y) {
         }
         return;
     } else if (receiver_strip_hit(x, y) && receiver_strip_hit(g_touch_down_x, g_touch_down_y)) {
+        if (np_has_session()) {
+            remote_haptic_tap();
+            ui_now_playing_open();
+            render_screen();
+            return;
+        }
         for (int i = 0; i < g_rf_device_count; i++) {
             if (!receiver_row_is(g_rf_devices[i].id)) continue;
             remote_haptic_tap();
@@ -652,6 +679,10 @@ void handle_screen_touch_tap(int x, int y) {
             int dev = act ? activity_card_device_at(act, activity_screen_bottom(), y) : -1;
             if (dev >= 0) {
                 open_device_from_card(dev);
+                render_screen();
+            } else if (np_has_session() && y >= UI_CONTENT_Y) {
+                remote_haptic_tap();
+                ui_now_playing_open();
                 render_screen();
             }
         }
@@ -950,6 +981,12 @@ static void nav_step(int code) {
                 render_screen();
                 break;
             }
+            /* with a custom swipe order, page back as a swipe does */
+            if (activity_swipe_order() && remote_activity_running() && g_current_view != VIEW_ACTIVITIES &&
+                g_current_view != VIEW_GESTURES && g_current_view != VIEW_PAIRING) {
+                if (ui_go_back()) render_screen();
+                break;
+            }
             if (g_current_view == VIEW_DEVICE_BROWSER) {
                 if (device_browser_in_sub()) {
                     device_browser_back();
@@ -1021,6 +1058,12 @@ static void nav_step(int code) {
                 render_screen();
                 break;
             }
+            /* and forward; the gesture screen and Settings keep what they do */
+            if (activity_swipe_order() && remote_activity_running() && g_current_view != VIEW_GESTURES &&
+                g_current_view != VIEW_PAIRING && g_current_view != VIEW_SETTINGS) {
+                if (ui_go_forward()) render_screen();
+                break;
+            }
             if (g_current_view == VIEW_PAIRING) {
                 g_current_view = VIEW_SETTINGS;
                 g_settings_subview = SETTINGS_VIEW_SYSTEM;
@@ -1079,16 +1122,7 @@ static void nav_step(int code) {
                         trigger_power_off_resend(); /* Off while off (#534) */
                         break;
                     }
-                    const char *target_name = "PowerOff";
-                    if (strcmp(target_id, "-1") != 0) {
-                        for (int a = 0; a < g_activity_count; a++) {
-                            if (strcmp(g_activities[a].id, target_id) == 0) {
-                                target_name = g_activities[a].name;
-                                break;
-                            }
-                        }
-                    }
-                    trigger_activity_switch(target_id, target_name);
+                    trigger_activity_switch(target_id, switch_target_name(target_id));
                     render_screen();
                     break;
                 }
@@ -1146,7 +1180,8 @@ static void nav_step(int code) {
 
         case 158: /* KEY_BACK */
             if (g_current_view == VIEW_NOT_PAIRED) break;
-            if (ui_current_page() == VIEW_ACTIVITIES) {
+            if (ui_current_page() == VIEW_ACTIVITIES ||
+                (g_current_view == VIEW_DEVICE_BROWSER && !device_browser_in_sub() && home_lists_nothing())) {
                 /* With touch off, Back on the home screen (its first page) opens Settings */
                 g_current_view = VIEW_SETTINGS;
                 g_settings_subview = SETTINGS_VIEW_CATEGORIES;

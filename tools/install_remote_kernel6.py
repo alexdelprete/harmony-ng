@@ -762,8 +762,10 @@ class Installer:
         print(f"  {len(have)} files, {tar.stat().st_size // 1024} KB")
         return tar
 
-    def restore_data(self, tar: pathlib.Path) -> None:
-        """The data volume's files back from that copy, checked file by file"""
+    def restore_data(self, tar: pathlib.Path, allow_rootfs_mismatch: bool = False) -> None:
+        """The data volume's files back from that copy, checked file by file. When
+        allow_rootfs_mismatch is set (before reinstall() pushes self.rootfs anew), a mismatch
+        limited to ./kernel6/rootfs.sqfs only warns so reinstall() replaces and checks it."""
         print(f"=== Putting the data volume's files back from {tar} ===")
         data = tar.read_bytes()
         meter = progress.Meter(len(data))
@@ -772,6 +774,11 @@ class Installer:
         meter.end()
         want, have = tar_sums(tar), self.data_sums()
         bad = sorted(n for n, md5 in want.items() if have.get(n) != md5)
+        if r.returncode == 0 and allow_rootfs_mismatch and bad == ["./kernel6/rootfs.sqfs"]:
+            print(f"  [!] ./kernel6/rootfs.sqfs did not match the copy "
+                  f"(have {have.get('./kernel6/rootfs.sqfs') or 'missing'}, want {want['./kernel6/rootfs.sqfs']}): "
+                  "reinstalling it now")
+            bad = []
         if r.returncode != 0 or bad:
             raise SystemExit("Error: putting the data volume's files back failed" +
                              (f" ({bad[:3]})" if bad else f": {r.stderr.decode(errors='replace').strip()}") +
@@ -812,14 +819,14 @@ class Installer:
             # the mark in the restart's own command: a link lost in between leaves no mark that
             # formats the volume at some later start
             self.restart(first=f"echo {shlex.quote(tar.name)} > {GROW_MARK}; sync; ")
-            self.wait_back()
+            self.wait_back(allow_rootfs_mismatch=True)
             for ln in self.r.run(f"cat {GROW_LOG} 2>/dev/null; true").splitlines():
                 print(f"  remote: {ln}")
             if not self.r.run(f"cat {RESTORE_MARK} 2>/dev/null; true").strip():
                 self.r.run(f"rm -f {GROW_MARK}; true", check=False)
                 print(f"  [!] the data volume was not formatted anew: its files are as they were. Its copy: {tar}")
                 return
-            self.restore_data(tar)
+            self.restore_data(tar, allow_rootfs_mismatch=True)
             self.reinstall()
 
     def reinstall(self) -> None:
@@ -976,12 +983,12 @@ class Installer:
         self.r.run(f"{first}{bb}sync; /bin/sh -c true && ({bb}setsid {bb}sh -c 'sleep 2; {bb}reboot' "
                    ">/dev/null 2>&1 </dev/null &)", check=False, timeout=30)
 
-    def wait_back(self) -> None:
+    def wait_back(self, allow_rootfs_mismatch: bool = False) -> None:
         print("=== Waiting for the remote ===")
         with progress.waiting(20 + 300):   # the pause, then the tries: the first boot's limit
-            self._wait_back()
+            self._wait_back(allow_rootfs_mismatch=allow_rootfs_mismatch)
 
-    def _wait_back(self) -> None:
+    def _wait_back(self, allow_rootfs_mismatch: bool = False) -> None:
         self.r.close()   # the restart ends it, maybe without a word: the tries start with a new login
         time.sleep(20)
         end = time.time() + 300
@@ -997,10 +1004,20 @@ class Installer:
                 # a revert, rootfs.sqfs is the previous image again and the new one is .failed)
                 # the 6.18 path: self.k6 is /kernel6 when this run started on stock
                 have = self.r.run("md5sum '/mnt/data/kernel6/rootfs.sqfs' 2>/dev/null; true").split()[:1]
-                if booted != "rootfs.sqfs" or have != [md5_file(self.rootfs)]:
-                    raise SystemExit("Error: the new root file system image did not mount or gave no SSH: the remote "
-                                     "runs the previous one. Check the build and run this tool again.")
-                self.r.run(f"{rm_confirm('/mnt/data/kernel6')}; sync")
+                want = md5_file(self.rootfs)
+                state = "root file system confirmed"
+                if booted != "rootfs.sqfs" or have != [want]:
+                    detail = f"booted={booted or 'unknown'}, md5={have[0] if have else 'missing'}, expected={want}"
+                    if allow_rootfs_mismatch and self.r.run(f"cat {RESTORE_MARK} 2>/dev/null; true").strip():
+                        print(f"  [!] root file system check failed after formatting data ({detail}): "
+                              "restoring data and redeploying it now")
+                        state = "root file system not confirmed yet"
+                    else:
+                        raise SystemExit("Error: the new root file system image did not mount or gave no SSH: "
+                                         "the remote runs the previous one "
+                                         f"({detail}). Check the build and run this tool again.")
+                else:
+                    self.r.run(f"{rm_confirm('/mnt/data/kernel6')}; sync")
                 if self.ng or self.to_ng:
                     args = self.r.run("cat /sys/firmware/devicetree/base/chosen/u-boot,bootargs 2>/dev/null | "
                                       "tr '\\000' ' '; true")
@@ -1008,8 +1025,7 @@ class Installer:
                         raise SystemExit("Error: the remote is back on 6.18, but U-Boot-NG did not start it (no "
                                          f"{UBOOTNG_MARK} in its command line): check \"kernel\" "
                                          "(dd if=/dev/ubi0_0 bs=64 count=1).")
-                print(f"  back: {rel}, root file system confirmed" + (", started by U-Boot-NG"
-                                                                       if self.ng or self.to_ng else ""))
+                print(f"  back: {rel}, {state}" + (", started by U-Boot-NG" if self.ng or self.to_ng else ""))
                 return
             time.sleep(5)
         raise SystemExit("Error: the remote did not come back within 5 minutes. Unplug and plug the USB cable, "
@@ -1093,7 +1109,7 @@ def main() -> None:
     # them, /data/init.sh), then the system as asked, forced
     pending = inst.pending_data()
     if pending:
-        inst.restore_data(pending)
+        inst.restore_data(pending, allow_rootfs_mismatch=True)
         a.force = True
     inst.probe()
     if inst.ubootng:

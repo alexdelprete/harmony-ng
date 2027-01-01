@@ -2,6 +2,7 @@
   import Button from '../../../lib/components/Button.svelte';
   import { t } from '../../../lib/i18n/index.svelte';
   import type { HubHttpClient } from '../../../lib/services/http';
+  import { getRemotePluginPackage } from '../../../lib/services/remote-plugins';
   import {
     loadRemoteRenderer,
     type RemoteRenderer,
@@ -14,7 +15,8 @@
     RemoteSlotMap,
   } from '../../../lib/services/types';
   import { OFF_ID } from './binding-source';
-  import { activitiesInSlotOrder, devicesInSlotOrder } from './device-order';
+  import { activitiesInSlotOrder, devicesInSlotOrder, pushedToRemotes } from './device-order';
+  import { hiddenOf } from './remote-lists';
   import { readRemoteSettings } from './remote-config';
 
   /**
@@ -22,7 +24,7 @@
    * from the page's unsaved map. Nothing is fetched until the user opens it.
    */
   interface Props {
-    http: Pick<HubHttpClient, 'get' | 'baseUrl'>;
+    http: Pick<HubHttpClient, 'get' | 'getBlob' | 'baseUrl'>;
     /** Whether the screen is drawn: the page then shows the view bar. */
     ready: boolean;
     /** The screen picked in the view bar (11.3.10). */
@@ -80,7 +82,9 @@
     const { preview, module } = renderer;
     // Theme packages on the Hub can include names outside the built-in list.
     const name = String(config['theme'] ?? settings.theme);
-    void preview.loadTheme(module, name).then((ok) => (loadedTheme = ok ? name : 'classic'));
+    void preview
+      .loadTheme(module, name, (id) => getRemotePluginPackage(http, id))
+      .then((ok) => (loadedTheme = ok ? name : 'classic'));
   });
 
   $effect(() => {
@@ -88,9 +92,18 @@
     const { preview, module } = renderer;
     // In this remote's order, and each activity's devices in its card's order, as the Hub pushes
     // them (docs/API.md 7.6 "deviceOrder"), from the page's unsaved map.
-    const list = devicesInSlotOrder(remoteMap, pushed ?? devices);
+    const hiddenDevices = hiddenOf(remoteMap, 'devices');
+    const list = devicesInSlotOrder(remoteMap, pushed ?? devices).filter(
+      (device) => pushedToRemotes(device) && !hiddenDevices.includes(String(device.id)),
+    );
+    // A hidden activity still has its own screen while it runs.
+    const hiddenActivities = hiddenOf(remoteMap, 'activities').filter(
+      (id) => view === 'activities' || id !== activityId,
+    );
     preview.writeRemoteConfig(module, {
-      activities: activitiesInSlotOrder(remoteMap, activities),
+      activities: activitiesInSlotOrder(remoteMap, activities).filter(
+        ({ id }) => !hiddenActivities.includes(String(id)),
+      ),
       devices: list,
       remoteMap,
     });

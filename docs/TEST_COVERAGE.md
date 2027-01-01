@@ -65,7 +65,7 @@ The number is the section of API.md.
 | 1.8 Icons and assets | `test_hub_route_checks.py`, `test_icon_pack.c`, `test_icon_pack_verify.c`, `test_icon_proxy_limits.py`, `test_icon_trim.py`, `test_icon_trim_stem.c` | asserted | |
 | 1.9 Settings | `test_config_safe_writes.py`, `test_update_repo_setting.py`, `test_log_levels_api.py`, `test_settings_threads_tsan.py`, `test_hub_led_settings.py`, `test_hub_led_night.c`, `test_icon_trim.py` | partly | not every setting is saved and read back |
 | 1.10 Reboot and factory reset, with their refusals | `test_kernel_incomplete_gates.py`, `test_update_api_once.py`, `test_safe_reboot.py`, `test_factory_reset_sh.py`, `test_factory_reset_wipe.py` | asserted | |
-| 1.11 Discovery (mDNS) | `test_mdns.py`, `test_mdns_packet.c`, `test_no_lan_responders.py` | asserted | |
+| 1.11 Discovery (mDNS), the other Hubs of the network | `test_mdns.py`, `test_mdns_packet.c`, `test_no_lan_responders.py`, `test_hub_search.py` | asserted | |
 | 1.12 Logitech protocol | `test_hbus.py`, `test_hbus_aioharmony.py`, `test_hbus_config.c`, `test_hbus_pending.py`, `test_ssdp.py`, `test_ssdp_address.c` | asserted | |
 | 1.13 Key latency | `test_key_latency.c`, `test_key_latency_api.py`, `test_rf_key_latency_fields.c` | asserted | |
 | 2.1 Update status | `test_update_api_once.py`, `test_update_state_push.py` | asserted | |
@@ -131,10 +131,11 @@ The number is the section of API.md.
 | 7.4 Remote settings, configuration push | `test_rf_push_stream.c`, `test_rf_push_again.c`, `test_rf_push_targets.c`, `test_rf_push_ui_opts.c`, `test_rf_restart_state.py` | partly | the routes that start a push, a pull, a sync and a sleep |
 | 7.5 Direct buttons, update of a remote over RF | `test_rf_ota_lifecycle.c`, `test_rf_ota_dev.c`, `test_rf_sender_retries.c`, `test_rf_api_params.c`, `test_rf_api_body.c` | partly | `/api/rf/ota-status` |
 | 7.6 Key maps, layers, copy | `test_hub_route_checks.py`, `test_rf_mapping_copy.py`, `test_rf_keymap_layer.c`, `test_rf_keymap_long_double.c`, `test_rf_keymap_fallback.c` | asserted | |
+| 7.6 Device groups and hidden items in a slot's map: saved, a device or activity deleted, devices combined, copied; the push, the remote's lists | `test_remote_lists_api.py`, `test_ha_bridge_api.py`, `test_rf_mapping_copy.py`, `test_rf_push_ui_opts.c`, `test_rf_push_ha.c`, `test_rf_push_device_icons.c`, `test_remote_ha.c` | asserted | |
 | 7.7 Remote plugins: install, update, remove, the remote's room, records, controls | `test_remote_plugins_api.py`, `test_rf_plugin.c`, `test_remote_plugin.c`, `test_remote_plugin_pkg.c` | partly | an install end to end: the routes run against a fake hub_rf, hub_rf and the remote are tested apart |
 | 7.7 Remote plugin marketplace: signed catalog, added repositories, download | `test_remote_plugin_catalog.c`, `test_remote_plugins_api.py` | asserted | |
 | 7.7 Remote apps: runtime, keys, the gateway to the Hub | `test_remote_plugin_app.c`, `test_remote_plugin_gateway.c` | asserted | |
-| 8.1 MQTT | `test_mqtt_v2.py`, `test_mqtt_client_io.c`, `test_mqtt_sequencer_sends.py`, `test_mqtt_ha_template.py` | asserted | |
+| 8.1 MQTT | `test_mqtt_v2.py`, `test_mqtt_command_role.py`, `test_mqtt_client_io.c`, `test_mqtt_sequencer_sends.py`, `test_mqtt_ha_template.py` | asserted | |
 | 8.2 Wi-Fi: test, fall back, forget, country | `test_wifi_test_recover.py`, `test_network_settings_api.py`, `test_wpa_conf.c`, `test_usb_wifi.py` | asserted | |
 | 8.2 Wi-Fi: scan | `test_wpa_conf.c`, `test_route_roles.py` | asserted | |
 | 8.3 Ethernet | `test_network_settings_api.py`, `test_ethernet_apply.py`, `test_network_manager_sh.py`, `test_usb_eth_ifname.c` | asserted | |
@@ -172,7 +173,7 @@ Not in API.md:
 | Configuration files on a full flash or cut | `test_config_safe_writes.py`, `test_config_unreadable.py`, `test_atomic_file.c`, `test_config_snap.c` | asserted | |
 | Macros, command classes, timed holds | `test_hw_macro_and_classes.c`, `test_hw_hold.c`, `test_orch_holds.c`, `test_step_hold.py` | asserted | |
 | Plugins: install, signature, run, stop | `test_plugin_mgr.c`, `test_cmd_control.c`, `test_plugin_controls.py`, `test_plugin_datagrams.py`, `test_plugin_device_save.py`, `test_plugin_pair_listen.py` | asserted | |
-| Plugins: sliders and selects (`plugin_controls`, `plugin_light_color`) | `test_cmd_control.c`, `test_plugin_mgr.c`, `test_plugin_controls.py`, `test_rf_plugin_controls.c`, `test_rf_push_ha.c`, `test_rf_pending.c`, `test_remote_ha.c`, `test_device_state.c` (`assumed`) | asserted | |
+| Plugins: sliders and selects (`plugin_controls`, `plugin_light_color`, `plugin_value_by`) | `test_cmd_control.c`, `test_plugin_mgr.c`, `test_plugin_controls.py`, `test_rf_plugin_controls.c`, `test_rf_push_ha.c`, `test_rf_pending.c`, `test_remote_ha.c`, `test_device_state.c` (`assumed`) | asserted | |
 | Plugins: setup pages (`setup-page`, `setup`) | `test_plugin_setup.py` | asserted | |
 | Plugins: events from the Hub (`plugin_events`) | `test_plugin_events.py`, `test_plugin_events.c`, `test_device_command.c`, `test_device_state.c`, `test_ha_command.c`, `test_hub_events.c`, `test_plugin_mgr.c` | asserted | |
 

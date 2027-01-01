@@ -2123,12 +2123,16 @@ fn a_slot_map_read_and_saved_back_keeps_every_field() {
     let hub = cfg.hub("lab").unwrap();
     let file = json!({
         "deviceOrder": ["3","8"],
+        "deviceGroups": [{"name":"Lights","icon":"bulb_on.png","devices":["23","8"]}, {"name":"Cinema","devices":["3"]}],
+        "hiddenDevices": ["23"],
+        "hiddenActivities": ["13"],
         "activities": {
             "-1": {"VolumeUp": {"action":"device_cmd","deviceId":"8","command":"VolumeUp","commandId":"c_1","transport":"ir"}},
             "12": {
                 "navKeys": {"up":"RockerUp","down":"RockerDown","select":"Ha1"},
                 "deviceOrder": ["8"],
                 "startPage": "numpad", "startApp": "roon", "numpadDevice": "8", "favoritesEnabled": true,
+                "swipeOrder": ["favorites", "commands", "numpad"],
                 "VolumeUp": {"action":"device_cmd","deviceId":"8","command":"VolumeUp","longPressMs":700,"doublePressMs":300,
                     "longPress": {"action":"start_activity","targetActivity":"13"},
                     "doublePress": {"action":"sleep_timer","minutes":30}},
@@ -2154,10 +2158,18 @@ fn a_slot_map_read_and_saved_back_keeps_every_field() {
         },
     )
     .unwrap();
-    let mapping: serde_json::Map<_, _> = ["deviceOrder", "activities", "layers", "devices"]
-        .map(|k| (k.to_string(), read[k].clone()))
-        .into_iter()
-        .collect();
+    let mapping: serde_json::Map<_, _> = [
+        "deviceOrder",
+        "deviceGroups",
+        "hiddenDevices",
+        "hiddenActivities",
+        "activities",
+        "layers",
+        "devices",
+    ]
+    .map(|k| (k.to_string(), read[k].clone()))
+    .into_iter()
+    .collect();
     api::execute(
         hub,
         &api,

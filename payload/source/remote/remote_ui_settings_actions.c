@@ -206,10 +206,6 @@ void execute_settings_action(int idx) {
                 save_settings_conf();
                 break;
             case SETTINGS_DISPLAY_LAYOUT:
-                if (nav_keys_lock_list()) {
-                    show_notice(tr(STR_NOTICE_LAYOUT_LOCKED), 2500);
-                    break;
-                }
                 g_home_layout = (g_home_layout + 1) % HOME_LAYOUT_COUNT;
                 g_selected_activity = 0;
                 home_select_running();

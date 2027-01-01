@@ -29,6 +29,8 @@ char g_active_activity_id[32] = "-1";
 char g_active_activity_name[48] = "PowerOff";
 bool g_initial_sync_received = false;
 remote_receiver_t g_receiver = {0};
+remote_now_playing_t g_now_playing = {0};
+bool g_np_auto_open = false;
 
 int g_selected_device_cmd = 0;
 int g_numpad_sel = 0;
@@ -38,6 +40,8 @@ int g_rf_activity_count = 0;
 rf_act_page_t g_rf_act_pages[RF_ACT_PAGES_MAX];
 int g_rf_act_page_count = 0;
 const char *g_home_page_names[RF_ACT_PAGES_MAX];
+rf_dev_group_t g_rf_dev_groups[RF_DEV_GROUPS_MAX];
+int g_rf_dev_group_count = 0;
 rf_device_t g_rf_devices[MAX_RF_DEVICES];
 int g_rf_device_count = 0;
 rf_dev_cmd_t g_rf_dev_cmds[MAX_RF_DEV_CMDS];
@@ -45,7 +49,7 @@ int g_rf_dev_cmd_count = 0;
 int g_browse_dev = -1;
 int g_browse_sel = 0;
 /* Home Assistant devices in the device browser (remote_ui_devices.c): 0 the device list, 1 the
-   Home Assistant groups, 2 the devices of group g_browse_ha_group */
+   Home Assistant groups, 2 the devices of group g_browse_ha_group, 3 those of that group of the user's */
 int g_browse_ha = 0;
 int g_browse_ha_group = 0;
 bool g_ha_group_by_area = false; /* groups by the device's area, else by its group (the domain) */
@@ -544,10 +548,6 @@ bool nav_keys_active(void) {
     return false;
 }
 
-bool nav_keys_lock_list(void) {
-    return g_physical_nav_enabled || g_nav_keys_per_activity;
-}
-
 const char *nav_key_label(uint16_t rf_code) {
     switch (rf_code) {
         case 0x0052: return "Up";
@@ -595,6 +595,11 @@ uint8_t activity_start_page(void) {
 const char *activity_start_app(void) {
     const rf_activity_t *a = active_rf_act();
     return a ? a->start_app : "";
+}
+
+uint8_t activity_swipe_order(void) {
+    const rf_activity_t *a = active_rf_act();
+    return a && a->swipe_order != RF_ACT_SWIPE_ORDER_DEFAULT ? a->swipe_order : 0;
 }
 
 bool activity_favorites_enabled(void) {

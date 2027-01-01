@@ -507,7 +507,7 @@ A list of groups; each row has an icon tile, a title, one line of status and a c
 | Users and access | "Sign-in required" | users, roles, tokens, sign-in on or off |
 | Backup | "Last backup 3 days ago" | download, restore, rolling backups |
 | System | "Uptime 4 d · 2 MB free" | status, storage, services, logs, reboot |
-| Hubs | "Living room" | known Hubs, discover, switch (wrapped apps and multi-Hub users) |
+| Hubs | "Living room" | known Hubs, discover, switch (wrapped apps and multi-Hub users). The page a Hub serves shows that Hub and, as links to their own pages, the other Hubs it finds on the network: it searches when the page opens |
 | App | theme, language | theme (system, dark, light, Signature, then the Hub's app theme plugins and one theme imported from a file, docs/PLUGINS.md), language, phone home screen, control layout, about (version, licences, support); haptics once the native shell offers them |
 
 **The remotes' page** ("Edit remotes", `#/settings/remotes/<slot>/buttons/<activity>`): one tab per
@@ -519,6 +519,12 @@ Below 840 px keys and settings are two tabs.
 about unsaved changes; Back leaves the remotes, whatever tabs were opened. "Copy from" takes another
 slot's map, settings or both, which the Hub copies at once, or the keys of the activity's web remote,
 which fill the page until Save (`BUTTON_EDITING_DESIGN.md` 4.5).
+Among the settings are what this remote does not list (a sheet of devices and one of activities to
+tick) and the groups of its device list (a sheet with the group's name, icon and devices). Both are in
+the slot's map (`API.md` 7.6): they are copied with the keys and saved by the Save bar, and "Clear the
+map" leaves them. A remote whose software is too old for groups says so above them. The drawn screen
+leaves out what is hidden, but lists a group's devices one by one. The icons of Home Assistant
+(`API.md` 12.6), which every remote shares, are saved at once and not by the Save bar.
 
 ### 7.7 First run and sign-in
 

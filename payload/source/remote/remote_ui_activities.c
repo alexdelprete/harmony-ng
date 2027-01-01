@@ -13,12 +13,22 @@
 /* true while the progress bar shows a switch the Hub started, not this remote */
 static volatile bool s_switch_from_hub = false;
 
+/* Every activity is one the list leaves out (RF_ACT_FLAG_HIDDEN): the device browser is home then */
+bool home_lists_nothing(void) {
+    if (!g_has_hub_config || g_rf_activity_count <= 0) return false;
+    /* from the Hub's table: at the end of a push the RF thread still builds the list from it */
+    for (int i = 0; i < g_rf_activity_count; i++)
+        if (!(g_rf_activities[i].ui_flags & RF_ACT_FLAG_HIDDEN)) return false;
+    return true;
+}
+
 bool remote_view_follows_hub(void) {
     /* "Not paired" is left too, as before: an activity from the Hub means the remote is paired
        and that page is out of date (shown when the chip's pairing reply was missed at start) */
     return g_current_view == VIEW_ACTIVITIES || g_current_view == VIEW_DEVICES ||
            g_current_view == VIEW_NUMPAD || g_current_view == VIEW_FAVORITES ||
-           g_current_view == VIEW_GESTURES || g_current_view == VIEW_NOT_PAIRED;
+           g_current_view == VIEW_GESTURES || g_current_view == VIEW_NOT_PAIRED ||
+           (g_current_view == VIEW_DEVICE_BROWSER && !device_browser_in_sub() && home_lists_nothing());
 }
 
 /* The activity whose first page the remote opened last: a later report of it (the first sync
@@ -27,8 +37,7 @@ static char s_first_page_act[sizeof(g_active_activity_id)];
 
 /* The first page of the running activity act_id: the page the remote map asks for (startPage,
  * RF_ACT_START_* of RF_MSG_ACT_FLAGS), its number pad or its favourites, when that page is shown
- * (the pad on, favourites on and not empty), else its commands. The swipes between the pages stay
- * as they are: a left-to-right swipe from the pad or the favourites goes back towards the commands.
+ * (the pad on, favourites on and not empty), else its commands. The swipe order is independent.
  * Only for the activity the remote holds as running: the page's keys act in that one (a switch the
  * progress bar ended before the Hub reported it lands on the commands). */
 static void open_activity_first_page(const char *act_id) {
@@ -55,7 +64,8 @@ static void show_activity_screen(const char *act_id, bool switched) {
         open_activity_first_page(act_id);
     } else {
         s_first_page_act[0] = '\0';
-        g_current_view = VIEW_ACTIVITIES;
+        if (!home_lists_nothing()) g_current_view = VIEW_ACTIVITIES;
+        else if (switched || g_current_view != VIEW_DEVICE_BROWSER) open_device_browser();
     }
 }
 
@@ -302,7 +312,6 @@ int activity_list_pos(void) {
 }
 
 int home_layout(void) {
-    if (nav_keys_lock_list()) return HOME_LAYOUT_LIST;
     if (g_home_layout != HOME_LAYOUT_THEME) return g_home_layout;
     return g_theme.layout == THEME_LAYOUT_GRID ? HOME_LAYOUT_GRID
          : g_theme.layout == THEME_LAYOUT_CAROUSEL ? HOME_LAYOUT_CAROUSEL : HOME_LAYOUT_LIST;
@@ -363,6 +372,12 @@ static void home_select(int idx) {
 /* The Activities key: the running activity's page, the first when nothing runs */
 void home_select_running(void) {
     home_select(home_page_selection(home_page_of(running_activity_index())));
+}
+
+/* Whatever led to the activity list: the device browser when that list leaves every activity out. From
+ * render_screen(), before the page is drawn. Not during a push, whose tables are empty for a while. */
+void home_settle(void) {
+    if (g_current_view == VIEW_ACTIVITIES && !g_is_syncing_config && home_lists_nothing()) open_device_browser();
 }
 
 void home_open_page(ui_view_t page) {

@@ -483,6 +483,11 @@ class HubDeployer:
         "elif cat /data/harmony/config/*.json /data/harmony/*.json 2>/dev/null | grep -q -i '[.]png\"'; "
         "then echo needed; else echo none; fi"
     )
+    # Unique PNG filenames/URLs referenced by the Hub's config JSONs (mirrors icon_trim.c)
+    ICONS_REFS_CMD = (
+        "cat /data/harmony/config/*.json /data/harmony/*.json 2>/dev/null "
+        "| grep -o -i '[^\"/\\\\]*[.]png[\"?#]' | sort -u; true"
+    )
 
     def icons_needed(self) -> str:
         """What the Hub says about its icons (ICONS_NEEDED_CHECK): keep, kept, needed or none"""
@@ -490,24 +495,49 @@ class HubDeployer:
         answer = (res.stdout or "").strip()
         return answer if answer in ("keep", "kept", "needed", "none") else "none"
 
-    def deploy_icon_archive(self) -> None:
-        """The icon archive: with --icon-archive, or once when the Hub's configuration names icons
-        it has no copy of (icons_needed); the Hub then keeps the icons in use and removes it"""
-        if not self.icon_archive:
-            if self.hub_has_icons():
-                print(f"[*] {self.icons_tar.name}: the Hub has its icon archive: left as it is (it keeps the icons in use unless "
-                      "--icon-archive marked it to keep all of it)")
+    def _icon_stems_on_hub(self, icon_subset) -> list[str]:
+        """Sorted lowercase icon stems required by the Hub's config JSONs."""
+        res = self.run_ssh(self.ICONS_REFS_CMD)
+        names = (res.stdout or "").splitlines()
+        return icon_subset.collect_stems_from_names(names)
+
+    def _deploy_icon_subset(self, icon_subset, stems: list[str]) -> None:
+        """Extract only the matching PNGs + names.txt from self.icons_tar and unpack them into
+        /data/harmony/stock_icons/ on the Hub (never uploading the full archive)."""
+        files, names_txt = icon_subset.extract_needed_icons(self.icons_tar, stems)
+        if self.dry_run:
+            print(
+                f"    [dry-run] Would upload {len(files)} needed icon(s) and names.txt "
+                "to /data/harmony/stock_icons/ (not the full archive)"
+            )
+            return
+        payload = icon_subset.build_subset_tar_gz(files, names_txt)
+        stage = "/tmp/stock_icons_subset.tar.gz"
+        tmp_dir = tempfile.mkdtemp(prefix="icon_subset.")
+        try:
+            tmp_tar = pathlib.Path(tmp_dir) / "stock_icons_subset.tar.gz"
+            tmp_tar.write_bytes(payload)
+            if not self.upload(tmp_tar, stage, "/data/harmony/stock_icons"):
                 return
-            need = self.icons_needed()
-            if need == "keep":
-                self.icon_archive = True  # the Hub keeps the whole archive: put it back
-            elif need != "needed":
-                print("[*] Icon archive: not needed (the Hub has the icons its configuration uses; new ones "
-                      "come from the online catalog). --icon-archive installs the whole archive.")
-                return
-            else:
-                print("[*] The Hub's configuration names icons it has no copy of: the icon archive goes up "
-                      "once, and the Hub keeps the icons in use and removes it.")
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        res = self.run_ssh(
+            f"mkdir -p /data/harmony/stock_icons && tar -xzf '{stage}' -C /data/harmony/stock_icons "
+            f"&& rm -f '{stage}'"
+        )
+        if res.returncode != 0:
+            self.run_ssh(f"rm -f '{stage}' 2>/dev/null")
+            detail = (res.stderr or "").strip()[:300]
+            print(f"    [-] Needed icons extract failed ({detail or f'exit {res.returncode}'})", file=sys.stderr)
+            self.deploy_failures.append("/data/harmony/stock_icons (extract failed)")
+            return
+        print(
+            f"[+] Transferred {len(files)} needed icon(s) and names.txt to /data/harmony/stock_icons/ "
+            f"({len(payload) // 1024 or 1} KB; full archive not uploaded)"
+        )
+
+    def _offer_build_icons(self, stock_count: int | None = None) -> None:
+        """Offer to build/download self.icons_tar on the host when missing."""
         if not self.icons_tar.is_file() and self.hub_has_icons():
             # A release bundle has no icon archive: the Hub's own stays (building one would replace
             # it with icons from a remote backup or Logitech's firmware, issue #805)
@@ -518,25 +548,79 @@ class HubDeployer:
             print(f"    {'[dry-run] ' if self.dry_run else ''}--no-icons: {self.icons_tar.name} is not built; "
                   "Hub icons left as-is")
         elif not self.icons_tar.is_file() and self.dry_run:
-            print(f"    [dry-run] {self.icons_tar.name} not found: deployment would offer to build it; Hub icons left as-is")
+            if stock_count is not None:
+                print(
+                    f"    [dry-run] {self.icons_tar.name} not found: deployment would offer to download "
+                    f"and transfer only {stock_count} needed icon(s) (not the full archive); Hub icons left as-is"
+                )
+            else:
+                print(f"    [dry-run] {self.icons_tar.name} not found: deployment would offer to build it; Hub icons left as-is")
         elif not self.icons_tar.is_file() and self.fw_tool.is_file():
             print(f"\n[?] {self.icons_tar.name} not found on host.")
-            question = (f"Build {self.icons_tar.name} now (about 1,350 device and activity icons: from a "
-                        "remote backup on this computer when there is one, else from Logitech's remote "
-                        "firmware)? [Y/n] ")
-            try:
-                reply = input(question)
-            except EOFError:
-                reply = "y"
+            if stock_count is not None:
+                subset_question = (
+                    f"Your Hub's configuration needs {stock_count} stock icon(s). Download Logitech's "
+                    "remote firmware to extract and transfer only those icons (not the full archive)? [Y/n] "
+                )
+                try:
+                    reply = input(subset_question)
+                except EOFError:
+                    reply = "y"
+            else:
+                question = (
+                    f"Build {self.icons_tar.name} now (about 1,350 device and activity icons: from a "
+                    "remote backup on this computer when there is one, else from Logitech's remote "
+                    "firmware)? [Y/n] "
+                )
+                try:
+                    reply = input(question)
+                except EOFError:
+                    reply = "y"
             if not reply.strip() or reply.strip().lower().startswith("y"):
-                print(f"[*] Building {self.icons_tar.name}...")
+                print(f"[*] Building {self.icons_tar.name} on host...")
                 subprocess.run([sys.executable, str(self.fw_tool), "extract-icons", "--archive", str(self.icons_tar)])
 
             if not self.icons_tar.is_file():
                 print("[!] No icon archive: Hub icons left as-is. Harmony-NG works without them (the web "
                       "UI shows plain icons). To add them later, put a remote .hfw2 bundle in firmware/ or "
-                      "keep a rooted remote's backup in backups/remote/, then deploy again: only the "
-                      "icons are uploaded.")
+                      "keep a rooted remote's backup in backups/remote/, then deploy again.")
+
+    def deploy_icon_archive(self) -> None:
+        """Transfer only the icons the Hub's configuration uses into /data/harmony/stock_icons/
+        (no full archive upload), or the full packed archive with --icon-archive."""
+        subset_mode = not self.icon_archive
+        if subset_mode:
+            if self.hub_has_icons():
+                print(f"[*] {self.icons_tar.name}: the Hub has its icon archive: left as it is (it keeps the icons in use unless "
+                      "--icon-archive marked it to keep all of it)")
+                return
+            need = self.icons_needed()
+            if need == "keep":
+                self.icon_archive = True  # the Hub keeps the whole archive: put it back
+                subset_mode = False
+            elif need != "needed":
+                print("[*] Icon archive: not needed (the Hub has the icons its configuration uses; new ones "
+                      "come from the online catalog). --icon-archive installs the whole archive.")
+                return
+            else:
+                try:
+                    import icon_subset
+                except ImportError as e:
+                    print(f"    [!] tools/icon_subset.py not found ({e}): falling back to full icon archive")
+                    subset_mode = False
+                else:
+                    stems = self._icon_stems_on_hub(icon_subset)
+                    stock_count = icon_subset.count_stock_stems(stems)
+                    print(
+                        f"[*] The Hub's configuration needs {stock_count} stock icon(s): transferring only "
+                        "those icons to /data/harmony/stock_icons/ (not the full archive)."
+                    )
+                    self._offer_build_icons(stock_count=stock_count)
+                    if self.icons_tar.is_file():
+                        self._deploy_icon_subset(icon_subset, stems)
+                    return
+
+        self._offer_build_icons(stock_count=None)
 
         if self.icons_tar.is_file():
             # The Hub reads single icons from a packed archive (tools/icon_pack.py) instead of
@@ -1280,7 +1364,7 @@ class HubDeployer:
         """The programs, scripts, VERSION, config files and libraries of this deploy. The rescue
         BusyBox, the web UI and the icon archive are not among them: each goes up on its own, after."""
         files = [ProgramFile(dropbear, "/data/harmony/bin/dropbearmulti", selftest=DROPBEAR_SELFTEST)] if dropbear else []
-        for b in ("hub_util", "hub_daemon", "hub_fetch", "hub_rf", "hub_btstack"):
+        for b in ("hub_util", "hub_daemon", "hub_fetch", "hub_rf", "hub_btstack", "hub_cover"):
             src = self.dev_btstack_bin if b == "hub_btstack" and self.dev_btstack else self.bin_dir / b
             files.append(ProgramFile(src, f"/data/harmony/bin/{b}"))
         if self.scripts_dir.is_dir():
@@ -1893,13 +1977,15 @@ class HubDeployer:
 
             # The static BusyBox (LINK=static build/build_busybox.sh) is the fallback boot's rescue
             # copy (build/kernel6/init.c, rc.sh); /cache/bin/busybox links to the root file
-            # system's own
+            # system's own. A Hub with U-Boot-NG has USB recovery instead (rc.sh removes the copy).
             local_bb = self.rescue_busybox()
             if local_bb:
-                print("[*] Syncing the rescue BusyBox to /cache/kernel6/...")
-                if not self.dry_run:
-                    self.run_ssh("mkdir -p /cache/kernel6 2>/dev/null")
-                self.deploy_file_if_changed(local_bb, "/cache/kernel6/busybox", "755")
+                if self.run_ssh("{ grep -q '\"u-boot-ng\"' /proc/mtd || grep -q 'harmony.usb=' /proc/cmdline; } "
+                                "2>/dev/null && echo yes; true").stdout.strip() != "yes":
+                    print("[*] Syncing the rescue BusyBox to /cache/kernel6/...")
+                    if not self.dry_run:
+                        self.run_ssh("mkdir -p /cache/kernel6 2>/dev/null")
+                    self.deploy_file_if_changed(local_bb, "/cache/kernel6/busybox", "755")
                 bb_setup = (
                     "ln -sf /cache/bin/busybox /data/harmony/bin/busybox 2>/dev/null; "
                     # readlink by path: the stock BusyBox has none, and /usr/bin/readlink is one of

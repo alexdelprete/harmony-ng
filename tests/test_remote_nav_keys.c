@@ -229,8 +229,8 @@ int main(void) {
     g_physical_nav_enabled = true;
     g_current_view = VIEW_DEVICES;
     run("40001");
-    CHECK(nav_role_of_key(0x0FF2) == RF_NAV_ROLE_SELECT && nav_role_of_key(0x0058) == -1 && nav_keys_lock_list(),
-          "the old switch (an older Hub): the old keys in every activity, the list locked");
+    CHECK(nav_role_of_key(0x0FF2) == RF_NAV_ROLE_SELECT && nav_role_of_key(0x0058) == -1,
+          "the old switch (an older Hub): the old keys in every activity");
     g_physical_nav_enabled = false;
 
     /* The prompt: armed by the Select key it names the key, armed by a tap it asks for a tap */
@@ -260,7 +260,7 @@ int main(void) {
         sp[1] = 1;   /* touch on */
         sp[3] = 0; sp[4] = 30;
         sp[20] = (uint8_t)g_language;
-        sp[22] = 2;  /* the grid layout */
+        sp[22] = 3;  /* the grid layout (rf_layout_id("grid")) */
         sp[23] = RF_NAV_KEYS_PER_ACTIVITY;
         g_nav_keys_per_activity = false;
         g_physical_nav_enabled = true;
@@ -268,6 +268,13 @@ int main(void) {
         rf_build_frame(&f, 1, RF_MSG_SETTINGS_PUSH, seq++, RF_FLAG_ACK_REQ, sp, 25);
         handle_hub_frame_remote(&f);
         CHECK(g_nav_keys_per_activity && !g_physical_nav_enabled, "SETTINGS_PUSH payload[23] 2: per-activity keys");
+        CHECK(g_home_layout == HOME_LAYOUT_GRID && home_layout() == HOME_LAYOUT_GRID,
+              "SETTINGS_PUSH keeps grid layout with per-activity keys");
+        sp[22] = 4;  /* the carousel layout (rf_layout_id("carousel")) */
+        rf_build_frame(&f, 1, RF_MSG_SETTINGS_PUSH, seq++, RF_FLAG_ACK_REQ, sp, 25);
+        handle_hub_frame_remote(&f);
+        CHECK(g_home_layout == HOME_LAYOUT_CAROUSEL && home_layout() == HOME_LAYOUT_CAROUSEL,
+              "SETTINGS_PUSH keeps carousel layout with per-activity keys");
         uint8_t r[64];
         while (read(p[0], r, sizeof(r)) > 0) {}
         send_remote_config_backup_rf();
@@ -300,11 +307,9 @@ int main(void) {
         while (read(p[0], r, sizeof(r)) > 0) {}
     }
 
-    /* The list is locked in the per-activity mode too, and a switch armed by a key whose context
-     * has no Select key asks to press again */
+    /* A switch armed by a key whose context has no Select key asks to press again */
     g_nav_keys_per_activity = true;
     g_physical_nav_enabled = false;
-    CHECK(nav_keys_lock_list(), "per-activity keys lock the list (not only the old switch)");
     {
         static const uint16_t no_select[RF_NAV_ROLE_COUNT] = { 0x0052, 0x0051, 0, 0, 0, 0x0225 };
         g_current_view = VIEW_ACTIVITIES;

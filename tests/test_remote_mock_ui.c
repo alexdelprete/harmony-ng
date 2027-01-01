@@ -1076,7 +1076,7 @@ int main(void) {
         /* Enable physical navigation */
         g_physical_nav_enabled = true;
         g_home_layout = HOME_LAYOUT_CAROUSEL;
-        assert(home_layout() == HOME_LAYOUT_LIST); /* Forces list layout */
+        assert(home_layout() == HOME_LAYOUT_CAROUSEL); /* Keeps carousel layout */
 
         /* Header has no nav badge when touch is enabled, even with physical nav on */
         header_layout_t hl;

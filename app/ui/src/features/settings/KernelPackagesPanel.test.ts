@@ -122,6 +122,32 @@ describe('KernelPackagesPanel', () => {
     expect(vi.mocked(http.get).mock.calls.at(-1)?.[0]).toBe('/api/kernel-packages');
   });
 
+  it('hides usb-storage when neither installed nor needed', async () => {
+    const { http } = fakeHttp([
+      status({
+        packages: [
+          { name: 'usb-storage', installed: false, needed: false },
+          { name: 'usb-wifi', installed: false, needed: false },
+        ],
+      }),
+    ]);
+    render(KernelPackagesPanel, { names: ['usb-storage', 'usb-wifi'], http });
+    await settle();
+    expect(screen.queryByText('USB storage')).toBeNull();
+    expect(screen.getByText('USB Wi-Fi adapter')).toBeInTheDocument();
+
+    document.body.innerHTML = '';
+    const needed = fakeHttp([
+      status({
+        packages: [{ name: 'usb-storage', installed: false, needed: true, reason: 'usb-data' }],
+      }),
+    ]);
+    render(KernelPackagesPanel, { names: ['usb-storage'], http: needed.http });
+    await settle();
+    expect(screen.getByText('USB storage')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Install USB storage' })).toBeInTheDocument();
+  });
+
   it('Remove for an installed package that nothing uses, and why it was refused', async () => {
     const pkgs = (used: boolean) => [{ name: 'usb-storage', installed: true, needed: false, used }];
     const { http, posts } = fakeHttp([

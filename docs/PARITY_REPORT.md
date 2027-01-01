@@ -240,9 +240,9 @@ the names of its tests. Depth in bold is over three.
 | 11.2.05 | proven | #506 | same | remote-config | 2 | Stored timeout shown. |
 | 11.2.06 | proven | #506 | same; `remote-config.test.ts` › reads the snake_case… | remote-config | 2 | Read and written. |
 | 11.2.07 | proven | #506, #706 | `RemoteSettingsScreen.svelte.test.ts` › sends each setting changed on the page under all its names | `/api/rf/remote-config`; `rfRemoteConfig.ts` | 2 | Night start and end shown, changed on the page and posted under all its names. |
-| 11.2.08 | proven | #506 | › keeps the home layout a list while the physical buttons navigate | remote-config | 2 | Theme, layout and the lock. |
+| 11.2.08 | proven | #506 | › keeps the chosen home layout editable while the button map has navigation keys | remote-config | 2 | Theme, layout and the lock. |
 | 11.2.09 | proven | #506, #706 | `RemoteSettingsScreen.svelte.test.ts` › sends each setting changed on the page under all its names | `/api/rf/remote-config`; `rfRemoteConfig.ts` | 2 | Touchscreen, capacitive buttons, sensitivity shown, changed on the page and posted under all its names. |
-| 11.2.10 | proven | #506 | › keeps the home layout a list while the physical buttons navigate | remote-config | 2 | Switch and its effect. |
+| 11.2.10 | proven | #506 | › keeps the chosen home layout editable while the button map has navigation keys | remote-config | 2 | Switch and its effect. |
 | 11.2.11 | proven | #506, #706 | `RemoteSettingsScreen.svelte.test.ts` › sends each setting changed on the page under all its names | `/api/rf/remote-config`; `rfRemoteConfig.ts` | 2 | Wake on motion shown, changed on the page and posted under all its names. |
 | 11.2.12 | proven | #506, #706 | `RemoteSettingsScreen.svelte.test.ts` › sends each setting changed on the page under all its names | `/api/rf/remote-config`; `rfRemoteConfig.ts` | 2 | Debug logging shown, changed on the page and posted under all its names. |
 | 11.2.13 | proven | #506, #706 | `RemoteSettingsScreen.svelte.test.ts` › sends each setting changed on the page under all its names | `/api/rf/remote-config`; `rfRemoteConfig.ts` | 2 | its switch shown, changed on the page and posted under all its names. |

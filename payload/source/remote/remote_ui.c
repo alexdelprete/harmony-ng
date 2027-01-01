@@ -100,7 +100,7 @@ bool ui_panel_pressed(int x, int y, int w, int h) {
 bool ui_pressed(int x, int y, int w, int h) {
     return (s_press || s_tap_now) && !ui_scroll_active() &&
            !g_menu_open && !g_link_panel_open && !g_key_hint_pending &&
-           !ui_help_active() && !ui_sleep_active() &&
+           !ui_help_active() && !ui_sleep_active() && !ui_now_playing_active() &&
            ui_panel_pressed(x, y, w, h);
 }
 
@@ -425,8 +425,8 @@ static void render_footer_title(const header_layout_t *l) {
     char title[64], fit[64];
     snprintf(title,sizeof(title),"%s",home_title(ui_current_page()));
     if (g_current_view == VIEW_DEVICES) {
-        for (int i=0; i<g_activity_count; i++)
-            if (!strcmp(g_activities[i].id, g_active_activity_id)) snprintf(title,sizeof(title),"%s",g_activities[i].name);
+        const rf_activity_t *act = rf_activity_by_id(g_active_activity_id); /* one the list leaves out too */
+        if (act) snprintf(title,sizeof(title),"%s",act->name);
     } else if (g_current_view == VIEW_NUMPAD) snprintf(title,sizeof(title),"123");
     else if (g_current_view == VIEW_DEVICE_BROWSER) snprintf(title,sizeof(title),"%s",tr(STR_DEVICES));
     else if (g_current_view == VIEW_GESTURES) snprintf(title,sizeof(title),"%s",tr(STR_ORIGINAL_GESTURE_PAGE));
@@ -807,12 +807,25 @@ int ui_top_nav_pages(ui_view_t *out, int max, int *cur_idx) {
         if (has_acts) list[n++] = VIEW_ACTIVITIES;
         for (int p = 1; has_acts && p < home_page_count(); p++) list[n++] = home_page_view(p);
         if (app_page_id()) list[n++] = VIEW_APP;
+        uint8_t order = running ? activity_swipe_order() : 0;
+        bool full_navigation = !g_theme.footer_navigation || order != 0;
         if (running) {
-            list[n++] = VIEW_DEVICES;
-            if (activity_numpad_enabled()) list[n++] = VIEW_NUMPAD;
-            if (!g_theme.footer_navigation && activity_favorites_enabled()) list[n++] = VIEW_FAVORITES;
+            if (!order) order = RF_ACT_SWIPE_ORDER_DEFAULT;
+            for (int i = 0; i < RF_ACT_PAGE_COUNT; i++) {
+                switch (rf_act_swipe_page(order, i)) {
+                    case RF_ACT_PAGE_COMMANDS: list[n++] = VIEW_DEVICES; break;
+                    case RF_ACT_PAGE_NUMPAD:
+                        if (activity_numpad_enabled()) list[n++] = VIEW_NUMPAD;
+                        break;
+                    case RF_ACT_PAGE_FAVORITES:
+                        if (full_navigation && activity_favorites_enabled()) list[n++] = VIEW_FAVORITES;
+                        break;
+                }
+            }
         }
-        if(!g_theme.footer_navigation) { list[n++] = VIEW_DEVICE_BROWSER; list[n++] = VIEW_SETTINGS; }
+        /* with a footer the device list is on its button, but where it is home it has to be a page */
+        if (full_navigation || home_lists_nothing()) list[n++] = VIEW_DEVICE_BROWSER;
+        if (full_navigation) list[n++] = VIEW_SETTINGS;
     }
     if (out) {
         for (int i = 0; i < n && i < max; i++) out[i] = list[i];
@@ -831,7 +844,7 @@ int ui_top_nav_pages(ui_view_t *out, int max, int *cur_idx) {
 
 int activity_pages(int *current) {
     /* Help and the Sleep Timer cover the page under them, where top-bar switching does not run */
-    if (ui_help_active() || ui_sleep_active()) return 0;
+    if (ui_help_active() || ui_sleep_active() || ui_now_playing_active()) return 0;
     return ui_top_nav_pages(NULL, 0, current);
 }
 
@@ -873,7 +886,7 @@ int page_dots_y(bool titled) {
 
 static const char *page_title(ui_view_t page) {
     if (page == VIEW_PAIRING || page == VIEW_NOT_PAIRED) return tr(STR_RF_PAIRING_LINK);
-    if (ui_help_active() || ui_sleep_active()) return NULL;
+    if (ui_help_active() || ui_sleep_active() || ui_now_playing_active()) return NULL;
     switch (page) {
         case VIEW_ACTIVITIES:
         case VIEW_PAGE_2: case VIEW_PAGE_3: case VIEW_PAGE_4: return home_title(page);
@@ -1394,11 +1407,12 @@ void render_frame(void) {
 
         render_stock_footer();
         /* Overlays may cover the status bar: the send light then waits for whole frames */
-        if (ui_help_active() || ui_sleep_active() || ui_apps_active() || g_menu_open || g_link_panel_open ||
+        if (ui_help_active() || ui_sleep_active() || ui_now_playing_active() || ui_apps_active() || g_menu_open || g_link_panel_open ||
             (g_key_hint_pending && is_remote_paired()))
             s_dot.valid = false;
         if (ui_help_active()) render_help();
         if (ui_sleep_active()) render_sleep();
+        if (ui_now_playing_active()) ui_now_playing_render();
         if (ui_apps_active()) render_apps();
         if (g_menu_open) render_menu();
         else if (g_key_hint_pending && is_remote_paired()) render_key_hint();
@@ -1472,6 +1486,7 @@ static const char *screen_name(void) {
     if (g_menu_open) return "menu";
     if (ui_help_active()) return "help";
     if (ui_sleep_active()) return "sleep";
+    if (ui_now_playing_active()) return "now_playing";
     if (remote_plugin_app_foreground()) return "app";
     if (ui_apps_active()) return "apps";
     if (g_current_view == VIEW_SETTINGS) {
@@ -1479,6 +1494,13 @@ static const char *screen_name(void) {
         return name;
     }
     return (g_current_view >= 0 && g_current_view < VIEW_COUNT) ? views[g_current_view] : "?";
+}
+
+void ui_settle(void) {
+    pthread_mutex_lock(&g_render_mutex);
+    home_settle();
+    device_browser_settle();
+    pthread_mutex_unlock(&g_render_mutex);
 }
 
 void render_screen(void) {
@@ -1497,6 +1519,7 @@ void render_screen(void) {
 
     int decodes, scales;
     fb_png_work_take(&decodes, &scales);
+    home_settle();
     device_browser_settle();
     transition_t transition = transition_prepare(screen_place());
     uint64_t t0 = get_monotonic_us();

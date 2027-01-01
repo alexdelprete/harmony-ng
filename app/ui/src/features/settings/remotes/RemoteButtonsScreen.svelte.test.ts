@@ -45,6 +45,7 @@ const ampMute = { type: 'command', action: 'device_cmd', deviceId: '2', command:
 function setup({
   slot = '1',
   activity = undefined as string | undefined,
+  activityList = activities,
   map = { activities: { '-1': { VolumeMute: ampMute } } } as Partial<RemoteSlotMap> | Error,
   config = {} as Record<string, unknown>,
   rfStatus = rfStatusFixture as RfStatusEvent | null,
@@ -53,6 +54,7 @@ function setup({
   layouts = {} as Record<string, unknown> | Error,
   installed = null as { id: string; type: string; name?: string }[] | null,
   opensApps = false,
+  hasLists = false,
   inventory = { devices, error: null } as { devices: Device[] | null; error: unknown },
 } = {}) {
   // What the Hub stores: a test changes it to what a save or a copy writes.
@@ -65,7 +67,7 @@ function setup({
         if (hubMap.current instanceof Error) throw hubMap.current;
         return structuredClone(hubMap.current);
       }
-      if (path === '/api/activities') return { activities };
+      if (path === '/api/activities') return { activities: activityList };
       if (path === '/api/devices') return { devices };
       if (path.startsWith('/api/rf/remote-config')) return config;
       if (path === '/api/rf/status') return rfStatus;
@@ -81,6 +83,10 @@ function setup({
       return { ok: true };
     }),
   };
+  const capabilities = [
+    ...(opensApps ? ['open_app_key'] : []),
+    ...(hasLists ? ['device_groups'] : []),
+  ];
   const hub = $state({
     rfStatus,
     btStatus,
@@ -88,8 +94,8 @@ function setup({
     staleFiles: [] as ConfigFileName[],
     markFresh: vi.fn(),
     lastButton: null as ButtonEvent | null,
-    snapshot: opensApps
-      ? { ...snapshotFixture, hub: { ...snapshotFixture.hub, capabilities: ['open_app_key'] } }
+    snapshot: capabilities.length
+      ? { ...snapshotFixture, hub: { ...snapshotFixture.hub, capabilities } }
       : null,
   });
   const snackbar = { show: vi.fn() };
@@ -1881,6 +1887,37 @@ describe('RemoteButtonsScreen', () => {
     });
   });
 
+  it('saves different swipe orders per activity and keeps Opens on independent', async () => {
+    const { posts } = setup({
+      activityList: [...activities, { ...activities[0]!, id: '101', name: 'Play Games' }],
+      map: { activities: { '-1': {}, '100': { startPage: 'favorites' }, '101': {} } },
+    });
+    await ready();
+    expect(screen.queryByRole('combobox', { name: 'Swipe order' })).toBeNull();
+    await pickActivity('Watch TV');
+    const order = screen.getByRole('combobox', { name: 'Swipe order' });
+    expect(order).toHaveValue('commands,numpad,favorites');
+    await userEvent.selectOptions(order, 'favorites,commands,numpad');
+    expect(screen.getByRole('combobox', { name: 'Opens on' })).toHaveValue('favorites');
+    await pickActivity('Play Games');
+    const other = screen.getByRole('combobox', { name: 'Swipe order' });
+    expect(other).toHaveValue('commands,numpad,favorites');
+    await userEvent.selectOptions(other, 'numpad,commands,favorites');
+    await pickActivity('Watch TV');
+    expect(screen.getByRole('combobox', { name: 'Swipe order' })).toHaveValue(
+      'favorites,commands,numpad',
+    );
+    await userEvent.click(save());
+    expect(posts[0]).toMatchObject({
+      body: {
+        activities: {
+          '100': { startPage: 'favorites', swipeOrder: ['favorites', 'commands', 'numpad'] },
+          '101': { swipeOrder: ['numpad', 'commands', 'favorites'] },
+        },
+      },
+    });
+  });
+
   it.each([
     ['a Hub that does not open them', { installed: onRemote }],
     ['a remote without apps', { installed: [], opensApps }],
@@ -2184,6 +2221,145 @@ describe('RemoteButtonsScreen', () => {
     } finally {
       activities.pop();
     }
+  });
+
+  it('leaves what this remote hides out of the preview and the device order', async () => {
+    const { loadRenderer } = setup({
+      map: {
+        activities: { '-1': { VolumeMute: ampMute } },
+        hiddenDevices: ['2'],
+        hiddenActivities: ['100'],
+      },
+      hasLists: true,
+      expanded: true,
+      config: remoteConfigFixture as unknown as Record<string, unknown>,
+    });
+    const preview: RemotePreviewModule = {
+      loadHubRenderer: vi.fn(),
+      writeRemoteConfig: vi.fn(),
+      loadTheme: vi.fn(async () => true),
+      remoteActivityId: (id) => id,
+      render: vi.fn(),
+    };
+    loadRenderer.mockResolvedValue({ preview, module: 'wasm' });
+    HTMLCanvasElement.prototype.getContext = vi.fn();
+    await ready();
+    const written = () => vi.mocked(preview.writeRemoteConfig).mock.lastCall![1];
+    await userEvent.click(screen.getByRole('button', { name: 'Show the screen' }));
+    await waitFor(() => expect(preview.writeRemoteConfig).toHaveBeenCalled());
+    expect(written().devices.map((d) => d.id)).toEqual(['1', '3']);
+    expect(written().activities).toEqual([]);
+    // It is on the screen while it runs, another remote can start it.
+    await pickActivity('Watch TV');
+    await waitFor(() => expect(written().activities.map((a) => a.name)).toEqual(['Watch TV']));
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Hidden devices/ }));
+    const sheet = within(await screen.findByRole('dialog', { name: 'Hidden devices' }));
+    await userEvent.click(sheet.getByRole('checkbox', { name: 'Amp' }));
+    await userEvent.click(sheet.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(written().devices.map((d) => d.id)).toEqual(['1', '2', '3']));
+  });
+
+  it('saves the device groups and what is hidden with the keys, and Clear keeps them', async () => {
+    const { posts } = setup({
+      map: { activities: { '-1': { VolumeMute: ampMute } }, hiddenActivities: ['100'] },
+      hasLists: true,
+      expanded: true,
+      config: remoteConfigFixture as unknown as Record<string, unknown>,
+    });
+    await ready();
+    await userEvent.click(await screen.findByRole('button', { name: /^Add group/ }));
+    const sheet = within(await screen.findByRole('dialog', { name: 'Add group' }));
+    await userEvent.type(sheet.getByRole('textbox', { name: 'Name' }), 'Cinema');
+    await userEvent.click(sheet.getByRole('checkbox', { name: 'Amp' }));
+    await userEvent.click(sheet.getByRole('button', { name: 'Save' }));
+    expect(posts).toEqual([]);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Revert' }));
+    expect(screen.queryByRole('button', { name: /^Cinema/ })).toBeNull();
+    expect(save()).toBeDisabled();
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Hidden devices/ }));
+    const list = within(await screen.findByRole('dialog', { name: 'Hidden devices' }));
+    await userEvent.click(list.getByRole('checkbox', { name: 'TV' }));
+    await userEvent.click(list.getByRole('button', { name: 'Save' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Clear the map' }));
+    const question = await screen.findByRole('alertdialog');
+    expect(question).toHaveTextContent(
+      'The device groups and the hidden devices and activities stay.',
+    );
+    await userEvent.click(within(question).getByRole('button', { name: 'Clear the map' }));
+    await userEvent.click(save());
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.path).toContain('/api/rf-mapping-save?slot=1');
+    expect(posts[0]!.body).toEqual({
+      activities: {},
+      devices: {},
+      layers: {},
+      hiddenDevices: ['1'],
+      hiddenActivities: ['100'],
+    });
+  });
+
+  it('has nothing to save once a hidden device is hidden again', async () => {
+    setup({
+      map: { hiddenDevices: ['1', '2'], activities: { '-1': { VolumeMute: ampMute } } },
+      hasLists: true,
+      expanded: true,
+      config: remoteConfigFixture as unknown as Record<string, unknown>,
+    });
+    await ready();
+    const toggle = async () => {
+      await userEvent.click(await screen.findByRole('button', { name: /^Hidden devices/ }));
+      const sheet = within(await screen.findByRole('dialog', { name: 'Hidden devices' }));
+      await userEvent.click(sheet.getByRole('checkbox', { name: 'TV' }));
+      await userEvent.click(sheet.getByRole('button', { name: 'Save' }));
+    };
+    await toggle();
+    expect(save()).toBeEnabled();
+    await toggle();
+    expect(save()).toBeDisabled();
+  });
+
+  const mute = { VolumeMute: ampMute };
+  it.each([
+    ['copies a remote that has only device groups to one without keys', {}, false, 1],
+    ['does not let one with only device groups take the keys away', mute, false, 0],
+    ['nor the keys on the Hub of a map cleared here', mute, true, 0],
+  ])('%s', async (_, keys, cleared, copies) => {
+    const { posts, http } = setup({ map: { activities: { '-1': keys } }, hasLists: true });
+    await ready();
+    if (cleared) {
+      await userEvent.click(screen.getByRole('button', { name: 'Clear the map' }));
+      const dialog = within(screen.getByRole('alertdialog'));
+      await userEvent.click(dialog.getByRole('button', { name: 'Clear the map' }));
+    }
+    const get = http.get.getMockImplementation()!;
+    http.get.mockImplementation(async (path) =>
+      path === '/api/rf-mapping?slot=2'
+        ? { deviceGroups: [{ name: 'Lights', devices: ['1'] }] }
+        : get(path),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Copy from' }));
+    const sheet = within(await screen.findByRole('dialog', { name: 'Copy to slot 1' }));
+    expect(sheet.getByText(/^With the device groups/)).toBeInTheDocument();
+    await userEvent.click(sheet.getByRole('button', { name: 'Copy' }));
+    if (!copies) expect(await sheet.findByRole('alert')).toHaveTextContent(/^Nothing copied/);
+    await waitFor(() =>
+      expect(posts.map(({ path }) => path)).toEqual(
+        Array(copies).fill('/api/rf-mapping-copy?from=2&to=1'),
+      ),
+    );
+  });
+
+  it('has no groups or hidden items on a Hub without them', async () => {
+    setup({
+      expanded: true,
+      config: remoteConfigFixture as unknown as Record<string, unknown>,
+    });
+    await ready();
+    await screen.findByRole('heading', { name: 'Remote settings' });
+    expect(screen.queryByRole('button', { name: /^Hidden devices|^Add group/ })).toBeNull();
   });
 
   it("draws the preview with this remote's device order and the activity's card order", async () => {

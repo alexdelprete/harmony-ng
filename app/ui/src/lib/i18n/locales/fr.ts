@@ -209,8 +209,7 @@ const fr: Catalog = {
       'Par pas de {step}, jusqu’à {max} {unit}, à partir de la valeur de l’appareil à ce moment-là.',
     by_range:
       'Un nombre jusqu’à {max} {unit}, supérieur à 0. D’ici là, la valeur n’est pas enregistrée et le Hub n’envoie rien.',
-    no_by:
-      'Home Assistant ne propose pas de pas pour cette commande pour le moment. Le Hub n’envoie rien d’ici là.',
+    no_by: 'Cette commande ne propose pas de pas pour le moment. Le Hub n’envoie rien d’ici là.',
   },
   device_new: {
     add: 'Ajouter un appareil',
@@ -641,7 +640,7 @@ const fr: Catalog = {
     token_kept:
       'Le Hub n’a pas pu supprimer l’ancien jeton d’accès de cette app : un administrateur peut le révoquer dans Utilisateurs et accès.',
     web_only:
-      'Cette page ne communique qu’avec le Hub qui la sert. Pour utiliser un autre Hub, ouvrez sa propre adresse ou l’app Harmony-NG.',
+      'Cette page ne communique qu’avec le Hub qui la sert. Choisir un autre Hub ouvre sa propre page.',
   },
   scan: {
     title: 'Sur ce réseau',
@@ -654,6 +653,9 @@ const fr: Catalog = {
       other: '{checked} adresses sur {total} vérifiées · {count} Hubs trouvés',
     },
     none: 'Aucun Hub trouvé. Vérifiez qu’il est allumé, ou saisissez son adresse.',
+    none_other:
+      'Aucun autre Hub trouvé. Vérifiez qu’il est allumé, sur le même réseau et que sa découverte est activée.',
+    failed: 'Le Hub n’a pas pu rechercher sur le réseau.',
     cancelled: 'Recherche arrêtée.',
     add: 'Ajouter',
     add_named: 'Ajouter {name}',
@@ -1074,6 +1076,8 @@ const fr: Catalog = {
     clear_map_title: 'Effacer les affectations de l’emplacement {slot} ?',
     clear_map_message:
       'Toutes les touches et couches, tous les boutons à l’écran et favoris de cet emplacement sont retirés dans l’éditeur. Le Hub garde les siens jusqu’à l’enregistrement ; « Annuler les changements » les rétablit.',
+    clear_keeps_lists:
+      'Les groupes d’appareils et les appareils et activités masqués sont conservés.',
     no_remote_paired:
       'Aucune télécommande n’est appairée au Hub. Vous pouvez quand même régler les touches de chaque emplacement : une télécommande appairée ensuite les utilisera.',
     no_buttons: 'Aucune touche affectée.',
@@ -1101,6 +1105,8 @@ const fr: Catalog = {
     copy_settings: 'Réglages de la télécommande',
     copy_settings_detail:
       'Luminosité, mise en veille, thème et les autres réglages de cette télécommande.',
+    copy_lists:
+      'Avec les groupes d’appareils et ce que cette autre télécommande masque, à la place de ceux d’ici.',
     copy_screenless:
       'Cette télécommande n’a pas d’écran : la copie laisse de côté les boutons à l’écran, les favoris, les gestes et les pages d’appareils.',
     copy_nothing: 'Choisissez ce qu’il faut copier.',
@@ -1155,12 +1161,14 @@ const fr: Catalog = {
     view_buttons: 'Boutons',
     view_devices: 'Appareils',
     numpad: 'Pavé numérique',
-    numpad_hint: 'Une page de l’écran de l’activité : sur la télécommande, balayez vers la gauche.',
+    numpad_hint: 'Balayez horizontalement sur la télécommande pour accéder au pavé numérique.',
     numpad_on: 'Pavé numérique dans cette activité',
     numpad_off_remote: 'Désactivé dans les réglages de la télécommande, pour toutes les activités.',
     start_page: 'S’ouvre sur',
+    swipe_order: 'Ordre de défilement',
+    swipe_order_hint: 'Les pages indisponibles sont ignorées.',
     start_page_hint:
-      'La page sur laquelle l’activité commence. Les balayages gardent leur ordre (commandes, pavé numérique, favoris) ; une page désactivée ou vide ouvre les commandes.',
+      'La page sur laquelle l’activité commence. Une page désactivée ou vide ouvre les commandes.',
     start_page_commands: 'Commandes',
     start_page_numpad: 'Pavé numérique',
     start_page_favorites: 'Favoris',
@@ -1987,7 +1995,6 @@ const fr: Catalog = {
     layout_list: 'Liste',
     layout_grid: 'Grille',
     layout_carousel: 'Carrousel',
-    layout_locked: 'Une liste tant que les affectations ont des touches de navigation',
     font_size: 'Taille du texte',
     font_normal: 'Normale',
     font_large: 'Grande',
@@ -2547,6 +2554,9 @@ const fr: Catalog = {
     bt_key_hold_hint:
       'Durée pendant laquelle chaque appui Bluetooth reste enfoncé avant relâchement (10–1000 ms, 40 ms par défaut). Ne modifie pas les appuis longs explicites.',
     bt_key_hold_invalid: 'Saisissez un nombre entier entre 10 et 1000 ms.',
+    bt_keep_bond: 'Conserver l’appairage même si l’hôte n’en demande pas',
+    bt_keep_bond_detail:
+      'Conserve l’indicateur d’appairage SSP du Hub si cet hôte envoie « sans appairage » lors du jumelage, afin que les deux côtés enregistrent la clé de liaison.',
     calibrate: 'Mesurer le délai',
     calibrate_intro:
       'Éteignez l’appareil puis lancez : le Hub envoie la commande ci-dessous et mesure le temps que l’hôte met à se connecter.',
@@ -3498,6 +3508,15 @@ const fr: Catalog = {
     fail_cert_name: 'Le certificat du broker est fait pour une autre adresse que celle ci-dessus.',
     fail_clock:
       'L’horloge du Hub n’est pas encore à l’heure, il ne peut pas vérifier le certificat. Il réessaie tout seul.',
+    command_role: 'Les commandes MQTT peuvent',
+    command_role_admin: 'Tout faire',
+    command_role_user: 'Faire seulement ce que peut un utilisateur',
+    command_role_hint:
+      'Un utilisateur contrôle les appareils et les activités, pas les réglages du Hub. Les entités Home Assistant qui demandent plus sont retirées.',
+    trust_hint_user:
+      'Quiconque peut publier sur le broker peut utiliser les appareils et les activités, et la connexion n’est pas chiffrée : utilisez un broker sur un réseau de confiance.',
+    trust_hint_user_tls:
+      'Quiconque peut publier sur le broker peut utiliser les appareils et les activités : ne donnez de compte qu’aux personnes et aux appareils de confiance.',
   },
   ha: {
     title: 'Home Assistant',
@@ -3726,6 +3745,9 @@ const fr: Catalog = {
     pages: 'Ce que le Hub envoie à l’hôte',
     pages_hint:
       'Clavier, touches de télécommande et multimédia (flèches, volume, lecture) et souris. Laissez le clavier désactivé pour une TV qui masque son clavier à l’écran quand un clavier est connecté.',
+    keep_bond: 'Conserver l’appairage même si l’hôte n’en demande pas',
+    keep_bond_detail:
+      'Conserve l’indicateur d’appairage SSP du Hub si l’hôte envoie « sans appairage » pendant ce jumelage, afin que les deux côtés enregistrent la clé de liaison.',
     page_keyboard: 'Clavier',
     page_media: 'Touches télécommande et multimédia',
     page_mouse: 'Souris',
@@ -4214,7 +4236,7 @@ const fr: Catalog = {
     quota: '{count} / {maxCount} icônes · {usedKb} / {maxKb} Ko',
     limits_title: 'Limites de stockage',
     limits_flash_note:
-      'La mémoire flash utilise des limites fixes (16 Ko par icône, 128 icônes, 512 Ko au total). Activez le stockage USB pour les modifier.',
+      'La mémoire flash utilise des limites fixes (16 Ko par icône, 128 icônes, 512 Ko au total). Démarrez depuis une clé USB pour les modifier.',
     limits_rf_note:
       'Les icônes de plus de 16 Ko fonctionnent dans l’app web, mais les télécommandes RF n’acceptent que les icônes jusqu’à 16 Ko.',
     limits_usb_free: 'Espace USB libre : {freeMb} Mo',
@@ -4303,6 +4325,35 @@ const fr: Catalog = {
     save_failed: 'Impossible de changer l’icône : {error}',
     load_failed: 'Le Hub n’a pas envoyé les icônes : {error}',
   },
+  device_groups: {
+    title: 'Groupes d’appareils',
+    hint: 'Un groupe est une ligne de la liste des appareils de cette télécommande et affiche ses appareils quand vous l’ouvrez. Il peut aussi contenir des appareils Home Assistant.',
+    unsupported:
+      'Le logiciel de cette télécommande est trop ancien pour afficher les groupes. Mettez d’abord la télécommande à jour.',
+    add: 'Ajouter un groupe',
+    empty: 'Aucun appareil',
+    full: 'Une télécommande peut avoir {max} groupes.',
+    name: 'Nom',
+    name_missing: 'Saisissez un nom.',
+    name_long: 'Ce nom est trop long pour la télécommande. Raccourcissez-le.',
+    name_invalid: 'Le nom ne peut pas contenir < ni >.',
+    name_taken: 'Un autre groupe porte ce nom.',
+    icon: 'Icône',
+    icon_first: 'Icône du premier appareil',
+    use: 'Utiliser cette icône',
+    devices: 'Appareils',
+    in_other: 'Actuellement dans {name}',
+    delete_title: 'Supprimer {name} ?',
+    delete_message: 'Ses appareils restent sur le Hub et reviennent dans la liste des appareils.',
+  },
+  remote_hidden: {
+    title: 'Masqués sur cette télécommande',
+    hint: 'Cette télécommande ne les affiche pas dans ses listes. Les autres les affichent toujours, et les touches de celle-ci continuent de fonctionner.',
+    devices: 'Appareils masqués',
+    activities: 'Activités masquées',
+    none: 'Aucun élément',
+    message: 'Cochez ce que cette télécommande ne doit pas afficher.',
+  },
   errors: {
     generic: 'Une erreur est survenue : {error}',
     hub_unreachable: 'Hub injoignable',
@@ -4312,7 +4363,7 @@ const fr: Catalog = {
     title: 'Séquences globales',
     link_subtitle: 'Chaînes de commandes multi-appareils réutilisables pour les touches',
     intro:
-      'Créez des séquences réutilisables envoyant des commandes à tout appareil avec des attentes.',
+      'Créez des séquences réutilisables qui envoient des commandes à tout appareil, avec des attentes entre elles. Affectez-les aux touches des télécommandes ou exécutez-les directement.',
     empty: 'Aucune séquence globale pour le moment.',
     new_title: 'Nouvelle séquence globale',
     edit_title: 'Modifier la séquence globale',

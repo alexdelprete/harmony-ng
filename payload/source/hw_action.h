@@ -241,6 +241,9 @@ void hw_bt_events_init(void);
 #define HW_ERR_VALUE_MISSING (-1008)
 /* an HTTP/TCP command not sent: the send queue of net_action.c is full */
 #define HW_ERR_QUEUE_FULL (-1009)
+/* an HTTP/TCP command not sent: the device has no host or port */
+#define HW_ERR_NET_CONFIG (-1036)
+#define HW_ERR_NET_CONFIG_TEXT "The device has no host or port"
 /* a combined device's command whose transport the device no longer lists: not sent */
 #define HW_ERR_TRANSPORT_OFF (-1010)
 /* multiple commands on a combined device match the given name without commandId/transport */
@@ -276,8 +279,6 @@ void hw_bt_events_init(void);
 #define HW_ERR_VALUE_NOT_INT (-1021)
 #define HW_ERR_HA_BY_RANGE (-1022)       /* 400: "by" is no number other than 0, or came with a value */
 #define HW_ERR_HA_NO_BY (-1023)          /* 400: "by" for a slider the catalog does not mark, or a select */
-/* The largest "by" either way: the whole range of the widest slider, a white's kelvins (12.2) */
-#define HA_BY_MAX 65535
 #define HW_ERR_HA_NOT_EXPORTED_TEXT "not exported by Home Assistant"
 #define HW_ERR_HA_NO_BRIDGE_TEXT "Home Assistant not connected"
 #define HW_ERR_HA_AUTH_OFF_TEXT "Home Assistant devices need authentication"

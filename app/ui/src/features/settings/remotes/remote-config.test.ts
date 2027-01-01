@@ -3,7 +3,6 @@ import { remoteConfigFixture } from '../../../test/fixtures/rfRemoteConfig';
 import {
   changedSettings,
   DEFAULT_REMOTE_SETTINGS,
-  navKeysActive,
   readRemoteSettings,
   remoteConfigBody,
 } from './remote-config';
@@ -46,8 +45,6 @@ describe('remote-config', () => {
     expect(body).not.toHaveProperty('physicalNavEnabled');
     expect(body).not.toHaveProperty('physical_nav');
     expect(body).not.toHaveProperty('navKeysActive');
-    expect(navKeysActive(stored)).toBe(true);
-    expect(navKeysActive(remoteConfigFixture)).toBe(false);
   });
 
   it.each(['aurora', 'dusk', 'tide'])('keeps %s when editing another setting', (theme) => {

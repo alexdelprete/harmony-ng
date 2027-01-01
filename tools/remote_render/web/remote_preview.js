@@ -64,12 +64,19 @@ export function writeRemoteConfig(module, { activities = [], devices = [], remot
     const startPage = typeof ma.startPage === 'string' ? ma.startPage : (ma.numpadFirst === true ? 'numpad' : '');
     const uiFlags = (ma.numpadDisabled ? 1 : 0) | (ma.favoritesEnabled ? 2 : 0) | (ma.favoritesIconOnly ? 4 : 0) |
       ({ numpad: 0x08, favorites: 0x10 }[startPage] || 0); // rf_proto.h RF_ACT_FLAG_*, RF_ACT_START_*
+    const pageIds = ['commands', 'numpad', 'favorites'];
+    const order = ma.swipeOrder;
+    const swipeOrder = Array.isArray(order) && order.length === pageIds.length &&
+      pageIds.every(page => order.includes(page))
+      ? order.reduce((packed, page, i) => packed | (pageIds.indexOf(page) << (2 * i)), 0)
+      : 0;
     return {
       id: remoteActivityId(a.id),
       name: name.slice(0, 39),
       ...iconFields(a.icon || a.Icon, name, a.type, stored),
       ...(devs.length ? { devs } : {}),
       ...(uiFlags ? { ui_flags: uiFlags } : {}),
+      ...(swipeOrder ? { swipe_order: swipeOrder } : {}),
     };
   });
   const devs = pushedDevices.map((d) => {
@@ -149,7 +156,11 @@ export function writeRemoteConfig(module, { activities = [], devices = [], remot
 export async function fetchTar(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-  const buf = new Uint8Array(await res.arrayBuffer());
+  return gunzip(new Uint8Array(await res.arrayBuffer()));
+}
+
+// An archive's bytes, unpacked when they are gzip
+async function gunzip(buf) {
   if (buf[0] !== 0x1f || buf[1] !== 0x8b) return buf;
   const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
@@ -220,34 +231,40 @@ export function stockIconId(module, icon, name) {
 
 // Loads a theme package (assets/themes/<name>.tar, built by tools/remote_render/build_theme.py)
 // into the module, where the remote has its themes; resolves to false when there is none.
-// Classic is built in.
+// Classic is built in. A theme this build does not carry (Dark and Light, or one of the remote
+// plugin catalog) comes from fetchPackage(name), its package's bytes, when that is given.
 const themePackages = new WeakMap();
-function loadPackage(module, name) {
+function loadPackage(module, name, fetchPackage) {
   let themes = themePackages.get(module);
   if (!themes) {
     themes = new Map();
     themePackages.set(module, themes);
   }
   if (!themes.has(name)) {
+    const unpack = (tar) => {
+      const dir = `/data/themes/${name}`;
+      writeTar(module, tar, dir);
+      return JSON.parse(module.FS.readFile(`${ROOT}${dir}/theme.json`, { encoding: 'utf8' }));
+    };
     themes.set(name, fetchTar(new URL(`themes/${name}.tar${VERSION}`, import.meta.url).href)
-      .then((tar) => {
-        const dir = `/data/themes/${name}`;
-        writeTar(module, tar, dir);
-        return JSON.parse(module.FS.readFile(`${ROOT}${dir}/theme.json`, { encoding: 'utf8' }));
+      .then(unpack)
+      .catch(async (e) => {
+        if (!fetchPackage) throw e;
+        return unpack(await gunzip(await fetchPackage(name)));
       })
       .catch((e) => { themes.delete(name); throw e; }));
   }
   return themes.get(name);
 }
 
-export async function loadTheme(module, name) {
+export async function loadTheme(module, name, fetchPackage) {
   if (!name || name === 'classic') return true;
   try {
-    const { assets } = await loadPackage(module, name);
+    const { assets } = await loadPackage(module, name, fetchPackage);
     // Joint builds share one set of fonts and icons across colour palettes.
     if (assets !== undefined) {
       if (typeof assets !== 'string' || !/^[A-Za-z0-9_-]{1,31}$/.test(assets)) return false;
-      await loadPackage(module, assets);
+      await loadPackage(module, assets, fetchPackage);
     }
     return true;
   } catch (e) {

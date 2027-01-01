@@ -673,8 +673,6 @@ static const char * const g_remote_strings[STR_COUNT][REMOTE_LANG_COUNT] = {
     { "Reset script missing: reinstall first", "Reset-Skript fehlt: neu installieren", "Script reset absent: reinstall.", "Reset-script mist: eerst herinstall.", "Falta script reset: reinstale antes", "Script reset assente: reinstalla", "סקריפט האיפוס חסר: התקן מחדש" },
     /* STR_NOTICE_NO_STOCK_KERNEL */
     { "No stock kernel: roll back first", "Kein Original-Kernel: erst Rollback", "Pas de noyau origine: rollback", "Geen originele kernel: rol terug", "Sin kernel original: revierta antes", "Manca kernel orig.: rollback", "אין עותק של קרנל המקור" },
-    /* STR_NOTICE_LAYOUT_LOCKED */
-    { "Layout set to List by nav keys", "Layout durch Tasten-Nav auf Liste", "Liste imposee (touches Nav)", "Indeling op Lijst door toets-nav", "Vista fijada en Lista (Nav fis.)", "Layout bloccato su Elenco (tasti)", "תצוגת רשימה בלבד: ניווט כפתורים" },
     /* STR_NOTICE_BATTERY_FMT */
     { "Battery: %d%% (%dmV) %s", "Akku: %d%% (%dmV) %s", "Batterie: %d%% (%dmV) %s", "Batterij: %d%% (%dmV) %s", "Bateria: %d%% (%dmV) %s", "Batteria: %d%% (%dmV) %s", "סוללה: %d%% (%dmV) %s" },
     /* STR_BATTERY_CHG_SHORT */
@@ -719,6 +717,22 @@ static const char * const g_remote_strings[STR_COUNT][REMOTE_LANG_COUNT] = {
     { "Unpair anyway", "Trotzdem trennen", "Dissocier quand meme", "Toch ontkoppelen", "Desvincular igual", "Dissocia comunque", "בטל צימוד בכל זאת" },
     /* STR_TRY_AGAIN */
     { "Try again", "Erneut versuchen", "Reessayer", "Opnieuw proberen", "Reintentar", "Riprova", "נסה שוב" },
+    /* STR_NOW_PLAYING */
+    { "Now Playing", "Wiedergabe", "Lecture en cours", "Nu aan het spelen", "Reproduciendo", "In riproduzione", "מתנגן כעת" },
+    /* STR_NOTHING_PLAYING */
+    { "Nothing Playing", "Nichts aktiv", "Rien en lecture", "Niets aan het spelen", "Nada reproduciendo", "Nessuna riproduzione", "אין ניגון" },
+    /* STR_NP_START_HINT */
+    { "Start playback to control it here", "Wiedergabe starten zur Steuerung", "Lancez la lecture pour controler", "Start afspelen om te bedienen", "Inicia la reproduccion aqui", "Avvia per controllare qui", "הפעל מדיה לשליטה מכאן" },
+    /* STR_PAUSED */
+    { "Paused", "Pausiert", "En pause", "Gepauzeerd", "En pausa", "In pausa", "מושהה" },
+    /* STR_FAILED */
+    { "Failed", "Fehlgeschlagen", "Echec", "Mislukt", "Error", "Non riuscito", "נכשל" },
+    /* STR_MUTE */
+    { "Mute", "Stumm", "Muet", "Dempen", "Silencio", "Muto", "השתק" },
+    /* STR_VOL_DOWN */
+    { "Vol -", "Laut -", "Vol -", "Vol -", "Vol -", "Vol -", "עוצמה -" },
+    /* STR_VOL_UP */
+    { "Vol +", "Laut +", "Vol +", "Vol +", "Vol +", "Vol +", "עוצמה +" },
 };
 
 /* Match the effective language: an English fallback must use English geometry too. */

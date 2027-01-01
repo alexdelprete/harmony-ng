@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "harmony_limits.h"
 #include "http_api_devices.h"
+#include "remote_lists.h"
 #include <errno.h>
 #include "hub_cmd.h"
 #include "hub_mqtt.h"
@@ -252,7 +253,7 @@ static int device_key_reserved(const char *key) {
         "commands", "controlPort", "interDeviceDelay", "interKeyDelay", "holdInterKeyDelay",
         "defaultInterDeviceDelay", "powerOnDelay", "pressMinRepeats", "repeatPerHold", "isPowerAlwaysOn", "mqttEnabled", "mqttTopic", "mqttPulseMs",
         "bdaddr", "btHost", "btAutoReconnect", "btReconnectDurationSec", "btReconnectDelaySec",
-        "btTriggerDeviceId", "btTriggerCommandName", "btVendorId", "btProductId", "btName", "btAdapter", "btKeyHoldMs",
+        "btTriggerDeviceId", "btTriggerCommandName", "btVendorId", "btProductId", "btName", "btAdapter", "btKeyHoldMs", "btKeepBond",
         "powerOnSequence", "powerOffSequence",
         "netHost", "netPort", "netTls", "netTlsVerify", "netTimeoutMs", "tcpCloseDelayMs", "httpHeaders",
         "httpAuthType", "httpUser", "httpPassword", "httpToken", "stateSource", "stateProbe", "inputs",
@@ -328,6 +329,8 @@ static int device_bt_identity_fields_valid(const cJSON *p) {
     if (hub_bt_identity_json_name(cJSON_GetObjectItemCaseSensitive(p, "btName"), name, sizeof(name)) < 0) return 0;
     uint16_t hold_ms = 0;
     if (hub_bt_key_hold_json(cJSON_GetObjectItemCaseSensitive(p, "btKeyHoldMs"), &hold_ms) < 0) return 0;
+    bool keep_bond = false;
+    if (hub_bt_keep_bond_json(cJSON_GetObjectItemCaseSensitive(p, "btKeepBond"), &keep_bond) < 0) return 0;
     return 1;
 }
 
@@ -863,6 +866,21 @@ static int id_listed(const cJSON *ids, const char *id) {
     return 0;
 }
 
+/* A list of ids of a remote map (remote_lists.h) without the ones the configuration no longer has: a new
+ * device or activity given the id would be in its place. How many went. */
+static int drop_gone_ids(cJSON *list, const cJSON *ids) {
+    int removed = 0;
+    if (!cJSON_IsArray(list)) return 0;
+    for (cJSON *e = list->child, *next; e; e = next) {
+        next = e->next;
+        char id[64];
+        if (remote_list_id(e, id, sizeof(id)) && id_listed(ids, id)) continue;
+        cJSON_Delete(cJSON_DetachItemViaPointer(list, e));
+        removed++;
+    }
+    return removed;
+}
+
 /* one rewrite of the maps at a time (they share a temp name) */
 static pthread_mutex_t s_drop_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -880,19 +898,20 @@ void remote_maps_unlock(void) {
 
 int remote_maps_drop_section(const char *section, const char *id) {
     if (!section || !id || !id[0]) return 0;
-    /* only once the configuration no longer has it (its save may have failed) */
-    cJSON *ids = configured_ids(section);
-    if (!ids || id_listed(ids, id)) {
-        cJSON_Delete(ids);
-        return 0;
-    }
     /* another delete's rewrite: up to 5 s */
     struct timespec deadline;
     clock_gettime(CLOCK_REALTIME, &deadline);
     deadline.tv_sec += 5;
     if (pthread_mutex_timedlock(&s_drop_lock, &deadline) != 0) {
         printf("[-] Maps busy: %s/%s left in the remote maps\n", section, id);
+        return 0;
+    }
+    /* only once the configuration no longer has it (its save may have failed); read under the lock, so
+     * the device a combine just made is among them */
+    cJSON *ids = configured_ids(section);
+    if (!ids || id_listed(ids, id)) {
         cJSON_Delete(ids);
+        pthread_mutex_unlock(&s_drop_lock);
         return 0;
     }
     static const char *const files[] = { "remote_slot1_map.json", "remote_slot2_map.json", "remote_slot3_map.json",
@@ -936,6 +955,15 @@ int remote_maps_drop_section(const char *section, const char *id) {
                         removed++;
                     }
                 }
+            }
+            /* and what the remote's lists show */
+            if (strcmp(section, "devices") == 0) {
+                cJSON *g = NULL;
+                removed += drop_gone_ids(cJSON_GetObjectItemCaseSensitive(map, REMOTE_LIST_HIDDEN_DEVS), ids);
+                cJSON_ArrayForEach(g, cJSON_GetObjectItemCaseSensitive(map, REMOTE_LIST_GROUPS))
+                    removed += drop_gone_ids(cJSON_GetObjectItemCaseSensitive(g, "devices"), ids);
+            } else {
+                removed += drop_gone_ids(cJSON_GetObjectItemCaseSensitive(map, REMOTE_LIST_HIDDEN_ACTS), ids);
             }
             /* Activity ids and device ids can both be reused. */
             int bluetooth = strcmp(files[i], "bt_remote_map.json") == 0;
@@ -2621,6 +2649,13 @@ int http_api_devices_handle(int client_fd, const char *method, const char *clean
                     int rc = hub_bt_key_hold_json(j_bthold, &val);
                     cJSON_DeleteItemFromObjectCaseSensitive(found_dev, "btKeyHoldMs");
                     if (rc > 0) cJSON_AddNumberToObject(found_dev, "btKeyHoldMs", val);
+                }
+                cJSON *j_btkeep = cJSON_GetObjectItemCaseSensitive(p, "btKeepBond");
+                if (j_btkeep) {
+                    bool val = false;
+                    int rc = hub_bt_keep_bond_json(j_btkeep, &val);
+                    cJSON_DeleteItemFromObjectCaseSensitive(found_dev, "btKeepBond");
+                    if (rc > 0 && val) cJSON_AddBoolToObject(found_dev, "btKeepBond", 1);
                 }
 
                 /* The adapter of the device (docs/API.md 6.10): null or "" goes back to the role's.

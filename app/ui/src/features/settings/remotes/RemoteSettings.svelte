@@ -10,7 +10,7 @@
   import { LOCALES, t, type MessageKey } from '../../../lib/i18n/index.svelte';
   import type { SnackbarService } from '../../../lib/components/snackbar.svelte.js';
   import type { HubHttpClient } from '../../../lib/services/http';
-  import type { Device, RfSlot } from '../../../lib/services/types';
+  import type { Activity, Device, RemoteSlotMap, RfSlot } from '../../../lib/services/types';
   import {
     FONT_SIZES,
     HOME_LAYOUTS,
@@ -21,7 +21,9 @@
     type RemoteSettings,
     type TouchSensitivity,
   } from './remote-config';
+  import DeviceGroupsSection from './DeviceGroupsSection.svelte';
   import HaIconsSection from './HaIconsSection.svelte';
+  import HiddenSection from './HiddenSection.svelte';
   import HoldBehaviorCard from './HoldBehaviorCard.svelte';
 
   /**
@@ -31,11 +33,15 @@
   interface Props {
     remote: RfSlot;
     edited: RemoteSettings;
-    /** The button map has navigation keys: the home layout is a list. */
-    navLocked: boolean;
     /** Off while saving: the save reads the stored file again, which would replace new edits. */
     disabled: boolean;
-    /** The Home Assistant icons, which every remote shares: read and saved on their own. */
+    /**
+     * The slot's button map as edited, for the remote's device groups and what it does not list;
+     * null on a Hub without them.
+     */
+    map: RemoteSlotMap | null;
+    activities: readonly Activity[];
+    /** Also for the Home Assistant icons, which every remote shares: read and saved on their own. */
     devices: readonly Device[];
     http: Pick<HubHttpClient, 'get' | 'post' | 'baseUrl'>;
     snackbar: Pick<SnackbarService, 'show'>;
@@ -44,8 +50,9 @@
   let {
     remote,
     edited = $bindable(),
-    navLocked,
     disabled,
+    map = $bindable(),
+    activities,
     devices,
     http,
     snackbar,
@@ -142,9 +149,7 @@
     };
   });
 
-  // The remote shows a list while the button map has navigation keys, and the Hub sends and stores
-  // `list` then (rf_api.c): the layout chosen before is not kept, pick it again when they go.
-  const shown = (name: ChoiceName) => (name === 'layout' && navLocked ? 'list' : edited[name]);
+  const shown = (name: ChoiceName) => edited[name];
   function choiceLabel(name: ChoiceName): string {
     const value = shown(name);
     if (name === 'theme' && value === '') return t('remote_settings.theme_on_remote');
@@ -158,12 +163,10 @@
   }
 </script>
 
-{#snippet choice(name: ChoiceName, disabled = false, subtitle?: string)}
+{#snippet choice(name: ChoiceName)}
   <ListRow
     title={choices[name].title}
     value={choiceLabel(name)}
-    {subtitle}
-    {disabled}
     chevron
     onclick={() => (choosing = name)}
   />
@@ -239,15 +242,20 @@
       {@render choice('nightStart')}
       {@render choice('nightEnd')}
       {@render choice('theme')}
-      {@render choice(
-        'layout',
-        navLocked,
-        navLocked ? t('remote_settings.layout_locked') : undefined,
-      )}
+      {@render choice('layout')}
       {@render choice('fontSize')}
     </ListGroup>
   </section>
 
+  {#if map}
+    <HiddenSection bind:map {devices} {activities} />
+    <DeviceGroupsSection
+      bind:map
+      unsupported={remote.device_groups === false}
+      {devices}
+      {snackbar}
+    />
+  {/if}
   <HaIconsSection {devices} {http} {snackbar} />
 
   <section class="group">
@@ -367,8 +375,16 @@
     border: 0;
   }
 
-  /* HaIconsSection is a component of its own: its section is out of this style's scope. */
+  /* HiddenSection, DeviceGroupsSection and HaIconsSection are components of their own: their
+     sections are out of this style's scope. */
   .group + .group,
+  .group + :global(.remote-hidden),
+  :global(.remote-hidden) + .group,
+  :global(.remote-hidden + .device-groups),
+  :global(.remote-hidden + .ha-icons),
+  .group + :global(.device-groups),
+  :global(.device-groups) + .group,
+  :global(.device-groups + .ha-icons),
   .group + :global(.ha-icons),
   :global(.ha-icons) + .group {
     margin-top: var(--space-5);

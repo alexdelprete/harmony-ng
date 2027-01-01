@@ -53,7 +53,7 @@ use it to decide whether an install or update fits.
     "version": "2.2.0",
     "commit": "abc1234",
     "api_version": 2,
-    "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state", "sleep_timer", "device_state", "device_state_reports", "device_state_commands", "input_switching", "plugin_reply", "plugin_state", "bt_ack", "device_inputs", "device_power", "activity_help_fix", "activity_keys", "favorites", "ha_bridge", "sleep_timer_actions", "fsm", "step_conditions", "plugin_events", "linked_devices", "activity_target", "activity_pages", "global_sequences", "open_app_key", "plugin_controls", "plugin_light_color"],
+    "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state", "sleep_timer", "device_state", "device_state_reports", "device_state_commands", "input_switching", "plugin_reply", "plugin_state", "bt_ack", "device_inputs", "device_power", "activity_help_fix", "activity_keys", "favorites", "ha_bridge", "sleep_timer_actions", "fsm", "step_conditions", "plugin_events", "linked_devices", "activity_target", "activity_pages", "device_groups", "global_sequences", "open_app_key", "plugin_controls", "plugin_light_color", "plugin_value_by"],
     "ir_outputs": 3,
     "legacy_enabled": false,
     "mdns_enabled": true,
@@ -164,13 +164,16 @@ use it to decide whether an install or update fits.
     `device_state_audio` (`volumeText`, `soundMode` and `signal` on `device_state` entries, 13.4 and 13.5),
     `ha_value_by` (a binding or a send may change a slider by a step: `by` instead of `value`, 12.4, for
     the sliders a catalog marks with `by`, 12.2), `activity_pages` (`page` of an activity, 4.6),
+    `device_groups` (`deviceGroups`, `hiddenDevices` and `hiddenActivities` of a slot map: what a touchscreen
+    remote's lists show, 7.6),
     `global_sequences` (sequences over several devices and the `sequenceId` of a binding, 5.6),
     `open_app_key` (a key bound to `open_app` opens an app on its remote, 7.6),
     `open_page_key` (a key bound to `open_page` opens a page on its remote, 7.6),
     `plugin_controls` (sliders and selects of plugin devices: `kind` and its fields on their commands, 3.1, a
     `value` in the slider's unit or as an option, 5.1 and 12.4, and `assumed` on `device_state` entries, 13.4;
     `docs/PLUGINS.md`), `plugin_light_color` (a plugin's slider may be a light's white or colour: `stateField`
-    `color_temp` or `hue`, `docs/PLUGINS.md`), `backup_secrets` (exports leave the
+    `color_temp` or `hue`, `docs/PLUGINS.md`), `plugin_value_by` (a key may change a plugin's slider by a step,
+    for the sliders the manifest marks with `by`, 12.4 and `docs/PLUGINS.md`), `backup_secrets` (exports leave the
     passwords and keys out unless `?secrets=1` asks for them, and an import keeps the Hub's, 9.1 and 9.2),
     `fsm` (the steps of a sequence take `complete`, `verify` and `on_fail`, 4.6, and a command `class`, 3.5;
     the device state leaves steps out, 4.6b;
@@ -777,6 +780,31 @@ and sends a goodbye (TTL 0) on a clean stop.
   | `name` | raw `hub_name`, for display |
   | `ram_mb` | optional, last: exactly `32` or `64`, the class of `mem_total_kb` (1.2); left out when the total is unknown or outside both bands. Like every field here it goes to everyone on the network, without a login |
 
+#### `GET /api/hubs`
+The other Harmony-NG Hubs of the network. The page a Hub serves cannot search for them itself, as they
+refuse its requests ("Requests from web pages" at the top), so its Hub asks. Open to the `user` role
+(11.5): each Hub tells everyone on the network the same.
+- **Response**:
+  ```json
+  {
+    "ok": true,
+    "hubs": [
+      {"name": "Bedroom", "address": "192.168.1.21", "port": 8089, "version": "4.1.1"}
+    ]
+  }
+  ```
+- The Hub sends the mDNS question for `_harmony-ng._tcp.local` on its active interface, twice, and
+  reads the answers for 2 s: the reply takes that long. It asks only then, never by itself, and also
+  with `mdns_enabled` off. It finds Hubs on the same network segment whose own `mdns_enabled` is on.
+- `hubs`: at most 16, sorted by name, without this Hub; empty when none answers. `name` is the TXT
+  `name`, else the instance name, with control characters replaced by U+FFFD; `version` is empty when
+  the Hub gives none. `address` is one the Hub names: on a network of this Hub, else a private one of
+  another network (a router can pass on mDNS). A Hub that names neither is listed with the address
+  its answer came from.
+- One search runs at a time. A request during a search gets the result of that search; with two of
+  them waiting already, `503` `{"ok": false, "error": "A search is already running"}`.
+- `500` when the question could not be sent, for example without a network address.
+
 ### 1.12 Logitech protocol compatibility (port 8088, SSDP)
 With `legacy_enabled` on (capability flag `legacy`), `hub_daemon` speaks the stock Logitech Hub
 protocol on port 8088, as Home Assistant's core `harmony` integration (aioharmony 1.0.8) and other
@@ -1079,6 +1107,15 @@ Returns running version, commit hash, build date, architecture, and whether an u
   again on the PC from the official remote firmware and copies it to a Hub that lacks it, once
   there is room (for example with the data on a USB stick). An update that would not fit anyway
   removes nothing.
+  **Two steps**: the new root file system waits on flash for the restart, beside the old and the new
+  programs. When they do not fit together, but do one after the other, the programs are installed
+  first. Then the Hub services stop, which frees the flash of the old programs, and the root file
+  system is stored (from RAM, or fetched again when RAM is short). Both steps are checked before
+  anything is installed, and this comes before the icon archive and the plugins. The Hub's API does
+  not answer from the stop until the restart. The Hub cannot go back to the previous version by
+  itself after such an update. When the second step fails, the new programs run on the old system,
+  and the update is `failed` and offered again.
+  Plugins count with their compressed size on flash, also in the list of what to remove.
   **32 MB Hubs** (less than 48000 KB of `MemTotal`, not on a USB stick system): the package and the
   kernel image do not fit in RAM together. The kernel image is fetched and checked, dropped, and
   fetched and checked again once the programs are installed. When the second fetch fails, the
@@ -1491,9 +1528,10 @@ Returns all registered devices and basic commands from `/data/harmony/config/dev
   reads one format for every device. A device without a list has no `inputs` field.
   Any kind of device has `linkedDevices` when it is linked to others (3.12).
   Capability `plugin_controls` (#1246): a command of a plugin device whose manifest entry has a
-  `kind` (docs/PLUGINS.md, "Sliders and selects") gets its `kind`, `stateField`, `range`, `step`, `unit`
-  and `options` from the manifest here and in `GET /api/devices`, those the entry has. They are not stored:
-  a save that sends them back leaves them out, and while the plugin is not installed they are missing.
+  `kind` (docs/PLUGINS.md, "Sliders and selects") gets its `kind`, `stateField`, `range`, `step`, `unit`,
+  `options` and `by` (capability `plugin_value_by`) from the manifest here and in `GET /api/devices`, those
+  the entry has. They are not stored: a save that sends them back leaves them out, and while the plugin is
+  not installed they are missing.
 - **Response `404`**: `{"ok": false, "error": "DeviceList not found"}` when the list cannot be loaded.
 
 #### `GET /api/devices`
@@ -1518,7 +1556,10 @@ again for the time that is set, else without a limit), `btReconnectDelaySec`, `b
 `mqttPulseMs` (milliseconds, default 1000); only `POST /api/device-mqtt-test` also takes `mqttPulse`.
 With `btAutoReconnect` on, the Hub connects the host when an activity that uses the device becomes
 the current one, and after a command to the device. Help, a restart of the activity and asking for
-the running activity again connect a host that is not connected as well. A device with a
+the running activity again connect a host that is not connected as well. With `btAutoReconnect` set
+to `0`/`false`, the Hub does not reconnect the host automatically on Hub restart, when the host's
+link closes, or when pairing mode ends — it connects on demand when a command or button press is sent
+to the device. A device with a
 `btTriggerCommandName` waits for that command instead, which may be a step of the start itself; a
 step counts only in an activity that uses the device. A power off during `btReconnectDelaySec` ends the
 wait, and the host is not connected. A command to the device itself connects its host too.
@@ -1538,9 +1579,16 @@ A Bluetooth host can also carry its own advertised identity (6.2, `hub_btstack` 
   `40` ms. `hub_btstack` reads it from `devices.json` on file change (no restart needed). Explicit
   holds (`KEYDOWN`, `KBD_DOWN`, `CONSUMER_DOWN`, `PS3_DOWN`) still stay down up to `10 s`. A value
   outside `10` to `1000` or of the wrong type answers `400`.
+- `btKeepBond`: boolean (also accepts `0`/`1` or `"true"`/`"false"`/`"0"`/`"1"`). When `true`,
+  `hub_btstack` keeps the local SSP bonding flag even if this host sends `auth_req=0x00` (No
+  Bonding) during Secure Simple Pairing, so both sides persist the link key for reconnects.
+  Default when absent, `null`, `""`, or `false` is off (`false` is not stored). Invalid values
+  answer `400`. `hub_btstack` reads it from `devices.json` on file change (no restart needed).
+  For initial pairing before the host's `bdaddr` is known, pass `"keepBond": true` to
+  `POST /api/bt-pairing` (6.2).
 
 `null` or `""` on `btName` removes it, so the default applies again; `null` or `""` on
-`btVendorId`, `btProductId` or `btKeyHoldMs` does the same for its default. A value that cannot be used answers
+`btVendorId`, `btProductId`, `btKeyHoldMs` or `btKeepBond` does the same for its default. A value that cannot be used answers
 `400`. A device template sends these fields through its `bt.settings` (`vendor_id`, `product_id`,
 `name`, harmony-ng-plugins `devices/README.md`); the Hub checks them like any save. A host usually keeps the SDP records it
 read while pairing: after changing them, pair the host again (or make it read the records again).
@@ -1773,7 +1821,8 @@ changes. An activity's `numpadDevice` (7.6), the device its number keys go to, c
 binding. When built with `HARMONY_NOW_PLAYING_V2=1` (capability `now_playing`), an activity's
 `mediaDevice` (4.6) counts as a reference as well. Not counted, so a device never becomes impossible to delete: the map's own page for the
 device (`devices/<id>`, removed from the maps together with the device, so a new device given the
-same id starts without it), the maps' `deviceOrder` lists (7.6), map sections of activities and pages of devices that no longer exist, key layers (`layers/<name>`:
+same id starts without it), the maps' `deviceOrder` lists, device groups and hidden items (7.6; a deleted device or
+activity goes out of the groups and the hidden items), map sections of activities and pages of devices that no longer exist, key layers (`layers/<name>`:
 no editor shows them yet, so a device a layer binds can still be deleted; the binding then sends nothing),
 and the map of a touchscreen slot that has no remote: a slot counts when `hub_rf` reports it active
 (`GET /api/rf/status`, asked for at most 1.5 s), or, not active, when its
@@ -2261,6 +2310,8 @@ them at it, and deletes them, in one request. Admin only.
   that, which is the first source's (13.1).
 - **References moved to the new device**: every `deviceId`, `targetDevice` and `numpadDevice`,
   `deviceIds` and a map's `deviceOrder` (the new id once, in the place of the first source),
+  a map's `deviceGroups` (the same, in the first group that had a source) and `hiddenDevices` (the new
+  device is hidden only where every source was),
   `inputTargets` (above), in the activities, the
   other devices (and a Bluetooth trigger, `btTriggerDeviceId` with `btTriggerCommandName`), the
   remote maps of all six slots and the Bluetooth remote's (key bindings, favorites, screen
@@ -3711,8 +3762,9 @@ Transmits an IR command either by device ID and one command name, or raw Pronto 
 (also accepted as `name`) must be one string: a list answers `400`. The reply also carries
 `deviceId` and `command`; a device or command the Hub does not have answers `404` (`"Device not
 found"`, `"Command not found"`, as WebSocket `send_command`), a failed send `500` with `"error":
-"IR transmit failed"`, and a command of an HTTP or TCP device that finds their send queue full
-`503` `"send queue full"`.
+"IR transmit failed"`, a command of an HTTP or TCP device without a host or a valid port `409`
+`"The device has no host or port"`, and one that finds their send queue full `503`
+`"send queue full"`.
 A saved Bluetooth script (3.5) that does not start answers `503` `"another Bluetooth script is
 still running"` (on the same host, or four on other hosts), or `409` `"the Bluetooth script has a
 line that is no TEXT, KEY or WAIT step"`; WebSocket `send_command` answers the same.
@@ -3755,7 +3807,8 @@ line that is no TEXT, KEY or WAIT step"`; WebSocket `send_command` answers the s
   colour, capability `plugin_light_color`), and the plugin gets the text of a select as the
   datagram's `option`. The Hub moves the number to the nearest step, for a percentage to a whole number.
   Outside the `range`, or not one of the `options`: `400` "value out of range"; without `value`: `400`
-  "value required". Such a command can be used by keys, screen buttons and activity steps. Its `range`
+  "value required". A `slider` the manifest marks with `by` takes `"by"` instead of `"value"` (12.4 "Steps",
+  capability `plugin_value_by`). Such a command can be used by keys, screen buttons and activity steps. Its `range`
   comes from the manifest alone: it is not copied to the device, and one stored there is ignored.
   *Note on `wait` (plugin commands, capability `plugin_reply` 1.2):* `"wait": true` (or a positive
   millisecond count, capped at `2000`) makes `POST /api/ir-send` wait up to 2 s for the plugin's
@@ -3914,6 +3967,9 @@ line that is no TEXT, KEY or WAIT step"`; WebSocket `send_command` answers the s
   10.3); one they queue (in a list, with repeats or a hold, or behind a running job) is acked
   `"ok": true` when it is queued, and is then not sent. The Hub logs one line for a `tap` or
   `press` of such a command, none for its `hold` or `release`.
+- **Error `409`**: `{"ok": false, "error": "The device has no host or port"}` for a command of an
+  HTTP or TCP device whose host is empty or whose port is not valid; nothing is sent. The WebSocket
+  and MQTT `send_command` answer it with code `409` too when they send the command at once.
 - **Error `500`**: `{"ok": false, "deviceId": "70321456", "command": "PowerToggle", "error": "IR transmit failed"}`
   when the send failed: a transmit error (the text is the same for a Bluetooth or MQTT device).
   An unknown device or command (`404`) and a code the encoder does not understand (`400`) answered
@@ -4207,7 +4263,8 @@ Puts hub HID keyboard emulator into pairing/discoverable mode for target device.
     "name": "Harmony Keyboard",
     "deviceId": "70321456",
     "profile": "keyboard",
-    "pages": ["keyboard", "media", "mouse"]
+    "pages": ["keyboard", "media", "mouse"],
+    "keepBond": false
   }
   ```
   - `deviceId` (read from `targetDev` first, when the body has it): the device the new host is
@@ -4235,13 +4292,18 @@ Puts hub HID keyboard emulator into pairing/discoverable mode for target device.
     (`hosts[].paired_pages`, the report IDs of its descriptor) and the pages switched on
     (`hosts[].pages`, within those), in `/data/harmony/bt_host_profiles`; `POST /api/bt-connect`
     changes the pages switched on.
+  - `keepBond` (optional boolean, default `false`): when `true`, `hub_btstack` keeps the local SSP
+    bonding flag for this pairing session even if the host sends `auth_req=0x00` (No Bonding), so
+    both sides persist the link key. Useful during initial pairing before the host's `bdaddr` is
+    stored in `devices.json` (pair with `btKeepBond: true` on the device for later re-pairings).
   - Turning pairing mode on disconnects the connected hosts (their link keys are kept). It ends by
     itself after 180 s, or with `"enable": false`.
 - **Response `200 OK`**: `{"ok": true, "pairing": true, "profile": "keyboard", "pages": ["keyboard", "media"]}`
-  (`pages` for the `keyboard` profile, in the shape of the request and of `hosts[].pages`)
+  (`pages` for the `keyboard` profile, in the shape of the request and of `hosts[].pages`; `keepBond: true` when enabled)
 - **Error `400`**: `"enable": true` without a target device
   (`"Target device is required for Bluetooth pairing"`), a `profile` other than `keyboard`
-  and `ps3`, or `pages` that is not a non-empty array of `keyboard`, `media`, `mouse`.
+  and `ps3`, `pages` that is not a non-empty array of `keyboard`, `media`, `mouse`, or a
+  non-boolean `keepBond`.
 
 ### 6.2a Pairing PIN
 #### `POST /api/bt-pairing-pin`
@@ -4882,6 +4944,7 @@ Returns CC2544 radio state, paired remote slots, model identification, screen ca
         "has_screen": true,
         "gestures": true,
         "device_icons": true,
+        "device_groups": true,
         "supports_ota": true,
         "active": true,
         "in_sync": true,
@@ -4909,6 +4972,7 @@ Returns CC2544 radio state, paired remote slots, model identification, screen ca
         "has_screen": false,
         "gestures": false,
         "device_icons": false,
+        "device_groups": false,
         "supports_ota": false,
         "active": true,
         "in_sync": true,
@@ -4999,6 +5063,8 @@ Returns CC2544 radio state, paired remote slots, model identification, screen ca
   `RF_CAP9_DEVICE_ICONS` in `VERSION_REPORT` `payload[9]`, `docs/HARMONY_RF_PROTOCOL.md`); an
   older remote shows the labels only and sends an entry on its first tap. `false` for a remote
   without a screen.
+  `device_groups`: the remote shows the groups of its device list, and a hidden activity while it runs
+  (7.6; it reported `RF_CAP13_DEV_GROUPS` in `payload[13]`); `false` for older software and without a screen.
 - `slots[].link`: RF traffic with the remote since `hub_rf` started: protocol frames received, frames sent that wait for an ACK (resends included) and how many were ACKed, resends, sends the Hub's CC2544 refused (NAK), and seconds since the last frame from the remote (`-1` before the first).
 - `slots[].link.key_*`: key frames of a touchscreen remote since `hub_rf` started. A key frame is sent once, with no acknowledgement and no resend; a remote that numbers its key frames (`docs/HARMONY_RF_PROTOCOL.md`, `RF_MSG_BUTTON_PRESS`) lets the Hub count the ones that did not arrive. `key_events`: key frames received that carry a number. `key_events_lost`: numbers missing between them. The lost ones are split by what the frames around the gap show: `key_lost_press` (a hold or release arrived for a key whose press was not seen: the key did nothing or started late), `key_lost_release` (a key frame arrived while the key before it was still down: that key stayed down), `key_lost_other` (holds, or nothing to tell them by); the three add up to `key_events_lost`. All stay `0` for a remote that does not number its key frames (older remote software, Companion, Smart Control). Each gap is also one line in the Hub log: `[!] RF key events lost: slot 1, 2 missing before #57 (release DirectionRight)`. Like the other link counters they are read on request: a change does not send an `rf_status` event.
 
@@ -5135,8 +5201,8 @@ whole stored configuration: a setting left out is not kept, it is set to its def
     139, `navToggleMode` 1, `confirmActivity` false, `touchSensitivity` 2 (1 to 3), `usbEth` false.
   - More settings: `noScreen`, `debugLogging` (older name `powerDebug`), `language` (`en`, `de`,
     `fr`, `nl`, `es`, `it`, `he`, or the number 0 to 6), `theme` (`classic`, `dark`, `light`,
-    `colourful`, `aurora`, `dusk`, `tide`), and `layout` (`theme`, `list`, `grid`, `carousel`;
-    stored as `list` while the slot's map has `navKeys` and its remote reports `RF_CAP_NAV_KEYS`). All false, `en` and not set when left out.
+    `colourful`, `aurora`, `dusk`, `tide`), and `layout` (`theme`, `list`, `grid`, `carousel`).
+    All false, `en` and not set when left out.
     The GET adds `navKeysActive` (true while the slot's map gives a navigation key and its remote
     reports that it takes them, 7.6; a remote not yet updated gets no keys); the POST
     ignores it. `physicalNavEnabled` (`physical_nav`) is no longer stored: true gives the default
@@ -5258,7 +5324,7 @@ Returns physical button and screen mappings for the remote in the slot (1 to 6).
   `numpadDisabled` (true: no number pad in this activity), `startPage` (the page the remote opens
   the activity on, after a switch to it, when the Hub reports it, and on a tap on it in the
   activity list: `"numpad"` its number pad, `"favorites"` its favourites grid; left out, or any
-  other value, its commands. The swipe order stays commands, number pad, favourites. A pad that is
+  other value, its commands. A pad that is
   off (`numpadDisabled` or the remote's Number Pad setting) or favourites that are off or empty
   open the commands, as does a remote whose software predates it. A map saved before `startPage`
   may have `"numpadFirst": true`, read as `"startPage": "numpad"` when there is no `startPage`;
@@ -5267,13 +5333,17 @@ Returns physical button and screen mappings for the remote in the slot (1 to 6).
   the activity was started on that remote and runs, and on a tap on it in the activity list; it is closed
   when another activity starts or Off. Not for `"-1"`. An app that is not there leaves the page, as does a
   remote whose software predates it. The web app sets it (**App** under the number pad)),
+  `swipeOrder` (an array listing `"commands"`, `"numpad"` and `"favorites"` exactly once).
+  Omitting the field or explicitly specifying commands, number pad, favourites keeps the
+  theme’s default navigation. A custom order skips unavailable pages and puts Devices and Settings last. The order is independent of `startPage` and is dropped when
+  copying to a remote without a screen.
   `favoritesEnabled`, `favorites` (an
   array of up to 48 `{label, deviceId, command, icon}` objects, the activity's favourites grid),
   `favoritesIconOnly` (the grid without labels), `numpadDevice` (a device id: the device the
   number keys, `Number0` to `Number9`, `NumberPlus` and `NumberEnter`, go to in this activity).
   A number key looks in this order: the activity's own binding of the key; then, when the
-  activity (or, for an activity with no entry or an entry that holds nothing but `navKeys` and
-  `deviceOrder`, or with no activity running, the fallback entry `"-1"`, `"default"` or the only
+  activity (or, for an activity with no entry or an entry that only holds `navKeys`,
+  `deviceOrder` or `swipeOrder`, or with no activity running, the fallback entry `"-1"`, `"default"` or the only
   activity) has a `numpadDevice` and no
   `numpadDisabled`, that device's page in the map (`devices.<id>.<key>`), then the device's
   command of the key's name in `devices.json` (case not significant) or of an alias of it
@@ -5324,7 +5394,7 @@ Returns physical button and screen mappings for the remote in the slot (1 to 6).
     named by the list, so it joins at the end, after every device the list names, not at its place
     in `devices.json`. A remote that keeps 16 devices (`RF_CAP_ACT_UI_OPTS` not reported, HARMONY_RF_PROTOCOL.md)
     gets the first 16 of this order. The remote still gets at most the first 32 devices of
-    `devices.json` (`RF_MAX_DEVICES`): the order arranges those. A remote that reports
+    `devices.json` (`RF_MAX_DEVICES`; one that every remote hides is not counted, below): the order arranges those. A remote that reports
     `RF_CAP_HA_DEVICES` gets `HomeAssistant` devices only in the room the other devices leave of
     the 32, wherever they stand in `devices.json`; the order then arranges the devices chosen
     as any others (HARMONY_RF_PROTOCOL.md 5.3).
@@ -5338,6 +5408,36 @@ Returns physical button and screen mappings for the remote in the slot (1 to 6).
     not use, or that comes twice is skipped, so a list never has to be complete. An empty list or
     none is the default order. A `deviceOrder` does not count as a use of a device (3.3): a device
     in it can still be deleted.
+- **Device groups of the remote (`deviceGroups`)**, touchscreen remotes only, capability `device_groups`: a
+  top-level list of groups. A group is one row in the remote's device list, with its name and icon; its
+  devices are listed when it is opened, and not in the list itself.
+  `"deviceGroups": [{"name": "Lights", "icon": "bulb_on.png", "devices": ["6", "8"]}, {"name": "Cinema", "devices": ["4"]}]`
+  - `name`: up to 18 bytes of UTF-8, what a radio frame has room for; a longer one is cut. A group without a
+    name is left out.
+  - `icon` (optional): an icon file of the Hub, from `GET /api/icons` or `GET /api/custom-icons`. Without one,
+    or without its file, the remote draws the icon of the group's first device.
+  - `devices`: device ids. Any kind of device can be in a group, also those of Home Assistant and of plugins;
+    one named by two groups is in the first. A `HomeAssistant` device in a group is not below the remote's
+    Home Assistant row.
+  - At most 16 groups; the ones after them are left out. A group is where the first of its devices was in the
+    list, and one without a device this remote has is not shown.
+  - Remotes with older software (`device_groups` `false`, 7.1) show every device, as before.
+- **Hidden on the remote (`hiddenDevices`, `hiddenActivities`)**, touchscreen remotes only, capability
+  `device_groups`: top-level lists of ids that this remote does not list. `hideOnRemote` of a device (3.1)
+  hides it on every remote.
+  - A hidden device is in no list: not in the device list, a group, the Home Assistant pages or the devices of
+    an activity's card. Its commands on keys still work. This remote's switch screen has no Warmup step for
+    it; the Hub waits all the same.
+  - A hidden activity is not in the activity list, and a page of activities (4.6) with only hidden ones is not
+    shown. Another remote, an app or an automation can still start it: while it runs this remote shows it as
+    the running one, with its keys, buttons and pages. A remote with older software (`device_groups`
+    `false`, 7.1) does not get it: its keys work, but it has no screen for it.
+  - A device or activity hidden on only one remote still takes a place in what the Hub can send: the 32 devices
+    (`RF_MAX_DEVICES`) are chosen once for all remotes. One that every paired touchscreen remote hides takes none:
+    with more than 32 activities, such an activity may have no screen while it runs.
+- `deviceGroups`, `hiddenDevices` and `hiddenActivities` are sent with the next config push. Their ids are
+  strings or numbers, and one that names nothing is skipped. They bind no key: they do not count as a use of a
+  device (3.3), and a map with nothing else has no keys. `POST /api/rf-mapping-save` stores them as they are.
 
 #### `POST /api/rf-mapping-save?slot={1..6}`
 Saves button assignments for the specified slot. The body must be one JSON object of less than 262144 bytes (256 KB): `400` otherwise, `413` when larger; the stored mapping is then kept. A binding of a Home Assistant `slider` or `select` command (a key, its long or double press, a layer, a screen button, a favourite, at any depth) carries its fixed `value` next to the command (12.4 "Fixed values in bindings"): `{"action": "device_cmd", "deviceId": "23", "command": "Input", "value": "HDMI 2"}`. A device page's bindings (`devices.<id>.<key>`, `devices.<id>.screen_buttons[]`) take the device from the section key when they name none, as `hub_rf` reads them. A value the command does not take answers `400` "value out of range: <binding> (device <id>, command <name>)", naming the binding (`activities.100.screen_buttons[2]`); a `select` option the current catalog does not offer is saved when a catalog could offer it (12.4); a binding without a value is saved. A slider's binding may carry `by` instead of `value`, how much a press changes it (12.4 "Steps"): `{"action": "device_cmd", "deviceId": "23", "command": "Brightness", "by": -5}`; a wrong one answers `400` "by out of range", as above.
@@ -5435,7 +5535,8 @@ Copies a remote slot's button mappings, its remote settings, or both, to another
 - To a destination without a screen, the mappings lose what only a screen remote uses (each
   activity's `screen_buttons`, `favorites`, `favoritesEnabled`, `favoritesIconOnly`, `navKeys`, `deviceOrder`,
   `startApp`, the gesture keys `SwipeUp`..`Tap` and `icon`, every press bound to `open_app`, also in
-  `layers`, the `devices` pages and the top-level `deviceOrder`), and no settings are copied.
+  `layers`, the `devices` pages and the top-level `deviceOrder`, `deviceGroups`, `hiddenDevices` and
+  `hiddenActivities`), and no settings are copied.
 - A source slot without a mapping file is copied as the empty mapping `{"activities":{},"devices":{}}`. The destination slot is marked as waiting for a push (`sync_pending`, 7.1).
 - **Response `413`**: the copy would be 262144 bytes or more. The copy for a destination without a screen is printed again, compact (a number written short in the source, such as `1e9`, can come out longer). Nothing is written.
 - **Response `200 OK`**:
@@ -5597,6 +5698,12 @@ adding or removing a repository (`{"action": "add" | "remove", "url"}`, authenti
 catalog's signature carries `"catalog": "remote-plugins"`, so a signed Hub plugin catalog is not
 taken as this one.
 
+#### GET `/api/remote-plugins/package?id=<id>`
+The package of a catalog entry (`application/gzip`), fetched by the Hub and checked against the
+catalog's SHA-256. The web UI's screen preview draws Dark, Light and other catalog themes with it.
+`400` no valid id; `404` not in the catalog; `409` an official id that only an added repository has;
+`413` larger than 4 MB; `502` the catalog or the package could not be fetched, or does not match.
+
 #### Internal routes
 `POST /api/rf/plugin-message` (hub_rf to hub_daemon, loopback only) carries a gateway message of
 an app (`{"slot", "plugin", "message"}`). hub_rf's own `/api/rf/plugin-install`,
@@ -5614,9 +5721,11 @@ payload once, so brokers drop them (marker `/data/harmony/mqtt_v2_migrated`). Th
 discovery entities, the inbound command topics of the first MQTT layer and the pulse of MQTT-type
 devices are kept (below).
 
-**The broker is trusted as admin.** Commands that arrive over MQTT run with the admin role, including
-`update_apply`, and without `tls` the connection is plain TCP (user name and password in clear text).
-Anyone who can publish to the broker, or read the credentials on the way to it, controls the Hub. Use a broker
+**The broker is trusted as admin, unless `commandRole` says `user`.** By default commands that arrive over
+MQTT run with the admin role, including `update_apply`: anyone who can publish to the broker controls the
+Hub. With `commandRole` `user` they may do what the `user` role may (Roles below), which is still every
+device and activity. Without `tls` the connection is plain TCP (user name and password in clear text), so
+the credentials can be read on the way to the broker. Use a broker
 account and ACLs that only the Hub and trusted clients have, on a trusted network. The global topic
 `harmony/ir/pronto` sends any Pronto code it receives. When built with `HARMONY_NOW_PLAYING_V2=1`
 (capability `now_playing`), `<base>/cmd` also accepts action `media_control` (`docs/NOW_PLAYING_DESIGN.md` 3).
@@ -5634,6 +5743,7 @@ account and ACLs that only the Hub and trusted clients have, on a trusted networ
     "clientId": "harmony_hub_35959123456",
     "discoveryPrefix": "homeassistant",
     "haDiscovery": true,
+    "commandRole": "admin",
     "tls": true,
     "tlsVerify": "ca",
     "tlsCa": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----"
@@ -5641,6 +5751,8 @@ account and ACLs that only the Hub and trusted clients have, on a trusted networ
   ```
   - `enabled`: when neither the request nor the stored file has it, the save turns MQTT on.
   - `port`: a value of 0 or less is stored as 1883, also with `tls` (brokers mostly use 8883 for it: send it).
+  - `commandRole`: `admin` (default) or `user`, what commands from the broker may do: see Roles below.
+    `400` for anything else. A stored file without it, or with another value, means `admin`.
   - `tls` (default false), `tlsVerify` and `tlsCa`: see TLS below. `400` when `tlsVerify` is unknown,
     when `tlsCa` is no PEM certificate, holds a private key or is over 16 KB, and for `tlsVerify` `ca`
     without a `tlsCa`. An empty `tlsCa` removes the stored one.
@@ -5686,9 +5798,36 @@ supported. The Hub tries again after 5, 10, 20, 40, then every 60 s, as without 
 An older firmware does not know `tls`: after going back to one, it connects to the same port in clear.
 Turn MQTT off first if that matters.
 
+#### Roles
+With `commandRole` `user`, a command from the broker may do what a `user` account may (11.5, the same
+table), whatever the Hub's own accounts are:
+
+| Topic | Checked as | `user` |
+| --- | --- | --- |
+| `<base>/cmd` | the action, as on the WebSocket (11.5) | the actions a `user` token may send; the others are answered `403` "Forbidden: Admin access required" |
+| `<base>/ir/raw` | the action `ir_raw` | yes |
+| `<base>/activity/set` | `POST /api/activity` | yes |
+| `<base>/send_command`, `<base>/command/<device>/<command>`, `harmony/ir/pronto` | `POST /api/ir-send` | yes |
+| `<base>/sleep_timer/set` | `POST /api/sleep-timer` | yes |
+| `<base>/led/set` | `POST /api/settings` | no |
+| `<base>/sync` | `POST /api/sync` | no |
+| `<base>/remote/<n>/sleep`, `<base>/remote/sleep` | `POST /api/rf/sleep` | no |
+| `<base>/device_state/report` | `POST /api/device-state` | no |
+| `<discoveryPrefix>/status` | no command: Home Assistant's birth message | yes |
+
+A refused topic other than `<base>/cmd` has no answer: the Hub logs it, as a warning at most once a minute.
+What the Hub publishes is not limited: the state topics, MQTT-type devices, `mqtt_publish` (1.10) and the
+messages of plugins. A message the Hub itself publishes to one of the topics above comes back from the
+broker as anyone's does, and has this role. The discovery entities whose command needs admin are left out
+(Home Assistant discovery below). A save applies at once.
+
+An older firmware does not know `commandRole`: after going back to one, commands run as admin again. It
+keeps the stored value, which counts again after the next update.
+
 #### `GET /api/mqtt-status`
-`{"ok": true, "connected": true, "broker": "...", "port": 1883, "baseTopic": "harmony/hub", "v2": true, "tls": false, "defaultClientId": "harmony_hub_35959123456", "config": {...}}`. `config` is the stored MQTT settings without the password (`has_password` tells whether one is stored; saving with an empty password keeps it); its `clientId` is `harmony-local-mqtt` when the file has none. `defaultClientId` is the id a first save stores when it sends none. `tls` says whether the connection
-uses TLS (false while MQTT is off; missing on a Hub without this feature). `tlsCa` is in `config`: a
+`{"ok": true, "connected": true, "broker": "...", "port": 1883, "baseTopic": "harmony/hub", "v2": true, "commandRole": "admin", "tls": false, "defaultClientId": "harmony_hub_35959123456", "config": {...}}`. `config` is the stored MQTT settings without the password (`has_password` tells whether one is stored; saving with an empty password keeps it); its `clientId` is `harmony-local-mqtt` when the file has none. `defaultClientId` is the id a first save stores when it sends none. `tls` says whether the connection
+uses TLS (false while MQTT is off; missing on a Hub without this feature). `commandRole` is the role commands from
+the broker run with now (missing on a Hub without the setting, which always uses admin; in `config` only once saved). `tlsCa` is in `config`: a
 certificate is not secret.
 
 While the Hub cannot connect, `error` is the reason of the last attempt and `errorMessage` says it in
@@ -5726,7 +5865,7 @@ The Hub pings the broker every 30 s. When a ping stays without an answer until t
 | `<base>/rf` | yes | 1 | `rf_status` (10.12) |
 | `<base>/sleep_timer` | yes | 1 | `sleep_timer` (10.13e): the sleep timer's state (4.4a), `active` false when none runs; published with the current state at every connect and `sync`, so a restart replaces an old `active: true` |
 | `<base>/device_state` | yes | 1 | `{"type":"device_state_list","ts","devices":[...]}`: every device state entry (13.5), rebuilt from the Hub's list each time; published at most once a second after a change, at every connect and `sync`, and once the Hub clock is set or steps (`since` was `null` before) |
-| `<base>/device_state/report` | in | 0 or 1 | a device state report (13.4), the object of `POST /api/device-state`; the broker is trusted as admin, there is no reply: a refusal is logged on the Hub. A packet over 8 KiB is dropped. Publish without retain: a retained report, which the broker replays at every subscribe, is ignored |
+| `<base>/device_state/report` | in | 0 or 1 | a device state report (13.4), the object of `POST /api/device-state`; for `commandRole` `admin` only, there is no reply: a refusal is logged on the Hub. A packet over 8 KiB is dropped. Publish without retain: a retained report, which the broker replays at every subscribe, is ignored |
 | `<base>/config` | yes | 1 | `{"type":"config","files":{mtimes},"inventory_version":"<8 hex>","ts"}` |
 | `<base>/led` | yes | 1 | `{"type":"led","mode":"green","night":false,"value":4}`: the front light ([HUB_LED.md](HUB_LED.md)): `mode` the `led_mode` setting (1.9) as `green`, `amber`, `red` or `off`, `night` whether the night window keeps it off now, `value` the light it shows when nothing else uses it (`hub_led.h`); published on connect, on `<base>/sync` and when one of them changes |
 | `<base>/ha_bridge` | yes | 1 | `ha_bridge` (12.6): the Home Assistant bridge's status; published on connect, on `<base>/sync` and with every `ha_bridge` event |
@@ -5838,9 +5977,13 @@ before v2 are kept. All entities belong to one device (identifiers: `ident` and
 | sensor `Firmware` (diagnostic) | `hub.version` | |
 | sensor `IR Devices`, `IR Commands` (diagnostic) | `hub.device_count`, `hub.command_count` | |
 | button `Power Off` | | `<base>/activity/set` = `PowerOff` |
-| button `Sync` (config) | | `<base>/sync` |
-| button `Remote 1 Sleep`, `Remote 2 Sleep` (config) | | `<base>/remote/<n>/sleep` |
-| select `Front light` (config; options `green`, `amber`, `red`, `off`) | `led.mode` | `<base>/led/set` |
+| button `Sync` (config), admin | | `<base>/sync` |
+| button `Remote 1 Sleep` to `Remote 6 Sleep` (config), admin | | `<base>/remote/<n>/sleep` |
+| select `Front light` (config; options `green`, `amber`, `red`, `off`), admin | `led.mode` | `<base>/led/set` |
+
+With `commandRole` `user` the entities marked admin are not announced, as their commands would be
+refused: the Hub publishes empty payloads to their topics, so Home Assistant removes those it had. They
+come back when `commandRole` is `admin` again.
 
 The harmony-ng Home Assistant integration does not use these entities; they are for installations
 that drive the Hub through the MQTT integration only.
@@ -6468,7 +6611,8 @@ first. A job may last at most 300 s (commands x repeats x (gap + hold)); a longe
 with code 400. Errors: 400 without `deviceId` or `command`, 400 `address Home Assistant devices
 by id` when `device` is the name of a `HomeAssistant` device (12.3), 404 unknown device or
 command, 409 queue full (and `not exported by Home Assistant`, and `The command has no code to
-send` for an infrared command without a code sent at once, 5.1), 500 `IR transmit failed` for a
+send` for an infrared command without a code sent at once, 5.1, and `The device has no host or
+port` for an HTTP or TCP command sent at once, 5.1), 500 `IR transmit failed` for a
 single command that could not be sent. A single tap to a `HomeAssistant` device (12.4) sent at
 once (no job running, or with a `value` or a `by`) is acked when the integration's result comes, within 2 s, by the main loop: `200`, `502` with its `error`,
 `504` "Home Assistant did not answer", `503` "Home Assistant not connected"; `value` (for a
@@ -6617,7 +6761,7 @@ fields:
 `branch`, or a value such as `pr:317`) and answers with its fields (`channel`, `channel_value`,
 `channel_pr`, `channel_branch`), or its error code: admin only (a user-role token gets `403`), a
 development channel refused while authentication is off (`403`) or without a development key
-(`400`), `409` while an update runs. MQTT commands run as admin (the broker is trusted, the
+(`400`), `409` while an update runs. MQTT commands run with the role `commandRole` gives (8.1; admin by default, the
 Hub's accounts do not count there), and the authentication rule applies to them too. Over MQTT a
 development channel is also refused (`403`) unless the Hub logs in to the broker with a user name
 and a password (MQTT settings): a broker without accounts lets every device on the network
@@ -7109,11 +7253,11 @@ One event per command the Hub sends to a device, whatever started it, with its o
 #### 10.13a MQTT Status
 The broker connection state, pushed when hub_daemon starts, when the client connects or loses the
 broker, after `POST /api/mqtt-save`, and when the reason it cannot connect changes (`error` and
-`errorMessage`, 8.1; missing otherwise). `broker` is empty while MQTT is disabled. Both web UIs
+`errorMessage`, 8.1; missing otherwise). `commandRole` is what commands from the broker may do (8.1). `broker` is empty while MQTT is disabled. Both web UIs
 update the MQTT page's badge from it.
 ```json
 {"type": "mqtt_status", "seq": 23, "ts": 1762387200, "enabled": true, "connected": true,
- "broker": "192.168.1.50", "port": 1883, "baseTopic": "harmony/hub", "haDiscovery": true, "tls": false}
+ "broker": "192.168.1.50", "port": 1883, "baseTopic": "harmony/hub", "haDiscovery": true, "commandRole": "admin", "tls": false}
 ```
 
 #### 10.14 Snapshot
@@ -7136,7 +7280,7 @@ above 65535 bytes uses the 64-bit length form of RFC 6455).
   "type": "snapshot",
   "msgId": 8,
   "hub": {"hub_name": "Living Room Hub", "hub_id": "20140101120000-000001", "version": "2.2.0",
-          "api_version": 2, "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state", "sleep_timer", "device_state", "device_state_reports", "device_state_commands", "input_switching", "plugin_reply", "plugin_state", "bt_ack", "device_inputs", "device_power", "activity_keys", "favorites", "ha_bridge", "sleep_timer_actions", "device_command", "device_state_audio", "device_state_media", "fsm", "step_conditions", "ha_light_color", "ha_climate", "plugin_events", "linked_devices", "activity_target", "ha_value_by", "activity_pages", "global_sequences", "open_app_key", "plugin_controls", "plugin_light_color"],
+          "api_version": 2, "capabilities": ["events", "snapshot", "ws_auth", "ws_keepalive", "ir_raw", "ir_capture", "mdns", "legacy", "mqtt_v2", "rf_wake", "update_state", "sleep_timer", "device_state", "device_state_reports", "device_state_commands", "input_switching", "plugin_reply", "plugin_state", "bt_ack", "device_inputs", "device_power", "activity_keys", "favorites", "ha_bridge", "sleep_timer_actions", "device_command", "device_state_audio", "device_state_media", "fsm", "step_conditions", "ha_light_color", "ha_climate", "plugin_events", "linked_devices", "activity_target", "ha_value_by", "activity_pages", "device_groups", "global_sequences", "open_app_key", "plugin_controls", "plugin_light_color", "plugin_value_by"],
           "legacy_enabled": false, "mdns_enabled": true, "boot_time": 1762352379, "ir_capture": false,
           "updating": false, "update_state": "idle", "update_available": false, "remote_version": "v2.2.0",
           "last_check": 1762380000, "auth_enabled": false, "uptime_sec": 34821},
@@ -7395,15 +7539,12 @@ With authentication on, each request is checked before its route runs:
 - **`user` role**: only the routes below; any other route, method or alias answers `403`
   `{"ok":false,"error":"Forbidden: Admin access required"}`. The check compares the exact path, so
   an alias that is not listed (for example `/api/interlock-reset`, `/api/activity-reset`,
-  `/ir/commands-batch`) needs the admin role even when its twin is listed. (When built with
-  `HARMONY_NOW_PLAYING_V2=1`, capability `now_playing`, `GET /api/media/now-playing`,
-  `GET /api/media/cover/<hash>`, `POST /api/media/control`, and WebSocket actions `media_control`
-  and `media_watch` are also permitted for `user`.)
+  `/ir/commands-batch`) needs the admin role even when its twin is listed.
 
   | Method | Paths |
   | --- | --- |
-  | `GET`, `HEAD` | `/api/status`, `/api/auth/me`, `/api/auth/tokens` (11.6, own tokens only), `/api/activities`, `/api/sequences` (`GET` only), `/api/activity`, `/api/current_activity`, `/api/devices`, `/api/inventory`, `/api/ha-bridge`, `/api/ha-bridge/icons`, `/api/device-state` (13.5), `/api/activity/help` (4.11), `/api/icons`, `/api/icons/...`, `/api/icons/archive`, `/api/custom-icons`, `/api/plugins/app-themes` (PLUGINS.md), `/api/ui-remote-layout`, `/api/sleep-timer` (4.4a), `/api/rf/layer` (`GET` only), `/api/activity-keys` (`GET` only), `/api/favorites` (`GET` only), `/assets/...` |
-  | `POST` | `/api/auth/logout`, `/api/auth/tokens` (11.6, own tokens only), `/api/activity`, `/api/activity-start`, `/api/activity-stop`, `/api/activity-restart` (4.3b), `/api/poweroff`, `/api/activity-cancel`, `/api/activity/step-answer` (4.3a), `/api/device-power` (4.4b), `/api/activity/help/fix` (4.11), `/api/sleep-timer` (4.4a), `/api/sequences/run`, `/api/ir-send`, `/ir/send`, `/api/ir-raw`, `/api/button-press`, `/api/mqtt-publish`, `/api/bt-key`, `/api/bt-text`, `/api/bt-mouse`, `/api/v1/bt/mouse`, `/api/rf/layer`, `/api/activity-key`, `/api/favorite` |
+  | `GET`, `HEAD` | `/api/status`, `/api/auth/me`, `/api/auth/tokens` (11.6, own tokens only), `/api/activities`, `/api/sequences` (`GET` only), `/api/activity`, `/api/current_activity`, `/api/devices`, `/api/inventory`, `/api/ha-bridge`, `/api/ha-bridge/icons`, `/api/device-state` (13.5), `/api/media/now-playing`, `/api/media/cover/...`, `/api/activity/help` (4.11), `/api/icons`, `/api/icons/...`, `/api/icons/archive`, `/api/custom-icons`, `/api/plugins/app-themes` (PLUGINS.md), `/api/ui-remote-layout`, `/api/sleep-timer` (4.4a), `/api/rf/layer` (`GET` only), `/api/activity-keys` (`GET` only), `/api/favorites` (`GET` only), `/api/hubs` (`GET` only), `/assets/...` |
+  | `POST` | `/api/auth/logout`, `/api/auth/tokens` (11.6, own tokens only), `/api/activity`, `/api/activity-start`, `/api/activity-stop`, `/api/activity-restart` (4.3b), `/api/poweroff`, `/api/activity-cancel`, `/api/activity/step-answer` (4.3a), `/api/device-power` (4.4b), `/api/activity/help/fix` (4.11), `/api/sleep-timer` (4.4a), `/api/sequences/run`, `/api/ir-send`, `/ir/send`, `/api/ir-raw`, `/api/button-press`, `/api/mqtt-publish`, `/api/bt-key`, `/api/bt-text`, `/api/bt-mouse`, `/api/v1/bt/mouse`, `/api/rf/layer`, `/api/activity-key`, `/api/favorite`, `/api/media/control` |
   | `DELETE` | `/api/auth/tokens` (11.6, own tokens only), `/api/sleep-timer` (4.4a) |
 
   `/api/bt-key` and `/api/bt-text` are not REST routes: the two entries only decide whether a
@@ -7416,7 +7557,7 @@ With authentication on, each request is checked before its route runs:
   `cancel_activity`/`reset_interlock` (`/api/activity-cancel`), `device_power`
   (`/api/device-power`), `activity_step_answer` (`/api/activity/step-answer`), `activity_help_fix` (`/api/activity/help/fix`), `activity_help_list`
   (twin `GET /api/activity/help`, in the `GET` row), `bt_key`, `bt_text`, `bt_mouse`, `ir_raw`, `activity_key`
-  (`/api/activity-key`), `favorite` (`/api/favorite`), and `get_sleep_timer` and `sleep_timer`
+  (`/api/activity-key`), `favorite` (`/api/favorite`), `media_control` (`/api/media/control`), `media_watch`, and `get_sleep_timer` and `sleep_timer`
   (`GET` and `POST /api/sleep-timer`). `ir_capture`, `rf_wake`, `rf_sleep`, `sync`, `update_check`, `update_apply`, `update_channel`,
   `activity_help`, `activity_help_answer` and `device_state` (13.4, twin `POST /api/device-state`,
   which is admin only like every route not in the `POST` row) are admin only, and so is
@@ -8163,7 +8304,7 @@ on the main loop blocks at all:
   know the kind: it takes either and keeps the value. At a press the value is checked against the manifest;
   one it does not allow sends nothing and is logged "value out of range". Test Live (4.8) checks against
   the manifest too and answers `400`. The editors offer only what the manifest allows.
-  `by` ("Steps", next point) is not offered for these commands yet.
+  Capability `plugin_value_by`: a binding of a `slider` may carry `by` instead ("Steps", next point).
 - **Steps** (capability `ha_value_by`). A binding of a `slider` may carry `by` instead of `value`:
   how much each press changes it, `{"action": "device_cmd", "deviceId": "23", "command":
   "Brightness", "by": -5}`. It is in the slider's own unit: percent, or, for a slider with a `range`,
@@ -8187,6 +8328,10 @@ on the main loop blocks at all:
   - A held key goes on changing the slider, as a `step` command does ("Held keys", below). A slider
     with a `unit`, a thermostat's target, changes once for each press. Two `by` of one slider are two
     keys: each has its own hold, and only the same `by` twice within 90 ms is one press.
+  - Capability `plugin_value_by`: the same for a plugin's `slider` whose manifest entry has `"by": true`
+    (docs/PLUGINS.md, "Changed by a step"), with the same answers. Here the Hub rounds `by` to whole steps of
+    the slider, at least one, and the plugin does the sum: it gets the number as the datagram's `by`. A held
+    key changes the slider once for each press, also one without a `unit`.
   - The app's editors offer "Set to", "Increase by" and "Decrease by" for a slider marked with `by`,
     with the amount in its unit, on its steps. For a new key the pickers leave out the commands that did
     this with a fixed amount (`bright_up`, `bright_down`, `speed_up`, `speed_down`) when the device has
@@ -8590,7 +8735,7 @@ Ways in, all with the same object:
 - WebSocket action `device_state` (admin), with `msgId`; the reply is an `ack` with the fields
   of the REST answer;
 - `POST /api/device-state` (admin);
-- MQTT `<base>/device_state/report` (the broker is trusted as admin, 8.1; no reply). A report
+- MQTT `<base>/device_state/report` (refused with `commandRole` `user`, 8.1; no reply). A report
   that comes with the retain flag is ignored, here and as the `device_state` action on `<base>/cmd`: the broker replays it at every subscribe, and after a
   Hub restart it would show an old state as fresh (rules 3 and 5);
 - for `plugin`, the plugin's state datagram sent to `HARMONY_HUB_SOCKET` (`/tmp/plugins/hub.sock`, roadmap 1.5).
@@ -8835,7 +8980,7 @@ or failed.
 | `plugin` | the plugin id, with `transport` `plugin` only |
 | `action` | `tap`, `press` or `release`, as the sender asked (5.1, 10.3). Never `hold` (14.4) |
 | `value` | the value sent: an integer for a plugin command with a range (5.1), a number from 0 to 1 or an option for a `HomeAssistant` command (12.4); absent when none was sent |
-| `by` | instead of `value`: how much a `HomeAssistant` slider was asked to change, in its own unit (12.4 "Steps") |
+| `by` | instead of `value`: how much a `HomeAssistant` slider or a plugin's was asked to change, in its own unit (12.4 "Steps") |
 | `origin` | where the command came from (14.2), with the fields of that origin |
 | `result` | `sent`, `acked`, `verified`, `skipped` or `failed` (14.3) |
 | `reason` | a text for people, up to 127 bytes: why it was skipped or failed, or what is known beyond the result; absent when there is nothing to add |
@@ -8984,7 +9129,7 @@ is not on the device's list", "Multiple commands match that name; specify comman
 transport" (then `command` is the name given and `commandId` is absent), "address Home Assistant
 devices by id", "not exported by Home Assistant", "Home Assistant not connected", the
 integration's error, "the device state says <value>" and "no Bluetooth link" (a `verified` step),
-"The command has no code to send", "IR transmit failed", "Bluetooth key
+"The command has no code to send", "the device has no host or port", "IR transmit failed", "Bluetooth key
 not handed to hub_btstack", the
 texts of a Bluetooth `NACK` with its reason word (`no_host`, `link_closed`, `queue_full`,
 `refused`, `not_sent`, 6.9), "plugin not running", "plugin busy", "the plugin cannot run on this Hub

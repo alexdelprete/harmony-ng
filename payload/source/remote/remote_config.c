@@ -624,7 +624,7 @@ void init_act_triggers(void) {
 }
 
 void add_act_trigger(const rf_button_t *b) {
-    if (b->context_type != 0x00 || b->action_type < 0x02 || b->action_type > RF_ATYPE_SLEEP_MENU) return;
+    if (b->context_type != 0x00 || b->action_type < 0x02 || b->action_type > RF_ATYPE_NOW_PLAYING) return;
     activity_trigger_btn_t *t = &g_act_triggers[g_act_trigger_count];
     /* a chunk sent again after a lost ACK must not add the trigger a second time */
     for (int i = 0; i < g_act_trigger_count; i++) {
@@ -668,6 +668,9 @@ void save_rf_config(void) {
                 cJSON_AddItemToArray(jd, cJSON_CreateNumber(g_rf_activities[i].devs[d]));
             }
         }
+        if (g_rf_activities[i].swipe_order) {
+            cJSON_AddNumberToObject(a, "swipe_order", g_rf_activities[i].swipe_order);
+        }
         if (g_rf_activities[i].ui_flags) {
             cJSON_AddNumberToObject(a, "ui_flags", g_rf_activities[i].ui_flags);
         }
@@ -688,6 +691,16 @@ void save_rf_config(void) {
         cJSON_AddStringToObject(jp, "name", g_rf_act_pages[i].name);
         cJSON_AddNumberToObject(jp, "activities", g_rf_act_pages[i].activities);
         cJSON_AddItemToArray(jpages, jp);
+    }
+
+    cJSON *jgroups = g_rf_dev_group_count ? cJSON_AddArrayToObject(root, "groups") : NULL;
+    for (int i = 0; i < g_rf_dev_group_count; i++) {
+        if (!g_rf_dev_groups[i].devices) continue; /* none of its devices is here */
+        cJSON *jg = cJSON_CreateObject();
+        cJSON_AddStringToObject(jg, "name", g_rf_dev_groups[i].name);
+        cJSON_AddNumberToObject(jg, "devices", g_rf_dev_groups[i].devices);
+        if (g_rf_dev_groups[i].icon_id) cJSON_AddNumberToObject(jg, "icon_id", g_rf_dev_groups[i].icon_id);
+        cJSON_AddItemToArray(jgroups, jg);
     }
 
     cJSON *devs = cJSON_AddArrayToObject(root, "devices");
@@ -882,6 +895,9 @@ void load_rf_config(void) {
                 cJSON_ArrayForEach(jd, cJSON_GetObjectItem(a, "devs")) {
                     if (ra->dev_count < MAX_RF_DEVICES && cJSON_IsNumber(jd)) ra->devs[ra->dev_count++] = (uint8_t)jd->valueint;
                 }
+                cJSON *jorder = cJSON_GetObjectItem(a, "swipe_order");
+                ra->swipe_order = cJSON_IsNumber(jorder) && rf_act_swipe_order_valid(jorder->valueint)
+                    ? (uint8_t)jorder->valueint : 0;
                 cJSON *juif = cJSON_GetObjectItem(a, "ui_flags");
                 ra->ui_flags = (juif && cJSON_IsNumber(juif)) ? (uint8_t)juif->valueint : 0;
                 cJSON *jsa = cJSON_GetObjectItem(a, "start_app");
@@ -905,6 +921,17 @@ void load_rf_config(void) {
         rf_act_page_t *pg = &g_rf_act_pages[g_rf_act_page_count++];
         copy_str(pg->name, sizeof(pg->name), jn->valuestring);
         pg->activities = ja->valuedouble > 0 && ja->valuedouble <= UINT32_MAX ? (uint32_t)ja->valuedouble : 0;
+    }
+
+    g_rf_dev_group_count = 0;
+    cJSON *jg = NULL;
+    cJSON_ArrayForEach(jg, cJSON_GetObjectItem(root, "groups")) {
+        cJSON *jn = cJSON_GetObjectItem(jg, "name"), *jd = cJSON_GetObjectItem(jg, "devices"), *ji = cJSON_GetObjectItem(jg, "icon_id");
+        if (g_rf_dev_group_count >= RF_DEV_GROUPS_MAX || !cJSON_IsString(jn) || !cJSON_IsNumber(jd)) continue;
+        rf_dev_group_t *g = &g_rf_dev_groups[g_rf_dev_group_count++];
+        copy_str(g->name, sizeof(g->name), jn->valuestring);
+        g->devices = jd->valuedouble > 0 && jd->valuedouble <= UINT32_MAX ? (uint32_t)jd->valuedouble : 0;
+        g->icon_id = cJSON_IsNumber(ji) && ji->valueint > 0 && ji->valueint <= 0xFFFF ? (uint16_t)ji->valueint : 0;
     }
 
     cJSON *devs = cJSON_GetObjectItem(root, "devices");
@@ -1119,6 +1146,7 @@ void build_activity_list(void) {
 
     g_activity_count = 0;
     for (int i = 0; i < g_rf_activity_count && g_activity_count < MAX_ACTIVITIES; i++) {
+        if (g_rf_activities[i].ui_flags & RF_ACT_FLAG_HIDDEN) continue; /* shown only while it runs */
         copy_str(g_activities[g_activity_count].id, sizeof(g_activities[0].id), g_rf_activities[i].id);
         strncpy(g_activities[g_activity_count].name, g_rf_activities[i].name, sizeof(g_activities[0].name) - 1);
         resolve_activity_icon_for_id(g_rf_activities[i].id, g_rf_activities[i].icon_id,

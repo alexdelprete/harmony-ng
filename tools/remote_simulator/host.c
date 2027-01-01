@@ -113,6 +113,25 @@ void set_backlight_level(int n) {}
 void update_btn_backlight(bool screen_on) { (void)screen_on; }
 void trigger_manual_suspend_to_ram(void) {}
 void remote_hardware_cleanup(void) {}
+/* Match the native renderer on a remote without local IR or a picture viewer. */
+bool remote_picture_close(void) { return false; }
+uint8_t remote_ir_key(uint16_t key_code, int value) { (void)key_code; (void)value; return 0; }
+uint8_t remote_ir_screen_button(const char *act_id, uint8_t idx, bool favorite, int value) {
+    (void)act_id; (void)idx; (void)favorite; (void)value;
+    return 0;
+}
+uint32_t remote_ir_caps(void) { return 0; }
+#ifdef SIM_IR_LEARN
+void ui_ir_learn_open(void) {}
+void ui_ir_learn_close(void) {}
+void ui_ir_learn_info(ir_learn_info_t *info) { memset(info, 0, sizeof(*info)); }
+int ui_ir_learn_button_count(void) { return 1; }
+void ui_ir_learn_action(int idx) { (void)idx; }
+#endif
+uint8_t remote_ir_device_cmd(const char *dev_id, uint8_t idx, int value) {
+    (void)dev_id; (void)idx; (void)value;
+    return 0; /* The simulator has no infrared transmitter. */
+}
 void init_gyro_interrupt(void) {}
 
 EM_JS(void, emit, (const char *kind, const char *id, int index, const char *label, int value), {

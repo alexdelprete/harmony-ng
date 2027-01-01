@@ -164,6 +164,7 @@ typedef struct {
     uint16_t icon_id;
     uint8_t dev_count;            /* devices the activity uses, from RF_MSG_ACT_DEVICES_CHUNK */
     uint8_t devs[MAX_RF_DEVICES]; /* indexes into g_rf_devices */
+    uint8_t swipe_order;          /* packed RF_ACT_PAGE_* order, 0 for the stock order */
     uint8_t ui_flags;             /* RF_ACT_FLAG_* | RF_ACT_START_* */
     uint16_t nav_keys[RF_NAV_ROLE_COUNT]; /* its physical navigation keys (RF_ACT_FLAG_NAV_KEYS), 0 none */
     char start_app[RF_PLUGIN_ID_MAX + 1]; /* the app it opens with (RF_MSG_ACT_APP), "" none */
@@ -293,6 +294,57 @@ typedef struct {
     char input[24];      /* the selected input's name on the Hub: "TV" */
 } remote_receiver_t;
 extern remote_receiver_t g_receiver;
+
+/* Now Playing session (RF_MSG_NOW_PLAYING, docs/NOW_PLAYING_DESIGN.md sections 6-8). */
+typedef struct {
+    uint8_t state;                  /* RF_NP_STOPPED / _PLAYING / _PAUSED */
+    uint8_t repeat;                 /* RF_NP_REPEAT_* */
+    uint8_t gen;                    /* track generation from Hub */
+    uint8_t flags;                  /* RF_NP_F_* */
+    uint8_t volume;                 /* 0..100 (valid when flags & RF_NP_F_VOLUME) */
+    uint16_t controls;              /* bits 0..12 (media_control.h) */
+    uint32_t elapsed_s;
+    uint32_t duration_s;
+    uint64_t updated_ms;            /* monotonic ms when elapsed_s was stored */
+    uint8_t cover_bytes[8];
+    char cover_hex[17];             /* 16 lowercase hex chars, or "" */
+    char device_id[RF_NP_ID_LEN + 1];
+    char title[RF_NP_TEXT_MAX + 1];
+    char artist[RF_NP_TEXT_MAX + 1];
+    char app[RF_NP_APP_MAX + 1];
+    uint64_t err_until_ms;          /* transient feedback when 0x48 fails/times out */
+    bool cmd_failed;
+} remote_now_playing_t;
+extern remote_now_playing_t g_now_playing;
+extern bool g_np_auto_open;         /* optional setting, off by default (Section 8.2) */
+
+void rf_np_fold_text(char *dst, size_t dst_sz, const char *src);
+int rf_np_has_unrenderable(const char *s);
+void rf_handle_now_playing_frame(const rf_frame_t *f);
+void rf_now_playing_clear(void);
+void rf_np_on_activity_sync(const char *act_id, uint8_t sync_state);
+int rf_send_media_control(uint8_t control, uint8_t act_flags, int32_t value);
+void rf_np_note_control_ack(uint8_t seq, uint8_t status);
+void rf_np_tick_control(uint64_t now_ms);
+void rf_np_reset_for_tests(void);
+
+int np_matching_dev_idx(const rf_activity_t *act);
+bool np_has_session(void);
+bool np_view_visible(void);
+uint32_t np_current_elapsed_s(void);
+void np_format_time(uint32_t sec, char *out, size_t sz);
+void np_draw_mini_status(int x, int cy, uint16_t col, uint8_t state);
+void np_draw_dock_bar(int x, int y, int w, int h, bool has_receiver);
+void np_draw_hero_card(const rf_activity_t *act, int x, int card_y, int card_bot, int np_dev_idx);
+void ui_now_playing_open(void);
+void ui_now_playing_close(void);
+bool ui_now_playing_active(void);
+void ui_now_playing_render(void);
+bool ui_now_playing_touch_down(int x, int y);
+bool ui_now_playing_touch_move(int x, int y);
+bool ui_now_playing_touch_up(int x, int y);
+bool ui_now_playing_tap(int x, int y);
+bool ui_now_playing_key(uint16_t rf_code);
 void receiver_track(void);
 int receiver_strip_h(void);
 void render_receiver_strip(void);
@@ -312,6 +364,10 @@ typedef struct { char name[RF_ACT_PAGE_NAME_SIZE]; uint32_t activities; } rf_act
 extern rf_act_page_t g_rf_act_pages[RF_ACT_PAGES_MAX];
 extern int g_rf_act_page_count;
 extern const char *g_home_page_names[RF_ACT_PAGES_MAX]; /* of activity_item_t.page, with pages of the Hub */
+/* The Hub's groups of the device list (RF_MSG_DEV_GROUP), those with a device here; index: the group's place */
+typedef struct { char name[RF_DEV_GROUP_NAME_SIZE]; uint32_t devices; uint16_t icon_id; } rf_dev_group_t;
+extern rf_dev_group_t g_rf_dev_groups[RF_DEV_GROUPS_MAX];
+extern int g_rf_dev_group_count;
 extern rf_device_t g_rf_devices[MAX_RF_DEVICES];
 extern int g_rf_device_count;
 extern rf_dev_cmd_t g_rf_dev_cmds[MAX_RF_DEV_CMDS];
@@ -575,8 +631,6 @@ bool nav_keys_local_view(void);
 /* whether the context has navigation keys of its own (the old switch counts): the screen then
  * shows a selection the keys move */
 bool nav_keys_active(void);
-/* whether any context has navigation keys: the home layout is then the list */
-bool nav_keys_lock_list(void);
 /* The name of a physical key (RF code) as the remote shows it in "Press ... to confirm" */
 const char *nav_key_label(uint16_t rf_code);
 /* the page the running activity opens on, RF_ACT_START_* (startPage in the remote map); the
@@ -584,6 +638,7 @@ const char *nav_key_label(uint16_t rf_code);
 uint8_t activity_start_page(void);
 /* the app the running activity opens with (startApp in the remote map), "" none */
 const char *activity_start_app(void);
+uint8_t activity_swipe_order(void);
 bool activity_favorites_enabled(void);
 bool activity_favorites_icon_only(void);
 int get_active_btn_count(uint8_t ctype);

@@ -76,6 +76,13 @@
 #define RF_OTA_WINDOWED            0xF1
 /* ACK payload[4] of a streamed config push; payload[2..3] = frames received in order */
 #define RF_PUSH_STREAMED           0xF2
+/* Returns true when an RF_MSG_ACK belongs exclusively to a streamed chunk transfer (config push
+ * or cover chunks) and must not wake rf_send_frame_acked(). An ICON_START ACK for a type-3 cover
+ * carries RF_PUSH_STREAMED in payload[4] (per NOW_PLAYING_DESIGN.md §6) and marks payload[5] =
+ * RF_ICON_TYPE_MEDIA_COVER so it still completes rf_send_frame_acked(). */
+static inline bool rf_ack_is_stream_only(const uint8_t *payload) {
+    return payload && payload[4] == RF_PUSH_STREAMED && payload[5] != 3;
+}
 /* OTA data frame, Hub -> Remote, windowed transfer only. It has no message type: like Logitech's
  * own HOT continuation packets it uses the header byte 0x60 and carries 26 data bytes in the
  * 30-byte Hub frame: 12 <slot> <0x60 | idx[3:0] | ack> <idx[11:4]> <data[26]>, where ack = 0x10
@@ -119,6 +126,9 @@
                                                RF_BLOB_KIND_ICON in place of ICON_CHUNK and ICON_END */
 #define RF_ICON_ID_MAX                 19    /* ICON_START payload[5..24]: id + terminating zero */
 #define RF_ICON_MAX_BYTES              16384 /* largest icon file either side accepts */
+#define RF_ICON_TYPE_MEDIA_COVER       3     /* Now Playing cover PNG in RAM (/tmp/media_covers) */
+#define RF_MEDIA_COVER_MAX_BYTES       8192  /* max PNG size for icon type 3 */
+#define RF_MEDIA_COVER_CACHE_DIR       "/tmp/media_covers"
 
 /* Update Management */
 #define RF_MSG_OTA_REQUEST         0x29  /* Remote -> Hub: request Hub to start binary OTA */
@@ -187,6 +197,52 @@
  * payload[3+3k..5+3k] = icon_id LE (stock id, or custom id with 0x8000 as in 0x32), flags. */
 #define RF_MSG_DEVICE_CMD_ICONS    0x46
 #define RF_DEVICE_CMD_ICONS_MAX    7
+
+/* Now Playing and Media Controls (docs/NOW_PLAYING_DESIGN.md section 7), only with RF_CAP_NOW_PLAYING.
+ * RF_MSG_NOW_PLAYING (0x3F), Hub -> Remote (ACK'd): 25-byte payload, payload[0] = part:
+ *   0x00..0x04 text parts: [1] gen, [2] len, [3..24] UTF-8 text (22 B; title 0+1, artist 2+3, app 4)
+ *   0x05 META: [1] gen, [2] state|(repeat<<4), [3..6] device id (4 B NUL-padded), [7] flags,
+ *              [8] volume (0..100), [9..10] controls mask LE, [11..13] elapsed LE,
+ *              [14..16] duration LE, [17..24] cover hash (8 B)
+ *   0x06 TIME: [1] gen, [2] state|(repeat<<4), [3] flags, [4] volume,
+ *              [5..7] elapsed LE, [8..10] duration LE */
+#define RF_MSG_NOW_PLAYING         0x3F
+#define RF_NP_PART_TITLE           0x00
+#define RF_NP_PART_TITLE2          0x01
+#define RF_NP_PART_ARTIST          0x02
+#define RF_NP_PART_ARTIST2         0x03
+#define RF_NP_PART_APP             0x04
+#define RF_NP_PART_META            0x05
+#define RF_NP_PART_TIME            0x06
+#define RF_NP_STOPPED              0x00
+#define RF_NP_PLAYING              0x01
+#define RF_NP_PAUSED               0x02
+#define RF_NP_REPEAT_UNKNOWN       0x00
+#define RF_NP_REPEAT_OFF           0x01
+#define RF_NP_REPEAT_ONE           0x02
+#define RF_NP_REPEAT_ALL           0x03
+#define RF_NP_F_ELAPSED            0x01
+#define RF_NP_F_DURATION           0x02
+#define RF_NP_F_VOLUME             0x04
+#define RF_NP_F_MUTED              0x08
+#define RF_NP_F_SHUFFLE_KNOWN      0x10
+#define RF_NP_F_SHUFFLE_ON         0x20
+#define RF_NP_F_COVER              0x40
+#define RF_NP_NO_TIME              0xFFFFFFu
+#define RF_NP_ID_LEN               4
+#define RF_NP_TEXT_PART            22
+#define RF_NP_TEXT_MAX             44
+#define RF_NP_APP_MAX              22
+
+/* RF_MSG_MEDIA_CONTROL (0x48), Remote -> Hub (ACK'd):
+ *   [0..3] device id (4 B NUL-padded, matching META), [4] control (0..12, media_control.h),
+ *   [5] action flags (0 tap, RF_CMD_FLAG_PRESS/HOLD/RELEASE), [6..9] value i32 LE (-1 toggle),
+ *   [10] event counter (1..255 wrapping, never 0). */
+#define RF_MSG_MEDIA_CONTROL       0x48
+#define RF_MC_ACK_OK               0x00
+#define RF_MC_ACK_NO_DEVICE        0x01
+#define RF_MC_ACK_UNSUPPORTED      0x02
+#define RF_MC_ACK_UNAVAILABLE      0x03
 
 /* Hub -> Remote: what the device on the remote's volume keys reports, or a device linked to it
  * (ACK'd; rf_receiver.c picks it); only to remotes that report RF_CAP9_RECEIVER in VERSION_REPORT
@@ -333,6 +389,26 @@ static inline int rf_ha_icon_index(const char *group) {
 #define RF_FIXF_INPUT              0x01  /* an input fix, else a power fix */
 #define RF_FIXF_NEEDED             0x02  /* the device's state says it is needed */
 #define RF_FIXF_NOT_NEEDED         0x04  /* the device's state says it is not; neither bit: not known */
+
+/* Hub -> Remote, ACK'd: payload[0] = activity index, payload[1] = swipe order.
+ * The three page IDs occupy bits 0..1, 2..3 and 4..5, first page in the low bits.
+ * No message (or an invalid order) leaves the stock order. */
+#define RF_MSG_ACT_SWIPE_ORDER     0x53
+#define RF_ACT_PAGE_COUNT          3
+#define RF_ACT_PAGE_COMMANDS       0
+#define RF_ACT_PAGE_NUMPAD         1
+#define RF_ACT_PAGE_FAVORITES      2
+#define RF_ACT_SWIPE_ORDER_DEFAULT 0x24 /* commands, number pad, favourites */
+
+static inline unsigned rf_act_swipe_page(unsigned order, unsigned position) {
+    return (order >> (2 * position)) & 3;
+}
+
+static inline int rf_act_swipe_order_valid(unsigned order) {
+    unsigned seen = 0;
+    for (unsigned i = 0; i < RF_ACT_PAGE_COUNT; i++) seen |= 1u << rf_act_swipe_page(order, i);
+    return order < 64 && seen == 0x07;
+}
 
 /* Remote plugins and themes (docs/REMOTE_PLUGINS.md, docs/HARMONY_RF_PROTOCOL.md 5.1). Types
  * 0x37-0x3F are taken or reserved by others (the table in HARMONY_RF_PROTOCOL.md 5.1); 0x43 is
@@ -552,6 +628,9 @@ static inline int rf_plugin_id_valid(const char *id) {
 /* Bit 6: a music activity (rf_activity_is_music()), for the Watch and Music pages of the activity
  * list. A remote that predates it ignores it and keeps one list. */
 #define RF_ACT_FLAG_MUSIC              0x40
+/* Bit 7: this remote's activity list leaves the activity out ("hiddenActivities" of the remote map): it is
+ * shown only while it runs. Only remotes that report RF_CAP13_DEV_GROUPS get such an activity. */
+#define RF_ACT_FLAG_HIDDEN             0x80
 
 /* Hub -> Remote: a page of the activity list with a name of the user's ("page" of the activities), sent
  * after the activities to a remote that reports RF_CAP9_ACT_PAGES, none when no activity has a page
@@ -629,6 +708,13 @@ static inline const char *rf_page_name(uint8_t page) {
     }
 }
 
+/* Hub -> Remote: a group of the device list ("deviceGroups" of the remote map), sent after the devices to a remote that
+ * reports RF_CAP13_DEV_GROUPS, one frame per group with a device the remote has (ACK'd, counted as a config
+ * chunk). payload[0] = group, payload[1..4] = its devices, LE, bit n for device n of
+ * RF_MSG_DEVICE_LIST_CHUNK, payload[5..6] = its icon id, LE, as a device's, 0 none, payload[7..24] = its
+ * name in UTF-8. RF_DEV_GROUPS_MAX and RF_DEV_GROUP_NAME_SIZE live in harmony_limits.h. */
+#define RF_MSG_DEV_GROUP               0x52
+
 /* The screen actions a physical key can do (navKeys in the remote map, RF_ACT_FLAG_NAV_KEYS) */
 #define RF_NAV_ROLE_UP                 0
 #define RF_NAV_ROLE_DOWN               1
@@ -705,6 +791,10 @@ static inline const char *rf_nav_legacy_key_name(int role) {
  * an on-screen button or a hard key bound to {"action": "sleep_timer"} without minutes, sent only
  * to remotes that report RF_CAP_SLEEP_TIMER */
 #define RF_ATYPE_SLEEP_MENU        0x05
+/* Button list payload[24] (action type) of an entry that opens the remote's Now Playing screen:
+ * an on-screen button, favourite or hard key bound to {"action": "now_playing"}, sent only to
+ * remotes that report RF_CAP_NOW_PLAYING */
+#define RF_ATYPE_NOW_PLAYING       0x06
 
 /* RF_MSG_BUTTON_PRESS payload[RF_KEY_COUNTER_OFF]: the key event counter. The remote numbers
  * every key frame it sends (press, hold, release) 1..255 and then 1 again; 0 = a remote without
@@ -746,6 +836,7 @@ static inline const char *rf_nav_legacy_key_name(int role) {
 #define RF_CAP_IR_TX               0x010000  /* sends IR from its own emitter (/dev/ir): RF_MSG_IR_PLAY, the IR blobs */
 #define RF_CAP_UI_STATE            0x020000  /* stores and ACKs RF_MSG_UI_STATE, draws the state on its buttons */
 #define RF_CAP_HA_DEVICES          0x040000  /* takes HomeAssistant devices and sends their values (5.3) */
+#define RF_CAP_NOW_PLAYING         0x080000  /* Now Playing: 0x3F, 0x48, icon type 3 covers, atype 0x06 */
 #define RF_CAP_NAV_KEYS            0x100000  /* per-activity navigation keys: RF_ACT_FLAG_NAV_KEYS and
                                                 SETTINGS_PUSH payload[23] = RF_NAV_KEYS_PER_ACTIVITY */
 #define RF_CAP_KEY_FEEDBACK        0x200000  /* gives a pulse on RF_MSG_KEY_FEEDBACK */
@@ -781,6 +872,8 @@ static inline const char *rf_nav_legacy_key_name(int role) {
 /* VERSION_REPORT payload[13]: a third capability byte. 0 from older remotes. */
 #define RF_CAP13_OPEN_PAGE         0x01  /* takes RF_MSG_OPEN_PAGE (0x4F) */
 #define RF_CAP13_TOUCH_KEYS        0x02  /* takes RF_MSG_TOUCH_KEY_BIND (0x50), sends RF_KEY_STAR / RF_KEY_HOME */
+#define RF_CAP13_DEV_GROUPS        0x04  /* takes RF_MSG_DEV_GROUP and RF_ACT_FLAG_HIDDEN; an update to it brings a push */
+#define RF_CAP13_ACT_SWIPE_ORDER   0x08  /* accepts RF_MSG_ACT_SWIPE_ORDER */
 
 /* The keys of the touch remotes' gesture screen (RF_MSG_BUTTON_PRESS), named by the Hub as the stock
  * remote named them (rf_keymap.c map_button_code()): a key map binds them like any other key */
@@ -849,7 +942,8 @@ static inline uint8_t rf_key_counter_next(uint8_t c) {
 
 /* Helper: validate received frame. A new message type must be added here (the last ones are
    RF_MSG_STEP_STATE, RF_MSG_FIX_REQUEST, RF_MSG_FIX_STATUS, RF_MSG_ACT_PAGE, RF_MSG_ACT_APP,
-   RF_MSG_OPEN_PAGE and RF_MSG_TOUCH_KEY_BIND), or the remote drops it before any handler sees it. */
+   RF_MSG_OPEN_PAGE, RF_MSG_TOUCH_KEY_BIND, RF_MSG_DEV_GROUP and
+   RF_MSG_ACT_SWIPE_ORDER), or the remote drops it before any handler sees it. */
 static inline int rf_is_valid_frame(const uint8_t *raw, size_t len) {
     if (len >= 32 && raw[0] == RF_REPORT_ID && RF_IS_HUB_SUBID(raw[2])) {
         if ((raw[4] & 0xE0) == 0x40 || (raw[4] & 0xE0) == 0x60) {
@@ -858,9 +952,10 @@ static inline int rf_is_valid_frame(const uint8_t *raw, size_t len) {
                    (t >= RF_MSG_BUTTON_PRESS && t <= RF_MSG_SLEEP_REQ) ||
                    (t >= RF_MSG_OTA_START && t <= RF_MSG_UI_STATE) ||
                    (t >= RF_MSG_BLOB_START && t <= RF_MSG_PLUGIN_DATA) || /* blobs, IR_PLAY (0x43), plugins */
-                   (t == RF_MSG_DEVICE_CMD_ICONS) || (t == RF_MSG_KEY_FEEDBACK) || (t == RF_MSG_RECEIVER_INFO) ||
-                   (t >= RF_MSG_STEP_STATE && t <= RF_MSG_TOUCH_KEY_BIND) ||
-                   (t >= RF_MSG_HA_DEVICE && t <= RF_MSG_HA_STATE) ||
+                   (t == RF_MSG_DEVICE_CMD_ICONS) || (t == RF_MSG_KEY_FEEDBACK) || (t == RF_MSG_MEDIA_CONTROL) || (t == RF_MSG_RECEIVER_INFO) ||
+                   (t >= RF_MSG_STEP_STATE && t <= RF_MSG_TOUCH_KEY_BIND) || (t == RF_MSG_DEV_GROUP) ||
+                   (t == RF_MSG_ACT_SWIPE_ORDER) ||
+                   (t >= RF_MSG_HA_DEVICE && t <= RF_MSG_NOW_PLAYING) ||
                    (t == RF_MSG_ACK || t == RF_MSG_PING);
         }
         return 0;
@@ -872,9 +967,10 @@ static inline int rf_is_valid_frame(const uint8_t *raw, size_t len) {
                    (t >= RF_MSG_BUTTON_PRESS && t <= RF_MSG_SLEEP_REQ) ||
                    (t >= RF_MSG_OTA_START && t <= RF_MSG_UI_STATE) ||
                    (t >= RF_MSG_BLOB_START && t <= RF_MSG_PLUGIN_DATA) || /* blobs, IR_PLAY (0x43), plugins */
-                   (t == RF_MSG_DEVICE_CMD_ICONS) || (t == RF_MSG_KEY_FEEDBACK) || (t == RF_MSG_RECEIVER_INFO) ||
-                   (t >= RF_MSG_STEP_STATE && t <= RF_MSG_TOUCH_KEY_BIND) ||
-                   (t >= RF_MSG_HA_DEVICE && t <= RF_MSG_HA_STATE) ||
+                   (t == RF_MSG_DEVICE_CMD_ICONS) || (t == RF_MSG_KEY_FEEDBACK) || (t == RF_MSG_MEDIA_CONTROL) || (t == RF_MSG_RECEIVER_INFO) ||
+                   (t >= RF_MSG_STEP_STATE && t <= RF_MSG_TOUCH_KEY_BIND) || (t == RF_MSG_DEV_GROUP) ||
+                   (t == RF_MSG_ACT_SWIPE_ORDER) ||
+                   (t >= RF_MSG_HA_DEVICE && t <= RF_MSG_NOW_PLAYING) ||
                    (t == RF_MSG_ACK || t == RF_MSG_PING);
         }
         return 0;
