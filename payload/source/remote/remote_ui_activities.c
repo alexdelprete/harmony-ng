@@ -37,7 +37,8 @@ static char s_first_page_act[sizeof(g_active_activity_id)];
 
 /* The first page of the running activity act_id: the page the remote map asks for (startPage,
  * RF_ACT_START_* of RF_MSG_ACT_FLAGS), its number pad or its favourites, when that page is shown
- * (the pad on, favourites on and not empty), else its commands. The swipe order is independent.
+ * (the pad on, favourites on and not empty), the activity list (RF_ACT_START_ACTIVITIES: the
+ * remote stays there), else its commands. The swipe order is independent.
  * Only for the activity the remote holds as running: the page's keys act in that one (a switch the
  * progress bar ended before the Hub reported it lands on the commands). */
 static void open_activity_first_page(const char *act_id) {
@@ -46,6 +47,10 @@ static void open_activity_first_page(const char *act_id) {
         uint8_t page = activity_start_page();
         if (page == RF_ACT_START_NUMPAD && numpad_open()) return;
         if (page == RF_ACT_START_FAVORITES && favorites_open()) return;
+        if (page == RF_ACT_START_ACTIVITIES && !home_lists_nothing()) {
+            g_current_view = VIEW_ACTIVITIES;
+            return;
+        }
     }
     g_current_view = VIEW_DEVICES;
 }
@@ -225,8 +230,10 @@ void request_activity_switch_with_confirm(int act_idx) {
     activity_item_t *sel = &g_activities[act_idx];
 
     if (strcmp(g_active_activity_id, sel->id) == 0 && ui_open_running_activity()) {
-        /* Already running: open its first page, as after a switch */
+        /* Already running: open its first page, as after a switch. One that stays on this list
+         * opens its commands: the tap asks for the activity */
         open_activity_first_page(sel->id);
+        if (g_current_view == VIEW_ACTIVITIES) g_current_view = VIEW_DEVICES;
         app_open_with(sel->id);
         render_screen();
         return;
@@ -747,29 +754,32 @@ void render_activities_page(ui_view_t view) {
             else if (!g_theme.flat_rows)
                 fb_fill_rect(4, y + 2, FB_WIDTH - 8, STOCK_ROW_PITCH - 4,
                              i == sel ? RGB_CARD_SEL : RGB_CARD);
+            int icon_y = y + (STOCK_ROW_PITCH - 72) / 2;
+            if (active && g_theme.glass_rows) fb_glass_card(12, icon_y + 15, 44, 42, g_theme.pal.icon_well_sel);
+            else if(active && spacious_list())fb_fill_rect(0,y,STOCK_POWER_W,STOCK_ROW_PITCH,g_theme.pal.icon_well_sel);
+            else if(active)fb_fill_rect(9,icon_y+12,48,48,g_theme.pal.icon_well_sel);
             if (i == sel && ui_key_focus())
                 fb_fill_rect(0, y, 4, STOCK_ROW_PITCH - 1, RGB_WHITE);
-            if (active && g_theme.glass_rows) fb_glass_card(12, y + 15, 44, 42, g_theme.pal.icon_well_sel);
-            else if(active)fb_fill_rect(9,y+12,48,48,g_theme.pal.icon_well_sel);
             if (active) {
-                if (!blit_png_file_tinted(19, y + 20, 32, 32, "/opt/luadraws/appscommon/asset/home/power_icon.png", g_theme.pal.accent)) {
+                if (!blit_png_file_tinted(19, icon_y + 20, 32, 32, "/opt/luadraws/appscommon/asset/home/power_icon.png", g_theme.pal.accent)) {
                     /* Keep the off target recognizable even without stock assets. */
                     for (int dy = -11; dy <= 11; dy++)
                         for (int dx = -11; dx <= 11; dx++) {
                             int r2 = dx * dx + dy * dy;
                             if (r2 >= 81 && r2 <= 121 && (dy >= 0 || abs(dx) >= 5))
-                                fb_fill_rect(35 + dx, y + 37 + dy, 1, 1, g_theme.pal.accent);
+                                fb_fill_rect(35 + dx, icon_y + 37 + dy, 1, 1, g_theme.pal.accent);
                         }
-                    fb_fill_rect(34, y + 23, 3, 13, g_theme.pal.accent);
+                    fb_fill_rect(34, icon_y + 23, 3, 13, g_theme.pal.accent);
                 }
             } else
             if (!g_activities[i].icon_path[0] ||
-                !blit_png_file(12, y + 15, 42, 42, g_activities[i].icon_path)) {
-                fb_draw_rect(19, y + 25, 28, 18, RGB_WHITE);
-                fb_fill_rect(28, y + 45, 10, 2, RGB_WHITE);
+                !blit_png_file(12, icon_y + 15, 42, 42, g_activities[i].icon_path)) {
+                fb_draw_rect(19, icon_y + 25, 28, 18, RGB_WHITE);
+                fb_fill_rect(28, icon_y + 45, 10, 2, RGB_WHITE);
             }
-            stock_label(65,y,g_theme.glass_rows ? 154 : 166,STOCK_ROW_PITCH,confirm?activity_confirm_prompt():g_activities[i].name,RGB_WHITE);
-            if (g_theme.flat_rows) fb_fill_rect(8,y+STOCK_ROW_PITCH-1,224,1,RGB_DIVIDER);
+            char caps[128];
+            stock_label(spacious_list()?70:65,y,g_theme.glass_rows ? 154 : spacious_list()?162:166,STOCK_ROW_PITCH,confirm?activity_confirm_prompt():list_caption(caps,sizeof(caps),g_activities[i].name),RGB_WHITE,!confirm);
+            if (g_theme.flat_rows) fb_fill_rect(spacious_list()?0:8,y+STOCK_ROW_PITCH-1,spacious_list()?240:224,1,RGB_DIVIDER);
         }
         fb_clip_reset(); return;
     }

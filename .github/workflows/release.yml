@@ -222,6 +222,8 @@ jobs:
         id: app-size
         continue-on-error: true
         working-directory: app/ui
+        env:
+          HARMONY_ON_DEMAND_LOCALES: '1'
         run: npm run size -- --json size.json
       - name: Archive the new app's size
         if: steps.app-size.outcome == 'success'
@@ -234,6 +236,12 @@ jobs:
         with:
           name: webui-assets
           path: payload/www/
+      - name: Archive on-demand WebUI language packs
+        uses: actions/upload-artifact@v7
+        with:
+          name: webui-locales
+          path: payload/locales/
+          if-no-files-found: error
 
   build-remote:
     name: Build Remote ARM Binaries
@@ -394,6 +402,8 @@ jobs:
           cp -f tools/bin/dropbearmulti_mips build/output/stock_tools/dropbearmulti_mips
           mkdir -p build/output/hub
           cp -a payload/bin/hub_* build/output/hub/ 2>/dev/null || cp -f payload/bin/hub_* build/output/hub/
+          # the IR protocol table of hub_daemon and hub_rf (publish_ota.py and the bundle put it in scripts/)
+          cp -f payload/bin/ir_protocols.bin build/output/hub/
           # shared BearSSL for plugins (scripts/publish_ota.py puts it in hub_ota.tar.gz as lib/)
           cp -f payload/lib/libbearssl.so.0 build/output/hub/
           # the platform of these binaries (build/compile_all.sh): publish_ota.py and deploy_hub.py
@@ -406,6 +416,8 @@ jobs:
           # never in the bundle or the OTA package
           mkdir -p build/output/btstack_dev_asset
           cp -f build/output/hub_btstack_dev build/output/hub_btstack_dev.debug build/output/hub_btstack.debug build/output/btstack_dev_asset/
+      - name: Test the patched BTstack (BLE link loss)
+        run: ./tests/test_btstack_le_disconnect.sh
       - name: Reset the BTstack tree for the cache
         run: git -C build/tmp/btstack checkout -q -- . && git -C build/tmp/btstack clean -fdq
       - name: Archive Hub Binaries
@@ -496,7 +508,7 @@ jobs:
           # what tools/install_kernel6.py needs, in the layout of the release bundle (kernel6/)
           mkdir -p build/output/kernel6_asset/static
           # harmony-hub-usb.uImage: the kernel of a system on a USB stick (tools/install_usb_boot.py)
-          cp -f build/output/kernel6/harmony-hub-flash.uImage build/output/kernel6/harmony-hub-recovery.uImage build/output/kernel6/harmony-hub-usb.uImage build/output/kernel6/harmony-hub-rootfs.sqfs build/output/kernel6_asset/
+          cp -f build/output/kernel6/harmony-hub-flash.uImage build/output/kernel6/harmony-hub-recovery.uImage build/output/kernel6/harmony-hub-usb.uImage build/output/kernel6/harmony-hub-rootfs.sqfs build/output/kernel6/harmony-hub-pro-rootfs.sqfs build/output/kernel6_asset/
           # the kernel module packages of this build (docs/KERNEL_PACKAGES.md): for the OTA manifest
           # (kernel6/pkg/) and for tools/install_kernel6.py (kpkg/ beside the images); kpkg/index and
           # kbuild-id tell both which packages the build has, so that a missing one is noticed
@@ -537,8 +549,15 @@ jobs:
             cp -rf artifacts/hub-binaries/* staging_hub/bin/
             rm -f staging_hub/bin/hub_daemon.gz 2>/dev/null || true
             cp -rf payload/scripts/* staging_hub/scripts/
+            # every update.sh installs scripts/ into /data/harmony, where the table belongs
+            cp -f artifacts/hub-binaries/ir_protocols.bin staging_hub/scripts/
             if [ -d artifacts/webui-assets ]; then
               cp -rf artifacts/webui-assets/* staging_hub/www/
+            fi
+            # the web UI's language packs (deploy_hub.py deploy_locales, or the upload in the web app)
+            if [ -d artifacts/webui-locales ]; then
+              mkdir -p staging_hub/locales
+              cp -rf artifacts/webui-locales/* staging_hub/locales/
             fi
             cp -f build/deploy_hub.py staging_hub/
             printf '%s\n' "$VERSION" > staging_hub/VERSION
@@ -750,7 +769,7 @@ jobs:
           VERSION="${{ needs.prepare-version.outputs.version }}"
           # scripts/publish_ota.py ships the system image from build/output/kernel6 (kernel6/ in the manifest)
           mkdir -p build/output/kernel6
-          cp -f artifacts/kernel6-images/harmony-hub-flash.uImage artifacts/kernel6-images/harmony-hub-usb.uImage artifacts/kernel6-images/harmony-hub-rootfs.sqfs build/output/kernel6/
+          cp -f artifacts/kernel6-images/harmony-hub-flash.uImage artifacts/kernel6-images/harmony-hub-usb.uImage artifacts/kernel6-images/harmony-hub-rootfs.sqfs artifacts/kernel6-images/harmony-hub-pro-rootfs.sqfs build/output/kernel6/
           mkdir -p build/output/kernel6/kpkg
           cp -f artifacts/kernel6-images/kpkg/* build/output/kernel6/kpkg/
           cp -f artifacts/kernel6-images/kbuild-id build/output/kernel6/

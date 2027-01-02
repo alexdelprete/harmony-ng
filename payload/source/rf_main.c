@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "rf_state.h"
+#include "rf_radio_fw.h"
 #include "rf_spi.h"
 #include "rf_keymap.h"
 #include "rf_ota.h"
@@ -133,6 +134,7 @@ static void enqueue_browsed_device_cmd(uint8_t slot, const uint8_t *payload, uin
 }
 
 static void handle_rf_frame_body(const rf_frame_t *f);
+static bool cmdstate_hold(void);
 
 /* The key frames carry RF_FLAG_IR_SENT / RF_FLAG_IR_TOGGLE when the remote sent the IR code
  * itself: g_rf_key_ir_flags hands them to the key queue for this frame only */
@@ -161,6 +163,7 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
         if (!rf_slot_takes_frames(f->dev_slot)) return; /* released: no remote on its pipe (#935) */
         mark_remote_slot_active(f->dev_slot);
         rf_slot_saw_protocol_frame(f->dev_slot);
+        if (f->msg_type != RF_MSG_VERSION_REPORT) rf_diag_heard(f->dev_slot, cmdstate_hold());
     }
     switch (f->msg_type) {
         case RF_MSG_ACK: {
@@ -470,7 +473,8 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
             g_remote_versions[idx].config_version = cfg_ver;
             g_remote_versions[idx].caps = caps;
             g_remote_versions[idx].caps9 = caps9;
-            g_remote_versions[idx].caps13 = caps13;
+            __atomic_store_n(&g_remote_versions[idx].caps13, caps13, __ATOMIC_RELAXED);
+            rf_diag_heard(slot, cmdstate_hold());
             g_remote_versions[idx].libc = f->payload[6]; /* RF_LIBC_ID; 0 from older remotes */
             /* remote plugins: [10] app API, [11] theme API; 0 from older and stock-kernel remotes
              * (the frame is zero-filled) */
@@ -485,6 +489,7 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
             printf("[*] VERSION_REPORT: Slot %d -> SW v%s, Config v%d, caps 0x%06X, caps9 0x%02X, caps13 0x%02X, libc %u\n", slot,
                    g_remote_versions[idx].sw_version, cfg_ver, (unsigned)caps, caps9, caps13, g_remote_versions[idx].libc);
             if (!is_ota_busy()) rf_sleep_remote_heard(slot, 1);
+            rf_ota_remote_heard(slot);
             rf_receiver_remote_heard(slot, 1);
             rf_now_playing_on_version_report(slot);
             /* also while another remote is updated: it draws nothing now, and the hold sends after that */
@@ -514,7 +519,7 @@ static void handle_rf_frame_body(const rf_frame_t *f) {
         case RF_MSG_BLOB_START:
         case RF_MSG_BLOB_CHUNK:
         case RF_MSG_BLOB_END:
-            /* a code learned on the remote (rf_blob.h, rf_ir_push.h) */
+            /* Learned IR or an admin-requested diagnostic log. */
             rf_blob_handle_frame(f->dev_slot & 0x0F, f->msg_type, f->seq, f->flags, f->payload);
             break;
 
@@ -618,9 +623,11 @@ static bool cmdstate_hold(void) {
     return rf_config_push_active() || is_ota_busy() || rf_plugin_busy() || rf_blob_busy();
 }
 
+static void forget_slot(uint8_t slot) { rf_cmdstate_forget(slot); rf_diag_forget(slot); }
+
 /* What rf_cmdstate.c takes from the rest of hub_rf; a function of its own for the tests, which run no main() */
 void hub_rf_wire_cmdstate(void) {
-    g_rf_slot_forget_hook = rf_cmdstate_forget;
+    g_rf_slot_forget_hook = forget_slot;
     rf_cmdstate_set_hold(cmdstate_hold);
 }
 
@@ -667,6 +674,8 @@ int main(int argc, char **argv) {
      * chip is opened: a hub_rf that died with a layer on and cannot come back (the exit below)
      * must not leave that layer in the file, where no toggle could turn it off. */
     rf_keymap_layer_file_init();
+
+    rf_radio_fw_run();
 
     /* Open SPI driver */
     if (rf_spi_open() < 0) {
@@ -796,6 +805,7 @@ int main(int argc, char **argv) {
     bool restarting = false;
     while (g_running) {
         sleep(1);
+        rf_diag_tick(cmdstate_hold());
         if (g_fw_version == 0 && fw_retries < 5) {
             rf_query_fw_version();
             fw_retries++;
@@ -808,7 +818,7 @@ int main(int argc, char **argv) {
         }
         if (rf_restart_due()) {
             /* the same way out as SIGTERM: /dev/rfspi is closed below, init.sh starts hub_rf again */
-            printf("[*] hub_rf restarts to read the restored slot table\n");
+            printf("[*] hub_rf restarts as asked\n");
             restarting = true;
             g_running = false;
             break;

@@ -514,6 +514,13 @@ static size_t s_proto_len;
 
 const uint8_t *rf_ir_protocols_blob(size_t *len) {
     pthread_mutex_lock(&s_proto_lock);
+    /* no protocols: the table file is missing (ir_tables_mmap.c logs it). A remote refuses an empty
+     * table, so it gets none */
+    if (!s_proto_blob && ir_tables_builtin()->proto_count == 0) {
+        pthread_mutex_unlock(&s_proto_lock);
+        if (len) *len = 0;
+        return NULL;
+    }
     if (!s_proto_blob && ir_tables_pack(ir_tables_builtin(), &s_proto_blob, &s_proto_len) != 0) {
         s_proto_blob = NULL;
         s_proto_len = 0;
@@ -585,7 +592,7 @@ void rf_ir_note_version_report(uint8_t slot, uint8_t cfg_ver) {
     r->cfg_ver = cfg_ver;
     s_rechecking[slot - 1] = 1;
     pthread_t t;
-    if (pthread_create(&t, NULL, recheck_thread, r) == 0) {
+    if (rf_create_thread(&t, 64 * 1024, recheck_thread, r) == 0) {
         pthread_detach(t);
     } else {
         free(r);

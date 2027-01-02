@@ -260,15 +260,16 @@ refuses() {
 
 # The files of settings. Not the package's files (its scripts are executable), what an update or a
 # start writes itself, nor what is state: the running activity, the number by which the remotes know
-# their configuration, and what is installed on them. The network stays too, as Wi-Fi does: the Hub
-# keeps the address at which it is found.
+# their configuration, what is installed on them, and a radio firmware that is still to be written.
+# The network stays too, as Wi-Fi does: the Hub keeps the address at which it is found. So does the
+# network disk: icons and plugins are links to it, or are back on flash.
 settings_files() {
   for _file in /data/harmony/* /data/harmony/config/*; do
     [ -f "$_file" ] && [ ! -L "$_file" ] && [ ! -x "$_file" ] || continue
     case "${_file##*/}" in
-      cacert.pem|platform|VERSION|latest_version|remote_ui.version|installed_build|kernel_retry) continue ;;
+      cacert.pem|ir_protocols.bin|platform|VERSION|latest_version|remote_ui.version|installed_build|kernel_retry) continue ;;
       reboot_counter|install_switch|ota_plugins_moved|update_*|*.gz) continue ;;
-      current_activity|config_version|remote_plugins.json|ethernet.conf*) continue ;;
+      current_activity|config_version|remote_plugins.json|ethernet.conf*|net_disk.conf|radio_pending.bin) continue ;;
       *.new|*.tmp|*.tmp.*|*.corrupt-*) continue ;;
     esac
     echo "$_file"
@@ -425,6 +426,9 @@ remove_added() {
   settings_files | while read -r _file; do
     sed 's/^[^ ]* //' "$PREV/settings" | grep -qxF -- "$_file" || rm -f "$_file"
   done
+  # hub_sup, when the init.sh that comes back is from before it
+  _init=/data/harmony/init.sh
+  [ ! -f "$PREV/files$_init" ] || grep -q harmony_sup_go "$PREV/files$_init" || rm -f /data/harmony/bin/hub_sup
 }
 
 # put_back: every previous file beside its place under a second name (no room needed), then the switch

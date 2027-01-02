@@ -19,6 +19,7 @@
 #include "ota_source.h"
 #include "platform.h"
 #include "ota_verify.h"
+#include "icon_trim.h" /* NET_DISK_DIR */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -249,11 +250,15 @@ typedef struct {
     int on_demand;
     int enabled;
     int runnable; /* built for this Hub, and its program is there */
+    int autostart; /* useful without a device: "autostart": true, "apps": true, or "events" or "needs" that name something */
 #if HARMONY_NOW_PLAYING_V2
     int media_source; /* manifest "capabilities" contains "media_source" */
 #endif
 } plugin_meta_t;
 static plugin_meta_t s_meta[MAX_PLUGIN_META];
+/* The persistent plugins started since plugin_mgr_init(), by hand, by an install or for a device: the
+ * watchdog keeps these up, used by a device or not (should_run). Under s_meta_lock. */
+static char s_started[MAX_PLUGIN_META][64];
 /* the sliders and selects of the plugin in the same slot of s_meta (cmd_controls_of_manifest()),
  * NULL for a plugin without any */
 static cJSON *s_meta_controls[MAX_PLUGIN_META];
@@ -618,6 +623,26 @@ static int installed_remote(const char *plugin_id) {
     return remote;
 }
 
+/* A plugin folder on the network disk (payload/scripts/net_disk.sh): <id> is a link there, which
+ * leads nowhere while the disk is away. Any other link is no plugin. */
+static int on_net_disk(const char *path) {
+    char to[256];
+    ssize_t n = readlink(path, to, sizeof(to) - 1);
+    if (n <= 0) return 0;
+    to[n] = '\0';
+    return strncmp(to, NET_DISK_DIR "/plugins/", strlen(NET_DISK_DIR "/plugins/")) == 0;
+}
+
+static int net_disk_up(void) {
+    struct stat st;
+    return lstat(NET_DISK_DIR, &st) == 0;
+}
+
+/* the lstat() of path is a plugin's folder, here or on the network disk */
+static int is_plugin_tree(const char *path, const struct stat *st) {
+    return S_ISDIR(st->st_mode) || (S_ISLNK(st->st_mode) && on_net_disk(path));
+}
+
 static int is_plugin_enabled(const char *plugin_id);
 static int is_stopped_by_request(const char *plugin_id);
 static int is_official_repo_url(const char *url);
@@ -773,6 +798,10 @@ static int meta_read_disk(const char *id, plugin_meta_t *m, cJSON **controls) {
         m->on_demand = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "on_demand")) ? 1 : 0;
         m->runnable = platform_ok(manifest_platform(root)) && access(exe, X_OK) == 0;
     }
+    m->autostart = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "autostart")) ||
+                   cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "apps")) ||
+                   cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(root, "events")) > 0 ||
+                   cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(root, "needs")) > 0;
 #if HARMONY_NOW_PLAYING_V2
     const cJSON *caps = cJSON_GetObjectItemCaseSensitive(root, "capabilities");
     if (cJSON_IsArray(caps)) {
@@ -1658,6 +1687,25 @@ static int stop_classic_input(const char *plugin_id) {
     return rc;
 }
 
+static int was_started(const char *id) {
+    int found = 0;
+    pthread_mutex_lock(&s_meta_lock);
+    for (int i = 0; i < MAX_PLUGIN_META && !found; i++) found = strcmp(s_started[i], id) == 0;
+    pthread_mutex_unlock(&s_meta_lock);
+    return found;
+}
+
+static void note_started(const char *id) {
+    if (was_started(id)) return;
+    pthread_mutex_lock(&s_meta_lock);
+    for (int i = 0; i < MAX_PLUGIN_META; i++) {
+        if (s_started[i][0]) continue;
+        snprintf(s_started[i], sizeof(s_started[i]), "%s", id);
+        break;
+    }
+    pthread_mutex_unlock(&s_meta_lock);
+}
+
 /* Start and stop with the plugin's busy flag held by the caller */
 static int do_start(const char *plugin_id) {
     char plug_dir[256];
@@ -1703,6 +1751,7 @@ static int do_start(const char *plugin_id) {
     char entry[208];
     int on_demand = 0;
     if (read_manifest_launch(plug_dir, entry, sizeof(entry), &on_demand) != 0) return -1;
+    if (!on_demand) note_started(plugin_id); /* also when it fails: the watchdog tries again */
 
     /* Never run a plugin built for another platform than the Hub's: an OTA that switched the
      * platform leaves the plugins installed before it, and starting one crashes or corrupts it
@@ -1980,7 +2029,7 @@ int plugin_mgr_uninstall(const char *plugin_id) {
     char plug_dir[256];
     snprintf(plug_dir, sizeof(plug_dir), "%s/%s", HARMONY_PLUGINS_DIR, plugin_id);
     struct stat st;
-    if (stat(plug_dir, &st) != 0 || !S_ISDIR(st.st_mode)) return PLUGIN_ERR_NOT_FOUND;
+    if (lstat(plug_dir, &st) != 0 || !is_plugin_tree(plug_dir, &st)) return PLUGIN_ERR_NOT_FOUND;
     if (pthread_mutex_trylock(&s_install_lock) != 0) return PLUGIN_ERR_BUSY;
     /* no start of this plugin (watchdog, restart) while its folder goes */
     if (!busy_take(plugin_id)) {
@@ -1989,7 +2038,8 @@ int plugin_mgr_uninstall(const char *plugin_id) {
     }
 
     od_purge_id(plugin_id, "the plugin was uninstalled");
-    if (do_stop(plugin_id) != 0) {
+    int stopped = do_stop(plugin_id);
+    if (stopped != 0 && !(stopped == PLUGIN_ERR_NOT_FOUND && on_net_disk(plug_dir))) {
         busy_drop(plugin_id);
         pthread_mutex_unlock(&s_install_lock);
         return -1;
@@ -2073,7 +2123,7 @@ static int replace_plugin_dir(const char *plug_id, const char *src_dir, const ch
     recover_replaced_dir(plug_id);
     struct stat st;
     int had_old = lstat(dest_dir, &st) == 0;
-    if ((had_old ? !S_ISDIR(st.st_mode) : errno != ENOENT) ||
+    if ((had_old ? !is_plugin_tree(dest_dir, &st) : errno != ENOENT) ||
         !lstat(old_dir, &st) || errno != ENOENT || !lstat(new_dir, &st) || errno != ENOENT) {
         busy_drop(plug_id);
         if (err_msg) snprintf(err_msg, err_msg_sz, "A previous plugin update could not be recovered; check the plugin folder and try again");
@@ -2108,7 +2158,8 @@ static int replace_plugin_dir(const char *plug_id, const char *src_dir, const ch
     if (plugin_space(0, err_msg, err_msg_sz)) goto done;
     atomic_file_sync_dir(new_dir);
 
-    if (had_old && do_stop(plug_id) != 0) {
+    int stopped = had_old ? do_stop(plug_id) : 0;
+    if (stopped != 0 && !(stopped == PLUGIN_ERR_NOT_FOUND && on_net_disk(dest_dir))) {
         if (err_msg) snprintf(err_msg, err_msg_sz, "Could not stop the installed plugin");
         goto done;
     }
@@ -2190,7 +2241,7 @@ static void recover_replaced_dir(const char *id) {
     if (lstat(dest, &st) != 0) {
         if (errno != ENOENT) return;
         if (!lstat(old, &st)) {
-            if (!S_ISDIR(st.st_mode)) {
+            if (!is_plugin_tree(old, &st)) {
                 unlink(old);
                 delete_dir_recursive(nw);
                 return;
@@ -2204,9 +2255,9 @@ static void recover_replaced_dir(const char *id) {
             if (errno == ENOENT) delete_dir_recursive(nw);
             return;
         }
-    } else if (!S_ISDIR(st.st_mode)) {
+    } else if (!is_plugin_tree(dest, &st)) {
         return;
-    } else if (start_failed(dest) && !lstat(old, &st) && S_ISDIR(st.st_mode)) {
+    } else if (start_failed(dest) && !lstat(old, &st) && is_plugin_tree(old, &st)) {
         /* cut after the mark, before the version that did not start left <id> */
         delete_dir_recursive(nw);
         if (rename(dest, nw) || rename(old, dest)) return;
@@ -2237,6 +2288,55 @@ static void recover_replaced_dirs(void) {
     }
 }
 
+static int used_by_device(const cJSON *root, const char *plugin_id, char *device_name_out, size_t dev_name_sz);
+
+/* Whether an enabled persistent plugin has something to do: a saved device uses it, or its manifest
+ * says that it works without one. Any other costs about 100 KB of RAM to wait for nothing. */
+static int should_autostart(const char *plugin_id) {
+    plugin_meta_t m;
+    if ((meta_get(plugin_id, &m) || meta_read_disk(plugin_id, &m, NULL) == 0) && m.autostart) return 1;
+    cfg_snap_t *snap = NULL;
+    const cJSON *root = config_store_devices_acquire_now(&snap);
+    int used = used_by_device(root, plugin_id, NULL, 0);
+    config_store_release(&snap);
+    return used;
+}
+
+static int should_run(const char *plugin_id) {
+    return was_started(plugin_id) || should_autostart(plugin_id);
+}
+
+/* Whether a plugin is off only because nothing uses it: one started before is the watchdog's, with
+ * its growing gap */
+static int is_left_off(const char *id) {
+    return !was_started(id) && is_plugin_enabled(id) && !is_stopped_by_request(id) && !is_plugin_on_demand_disk(id) &&
+           !installed_remote(id) && !installed_output(id) && !installed_app_theme(id) && !plugin_mgr_is_running(id);
+}
+
+int plugin_mgr_start_unused(const char *plugin_id) {
+    if (!is_safe_plugin_id(plugin_id)) return -1;
+    if (!busy_take(plugin_id)) return PLUGIN_ERR_BUSY;
+    int rc = plugin_mgr_is_running(plugin_id) ? 0 : is_left_off(plugin_id) ? do_start(plugin_id) : -1;
+    busy_drop(plugin_id);
+    return rc;
+}
+
+static int s_up; /* between plugin_mgr_init() and plugin_mgr_shutdown() */
+
+/* A device saved now may be the first that uses a plugin: started here, its first command finds it */
+void plugin_mgr_devices_changed(void) {
+    if (!__atomic_load_n(&s_up, __ATOMIC_ACQUIRE)) return;
+    DIR *d = opendir(HARMONY_PLUGINS_DIR);
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        const char *id = de->d_name;
+        if (id[0] == '.' || !is_safe_plugin_id(id)) continue;
+        if (is_left_off(id) && should_autostart(id)) plugin_mgr_start(id);
+    }
+    closedir(d);
+}
+
 int plugin_mgr_init(void) {
     mkdir(HARMONY_PLUGINS_RUN_DIR, 0755);
     mkdir(HARMONY_PLUGIN_ROOT, 0755);
@@ -2252,6 +2352,10 @@ int plugin_mgr_init(void) {
     sweep_leftovers(NULL, 0);
     recover_replaced_dirs();
     meta_refresh_all();
+    pthread_mutex_lock(&s_meta_lock);
+    memset(s_started, 0, sizeof(s_started));
+    pthread_mutex_unlock(&s_meta_lock);
+    __atomic_store_n(&s_up, 1, __ATOMIC_RELEASE);
     unlink(CLASSIC_INPUT_PATH);
     unlink(CLASSIC_OWNER_PATH);
 
@@ -2264,7 +2368,8 @@ int plugin_mgr_init(void) {
         if (!is_safe_plugin_id(de->d_name)) continue;
         output_ids_refresh(de->d_name);
         if (is_plugin_enabled(de->d_name) && !is_plugin_on_demand_disk(de->d_name) &&
-            !plugin_mgr_is_running(de->d_name)) {
+            !plugin_mgr_is_running(de->d_name) &&
+            (installed_remote(de->d_name) || should_autostart(de->d_name))) {
             plugin_mgr_start(de->d_name);
         }
     }
@@ -2273,6 +2378,7 @@ int plugin_mgr_init(void) {
 }
 
 void plugin_mgr_shutdown(void) {
+    __atomic_store_n(&s_up, 0, __ATOMIC_RELEASE);
     od_shutdown();
     unlink(CLASSIC_INPUT_PATH);
     unlink(CLASSIC_OWNER_PATH);
@@ -2297,6 +2403,8 @@ void plugin_mgr_shutdown(void) {
         unlink(sock_path);
     }
 }
+
+static int s_net_disk, s_net_disk_changed; /* main loop only */
 
 /* Restarts of a plugin that keeps dying: 20 s, 40 s, ... up to 5 min apart */
 #define WD_SLOTS 16
@@ -2335,8 +2443,28 @@ static int wd_restarts(const char *id) {
     return 0;
 }
 
+/* The plugins on the network disk when it goes: their programs would wait for pages that do not
+ * come, and the disk cannot be mounted again while one runs. nothing here waits */
+static void net_disk_plugins_stop(void) {
+    DIR *d = opendir(HARMONY_PLUGINS_DIR);
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        char path[300];
+        snprintf(path, sizeof(path), "%s/%s", HARMONY_PLUGINS_DIR, de->d_name);
+        if (!is_safe_plugin_id(de->d_name) || !on_net_disk(path)) continue;
+        if (take_kid(de->d_name) > 0) printf("[*] Plugin '%s' stops: the network disk is away\n", de->d_name);
+        sweep_leftovers(de->d_name, 0);
+    }
+    closedir(d);
+}
+
 /* Every second from the main loop: nothing here waits */
 void plugin_mgr_tick(void) {
+    int disk = net_disk_up();
+    if (!disk && s_net_disk) net_disk_plugins_stop();
+    if (disk != s_net_disk) s_net_disk_changed = 1; /* plugin_mgr_watchdog_tick() */
+    s_net_disk = disk;
     reap_leftovers(0);
     /* /tmp is RAM: a log over the limit starts again (plugins write it with O_APPEND). At the
      * 10 s watchdog tick a plugin writing 2 MB/s reached 19 MB first. Every log of the run
@@ -2366,10 +2494,23 @@ void plugin_mgr_watchdog_tick(void) {
 
     time_t now = time(NULL);
     time_t now_mono = mono_s();
+    int disk_back = s_net_disk_changed && s_net_disk;
+    s_net_disk_changed = 0;
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {
         if (de->d_name[0] == '.') continue;
         if (!is_safe_plugin_id(de->d_name)) continue;
+        char where[300];
+        snprintf(where, sizeof(where), "%s/%s", HARMONY_PLUGINS_DIR, de->d_name);
+        if (on_net_disk(where)) {
+            if (!net_disk_up()) continue; /* started again once the disk is back */
+            if (disk_back) {
+                meta_load(de->d_name);
+                output_ids_refresh(de->d_name);
+                int w = wd_slot(de->d_name);
+                if (w >= 0) s_wd[w].restarts = s_wd[w].next_try = 0;
+            }
+        }
         plugin_meta_t meta;
         if (!meta_get(de->d_name, &meta)) meta_load(de->d_name); /* a folder put there by hand */
         if (plugin_mgr_is_on_demand(de->d_name)) {
@@ -2406,8 +2547,10 @@ void plugin_mgr_watchdog_tick(void) {
             continue;
         }
         if (installed_output(de->d_name) || installed_app_theme(de->d_name)) continue;
+        int running = plugin_mgr_is_running(de->d_name);
+        if (!running && !should_run(de->d_name)) continue;
         int slot = wd_slot(de->d_name);
-        if (plugin_mgr_is_running(de->d_name)) {
+        if (running) {
             /* ran a whole watchdog period: no longer counted as crashing */
             if (slot >= 0) s_wd[slot].restarts = 0;
             continue;
@@ -2443,6 +2586,27 @@ cJSON *plugin_mgr_get_installed_json(void) {
         snprintf(mpath, sizeof(mpath), "%s/%s/manifest.json", HARMONY_PLUGINS_DIR, de->d_name);
         size_t flen = 0;
         char *mtxt = read_file_text_alloc(mpath, 32768, &flen);
+        mpath[strlen(mpath) - strlen("/manifest.json")] = '\0';
+        if (!mtxt && on_net_disk(mpath)) {
+            /* installed, but only the link is here: what the list needs to show it */
+            cJSON *o = cJSON_CreateObject();
+            cJSON_AddStringToObject(o, "id", de->d_name);
+            cJSON_AddStringToObject(o, "name", de->d_name);
+            cJSON_AddStringToObject(o, "version", "");
+            cJSON_AddStringToObject(o, "kind", "device");
+            cJSON_AddBoolToObject(o, "enabled", 1);
+            cJSON_AddBoolToObject(o, "running", 0);
+            cJSON_AddBoolToObject(o, "on_demand", 0);
+            cJSON_AddBoolToObject(o, "stopped", 0);
+            cJSON_AddNumberToObject(o, "restarts", 0);
+            cJSON_AddBoolToObject(o, "compatible", 0);
+            cJSON_AddStringToObject(o, "incompatible_reason", "its files are on the network disk, which does not answer");
+            cJSON_AddBoolToObject(o, "net_disk_away", 1);
+            cJSON_AddObjectToObject(o, "manifest");
+            cJSON_AddNumberToObject(o, "size_bytes", 0);
+            cJSON_AddStringToObject(o, "size_formatted", "0 B");
+            cJSON_AddItemToArray(arr, o);
+        }
         if (!mtxt) continue;
 
         cJSON *manifest = cJSON_Parse(mtxt);
@@ -2475,6 +2639,10 @@ cJSON *plugin_mgr_get_installed_json(void) {
         cJSON_AddBoolToObject(p_obj, "on_demand", cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(manifest, "on_demand")));
         cJSON_AddBoolToObject(p_obj, "stopped", is_stopped_by_request(de->d_name));
         cJSON_AddNumberToObject(p_obj, "restarts", wd_restarts(de->d_name));
+        /* not running because no device uses it: no fault */
+        cJSON_AddBoolToObject(p_obj, "unused", enabled && !running && !input && !output && !theme &&
+                              !is_stopped_by_request(de->d_name) && !plugin_mgr_is_on_demand(de->d_name) &&
+                              !should_run(de->d_name));
         char why[128];
         int compatible = plugin_mgr_platform_ok(manifest, why, sizeof(why)) == 0;
         cJSON_AddBoolToObject(p_obj, "compatible", compatible);   /* false: not started, update it */
@@ -2776,6 +2944,15 @@ static int validate_manifest(const cJSON *m, const char *src_dir, char *err_msg,
     const cJSON *j_apps = cJSON_GetObjectItemCaseSensitive(m, "apps");
     if (j_apps && !cJSON_IsBool(j_apps)) {
         if (err_msg) snprintf(err_msg, err_msg_sz, "Manifest apps must be a boolean");
+        return -1;
+    }
+    const cJSON *j_auto = cJSON_GetObjectItemCaseSensitive(m, "autostart");
+    if (j_auto && !cJSON_IsBool(j_auto)) {
+        if (err_msg) snprintf(err_msg, err_msg_sz, "Manifest autostart must be a boolean");
+        return -1;
+    }
+    if (cJSON_IsTrue(j_od) && cJSON_IsTrue(j_auto)) {
+        if (err_msg) snprintf(err_msg, err_msg_sz, "A plugin is either on_demand or autostart");
         return -1;
     }
     if (cJSON_IsTrue(j_od) && cJSON_IsTrue(j_apps)) {
@@ -3557,10 +3734,14 @@ cJSON *plugin_mgr_get_manifest_item(const char *plugin_id, const char *key) {
 int plugin_mgr_is_in_use_by_device(const char *plugin_id, char *device_name_out, size_t dev_name_sz) {
     if (!plugin_id || !plugin_id[0]) return 0;
     if (device_name_out && dev_name_sz > 0) device_name_out[0] = '\0';
+    cfg_snap_t *snap = NULL;
+    const cJSON *root = config_store_devices_acquire(&snap);
+    int in_use = used_by_device(root, plugin_id, device_name_out, dev_name_sz);
+    config_store_release(&snap);
+    return in_use;
+}
 
-    cJSON *root = config_store_devices_copy();
-    if (!root) return 0;
-
+static int used_by_device(const cJSON *root, const char *plugin_id, char *device_name_out, size_t dev_name_sz) {
     int in_use = 0;
     cJSON *devs = cJSON_GetObjectItemCaseSensitive(root, "devices");
     if (devs && cJSON_IsArray(devs)) {
@@ -3587,9 +3768,10 @@ int plugin_mgr_is_in_use_by_device(const char *plugin_id, char *device_name_out,
                         const char *k_str = (kc && cJSON_IsString(kc)) ? kc->valuestring : "";
 
                         char prefix[128];
-                        snprintf(prefix, sizeof(prefix), "PLUGIN:%s:", plugin_id);
-                        if (strncasecmp(r_str, prefix, strlen(prefix)) == 0 ||
-                            strncasecmp(k_str, prefix, strlen(prefix)) == 0) {
+                        /* "PLUGIN:<id>:<code>", or without a code "PLUGIN:<id>" */
+                        size_t n = (size_t)snprintf(prefix, sizeof(prefix), "PLUGIN:%s", plugin_id);
+                        if ((strncasecmp(r_str, prefix, n) == 0 && (!r_str[n] || r_str[n] == ':')) ||
+                            (strncasecmp(k_str, prefix, n) == 0 && (!k_str[n] || k_str[n] == ':'))) {
                             match = 1;
                             break;
                         }
@@ -3614,7 +3796,6 @@ int plugin_mgr_is_in_use_by_device(const char *plugin_id, char *device_name_out,
         }
     }
 
-    cJSON_Delete(root);
     return in_use;
 }
 
